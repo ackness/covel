@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { postApi } from "@/api/client.ts";
 import { SecretInput } from "@/components/SecretInput.tsx";
 import { SegmentedControl } from "@/components/SegmentedControl.tsx";
+import { languageDisplayName } from "@/features/settings/GeneralTab.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
@@ -140,7 +141,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
                 fullWidth
                 aria-label={t("language")}
                 value={activeLang}
-                options={info.languages.map((lang) => ({ value: lang, label: lang.toUpperCase() }))}
+                options={info.languages.map((lang) => ({ value: lang, label: languageDisplayName(lang) }))}
                 onValueChange={setLanguage}
               />
             </div>

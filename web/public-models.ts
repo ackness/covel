@@ -5,7 +5,7 @@ import { isIP } from "node:net";
 import { z } from "zod";
 import { fail } from "#kernel";
 import { readBodyBuffer } from "../cli/host-io.ts";
-import { cleanParams, defaultProviderUrls, effectiveProviderUrl, modelParamsSchema, providerTypes, scrubKey, type ModelParams, type ProviderType } from "../plugins/models/index.ts";
+import { cleanParams, defaultProviderUrls, effectiveProviderUrl, modelParamsSchema, providerTypes, scrubKey, type ModelParams, type ProviderType } from "../cli/model-shared.ts";
 
 export const DEFAULT_PUBLIC_MODELS = [defaultProviderUrls.openai!, defaultProviderUrls.anthropic!, defaultProviderUrls.google!] as const;
 export type AllowedModelEntry = { url: string; origin: string; pathPrefix: string; type: ProviderType; loopback: boolean };
@@ -189,7 +189,8 @@ export function createSafeModelFetch(
       return res;
     }
 
-    const pinned = addrs[0]!, method = (init?.method ?? req?.method ?? "GET").toUpperCase();
+    const ordered = [...addrs.filter((a) => a.family === 4), ...addrs.filter((a) => a.family === 6)];
+    const primary = ordered[0]!, method = (init?.method ?? req?.method ?? "GET").toUpperCase();
     const hdrs = new Headers(req?.headers);
     if (init?.headers) new Headers(init.headers).forEach((v, k) => hdrs.set(k, v));
     hdrs.delete("host"); hdrs.delete("connection");
@@ -204,7 +205,11 @@ export function createSafeModelFetch(
     return await new Promise<Response>((resolveResponse, rejectResponse) => {
       if (signal?.aborted) return rejectResponse(abortReason(signal));
       const lookup = (_h: string, opts: { all?: boolean } | ((e: Error | null, a: string, f: number) => void), cb?: (e: Error | null, a: unknown, f?: number) => void) =>
-        typeof opts === "function" ? opts(null, pinned.address, pinned.family) : opts?.all ? cb?.(null, [{ address: pinned.address, family: pinned.family }]) : cb?.(null, pinned.address, pinned.family);
+        typeof opts === "function"
+          ? opts(null, primary.address, primary.family)
+          : opts?.all
+            ? cb?.(null, ordered.map((a) => ({ address: a.address, family: a.family })))
+            : cb?.(null, primary.address, primary.family);
       let activeRes: { destroy: () => void } | undefined;
       const onAbort = () => {
         const err = abortReason(signal!);
@@ -215,6 +220,7 @@ export function createSafeModelFetch(
         {
           protocol: url.protocol, hostname: host, port, path: `${url.pathname}${url.search}`, method, headers: nodeHeaders,
           agent: false, lookup: lookup as never, ...(url.protocol === "https:" ? { servername: isIP(host) ? "" : host, rejectUnauthorized: true } : {}),
+          ...({ autoSelectFamily: true } as object),
         },
         (res) => {
           activeRes = res;

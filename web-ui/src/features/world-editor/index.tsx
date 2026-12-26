@@ -28,7 +28,7 @@ const DEFAULT_THEME = "__follow_world__";
 const NO_COMBAT = "__no_combat__";
 
 type CheckRes = { ok: boolean; problems: string[] };
-type SaveRes = { ok: true; id: string; worlds: Start["worlds"] };
+type SaveRes = { ok: true; id: string; worlds: Start["worlds"]; reloadFailed?: boolean; reloadError?: string };
 type EditorBanner = { tone: "success" | "destructive"; items: string[]; conflict?: boolean };
 type RevealTarget = { tab: "basics" | "plugins"; pluginId?: string; focusId?: string };
 
@@ -477,7 +477,11 @@ export default function WorldEditorDialog({
         return;
       }
       if (ac.signal.aborted) return;
-      toast({ title: t("saved"), description: title.trim(), variant: "success" });
+      toast(
+        res.reloadFailed
+          ? { title: t("studio_saved_reload_failed"), description: res.reloadError || title.trim(), variant: "warning", durationMs: 7000 }
+          : { title: t("saved"), description: title.trim(), variant: "success" },
+      );
       busyRef.current = null;
       onOpenChange(false);
     } else {

@@ -36,34 +36,65 @@ export default definePlugin({ id: "official.bookkeeper", uses: { model, kernel, 
         tools,
       });
     };
+    const isAbort = (error: unknown) => ctx.signal.aborted || (error instanceof Error && error.name === "AbortError");
+    const isBareProse = (res: { text: string; toolCalls: readonly unknown[] }) => {
+      const clean = res.text.trim().replace(/[.!?]+$/, "").toLowerCase();
+      return res.toolCalls.length === 0 && Boolean(clean && clean !== "none");
+    };
     const accepted = [];
     const acceptedKeys = new Set<string>();
     const refused = [];
-    for (const call of (await ask()).toolCalls) {
+    let partialFailed = false;
+    const first = await ask();
+    let calls = first.toolCalls;
+    if (isBareProse(first) && !ctx.signal.aborted) {
+      try {
+        const second = await ask(`[refused]\n${ctx.t("prose_retry")}`);
+        calls = second.toolCalls;
+        if (isBareProse(second)) partialFailed = true;
+      } catch (error) {
+        if (isAbort(error)) throw error;
+        partialFailed = true;
+        calls = [];
+      }
+    }
+    for (const call of calls) {
       try {
         await ctx.use.kernel.useTool(call);
         accepted.push(call);
         acceptedKeys.add(callKey(call));
       } catch (error) {
+        if (isAbort(error)) throw error;
         refused.push({ ...call, error: error instanceof Error ? error.message : String(error) });
       }
     }
     if (refused.length && !ctx.signal.aborted) {
       // Keep accepted calls even if the correction fails. The kernel records both attempts.
       const note = [
-        accepted.length ? `[accepted]\nAlready applied (do not repeat): ${JSON.stringify(accepted)}` : "",
+        accepted.length ? `[accepted]\n${ctx.t("already_applied")}: ${JSON.stringify(accepted)}` : "",
         `[refused]\n${JSON.stringify(refused)}`,
       ].filter(Boolean).join("\n\n");
-      const retry = await ask(note).catch(() => undefined);
-      for (const call of retry?.toolCalls ?? []) {
+      let retryCalls: typeof calls = [];
+      try {
+        const retried = await ask(note);
+        retryCalls = retried.toolCalls;
+        if (isBareProse(retried)) partialFailed = true;
+      } catch (error) {
+        if (isAbort(error)) throw error;
+        partialFailed = true;
+      }
+      for (const call of retryCalls) {
         const key = callKey(call);
         if (acceptedKeys.has(key)) continue;
         try {
           await ctx.use.kernel.useTool(call);
           acceptedKeys.add(key);
-        } catch {}
+        } catch (error) {
+          if (isAbort(error)) throw error;
+          partialFailed = true;
+        }
       }
     }
-    return null;
+    return partialFailed ? { ok: false as const } : null;
   },
 });

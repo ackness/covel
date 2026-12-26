@@ -4,8 +4,8 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join } from "node:path";
 import { z } from "zod";
-import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
-import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
+import { canonicalLanguage, fail, isNavigationCall, isNavigationStep, pick, resolveParents, resolveStep, toFailure, translate, type Failure, type Game, type Json, type Kernel, type Step } from "#kernel";
+import { applyGameplaySelection, characterPluginConflict, describeGameplayPacks, pluginSlot, shouldAutoEnablePersona } from "../cli/gameplay.ts";
 import { readBodyBuffer, safeDecode } from "../cli/host-io.ts";
 import {
   DEFAULT_TRUSTED_SOURCES, addTrustedSource, commitPreparedPack, downloadCatalogPack, downloadGitHubPack, fetchCatalog,
@@ -13,7 +13,7 @@ import {
 } from "../cli/install.ts";
 import { MAX_TRANSCRIBE_BYTES } from "#contracts/transcribe";
 import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema, transcribeAudioAsset } from "../cli/models.ts";
-import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingSpec, type ThemeSettingValue } from "../cli/packs.ts";
+import { describe, describePlugins, hasPlayerMeta, localizeThemeSettings, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingValue } from "../cli/packs.ts";
 import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { createProxyScrubber, describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { createStudioManager, createStudioReqSchema, type StudioManager } from "../cli/studio.ts";
@@ -22,13 +22,13 @@ import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import {
   authorCreateWorld, authorReviseWorld, authorTranslateWorld,
-  checkWorldEditorData, editorSaveSchema, editorSubmitSchema, isEditableWorldPack, readWorldEditorState, saveWorldEditorData,
+  checkWorldEditorData, editorSaveSchema, editorSubmitSchema, isEditableWorldPack, readWorldEditorState, removeEditableWorldPack, saveWorldEditorData,
 } from "../cli/world-author.ts";
 import { ZIP_LIMITS } from "../cli/zip.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import { debugRetentionSchema, type DebugStore } from "../plugins/debug-jsonl/index.ts";
-import { estimateCost, scrubKey, withReasoningSink } from "../plugins/models/index.ts";
-import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start, ThemeSettingMeta } from "./messages.ts";
+import { estimateCost, scrubKey } from "../cli/model-shared.ts";
+import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
@@ -48,7 +48,6 @@ const statuses: Record<string, number> = {
 };
 const publicStatuses: Record<string, number> = { ...statuses, rate_limited: 429, unavailable: 503 };
 const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf|ogg|mp3|wav|webm|mp4)$/;
-const BACK: Record<string, true> = { "kernel@1/goto": true, "kernel@1/undo": true };
 const decode = (part: string) => safeDecode(part, "Bad address", "not_found");
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
 const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
@@ -76,7 +75,7 @@ const packSourceSchema = z.object({ action: z.enum(["add", "remove"]), source: z
 const packCatalogSchema = z.object({ url: z.string().min(1) });
 const renameGame = z.object({ title: z.string().max(120) });
 
-type ReasoningHub = { listeners: Set<(text: string) => void>; pending: string; tag?: symbol; byStep: Map<number, string> };
+type ReasoningHub = { listeners: Set<(text: string) => void>; pending: string; byStep: Map<number, string> };
 const reasoningHubs = new WeakMap<Game, ReasoningHub>();
 function hubOf(game: Game): ReasoningHub {
   let hub = reasoningHubs.get(game);
@@ -84,24 +83,23 @@ function hubOf(game: Game): ReasoningHub {
     hub = { listeners: new Set(), pending: "", byStep: new Map() };
     reasoningHubs.set(game, hub);
     game.subscribe((event) => {
-      if (event.type === "step" && hub!.pending.trim() && event.shows.some((s) => s.block.type === "text" && typeof s.block.text === "string")) {
-        hub!.byStep.set(event.seq, hub!.pending);
-        if (hub!.byStep.size > 50) hub!.byStep.delete(hub!.byStep.keys().next().value!);
+      if (event.type === "event" && event.kind === "reasoning" && typeof event.data === "string") {
+        const left = 16_384 - hub!.pending.length;
+        if (left > 0) hub!.pending += event.data.slice(0, left);
+        for (const listener of hub!.listeners) listener(event.data);
+      } else if (event.type === "event" && event.plugin === "kernel" && event.kind === "step_aborted") {
         hub!.pending = "";
-      } else if (event.type === "failed") hub!.pending = "";
+      } else if (event.type === "step") {
+        if (hub!.pending.trim() && event.shows.some((s) => s.block.type === "text" && typeof s.block.text === "string")) {
+          hub!.byStep.set(event.seq, hub!.pending);
+          if (hub!.byStep.size > 50) hub!.byStep.delete(hub!.byStep.keys().next().value!);
+        }
+        hub!.pending = "";
+      } else if (event.type === "failed" || event.type === "reloaded") hub!.pending = "";
     });
   }
   return hub;
 }
-const runWithReasoning = <T>(game: Game, fn: () => Promise<T>): Promise<T> => {
-  const hub = hubOf(game), tag = Symbol();
-  return withReasoningSink((chunk) => {
-    if (hub.tag !== tag) { hub.tag = tag; hub.pending = ""; }
-    const left = 16_384 - hub.pending.length;
-    if (left > 0) hub.pending += chunk.slice(0, left);
-    for (const listener of hub.listeners) listener(chunk);
-  }, () => fn().finally(() => { if (hub.tag === tag) { hub.pending = ""; hub.tag = undefined; } }));
-};
 const forkGameReq = z.strictObject({ step: z.int().min(0).optional(), mode: z.enum(["line", "all"]).optional() }).nullable().transform((v) => v ?? {});
 const debugClearSchema = z.strictObject({ game: z.string().trim().min(1).max(120).optional() });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
@@ -149,36 +147,23 @@ async function prepareNewGame(input: z.output<typeof newGame>, targetPacks: Pack
   const { start: loaded } = await loadWorld(world.folder, input.language, extensions, targetPacks);
   const start = applyGameplaySelection(loaded, targetPacks, { gameplay: input.gameplay, main: input.main, plugins: input.plugins });
   const activeIds = new Set([...start.plugins, ...start.with.flatMap((w) => w.on)]);
-  const persona = input.settings["official.persona"];
-  const hasPersona = Boolean(
-    persona && ((typeof persona.name === "string" && persona.name.trim()) || (typeof persona.text === "string" && persona.text.trim())),
-  );
-  const autoPersona =
-    hasPersona &&
-    !activeIds.has("official.character") &&
-    !activeIds.has("official.persona") &&
-    Boolean(targetPacks.plugins.get("official.persona") && !targetPacks.plugins.get("official.persona")!.problem);
+  const autoPersona = shouldAutoEnablePersona(input.settings["official.persona"], activeIds, targetPacks);
   if (autoPersona) activeIds.add("official.persona");
   const set = playerDefaultsFor(input.settings, activeIds, targetPacks);
   const on = autoPersona ? ["official.persona"] : [];
   return { ...start, with: on.length > 0 || Object.keys(set).length > 0 ? [...start.with, { on, add: {}, set }] : start.with };
 }
 
-const realStep = (steps: readonly Step[], at: number | null): number | null => {
-  while (at !== null && BACK[steps[at]!.call.name]) at = steps[at]!.parent;
-  return at;
-};
-
 /** Distinct story routes (branch tips plus the current position when rewound), active first. */
 export function branchesOf(steps: readonly Step[]): Branch[] {
   if (steps.length === 0) return [];
-  const current = realStep(steps, steps.length - 1), hasChild = new Set<number>();
+  const current = resolveStep(steps, steps.length - 1), hasChild = new Set<number>();
   for (const step of steps) {
-    if (BACK[step.call.name]) continue;
-    const parent = realStep(steps, step.parent);
+    if (isNavigationStep(step)) continue;
+    const parent = resolveStep(steps, step.parent);
     if (parent !== null) hasChild.add(parent);
   }
-  const tips = steps.filter((s) => !BACK[s.call.name] && !hasChild.has(s.seq)).map((s) => s.seq);
+  const tips = steps.filter((s) => !isNavigationStep(s) && !hasChild.has(s.seq)).map((s) => s.seq);
   if (current !== null && !tips.includes(current)) tips.push(current);
   return tips.map((seq) => {
     let turn = 0, preview = "";
@@ -194,14 +179,12 @@ export function branchesOf(steps: readonly Step[]): Branch[] {
 
 /** Precomputes real parents, sibling groups, and latest descendants in O(N) for a full screen replay. */
 export function indexVersions(steps: readonly Step[], render: (shown: Step["shows"][number]) => { type: string; text?: string }): (seq: number) => ReplyVersion[] | undefined {
-  const n = steps.length, resolved = new Array<number | null>(n), realParent = new Array<number | null>(n);
+  const n = steps.length, { realParent } = resolveParents(steps);
   const prose = new Map<number, string[]>(), byParent = new Map<number, number[]>();
   let hasBranches = false;
   for (let i = 0; i < n; i++) {
-    const step = steps[i]!, isBack = Boolean(BACK[step.call.name]), p = step.parent === null ? null : resolved[step.parent]!;
-    resolved[i] = isBack ? p : i;
-    realParent[i] = isBack ? null : p;
-    if (isBack || p === null) continue;
+    const step = steps[i]!, p = realParent[i]!;
+    if (p === null) continue;
     let stepTexts: string[] | undefined;
     for (const shown of step.shows) {
       if (shown.block.type !== "text" || typeof shown.block.text !== "string") continue;
@@ -237,12 +220,12 @@ export type WebOptions =
       kernel: Kernel; assets?: AssetStore; debug?: DebugStore; hasModel: boolean; models?: Record<string, string>;
       modelsPath?: string; gamesPath?: string; packsDir?: string; uiDir?: string;
       reload?: () => Promise<{ kernel: Kernel; packs: Packs }>; cancelBackground?: () => Promise<unknown>;
-      packs: Packs; password?: string; testFetch?: typeof fetch; packFetch?: typeof fetch; public?: undefined;
+      packs: Packs; password?: string; testFetch?: typeof fetch; packFetch?: typeof fetch; studioWriteMeta?: (target: string, content: string) => void; public?: undefined;
     }
   | {
       public: PublicVisitors; password?: string; testFetch?: typeof fetch; packFetch?: undefined; uiDir?: string;
       kernel?: undefined; assets?: undefined; debug?: undefined; packs?: undefined; hasModel?: undefined;
-      models?: undefined; modelsPath?: undefined; gamesPath?: undefined; packsDir?: undefined; reload?: undefined; cancelBackground?: undefined;
+      models?: undefined; modelsPath?: undefined; gamesPath?: undefined; packsDir?: undefined; reload?: undefined; cancelBackground?: undefined; studioWriteMeta?: undefined;
     };
 
 /**
@@ -275,7 +258,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
   let studioPromise: Promise<StudioManager> | undefined;
   const getStudio = () => {
     requireFeature(canAuthorWorlds, "Pack Studio is not enabled here");
-    return (studioPromise ??= createStudioManager({ packsDir: packsDir!, gamesPath, modelsPath, commitWrap }));
+    return (studioPromise ??= createStudioManager({ packsDir: packsDir!, gamesPath, modelsPath, runCommit: runCommitWithReload, writeMeta: options.studioWriteMeta }));
   };
   const studioReaders = new Map<ServerResponse, string>();
   const saveStudioReq = z.strictObject({ expectedSeen: z.int().min(0).optional() }).default({});
@@ -295,7 +278,24 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
     openGames.clear();
     for (const [reader] of [...readers]) reader.end();
   };
-  const commitWrap = <R>(fn: () => Promise<R> | R) => serializeTrust(async () => { const res = await fn(); await refreshAfterTrust(); return res; });
+  const runCommitWithReload = <R>(commit: () => Promise<R> | R, afterCommit?: (committed: R) => Promise<void> | void) =>
+    serializeTrust(async () => {
+      const committed = await commit();
+      let reloadError: string | undefined;
+      const note = (error: unknown) => {
+        const msg = safeProblem(toFailure(error).message) ?? toFailure(error).message;
+        reloadError = reloadError ? `${reloadError}; ${msg}` : msg;
+      };
+      if (afterCommit) try { await afterCommit(committed); } catch (error) { note(error); }
+      try { await refreshAfterTrust(); } catch (error) { note(error); }
+      return reloadError !== undefined ? { committed, reloadFailed: true as const, reloadError } : { committed };
+    });
+  const captureReload = () => {
+    let reloadFailed = false, reloadError: string | undefined;
+    const wrap = <R>(fn: () => Promise<R> | R) =>
+      runCommitWithReload(fn).then((r) => { reloadFailed = Boolean(r.reloadFailed); reloadError = r.reloadError; return r.committed; });
+    return { wrap, tail: () => (reloadFailed ? { reloadFailed: true as const, reloadError } : {}) };
+  };
   const openGame = async (name: string): Promise<{ game: Game; gen: number; packs: Packs }> => {
     const state = await settledState();
     try {
@@ -324,29 +324,6 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       };
     });
   };
-  const localizeThemeSettings = (settings: Record<string, ThemeSettingSpec> | undefined, language: string): Record<string, ThemeSettingMeta> | undefined => {
-    if (!settings || Object.keys(settings).length === 0) return undefined;
-    const textOf = (map: Record<string, string>, fallback: string) => pick(map, language) ?? Object.values(map)[0] ?? fallback;
-    return Object.fromEntries(
-      Object.entries(settings).map(([key, spec]) => {
-        const base = {
-          label: textOf(spec.label, key),
-          ...(spec.description ? { description: textOf(spec.description, "") } : {}),
-          ...(spec.cssVar ? { cssVar: spec.cssVar } : { attr: spec.attr! }),
-        };
-        if (spec.type === "enum") {
-          const optionLabels = spec.optionLabels
-            ? Object.fromEntries(Object.entries(spec.optionLabels).map(([opt, labels]) => [opt, textOf(labels, opt)]))
-            : undefined;
-          return [key, { ...base, type: "enum" as const, options: spec.options, default: spec.default, ...(optionLabels ? { optionLabels } : {}) }];
-        }
-        if (spec.type === "number") {
-          return [key, { ...base, type: "number" as const, default: spec.default, min: spec.min, max: spec.max, ...(spec.step !== undefined ? { step: spec.step } : {}), ...(spec.unit !== undefined ? { unit: spec.unit } : {}) }];
-        }
-        return [key, { ...base, type: spec.type, default: spec.default } as ThemeSettingMeta];
-      }),
-    );
-  };
   const describeThemes = (language: string) =>
     [...packs.themes.values()].map(({ id, folder, title, modes, settings }) => {
       const localized = localizeThemeSettings(settings, language);
@@ -372,10 +349,12 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
     return title === record.title ? record : { ...record, title };
   };
   const installedViews = (language: string) => listInstalledPacks(packsDir, gamesPath, false).map((r) => localizePack(r, language));
-  const packState = (language: string) => ({
-    ok: true as const, installed: installedViews(language), sources: readTrustedSources(gamesPath, false),
+  const catalogViews = (language: string) => ({
     permissions: describePermissions(language), plugins: describePluginViews(language),
     worlds: describeWorlds(language), themes: describeThemes(language),
+  });
+  const packState = (language: string) => ({
+    ok: true as const, installed: installedViews(language), sources: readTrustedSources(gamesPath, false), ...catalogViews(language),
   });
   const trackMediaJob = async <T>(response: ServerResponse, abortOnClose: boolean, run: (signal: AbortSignal, handoff: (done: Promise<unknown>) => void) => Promise<T>): Promise<T> => {
     const job = new AbortController();
@@ -659,8 +638,20 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         requireFeature(canAuthorWorlds, "World editor is not enabled here");
         const slug = decode(action);
         if (rest[0] === "check") return sendJson(response, await checkWorldEditorData(packsDir!, slug, await body(request, editorSubmitSchema), gamesPath));
-        const saved = await saveWorldEditorData(packsDir!, slug, await body(request, editorSaveSchema), { gamesFile: gamesPath, commitWrap });
-        return sendJson(response, { ok: true, id: saved.id, files: saved.files, worlds: describeWorlds(language) });
+        const { wrap, tail } = captureReload();
+        const saved = await saveWorldEditorData(packsDir!, slug, await body(request, editorSaveSchema), { gamesFile: gamesPath, commitWrap: wrap });
+        return sendJson(response, { ok: true, id: saved.id, files: saved.files, version: saved.version, ...tail(), worlds: describeWorlds(language) });
+      }
+      if (request.method === "POST" && area === "worlds" && id && id !== "editor" && id !== "author" && action === "remove" && rest.length === 0) {
+        requireFeature(canAuthorWorlds, "World authoring is not enabled here");
+        await body(request, z.null());
+        const slug = decode(id);
+        const removed = await runCommitWithReload(() => removeEditableWorldPack(packsDir!, slug, { gamesFile: gamesPath }));
+        return sendJson(response, {
+          ok: true, id: removed.committed.id,
+          ...(removed.reloadFailed ? { reloadFailed: true, reloadError: removed.reloadError } : {}),
+          worlds: describeWorlds(language),
+        });
       }
       if (request.method === "POST" && area === "packs") {
         requireFeature(canInstallPacks, "Pack installation is not available here");
@@ -707,11 +698,12 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       }
       if (request.method === "POST" && area === "worlds" && id === "author" && action && ["create", "revise", "translate"].includes(action)) {
         requireFeature(canAuthorWorlds, "World authoring is not enabled here");
-        const base = { packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap };
+        const { wrap, tail } = captureReload();
+        const base = { packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap: wrap };
         const out = action === "create" ? await authorCreateWorld({ ...base, ...(await body(request, authorCreateReq)) })
           : action === "revise" ? await authorReviseWorld({ ...base, ...(await body(request, authorReviseReq)) })
             : await authorTranslateWorld({ ...base, ...(await body(request, authorTranslateReq)) });
-        return sendJson(response, { ok: true, id: out.id, title: out.title, files: out.files, worlds: describeWorlds(language) });
+        return sendJson(response, { ok: true, id: out.id, title: out.title, files: out.files, ...tail(), worlds: describeWorlds(language) });
       }
       if (request.method === "POST" && url.pathname === "/restore") {
         const saved = await body(request, z.unknown(), visitors ? visitors.maxRestoreBytes : 16_000_000);
@@ -835,11 +827,11 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             const nextOn = new Set(game.plugins().filter((p) => p.on).map((p) => p.id));
             if (Array.isArray(payload.off)) for (const id of payload.off) if (typeof id === "string") nextOn.delete(id);
             if (Array.isArray(payload.on)) for (const id of payload.on) if (typeof id === "string") nextOn.add(id);
-            if (nextOn.has("official.character") && nextOn.has("official.persona"))
-              throw fail("invalid_input", "Choose only one player character plugin (official.character, official.persona)");
+            const charConflict = characterPluginConflict(nextOn);
+            if (charConflict) throw fail("invalid_input", charConflict);
           }
           if (!visitors) { await trustQueue; if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again"); }
-          return sendJson(response, await runWithReasoning(game, () => game.call(method, payload, requestId, targetSeen)));
+          return sendJson(response, await game.call(method, payload, requestId, targetSeen));
         }
         if (action === "stop") {
           await body(request, z.null());
@@ -866,7 +858,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         if (action === "call") {
           const { name: method, input, request: requestId, seen } = await body(request, playerCall);
           const game = await mgr.openSession(sid);
-          return sendJson(response, await runWithReasoning(game, () => game.call(method, input as Json, requestId, seen)));
+          return sendJson(response, await game.call(method, input as Json, requestId, seen));
         }
         if (action === "stop") {
           await body(request, z.null());
@@ -877,17 +869,16 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           const { expectedSeen } = await body(request, saveStudioReq);
           const saved = await mgr.saveSession(sid, { expectedSeen, language });
           return sendJson(response, {
-            ok: true,
-            id: saved.id,
-            kind: saved.kind,
-            title: saved.title,
-            files: saved.files,
+            ok: true, id: saved.id, kind: saved.kind, title: saved.title, files: saved.files,
+            ...(saved.reloadFailed ? { reloadFailed: true, reloadError: saved.reloadError } : {}),
             ...(saved.kind === "plugin" ? { pluginId: saved.pluginId, digest: saved.digest, uses: saved.uses, needsConsent: true } : {}),
-            worlds: describeWorlds(language),
-            themes: describeThemes(language),
-            permissions: describePermissions(language),
-            plugins: describePluginViews(language),
+            ...catalogViews(language),
           });
+        }
+        if (action === "reload") {
+          await body(request, z.null());
+          await mgr.syncSession(sid);
+          return sendJson(response, await serializeTrust(async () => { await refreshAfterTrust(); return { ok: true, ...catalogViews(language) }; }));
         }
         if (action === "remove") {
           await body(request, z.null());
@@ -943,7 +934,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
 }
 
 /** Everything that happens in a game, until the reader leaves. Answers POST because free tunnels buffer GET streams. */
-function follow(game: Game, language: string, response: ServerResponse, packs: Packs, isStudio = false): void {
+export function follow(game: Game, language: string, response: ServerResponse, packs: Packs, isStudio = false): void {
   const send = (event: ScreenEvent) => !response.writableEnded && response.write(streamEvent(event));
   const change = (step: Step) => {
     const { add = {}, on = [], off = [], set = {} } = step.call.input as { add?: object; on?: string[]; off?: string[]; set?: object };
@@ -969,27 +960,71 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
   const screen = (): ScreenEvent => { const versionsAt = indexVersions(game.allSteps(), renderText); return { type: "screen", steps: game.steps().map((step) => show(step, versionsAt)) }; };
 
   let asked = false;
+  let pending = false;
   const sendViews = async () => {
-    if (asked) return;
-    asked = true;
-    const views = await game.views().finally(() => (asked = false));
-    const at = (place: string) => views.filter((v) => v.place === place).map((v) => ({ plugin: v.plugin, block: game.render(v, language) }));
-    const active = game.plugins().filter((p) => p.on), on = active.map((p) => p.id), settings = activePlayerSettings(game, on, packs);
-    let status = at("status"), panel = at("panel");
-    if (isStudio) {
-      const preview = await game.call("studio@1/preview", null);
-      if (preview.ok && preview.value && typeof preview.value === "object") {
-        const p = preview.value as { status?: typeof status; panel?: typeof panel };
-        if (Array.isArray(p.status)) status = [...status, ...p.status];
-        if (Array.isArray(p.panel)) panel = [...panel, ...p.panel];
-      }
+    if (asked) {
+      pending = true;
+      return;
     }
-    send({
-      type: "views", main: game.canChange() ? initial(game, "main") : null, canPropose: active.some((p) => p.provides.includes("propose@1")),
-      on, extensions: installed(game).extensions, ...(settings ? { settings } : {}),
-      status, panel, focus: at("focus"), ideas: at("ideas"), scene: at("scene"), undo: game.canUndo(),
-      branches: branchesOf(game.allSteps()), seen: game.steps().at(-1)!.seq,
-    });
+    asked = true;
+    try {
+      while (!response.writableEnded) {
+        pending = false;
+        const beforeSeq = game.steps().at(-1)!.seq;
+        const views = await game.views();
+        if (response.writableEnded) return;
+        const seq = game.steps().at(-1)!.seq;
+        if (seq !== beforeSeq) {
+          pending = true;
+          continue;
+        }
+        const at = (place: string) => views.filter((v) => v.place === place).map((v) => ({ plugin: v.plugin, block: game.render(v, language) }));
+        const active = game.plugins().filter((p) => p.on), on = active.map((p) => p.id), settings = activePlayerSettings(game, on, packs);
+        const main = game.canChange() ? initial(game, "main") : null;
+        const sole = (contract: string) => { const hits = active.filter((p) => p.provides.includes(contract)); return hits.length === 1 ? hits[0]!.id : undefined; };
+        const canPropose = Boolean(sole("propose@1"));
+        const canSearchHistory = Boolean(sole("history@1"));
+        let relationsPlugin = isStudio ? undefined : sole("relations@1");
+        const extensions = installed(game).extensions;
+        const undo = game.canUndo();
+        const branches = branchesOf(game.allSteps());
+        let status = at("status"), panel = at("panel");
+        const focus = at("focus"), ideas = at("ideas"), scene = at("scene");
+        let previewError: Failure | undefined;
+        if (isStudio) {
+          const preview = await game.call("studio@1/preview", null, undefined, seq);
+          if (response.writableEnded) return;
+          if (!preview.ok) {
+            if (preview.error.code === "expired" || game.steps().at(-1)!.seq !== seq) {
+              pending = true;
+              continue;
+            }
+            previewError = preview.error;
+          } else if (game.steps().at(-1)!.seq !== seq) {
+            pending = true;
+            continue;
+          } else if (preview.value && typeof preview.value === "object") {
+            const p = preview.value as { status?: typeof status; panel?: typeof panel; relationsPlugin?: string };
+            if (Array.isArray(p.status)) status = [...status, ...p.status];
+            if (Array.isArray(p.panel)) panel = [...panel, ...p.panel];
+            if (typeof p.relationsPlugin === "string") relationsPlugin = p.relationsPlugin;
+          }
+        }
+        if (game.steps().at(-1)!.seq !== seq) {
+          pending = true;
+          continue;
+        }
+        send({
+          type: "views", main, canPropose, canSearchHistory, ...(relationsPlugin ? { relationsPlugin } : {}),
+          on, extensions, ...(settings ? { settings } : {}),
+          status, panel, focus, ideas, scene, undo, branches, seen: seq,
+        });
+        if (previewError) send({ type: "failed", error: previewError });
+        if (!pending) return;
+      }
+    } finally {
+      asked = false;
+    }
   };
   const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
   const first = screen();
@@ -998,14 +1033,21 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
   const onReasoning = (text: string) => send({ type: "reasoning", text });
   hub.listeners.add(onReasoning);
   const leave = game.subscribe((event) => {
-    if (event.type === "preview" || event.type === "failed") send(event);
-    else if (event.type === "step" && event.parent === event.seq - 1) send({ type: "step", step: show(game.steps().at(-1)!) });
-    else send(screen());
+    if (event.type === "event") {
+      if (event.plugin === "kernel" && event.kind === "step_aborted") refresh();
+      return;
+    }
+    if (event.type === "preview") return send(event);
+    if (event.type === "failed") send(event);
+    else if (event.type === "step" && event.parent === event.seq - 1) {
+      const linear = !isNavigationCall(game.step(event.parent)?.call.name ?? "");
+      send({ type: "step", step: show(game.step(event.seq)!, linear ? () => undefined : undefined) });
+    } else send(screen());
     refresh();
   });
   const alive = setInterval(() => response.write(":\n\n"), 25_000);
   response.on("close", () => { hub.listeners.delete(onReasoning); leave(); clearInterval(alive); });
-  void runWithReasoning(game, () => game.resume()).then((result) => { if (result && !result.ok) send({ type: "failed", error: result.error }); });
+  void game.resume().then((result) => { if (result && !result.ok) send({ type: "failed", error: result.error }); });
   refresh();
 }
 

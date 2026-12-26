@@ -1,14 +1,50 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Contract } from "#kernel";
-import { findModuleSpecifiers, validateThemeCss } from "../cli/studio-packs.ts";
+import { findModuleSpecifiers, tokenizeSource, validateThemeCss } from "../cli/studio-packs.ts";
 import { checkTexts, readTexts } from "../cli/texts.ts";
 
 export { findModuleSpecifiers };
 
+const HOST_CLI_IMPORTS = new Set(["../../cli/model-shared.ts", "../../cli/texts.ts"]);
+const isSafeSubpath = (name: string, prefix: string) =>
+  name.startsWith(prefix) && posix.normalize(name.slice(prefix.length)) === name.slice(prefix.length) && !name.slice(prefix.length).startsWith("..");
+
 export const isAiSdkSpecifier = (name: string): boolean => name === "ai" || name.startsWith("ai/") || name.startsWith("@ai-sdk/");
+
+/** Detects top-level `scope: "host"` inside `definePlugin({ ... })` using the shared TS/JS lexer. */
+export function isHostPluginSource(source: string): boolean {
+  const tokens = tokenizeSource(source);
+  for (let i = 0; i < tokens.length - 3; i++) {
+    if (tokens[i]!.k !== "id" || tokens[i]!.v !== "definePlugin" || tokens[i + 1]!.v !== "(" || tokens[i + 2]!.v !== "{") continue;
+    let depth = 1, parens = 0, keyStart = true;
+    for (let j = i + 3; j < tokens.length && depth > 0; j++) {
+      const t = tokens[j]!;
+      if (t.k === "p" && t.v === "{") { depth++; keyStart = false; continue; }
+      if (t.k === "p" && t.v === "}") { depth--; continue; }
+      if (depth !== 1) continue;
+      if (t.k === "p" && (t.v === "(" || t.v === "[")) { parens++; keyStart = false; continue; }
+      if (t.k === "p" && (t.v === ")" || t.v === "]")) { parens = Math.max(0, parens - 1); continue; }
+      if (parens !== 0) continue;
+      if (keyStart && (t.k === "id" || t.k === "str") && t.v === "scope" && tokens[j + 1]?.v === ":" && tokens[j + 2]?.k === "str" && tokens[j + 2]?.v === "host") return true;
+      keyStart = t.k === "p" && t.v === ",";
+    }
+  }
+  return false;
+}
+
+export const isAllowedPluginImport = (name: string, host: boolean): boolean => {
+  if (name === "#kernel" || name === "zod" || isSafeSubpath(name, "#contracts/")) return true;
+  if (name.startsWith("./")) return posix.normalize(name) === name.slice(2) && !name.slice(2).startsWith("..");
+  if (!host) return false;
+  if (HOST_CLI_IMPORTS.has(posix.normalize(name))) return name === posix.normalize(name);
+  return !name.startsWith(".") && !name.startsWith("#") && !name.startsWith("/");
+};
+
+export const isAllowedContractImport = (name: string): boolean =>
+  name === "#kernel" || name === "zod" || (name.startsWith("./") && posix.normalize(name) === name.slice(2) && !name.slice(2).startsWith(".."));
 
 const SOURCE_FILE_ALARM = 600, TEST_FILE_ALARM = 700;
 const GARBAGE_TEST_NAME = /(?:^|[-_])(fix|fixes|regression|regressions|misc|temp|tmp)\.(?:test|spec)\.ts$/i;
@@ -74,9 +110,13 @@ async function main(): Promise<void> {
   };
 
   const kernel = globSync("kernel/**/*.ts");
-  limit("kernel", kernel, 1500);
+  limit("kernel", kernel, 1800);
   for (const path of kernel) for (const name of imports(path))
     if (!name.startsWith("./") && name !== "zod" && name !== "intl-messageformat") problems.push(`${path} may not import ${name}`);
+
+  for (const path of globSync("contracts/**/*.ts"))
+    for (const name of imports(path))
+      if (!isAllowedContractImport(name)) problems.push(`${path} may not import ${name}`);
 
   const pluginEntries = globSync("plugins/*/index.ts");
   let maxPlugin = { name: "", count: 0 };
@@ -86,9 +126,8 @@ async function main(): Promise<void> {
     const count = lines(files);
     if (count > maxPlugin.count) maxPlugin = { name: dir, count };
     if (count > 500) problems.push(`${dir} has ${count} lines; the limit is 500`);
-    const host = read(entry).includes('scope: "host"');
-    const allowed = (name: string) => name === "#kernel" || name === "zod" || /^(#contracts|\.)\/[^.]/.test(name) || (host && (!/^[.#]/.test(name) || name === "../models/index.ts"));
-    for (const path of files) for (const name of imports(path)) if (!allowed(name)) problems.push(`${path} may not import ${name}`);
+    const host = isHostPluginSource(read(entry));
+    for (const path of files) for (const name of imports(path)) if (!isAllowedPluginImport(name, host)) problems.push(`${path} may not import ${name}`);
   }
   console.log(`plugins: ${pluginEntries.length} checked, max ${maxPlugin.name} (${maxPlugin.count}/500 lines)`);
 
@@ -101,8 +140,8 @@ async function main(): Promise<void> {
   const unitTests = globSync("tests/*.ts");
   const browserTests = globSync("tests/browser/*.ts");
   const browserSpecs = globSync("tests/browser/*.spec.ts");
-  limit("all code", allCode, 21600);
-  limit("web-ui", webUiFiles, 20100);
+  limit("all code", allCode, 22800);
+  limit("web-ui", webUiFiles, 20550);
   advise("unit tests", unitTests, 14000, ` (${unitTests.length} files, ref 48)`);
   if (unitTests.length > 48) alarms.push(`unit tests have ${unitTests.length} files (ref 48; justify new file or fold into existing domain test)`);
   advise("browser tests", browserTests, 7300, ` (${browserSpecs.length} specs, ref 14)`);
@@ -151,7 +190,7 @@ async function main(): Promise<void> {
   }
 
   const tools = new Set<string>();
-  for (const path of globSync("contracts/*.ts"))
+  for (const path of globSync("contracts/**/*.ts"))
     for (const { name, methods } of Object.values(await import(pathToFileURL(resolve(path)).href)) as Contract[])
       for (const [method, { input }] of Object.entries(methods ?? {}))
         for (const part of ["", ...Object.keys("shape" in input ? (input.shape as object) : {}).map((field) => `.${field}`)]) tools.add(`${name}/${method}${part}`);

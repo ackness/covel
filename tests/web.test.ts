@@ -3,8 +3,9 @@ import { globSync, readFileSync } from "node:fs";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createKernel, definePlugin, type Json, type Step } from "#kernel";
+import { createKernel, definePlugin, fail, main as mainContract, view as viewContract, type Json, type Step } from "#kernel";
 import { model } from "#contracts/model";
+import { relations as relationsContract } from "#contracts/relations";
 import { findPacks } from "../cli/packs.ts";
 import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 import { isEditableWorldPack } from "../cli/world-author.ts";
@@ -662,4 +663,147 @@ test("POST /games auto-enables official.persona only on worlds without official.
     request: "toggle-persona-conflict",
   });
   assert.equal(toggleOn.error?.code, "invalid_input");
+});
+
+test("SSE views expose plugin-declared repeat action across locales and contract-driven relationsPlugin for custom IDs", async (t) => {
+  const clean = cleanup(t);
+  const store = storageSqlite(":memory:");
+  clean.add(() => store.close());
+
+  const customWatcher = definePlugin({ id: "custom.watcher" })
+    .provide(mainContract, {
+      async respond({ text }, ctx) { await ctx.show({ type: "text", text: `Watched: ${text}` }); return null; },
+      async takeOver(_, ctx) { await ctx.show({ type: "text", text: "Opening watch." }); return null; },
+    })
+    .provide(viewContract, {
+      async show() {
+        return [{
+          place: "ideas" as const,
+          block: {
+            type: "choices" as const,
+            options: [{ label: "Keep watching", call: "main@1/respond", input: { text: "Advance in English." }, repeat: true }],
+          },
+        }];
+      },
+    });
+  const customGraph = definePlugin({ id: "custom.graph" })
+    .provide(relationsContract, {
+      set: async () => null,
+      remove: async () => null,
+      list: async () => ({ nodes: [{ id: "a", name: "Ada", kind: "person" as const }], edges: [] }),
+    })
+    .provide(viewContract, {
+      async show() {
+        return [{ place: "panel" as const, block: { type: "card" as const, title: "Links", rows: [{ name: "Ada", value: "Person" }] } }];
+      },
+    });
+
+  const kernel = createKernel({
+    plugins: [store, modelDemo(), ...basePlugins, customWatcher, customGraph],
+    texts: baseTexts,
+  });
+  const web = await startWeb(clean, { kernel, hasModel: false, packs: basePacks });
+
+  // 1. Custom plugin IDs (neither official.narrator-spectator nor official.relations) drive repeat auto-advance and relationsPlugin.
+  await kernel.create({ id: "custom-caps", main: "custom.watcher", plugins: ["custom.watcher", "custom.graph"], language: "en" });
+  const customStream = await web.watch("custom-caps", "zh-CN");
+  const customViews = (await customStream(UNTIL_DONE)).at(-1)!;
+  assert.equal(customViews.type, "views");
+  assert.equal(customViews.relationsPlugin, "custom.graph");
+  const customIdea = customViews.ideas.find((b) => b.block.type === "choices");
+  assert.ok(customIdea && customIdea.block.type === "choices");
+  assert.deepEqual(customIdea.block.options[0], {
+    label: "Keep watching", call: "main@1/respond", input: { text: "Advance in English." }, repeat: true,
+  });
+
+  // 2. Official spectator in English game watched with Chinese UI localizes label while preserving English continue_prompt + repeat: true.
+  await kernel.create({
+    id: "spec-en-zh", main: "official.narrator-spectator", plugins: ["official.narrator-spectator"], language: "en",
+    settings: { "official.narrator-spectator": { world: "Harbor." } },
+  });
+  const specStream = await web.watch("spec-en-zh", "zh-CN");
+  const specViews = (await specStream(UNTIL_DONE)).at(-1)!;
+  assert.equal(specViews.type, "views");
+  assert.equal(specViews.relationsPlugin, undefined);
+  const specIdea = specViews.ideas.find((b) => b.block.type === "choices");
+  assert.ok(specIdea && specIdea.block.type === "choices");
+  assert.equal(specIdea.block.options[0]?.repeat, true);
+  assert.deepEqual(specIdea.block.options[0]?.input, { text: "Continue the story." });
+  assert.notEqual(specIdea.block.options[0]?.label, "Continue story");
+  assert.equal(specViews.canSearchHistory, true);
+
+  // 3. Two active history@1 providers cannot be resolved uniquely by kernel, so canSearchHistory turns false.
+  await kernel.create({
+    id: "dual-history", main: "official.narrator", plugins: ["official.narrator", "official.narrator-spectator"], language: "en",
+    settings: { "official.narrator": { world: "Harbor." }, "official.narrator-spectator": { world: "Harbor." } },
+  });
+  const dualStream = await web.watch("dual-history", "en");
+  const dualViews = (await dualStream(UNTIL_DONE)).at(-1)!;
+  assert.equal(dualViews.type, "views");
+  assert.equal(dualViews.canSearchHistory, false);
+});
+
+test("streaming stop and upstream failure refresh all SSE watchers via step_aborted without committing a step", async (t) => {
+  const clean = cleanup(t);
+  const store = storageSqlite(":memory:");
+  clean.add(() => store.close());
+
+  let armed = false;
+  let mode: "stop" | "error" = "stop";
+  let streamGate = Promise.withResolvers<void>();
+  let streamed = Promise.withResolvers<void>();
+  const streamingModel = definePlugin({ id: "test.stream-abort-model", scope: "host" }).provide(model, {
+    async text({ preview }, ctx) {
+      if (!armed) return { model: "test", text: "Opening harbor scene.", toolCalls: [], usage: { input: 1, cached: 0, output: 1 } };
+      if (preview) await ctx.preview("Halfway through the sentence...");
+      streamed.resolve();
+      if (mode === "error") throw fail("unavailable", "upstream stream dropped", { retryable: true });
+      await new Promise<void>((_, reject) => {
+        ctx.signal.addEventListener("abort", () => reject(fail("cancelled", "aborted")), { once: true });
+        void streamGate.promise.then(() => reject(fail("cancelled", "released")));
+      });
+      return { model: "test", text: "", toolCalls: [], usage: { input: 1, cached: 0, output: 1 } };
+    },
+  });
+
+  const kernel = createKernel({ plugins: [store, streamingModel, ...basePlugins], texts: baseTexts });
+  const web = await startWeb(clean, { kernel, hasModel: true, packs: basePacks });
+  await kernel.create({
+    id: "stream-abort", main: "official.narrator", plugins: ["official.narrator"], language: "en",
+    settings: { "official.narrator": { world: "Harbor." } },
+  });
+
+  const w1 = await web.watch("stream-abort", "en");
+  const w2 = await web.watch("stream-abort", "en");
+  const init1 = (await w1(UNTIL_DONE)).at(-1)!;
+  const init2 = (await w2(UNTIL_DONE)).at(-1)!;
+  assert.equal(init1.type === "views" && init2.type === "views", true);
+  const baseSeen = init1.type === "views" ? init1.seen : -1;
+  armed = true;
+
+  // (a) Player stops mid-stream: both SSE watchers receive preview, then fresh views at baseSeen with no step committed.
+  const call1 = web.post("/games/stream-abort/call", { name: "main@1/respond", input: { text: "Look outside" }, request: "abort-1" });
+  await streamed.promise;
+  assert.equal((await w1((e) => e.type === "preview")).at(-1)?.type, "preview");
+  assert.equal((await w2((e) => e.type === "preview")).at(-1)?.type, "preview");
+  assert.equal((await web.post("/games/stream-abort/stop", null)).status, 200);
+  const res1 = await call1;
+  assert.equal(res1.body.ok, false);
+  const after1A = (await w1(UNTIL_DONE)).at(-1)!;
+  const after1B = (await w2(UNTIL_DONE)).at(-1)!;
+  assert.equal(after1A.type === "views" ? after1A.seen : -1, baseSeen);
+  assert.equal(after1B.type === "views" ? after1B.seen : -1, baseSeen);
+
+  // (b) Upstream throws mid-stream: both SSE watchers still receive fresh views at baseSeen.
+  mode = "error";
+  streamed = Promise.withResolvers<void>();
+  streamGate = Promise.withResolvers<void>();
+  const call2 = web.post("/games/stream-abort/call", { name: "main@1/respond", input: { text: "Call the watch" }, request: "abort-2" });
+  await streamed.promise;
+  const res2 = await call2;
+  assert.equal(res2.body.ok, false);
+  const after2A = (await w1(UNTIL_DONE)).at(-1)!;
+  const after2B = (await w2(UNTIL_DONE)).at(-1)!;
+  assert.equal(after2A.type === "views" ? after2A.seen : -1, baseSeen);
+  assert.equal(after2B.type === "views" ? after2B.seen : -1, baseSeen);
 });

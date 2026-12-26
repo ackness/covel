@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 import {
+  appendOnly,
   blockSchema,
   createKernel,
   debug,
@@ -10,6 +11,7 @@ import {
   every,
   fail,
   kernel as kernelContract,
+  keyed,
   main,
   renderBlock,
   shortId,
@@ -874,4 +876,194 @@ test("form blocks and card.media enforce validation, view-only/non-kernel, safe 
   const card = badMedia.at(-1)!.shows[0]!.block;
   if (card.type === "card" && card.media) card.media.src = "javascript:alert(1)";
   await assert.rejects(() => k.restore("m-bad", badMedia), { code: "invalid_input" });
+});
+
+test("ctx.caller, ctx.step, appendOnly len/slice, and keyed map put/del/entry/conflict/branch/restore", async () => {
+  const probe = defineContract("probe@1", {
+    methods: {
+      who: { input: z.null(), output: z.object({ caller: z.string(), seq: z.int(), depth: z.int() }), effect: "read", callers: ["player", "plugin", "model"] },
+      act: { input: z.object({ tag: z.string(), entry: z.string().optional(), val: z.int().optional(), del: z.string().optional() }), output: z.string(), effect: "write", callers: ["player", "plugin", "model"] },
+      query: { input: z.object({ start: z.int().optional(), end: z.int().optional(), entry: z.string().optional() }), output: z.any(), effect: "read", callers: ["player"] },
+      parallel: { input: z.object({ a: z.string(), b: z.string() }), output: z.null(), effect: "write", callers: ["player"] },
+    },
+  });
+  const seenView: string[] = [];
+  const p = definePlugin({
+    id: "test.probe",
+    uses: { k: kernelContract, self: probe },
+    state: { log: appendOnly(z.string()), bag: keyed(z.int().min(0)) },
+  })
+    .provide(main, {
+      async respond({ text }, ctx) {
+        if (text === "model") return (await ctx.use.k.useTool({ name: "probe@1/act", input: { tag: "from-model", entry: "m", val: 7 } }), null);
+        if (text === "plugin") return (await ctx.use.self.act({ tag: "from-plugin", entry: "p", val: 3 }), null);
+        return null;
+      },
+      async takeOver(_, ctx) {
+        await ctx.state.append("log", `${ctx.caller}@${ctx.step.seq}:${ctx.step.depth}`);
+        return null;
+      },
+    })
+    .provide(probe, {
+      who: async (_, ctx) => ({ caller: ctx.caller, seq: ctx.step.seq, depth: ctx.step.depth }),
+      async act({ tag, entry, val, del }, ctx) {
+        await ctx.state.append("log", `${ctx.caller}:${tag}@${ctx.step.seq}:${ctx.step.depth}`);
+        if (entry !== undefined && val !== undefined) await ctx.state.put("bag", entry, val);
+        if (del !== undefined) await ctx.state.del("bag", del);
+        return ctx.caller;
+      },
+      async query({ start, end, entry }, ctx) {
+        return {
+          len: await ctx.state.len("log"),
+          slice: await ctx.state.slice("log", start, end),
+          all: await ctx.state.get("bag"),
+          ...(entry ? { entry: await ctx.state.entry("bag", entry) } : {}),
+        };
+      },
+      async parallel({ a, b }, ctx) {
+        await Promise.all([
+          ctx.use.self.act({ tag: "pa", entry: a, val: 1 }),
+          ctx.use.self.act({ tag: "pb", entry: b, val: 2 }),
+        ]);
+        return null;
+      },
+    })
+    .provide(view, {
+      async show(_, ctx) {
+        seenView.push(`${ctx.caller}@${ctx.step.seq}:${ctx.step.depth}`);
+        return [];
+      },
+    });
+  const k = createKernel({ plugins: [memoryStorage(), p] });
+  const g = await k.create({ id: "k1", plugins: [p.id], main: p.id });
+  await g.resume();
+  assert.deepEqual((await g.call("probe@1/who", null)), { ok: true, value: { caller: "player", seq: 1, depth: 1 } });
+  await g.views();
+  assert.equal(seenView.at(-1), "kernel@1:1");
+
+  assert.deepEqual(await g.call("probe@1/act", { tag: "one", entry: "hp", val: 10 }), { ok: true, value: "player" });
+  assert.equal((await g.call("main@1/respond", { text: "model" })).ok, true);
+  assert.equal((await g.call("main@1/respond", { text: "plugin" })).ok, true);
+
+  const q1 = await g.call("probe@1/query", { start: -2, entry: "hp" });
+  assert.ok(q1.ok);
+  assert.deepEqual(q1.value, {
+    len: 4,
+    slice: ["model:from-model@3:3", "plugin:from-plugin@4:4"],
+    all: { hp: 10, m: 7, p: 3 },
+    entry: 10,
+  });
+
+  // Parallel keyed puts succeed on distinct keys and conflict on the same key.
+  assert.equal((await g.call("probe@1/parallel", { a: "x", b: "y" })).ok, true);
+  const conflict = await g.call("probe@1/parallel", { a: "same", b: "same" });
+  assert.equal(!conflict.ok && conflict.error.code, "conflict");
+  // Unsafe entry keys and invalid values are rejected cleanly.
+  const badKey = await g.call("probe@1/act", { tag: "bad", entry: "__proto__", val: 1 });
+  assert.equal(!badKey.ok && badKey.error.code, "invalid_input");
+  const badVal = await g.call("probe@1/act", { tag: "badv", entry: "hp", val: -5 });
+  assert.equal(!badVal.ok && badVal.error.code, "invalid_input");
+
+  // Delete entry, undo restores it, goto branches reset depth cleanly, and save/restore round-trips keyed deltas.
+  assert.equal((await g.call("probe@1/act", { tag: "drop", del: "hp" })).ok, true);
+  const afterDel = await g.call("probe@1/query", { entry: "hp" });
+  assert.ok(afterDel.ok && (afterDel.value as { entry?: number }).entry === undefined);
+  assert.equal((await g.call("kernel@1/undo", null)).ok, true);
+  const afterUndo = await g.call("probe@1/query", { entry: "hp" });
+  assert.ok(afterUndo.ok && (afterUndo.value as { entry?: number }).entry === 10);
+  const restored = await k.restore("k1-copy", await k.save("k1"));
+  assert.deepEqual(await restored.call("probe@1/query", { start: 0, end: 2, entry: "m" }), {
+    ok: true,
+    value: { len: 6, slice: ["kernel@1:1", "player:one@2:2"], all: { hp: 10, m: 7, p: 3, x: 1, y: 2 }, entry: 7 },
+  });
+
+  // Non-blocking snapshot reads complete while a write step is paused in flight, detect concurrent commits, and emit typed events.
+  const hold = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const readEntered = Promise.withResolvers<void>();
+  const readRelease = Promise.withResolvers<void>();
+  const afterEntered = Promise.withResolvers<void>();
+  const afterRelease = Promise.withResolvers<void>();
+  const live = defineContract("live@1", {
+    methods: {
+      read: { input: z.null(), output: z.int(), effect: "read", callers: ["player"] },
+      slowRead: { input: z.null(), output: z.array(z.int()), effect: "read", callers: ["player"] },
+      waitAfterRead: { input: z.null(), output: z.int(), effect: "read", callers: ["player"] },
+      badEmit: { input: z.null(), output: z.null(), effect: "read", callers: ["player"] },
+    },
+  });
+  const livePlugin = definePlugin({ id: "test.live", state: { n: z.int().default(1) } })
+    .provide(main, {
+      async respond({ text }, ctx) {
+        if (text === "boom") throw fail("unavailable", "boom");
+        if (text === "bump") {
+          await ctx.state.set("n", (await ctx.state.get("n")) + 1);
+          return null;
+        }
+        await ctx.state.set("n", 2);
+        await ctx.emit("progress", { pct: 50 });
+        started.resolve();
+        await hold.promise;
+        return null;
+      },
+      takeOver: async () => null,
+    })
+    .provide(live, {
+      read: (_, ctx) => ctx.state.get("n"),
+      async slowRead(_, ctx) {
+        const before = await ctx.state.get("n");
+        readEntered.resolve();
+        await readRelease.promise;
+        return [before, await ctx.state.get("n")];
+      },
+      async waitAfterRead(_, ctx) {
+        const before = await ctx.state.get("n");
+        afterEntered.resolve();
+        await afterRelease.promise;
+        return before;
+      },
+      badEmit: async (_, ctx) => (await ctx.emit("oops", null), null),
+    });
+  const kl = createKernel({ plugins: [memoryStorage(), livePlugin] });
+  const gl = await kl.create({ id: "l1", plugins: [livePlugin.id], main: livePlugin.id });
+  await gl.resume();
+  const emitted: unknown[] = [];
+  gl.subscribe((ev) => { if (ev.type === "event") emitted.push(ev); });
+  const pendingWrite = gl.call("main@1/respond", { text: "slow" });
+  await started.promise;
+  // Read sees committed snapshot (1) immediately without waiting for hold.resolve().
+  assert.deepEqual(await gl.call("live@1/read", null), { ok: true, value: 1 });
+  const readEmit = await gl.call("live@1/badEmit", null);
+  assert.equal(!readEmit.ok && readEmit.error.code, "not_allowed");
+  hold.resolve();
+  assert.equal((await pendingWrite).ok, true);
+  assert.deepEqual(await gl.call("live@1/read", null), { ok: true, value: 2 });
+
+  // Concurrent write invalidating a non-blocking read across await (both mid-read and pre-return) expires instead of tearing.
+  const torn = gl.call("live@1/slowRead", null);
+  await readEntered.promise;
+  assert.equal((await gl.call("main@1/respond", { text: "bump" })).ok, true);
+  readRelease.resolve();
+  const tornRes = await torn;
+  assert.equal(!tornRes.ok && tornRes.error.code, "expired");
+
+  const staleAfter = gl.call("live@1/waitAfterRead", null);
+  await afterEntered.promise;
+  assert.equal((await gl.call("main@1/respond", { text: "bump" })).ok, true);
+  afterRelease.resolve();
+  const staleAfterRes = await staleAfter;
+  assert.equal(!staleAfterRes.ok && staleAfterRes.error.code, "expired");
+
+  // Failed/expired read calls never emit step_aborted; failed write steps do.
+  assert.deepEqual(emitted, [{ type: "event", plugin: "test.live", kind: "progress", data: { pct: 50 } }]);
+  const failedWrite = await gl.call("main@1/respond", { text: "boom" });
+  assert.equal(!failedWrite.ok && failedWrite.error.code, "unavailable");
+  assert.deepEqual(emitted.at(-1), { type: "event", plugin: "kernel", kind: "step_aborted", data: null });
+
+  // O(1) game.step(seq) accessor returns exact step or undefined out of range.
+  const headSeq = gl.steps().at(-1)!.seq;
+  assert.equal(gl.step(0)?.call.name, "kernel@1/create");
+  assert.equal(gl.step(headSeq)?.seq, headSeq);
+  assert.equal(gl.step(-1), undefined);
+  assert.equal(gl.step(headSeq + 10), undefined);
 });

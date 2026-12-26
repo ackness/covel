@@ -240,14 +240,14 @@ test("multi-tab concurrency: Web Locks restore, Home delete broadcast, remapped-
 
   await startDemoGame(tabA, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const gameId = tabA.url().split("#/")[1]!;
-  await waitForIdb(tabA, 2);
+  await waitForIdb(tabA, 2, undefined, "I am Ash");
   const snapshotOld = await tabA.evaluate(async (id) => (await fetch(`/games/${encodeURIComponent(id)}/save`)).json(), gameId);
 
   const tabB = await context.newPage();
   await tabB.goto(`${server.url}/#/${encodeURIComponent(gameId)}`, { waitUntil: "domcontentloaded" });
   await waitForState(tabB, "idle");
   await sendAnswer(tabB, "Tab B newer turn");
-  await waitForIdb(tabB, snapshotOld.steps.length + 1);
+  await waitForIdb(tabB, snapshotOld.steps.length + 1, undefined, "Tab B newer turn");
   const newerSteps = (await readIdbSaves(tabB))[0]!.stepCount;
 
   // Stale write & divergent fork conflict guard.

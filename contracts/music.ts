@@ -18,15 +18,6 @@ export const music = defineContract("music@1", {
       description: "Current music playback mode, active track, and configured world tracks.",
       input: z.null(), output: musicStateSchema, effect: "read", callers: ["plugin", "player"],
     },
-    control: {
-      description: "Player music control: pin a track, silence background music, or return to automatic and agent control.",
-      input: z.discriminatedUnion("mode", [
-        z.object({ mode: z.literal("auto") }),
-        z.object({ mode: z.literal("muted") }),
-        z.object({ mode: z.literal("manual"), track: z.string().trim().min(1) }),
-      ]),
-      output: z.null(), effect: "write", callers: ["player"],
-    },
     play: {
       description:
         "Switch background music to a configured track (by id, title, or tag) or play a one-shot cue when story tone shifts sharply. Only configured tracks are allowed; master volume is never controllable.",

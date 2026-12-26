@@ -38,7 +38,7 @@ function clampRect(rect: Rect): Rect {
 function defaultRect(dockedWidth = 0): Rect {
   const { vw, vh, minW, minH } = viewportBounds();
   const w = Math.min(360, Math.max(minW, vw - MARGIN * 2));
-  const h = Math.min(540, Math.max(minH, vh - 116));
+  const h = Math.min(360, Math.max(minH, vh - 116));
   const rtl = getComputedStyle(document.documentElement).direction === "rtl";
   const offset = dockedWidth > 0 ? dockedWidth + 16 : 24;
   const x = rtl ? MARGIN + offset : vw - w - offset;

@@ -26,18 +26,6 @@
     "forward": true
   },
   {
-    "id": "tide",
-    "name": "Tide",
-    "stages": [
-      "Rising tide",
-      "High tide",
-      "Falling tide",
-      "Low tide"
-    ],
-    "start": 2,
-    "rule": "Advances by one stage in a loop when the player waits for the tide, rests, crosses districts, or spends long exploring; brief conversations or searches on the spot stay put, and the deep ebb is tracked separately."
-  },
-  {
     "id": "deep-ebb",
     "name": "Deep Ebb",
     "stages": [

@@ -13,6 +13,7 @@ import {
   blockSchema,
   debug,
   renderBlock,
+  safeProp,
   kernel as kernelContract,
   main,
   stepSchema,
@@ -26,13 +27,14 @@ import {
   type Step,
   type Text,
 } from "./contracts.ts";
-import { Draft, History, type Lookup } from "./draft.ts";
+import { Draft, History, isNavigationCall, type Lookup } from "./draft.ts";
 import type { Plugin } from "./plugin.ts";
 import { shortId } from "./id.ts";
 import { canonicalLanguage, translate, type Texts, type Values } from "./texts.ts";
 
 export type GameEvent =
   | { type: "preview"; text: string }
+  | { type: "event"; plugin: string; kind: string; data: Json }
   | { type: "step"; seq: number; parent: number | null; shows: Shown[] }
   /** The stored game turned out to be different, so steps() has to be read again. */
   | { type: "reloaded" }
@@ -77,6 +79,8 @@ export type Game = {
   render(shown: Shown, language?: string): ReadableBlock;
   /** The current line of the story, without the steps that were left behind. */
   steps(): readonly Step[];
+  /** O(1) lookup of one stored frozen step by `seq`. */
+  step(seq: number): Step | undefined;
   /** Every stored step of this game, including abandoned branches. */
   allSteps(): readonly Step[];
   subscribe(listener: (event: GameEvent) => void): () => void;
@@ -98,8 +102,6 @@ export type Kernel = {
 };
 
 const KERNEL = "kernel";
-/** Ways back; they may leave an unfinished handoff behind, and are no action that could itself be undone. */
-const BACK = new Set(["kernel@1/goto", "kernel@1/undo"]);
 const noSettings = z.strictObject({});
 const settingsSchema = z.record(z.string(), z.record(z.string(), z.json()));
 type Settings = Record<string, Record<string, Json>>;
@@ -110,6 +112,9 @@ type Target = { plugin: Plugin; contract: Contract; method: string };
 type Frame = {
   draft: Draft;
   writable: boolean;
+  caller: Caller;
+  /** Committed history generation captured for snapshot-isolated reads. */
+  readGen?: number;
   /** The plugins on the way to this call, outermost first. */
   chain: readonly string[];
   /** Set by goto. */
@@ -164,6 +169,7 @@ export function createKernel(options: {
     const stored = await store.read();
     if (saved && stored.length > 0) throw fail("conflict", `Game ${gameId} already exists`);
     let history = new History(saved ?? stored);
+    let commitGen = 0;
     const lookup = (plugin: string, key: string) => history.get(plugin, key);
     if (create && history.steps.length > 0) throw fail("conflict", `Game ${gameId} already exists`);
     if (!create && history.steps.length === 0) throw fail("not_found", `No game ${gameId}`);
@@ -191,6 +197,7 @@ export function createKernel(options: {
           const steps = await store.read().catch(() => []);
           if (!same(steps[0], full)) throw error;
           history = new History(steps);
+          commitGen++;
           checkSetup(history.get);
           return;
         }
@@ -200,6 +207,7 @@ export function createKernel(options: {
         throw error;
       }
       history.add(full);
+      commitGen++;
       publish({ type: "step", seq: full.seq, parent: full.parent, shows: full.shows });
     }
 
@@ -210,6 +218,7 @@ export function createKernel(options: {
       if (next.steps.length === 0) throw fail("not_found", `Game ${gameId} was deleted`);
       checkSetup(next.get); // Another program may know plugins that this one lacks.
       history = next;
+      commitGen++;
       uncertain = false;
       publish({ type: "reloaded" });
     }
@@ -217,9 +226,9 @@ export function createKernel(options: {
     const debugging = host.some((p) => p.provides.has(debug.name));
     let calls = 0;
 
-    async function run(target: Target, input: unknown, parent: Frame): Promise<Json> {
+    async function run(target: Target, input: unknown, parent: Frame, caller: Caller): Promise<Json> {
       const id = calls++;
-      if (!debugging) return execute(target, input, parent, id);
+      if (!debugging) return execute(target, input, parent, id, caller);
       const time = new Date().toISOString();
       const step = history.steps.length;
       const started = performance.now();
@@ -237,7 +246,7 @@ export function createKernel(options: {
           ms: Math.round(performance.now() - started),
         }).catch((error) => console.error("The debug plugin failed", error));
       try {
-        const value = await execute(target, input, parent, id);
+        const value = await execute(target, input, parent, id, caller);
         await record({ ok: true, value });
         return value;
       } catch (error) {
@@ -247,7 +256,7 @@ export function createKernel(options: {
     }
 
     /** Runs one method of one plugin on its own draft and hands the result up when it succeeds. */
-    async function execute({ plugin, contract, method: methodName }: Target, rawInput: unknown, parent: Frame, id: number): Promise<Json> {
+    async function execute({ plugin, contract, method: methodName }: Target, rawInput: unknown, parent: Frame, id: number, caller: Caller): Promise<Json> {
       const method = contract.methods[methodName]!;
       if (method.effect === "write" && !parent.writable)
         throw fail("not_allowed", `${contract.name}/${methodName} cannot be called while reading`);
@@ -255,6 +264,8 @@ export function createKernel(options: {
       const frame: Frame = {
         draft: parent.draft.child(),
         writable: parent.writable && method.effect === "write",
+        caller,
+        ...(parent.readGen !== undefined ? { readGen: parent.readGen } : {}),
         chain: [...parent.chain, plugin.id],
         step: parent.step,
         signal: parent.signal,
@@ -290,16 +301,40 @@ export function createKernel(options: {
       const assertRunning = () => {
         for (let at: Frame | undefined = frame; at; at = at.parent)
           if (!at.open) throw fail("not_allowed", `${plugin.id} is no longer running; await every call`);
+        if (frame.readGen !== undefined && frame.readGen !== commitGen)
+          throw fail("expired", "The game has gone on since; look again");
+      };
+      const fieldSpec = (key: string) => {
+        const spec = plugin.state[key];
+        if (!spec) throw fail("not_found", `${plugin.id} has no state "${key}"`);
+        return spec;
+      };
+      const checkEntry = (key: string, entry: unknown): string => {
+        if (typeof entry !== "string" || !safeProp(entry)) throw fail("invalid_input", `${plugin.id} state "${key}" has unsafe entry key`);
+        return entry;
       };
       const change = (key: string, op: "set" | "append", value: unknown) => {
         assertRunning();
         if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot change state while reading`);
-        const spec = plugin.state[key];
-        if (!spec) throw fail("not_found", `${plugin.id} has no state "${key}"`);
+        const spec = fieldSpec(key);
+        if ("keyed" in spec) throw fail("not_allowed", `Use put or del for "${key}"`);
         const list = "appendOnly" in spec;
         if (list !== (op === "append")) throw fail("not_allowed", `Use ${list ? "append" : "set"} for "${key}"`);
         const checked = parse(list ? spec.item : spec, value, `state ${plugin.id}/${key}`);
         frame.draft.changes.push({ plugin: plugin.id, key, op, value: checked });
+      };
+      const changeKeyed = (key: string, op: "put" | "del", rawEntry: unknown, value?: unknown) => {
+        assertRunning();
+        if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot change state while reading`);
+        const spec = fieldSpec(key);
+        if (!("keyed" in spec)) throw fail("not_allowed", `${key} is not a keyed map`);
+        const entry = checkEntry(key, rawEntry);
+        if (op === "put") {
+          const checked = parse(spec.value, value, `state ${plugin.id}/${key}[${entry}]`);
+          frame.draft.changes.push({ plugin: plugin.id, key, op: "put", entry, value: checked });
+        } else {
+          frame.draft.changes.push({ plugin: plugin.id, key, op: "del", entry, value: null });
+        }
       };
       const client = ({ name, methods }: Contract, provider?: Plugin) =>
         Object.fromEntries(
@@ -311,11 +346,16 @@ export function createKernel(options: {
               // The provider's contract counts, not the copy this plugin brought along.
               if (target.contract.scope === "host" && plugin.scope !== "host")
                 throw fail("not_allowed", `${plugin.id} may not use ${name}`);
-              return run(target, input, frame);
+              return run(target, input, frame, "plugin");
             },
           ]),
         );
       return {
+        caller: frame.caller,
+        step: Object.freeze({
+          seq: frame.writable ? history.steps.length : Math.max(0, history.steps.length - 1),
+          depth: frame.writable ? history.depth() + 1 : history.depth(),
+        }),
         language: language(),
         t: (key: string, values?: Values) => words(plugin.id, { key, values }, language()),
         use: Object.fromEntries(
@@ -327,13 +367,38 @@ export function createKernel(options: {
         state: {
           get: async (key: string) => {
             assertRunning();
-            const spec = plugin.state[key];
-            if (!spec) throw fail("not_found", `${plugin.id} has no state "${key}"`);
+            const spec = fieldSpec(key);
             const value = frame.draft.get(plugin.id, key);
-            return copy(value === undefined ? ("appendOnly" in spec ? [] : spec.parse(undefined)) : value);
+            return copy(value === undefined ? ("appendOnly" in spec ? [] : "keyed" in spec ? {} : spec.parse(undefined)) : value);
+          },
+          len: async (key: string) => {
+            assertRunning();
+            const spec = fieldSpec(key);
+            if (!("appendOnly" in spec)) throw fail("not_allowed", `${key} is not append-only`);
+            const value = frame.draft.get(plugin.id, key) as Json[] | undefined;
+            return value ? value.length : 0;
+          },
+          slice: async (key: string, start?: number, end?: number) => {
+            assertRunning();
+            const spec = fieldSpec(key);
+            if (!("appendOnly" in spec)) throw fail("not_allowed", `${key} is not append-only`);
+            if ((start !== undefined && !Number.isInteger(start)) || (end !== undefined && !Number.isInteger(end)))
+              throw fail("invalid_input", `slice bounds for "${key}" must be integers`);
+            const value = frame.draft.get(plugin.id, key) as Json[] | undefined;
+            return value ? copy(value.slice(start, end)) : [];
+          },
+          entry: async (key: string, rawEntry: string) => {
+            assertRunning();
+            const spec = fieldSpec(key);
+            if (!("keyed" in spec)) throw fail("not_allowed", `${key} is not a keyed map`);
+            const entry = checkEntry(key, rawEntry);
+            const value = frame.draft.get(plugin.id, key) as Record<string, Json> | undefined;
+            return value && Object.hasOwn(value, entry) ? copy(value[entry]!) : undefined;
           },
           set: async (key: string, value: unknown) => change(key, "set", value),
           append: async (key: string, item: unknown) => change(key, "append", item),
+          put: async (key: string, entry: string, value: unknown) => changeKeyed(key, "put", entry, value),
+          del: async (key: string, entry: string) => changeKeyed(key, "del", entry),
         },
         show: async (block: BlockInput) => {
           assertRunning();
@@ -349,6 +414,12 @@ export function createKernel(options: {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot add to the story while reading`);
           publish({ type: "preview", text });
+        },
+        emit: async (kind: string, data: Json) => {
+          assertRunning();
+          if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot emit events while reading`);
+          if (typeof kind !== "string" || !kind.trim()) throw fail("invalid_input", "Event kind must be a non-empty string");
+          publish({ type: "event", plugin: plugin.id, kind, data: plain(data) });
         },
         settings: settingsOf(plugin, frame),
         signal: frame.signal,
@@ -412,7 +483,7 @@ export function createKernel(options: {
       return null;
     }
     /** The step before the last thing the player did. */
-    const beforeLast = () => history.line(history.steps.length - 1).findLast(({ call }) => call.from.type === "player" && !BACK.has(call.name))?.parent ?? null;
+    const beforeLast = () => history.line(history.steps.length - 1).findLast(({ call }) => call.from.type === "player" && !isNavigationCall(call.name))?.parent ?? null;
 
     /** The kernel's own contract. Its methods get the frame itself, which no plugin ever sees. */
     const builtin: Plugin = {
@@ -478,7 +549,7 @@ export function createKernel(options: {
                   .sort((a, b) => (a.name < b.name ? -1 : 1)),
               useTool: async ({ name, input }: { name: string; input: Json }, frame: Frame) => {
                 const target = resolve(name, "model");
-                return run(target, takesNothing(target.contract.methods[target.method]!) ? null : input, frame);
+                return run(target, takesNothing(target.contract.methods[target.method]!) ? null : input, frame, "model");
               },
             },
           },
@@ -486,8 +557,8 @@ export function createKernel(options: {
       ]),
     };
 
-    function rootFrame(writable: boolean, signal = new AbortController().signal): Frame {
-      return { draft: new Draft(lookup), writable, chain: [], step: {}, signal, id: null, open: true };
+    function rootFrame(writable: boolean, caller: Caller, signal = new AbortController().signal, readGen?: number): Frame {
+      return { draft: new Draft(lookup), writable, caller, ...(readGen !== undefined ? { readGen } : {}), chain: [], step: {}, signal, id: null, open: true };
     }
 
     let running: AbortController | undefined;
@@ -498,7 +569,7 @@ export function createKernel(options: {
       try {
         const target = resolve(name, from);
         running = new AbortController();
-        const frame = rootFrame(true, running.signal);
+        const frame = rootFrame(true, from, running.signal);
         const stopped = new Promise<never>((_, reject) =>
           frame.signal.addEventListener("abort", () => {
             frame.open = false; // Whatever still runs can no longer do anything.
@@ -507,7 +578,7 @@ export function createKernel(options: {
         );
         if (from === "kernel")
           frame.draft.changes.push({ plugin: KERNEL, key: "waiting", op: "set", value: null });
-        const value = await Promise.race([run(target, input, frame), stopped]);
+        const value = await Promise.race([run(target, input, frame, from), stopped]);
         running = undefined; // From here on it is stored or not, but no longer stopped.
         const jump = frame.step.continueFrom;
         if (jump === undefined && !frame.draft.changes.length && !frame.draft.shows.length) return { ok: true, value };
@@ -520,6 +591,7 @@ export function createKernel(options: {
         });
         return { ok: true, value };
       } catch (error) {
+        publish({ type: "event", plugin: KERNEL, kind: "step_aborted", data: null });
         return refuse(error);
       } finally {
         running = undefined;
@@ -656,23 +728,43 @@ export function createKernel(options: {
       id: gameId,
       call: (name, given, request, seen) => {
         const input = plain(given); // The caller may change its object while this waits.
-        return enqueue(async (): Promise<Result> => {
+        const checkDone = (): Result | undefined => {
           const done = request === undefined ? undefined : history.steps.find((step) => step.call.request === request);
-          if (done) {
-            if (done.call.name !== name || !same(done.call.input, input))
-              return { ok: false, error: toFailure(fail("conflict", `Request ${request} was another call`)) };
-            return { ok: true, value: done.result };
+          if (!done) return undefined;
+          if (done.call.name !== name || !same(done.call.input, input))
+            return { ok: false, error: toFailure(fail("conflict", `Request ${request} was another call`)) };
+          return { ok: true, value: done.result };
+        };
+        const checkSeen = () => {
+          if (seen !== undefined && seen !== history.steps.length - 1) throw fail("expired", "The game has gone on since; look again");
+        };
+        if (!uncertain) {
+          const done = checkDone();
+          if (done) return Promise.resolve(done);
+          try {
+            const target = resolve(name, "player");
+            if (target.contract.methods[target.method]!.effect === "read") {
+              checkSeen();
+              const startGen = commitGen;
+              return run(target, input, rootFrame(false, "player", undefined, startGen), "player").then(
+                (value) => (commitGen !== startGen ? refuse(fail("expired", "The game has gone on since; look again")) : { ok: true as const, value }),
+                refuse,
+              );
+            }
+          } catch (error) {
+            return Promise.resolve(refuse(error));
           }
-          const checkSeen = () => {
-            if (seen !== undefined && seen !== history.steps.length - 1) throw fail("expired", "The game has gone on since; look again");
-          };
+        }
+        return enqueue(async (): Promise<Result> => {
+          const done = checkDone();
+          if (done) return done;
           try {
             checkSeen();
             const target = resolve(name, "player");
             if (target.contract.methods[target.method]!.effect === "read")
-              return { ok: true, value: await run(target, input, rootFrame(false)) };
+              return { ok: true, value: await run(target, input, rootFrame(false, "player"), "player") };
             // An unfinished handoff goes first.
-            const unfinished = BACK.has(name) ? undefined : await runWaiting();
+            const unfinished = isNavigationCall(name) ? undefined : await runWaiting();
             if (unfinished && !unfinished.ok) return unfinished;
             checkSeen(); // What was unfinished may have told something new.
           } catch (error) {
@@ -698,7 +790,7 @@ export function createKernel(options: {
           const all = [];
           for (const plugin of active().filter((p) => p.provides.has(view.name))) {
             const target = { plugin, contract: view, method: "show" };
-            const items = (await run(target, null, rootFrame(false))) as { place: Place; block: Block }[];
+            const items = (await run(target, null, rootFrame(false, "kernel"), "kernel")) as { place: Place; block: Block }[];
             const views = items.map((item) => ({ plugin: plugin.id, ...item }));
             // A label can promise anything, so a plugin cannot offer to change the game itself.
             if (items.some(({ block }) => (block.type === "choices" && block.options.some(({ call }) => call.startsWith(`${kernelContract.name}/`))) || (block.type === "form" && block.call.startsWith(`${kernelContract.name}/`))))
@@ -714,6 +806,7 @@ export function createKernel(options: {
       },
       render,
       steps: () => history.line(history.steps.length - 1),
+      step: (seq) => history.steps[seq],
       allSteps: () => [...history.steps],
       subscribe: (listener) => {
         listeners.add(listener);

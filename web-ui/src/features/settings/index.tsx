@@ -80,7 +80,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
   const navItems = useMemo<NavItem[]>(() => {
     if (!info) return [];
     const items: NavItem[] = [
-      { id: "general", labelKey: "settings", icon: SlidersHorizontal },
+      { id: "general", labelKey: "general_settings", icon: SlidersHorizontal },
       { id: "appearance", labelKey: "appearance", icon: Palette },
       { id: "reading", labelKey: "reading_settings", icon: BookOpen },
       { id: "sound", labelKey: "sound", icon: Volume2 },

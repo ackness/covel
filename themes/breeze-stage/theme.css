@@ -76,6 +76,7 @@ html[data-theme="breeze-stage"] .game { background: linear-gradient(180deg, colo
 
 /* Pastel dialogue bars, floating galgame pill choices & frameless visual-novel Stage */
 [data-slot="said-block"] { border-radius: 1.15rem; border: 1px solid var(--said-line); border-inline-start: 3px solid var(--accent-2); }
+[data-slot="ideas-bar"] .ideas-intro { justify-content: center; text-align: center; }
 [data-slot="choice-list"], [data-slot="ideas-bar"] .choices { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
 [data-slot="choice-btn"], [data-slot="ideas-bar"] .choices button {
   width: min(100%, 30rem); justify-content: center; text-align: center; border-radius: 999px;

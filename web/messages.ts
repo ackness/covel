@@ -168,6 +168,23 @@ export type StudioSummary = { id: string; slug: string; kind: "world" | "theme" 
 
 export type ForkGameResponse = { id: string; world: string; title: string; forkedFrom: ForkedFrom };
 
+export type HistoryEpisode = { depth: 1 | 2; from: number; until: number; text: string };
+export type HistoryHit = { turn: number; score: number; player?: string; snippet: string };
+export type HistoryTurnView = { turn: number; player?: string; story: string };
+export type HistorySearchResult = {
+  totalTurns: number;
+  episodes: HistoryEpisode[];
+  totalHits: number;
+  nextCursor: number | null;
+  hits: HistoryHit[];
+};
+export type HistoryExpandResult = {
+  totalTurns: number;
+  from: number;
+  until: number;
+  turns: HistoryTurnView[];
+};
+
 export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
@@ -249,6 +266,8 @@ export type ScreenEvent =
       branches: Branch[];
       main: string | null;
       canPropose: boolean;
+      canSearchHistory?: boolean;
+      relationsPlugin?: string;
       on: string[];
       extensions: string[];
       /** Current values of player-editable settings for active plugins. */

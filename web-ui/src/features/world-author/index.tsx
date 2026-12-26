@@ -19,7 +19,7 @@ import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
 export type AuthorMode = "create" | "revise" | "translate";
-type AuthorRes = { ok: true; id: string; worlds: Start["worlds"] };
+type AuthorRes = { ok: true; id: string; worlds: Start["worlds"]; reloadFailed?: boolean; reloadError?: string };
 
 function languageDisplayName(code: string, uiLanguage: string): string {
   try {
@@ -135,7 +135,11 @@ export default function WorldAuthorDialog({
       if ("ok" in res && res.ok) {
         await onDone(res.id);
         if (ac.signal.aborted || !mountedRef.current) return;
-        toast({ title: t("saved"), description: res.id, variant: "success" });
+        toast(
+          res.reloadFailed
+            ? { title: t("studio_saved_reload_failed"), description: res.reloadError || res.id, variant: "warning", durationMs: 7000 }
+            : { title: t("saved"), description: res.id, variant: "success" },
+        );
         onOpenChange(false);
       } else {
         const err = "error" in res ? res.error : { code: "internal", message: "" };

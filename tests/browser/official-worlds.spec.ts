@@ -72,7 +72,7 @@ test("desktop dark & light: all 4 official worlds play end-to-end with loaded ar
   await historyDlg.waitFor({ state: "visible" });
   await historyDlg.getByRole("button", { name: "Close" }).click();
   await historyDlg.waitFor({ state: "hidden" });
-  for (let i = 0; i < 3; i++) await sendAnswer(page, `Continue class prep ${i + 1}`);
+  for (let i = 0; i < 7; i++) await sendAnswer(page, `Continue class prep ${i + 1}`);
   await page.waitForFunction(() =>
     (document.querySelector<HTMLImageElement>('[data-slot="stage-backdrop"]')?.getAttribute("src") ?? "").includes("classroom-2b-night.webp"),
   );

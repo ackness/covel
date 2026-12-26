@@ -72,7 +72,7 @@ export function renderInline(nodes: Inline[]): ReactNode {
   });
 }
 
-type CastChunk = { type: "md"; text: string } | { type: "dialogue"; line: DialogueLine };
+type CastChunk = { type: "md"; text: string } | { type: "dialogue"; speaker?: string; avatar?: string; lines: string[] };
 
 /** Splits story markdown into safe GFM narration runs and matched cast dialogue beats (ignoring lines inside code fences). */
 function splitCastMarkdown(text: string, cast: readonly CastMember[], streaming: boolean): CastChunk[] {
@@ -102,7 +102,12 @@ function splitCastMarkdown(text: string, cast: readonly CastMember[], streaming:
     const matched = !fence ? matchDialogueLine(line, cast, streaming && i === lines.length - 1) : undefined;
     if (matched) {
       flush();
-      chunks.push({ type: "dialogue", line: matched });
+      const prev = chunks.at(-1);
+      if (prev?.type === "dialogue" && prev.speaker === matched.speaker && prev.avatar === matched.avatar) {
+        prev.lines.push(matched.text);
+      } else {
+        chunks.push({ type: "dialogue", speaker: matched.speaker, avatar: matched.avatar, lines: [matched.text] });
+      }
     } else {
       buf.push(line);
     }
@@ -151,7 +156,7 @@ export function Prose({
             </Fragment>
           );
         }
-        const { speaker, avatar, text: speech } = chunk.line;
+        const { speaker, avatar, lines: speeches } = chunk;
         return (
           <div key={i} className="dialogue-line flex items-start gap-3 rounded-md border border-border/70 bg-card/65 px-3.5 py-2.5 shadow-[var(--card-shadow)]">
             {avatar !== undefined ? (
@@ -166,12 +171,17 @@ export function Prose({
                 />
               </button>
             ) : null}
-            <div className="dialogue-body min-w-0 flex-1 space-y-0.5">
+            <div className="dialogue-body min-w-0 flex-1 space-y-1">
               {speaker ? <div className="dialogue-name font-sans text-xs font-semibold tracking-tight text-primary">{speaker}</div> : null}
-              <p className="dialogue-text">
-                {renderInline(parseInline(speech, streaming && isTail))}
-                {isTail ? caret : null}
-              </p>
+              {speeches.map((speech, si) => {
+                const isLastSpeech = isTail && si === speeches.length - 1;
+                return (
+                  <p key={si} className="dialogue-text">
+                    {renderInline(parseInline(speech, streaming && isLastSpeech))}
+                    {isLastSpeech ? caret : null}
+                  </p>
+                );
+              })}
             </div>
           </div>
         );

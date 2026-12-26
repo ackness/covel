@@ -36,7 +36,9 @@ function describe(known: string[]) {
     provides: [...plugin.provides.values()].map(({ contract }) => add(contract)),
     settings: plugin.settings && schema(plugin.settings, "settings"),
     state: fromEntries(entries(plugin.state).map(([key, spec]) => [key, {
-      append: "appendOnly" in spec, schema: schema("appendOnly" in spec ? spec.item : spec, "state." + key, true),
+      append: "appendOnly" in spec,
+      keyed: "keyed" in spec,
+      schema: schema("appendOnly" in spec ? spec.item : "keyed" in spec ? spec.value : spec, "state." + key, true),
     }])),
   };
 }
@@ -58,7 +60,7 @@ const parse = (s: z.ZodType, v: unknown, what: string) => {
   const issue = checked.error.issues[0]!;
   throw fail("invalid_input", `${plugin.id} ${what}: ${[...issue.path, issue.message].join(" ")}`);
 };
-async function run({ name, method, input, api, settings, language }: any) {
+async function run({ name, method, input, api, caller, step, settings, language }: any) {
   const { contract, methods } = plugin.provides.get(name)!;
   const spec = contract.methods[method]!;
   const ctx = client(api);
@@ -67,11 +69,16 @@ async function run({ name, method, input, api, settings, language }: any) {
     const write = ctx.state[op];
     ctx.state[op] = async (key: string, value: unknown) => {
       const field = hasOwn(plugin.state, key) && plugin.state[key];
-      return write(key, field ? parse("appendOnly" in field ? field.item : field, value, "state." + key) : value);
+      return write(key, field && !("keyed" in field) ? parse("appendOnly" in field ? field.item : field, value, "state." + key) : value);
     };
   }
+  const putWrite = ctx.state.put;
+  ctx.state.put = async (key: string, entry: string, value: unknown) => {
+    const field = hasOwn(plugin.state, key) && plugin.state[key];
+    return putWrite(key, entry, field && "keyed" in field ? parse(field.value, value, "state." + key) : value);
+  };
   const value = await methods[method]!(parse(spec.input, input, method), {
-    ...ctx, language, signal: { aborted: false }, random, id: (word: string, taken: any) => shortId(word, taken, random),
+    ...ctx, caller, step: Object.freeze(step), language, signal: { aborted: false }, random, id: (word: string, taken: any) => shortId(word, taken, random),
     t: (key: string, values: unknown) => translate(stringify([key, values])),
     settings: plugin.settings ? parse(plugin.settings, settings, "settings") : {},
   });

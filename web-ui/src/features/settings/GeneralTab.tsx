@@ -15,7 +15,7 @@ const LANGUAGE_LABELS: Record<string, string> = {
   ru: "\u0420\u0443\u0441\u0441\u043a\u0438\u0439",
 };
 
-function languageDisplayName(code: string): string {
+export function languageDisplayName(code: string): string {
   if (LANGUAGE_LABELS[code]) return LANGUAGE_LABELS[code]!;
   try {
     return new Intl.DisplayNames(code, { type: "language" }).of(code) ?? code;
@@ -59,7 +59,7 @@ export function GeneralTab({
   const notifySaved = () => toast({ title: t("saved"), variant: "success", durationMs: 2200 });
 
   return (
-    <PanelSection title={t("settings")}>
+    <PanelSection title={t("general_settings")}>
       <div className="divide-y divide-border/70">
         <SettingRow
           label={t("language")}

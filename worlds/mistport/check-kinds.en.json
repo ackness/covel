@@ -1,6 +1,6 @@
 [
-  { "id": "investigate", "about": "Examining letters, ledgers, tide marks, and concealed clues" },
-  { "id": "appraise", "about": "Reading active relics, fog-rot signs, and Builder inscriptions" },
-  { "id": "parley", "about": "Bargaining, bluffing, or winning trust across harbor factions" },
-  { "id": "stealth", "about": "Slipping past Tide-Seal patrols, pier watchers, or fog beasts" }
+  { "id": "investigate", "label": "Investigate", "about": "Examining letters, ledgers, tide marks, and concealed clues" },
+  { "id": "appraise", "label": "Appraise", "about": "Reading active relics, fog-rot signs, and Builder inscriptions" },
+  { "id": "parley", "label": "Parley", "about": "Bargaining, bluffing, or winning trust across harbor factions" },
+  { "id": "stealth", "label": "Stealth", "about": "Slipping past Tide-Seal patrols, pier watchers, or fog beasts" }
 ]

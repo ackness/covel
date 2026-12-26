@@ -11,9 +11,9 @@
   --radius: 0.125rem; --radius-sm: 0.125rem; --radius-lg: 0;
   --gutter: clamp(1rem, 4vw, 2.25rem); --story-width: 44rem; --panel-width: 17.5rem;
   --serif: "Newsreader", "Iowan Old Style", Georgia, ui-serif, serif; --display: var(--serif);
-  --stage-radius: 0; --stage-border: var(--line-strong); --stage-box-radius: 0; --stage-box-shadow: none;
+  --stage-radius: 0; --stage-border: #4a555e; --stage-box-radius: 0; --stage-box-shadow: none;
   --stage-box-blur: blur(10px); --stage-box-bg: rgb(18 22 26 / 0.92); --stage-hud-bg: rgb(22 28 34 / 0.9);
-  --stage-box-border: var(--line-strong); --stage-speaker-bg: var(--seal); --stage-speaker-text: var(--seal-ink);
+  --stage-box-border: #4a555e; --stage-speaker-bg: var(--seal); --stage-speaker-text: var(--seal-ink);
 }
 
 html[data-mode="light"] {
@@ -25,6 +25,7 @@ html[data-mode="light"] {
   --line: #cfd3c9; --line-strong: #1b2126; --seal: #a8392d; --seal-ink: #faf8f4;
   --page-bg: radial-gradient(ellipse 85% 48% at 50% -10%, rgb(36 90 97 / 0.06), transparent 64%), var(--ground);
   --stage-box-bg: rgb(250 250 246 / 0.94); --stage-hud-bg: rgb(250 250 246 / 0.9);
+  --stage-border: var(--line-strong); --stage-box-border: var(--line-strong);
 }
 
 /* Declarative setting: paper & ink tone */
@@ -71,6 +72,7 @@ body:not(:has(.game)) .covel-backdrop-img { opacity: 0.14; }
 [data-slot="said-block"] { width: 100%; max-width: none; justify-content: space-between; margin-block: 0.5rem; padding-block: 0.55rem; padding-inline: 0.95rem 0.25rem; border: 0; border-block: 1px solid var(--line); border-inline-start: 2px solid var(--accent); border-radius: 0; background: var(--said-bg); color: var(--muted); font-family: var(--serif); box-shadow: none; }
 [data-slot="reading-column"] .composer-dock { background: transparent; border-top: 0; backdrop-filter: none; }
 [data-slot="composer"] { background: transparent; border: 0; border-top: 1px solid var(--line); border-bottom: 1.5px solid var(--text); border-radius: 0; padding-inline: 0; box-shadow: none; }
+[data-slot="ideas-bar"] + [data-slot="composer"] { border-top-color: transparent; }
 [data-slot="composer"]:focus-within { border-bottom-color: var(--accent); box-shadow: none; }
 [data-slot="ideas-bar"] .choices, [data-slot="choice-list"] { display: grid; grid-template-columns: 1fr; gap: 0.2rem; }
 [data-slot="ideas-bar"] .choices button, [data-slot="choice-btn"] { width: 100%; justify-content: flex-start; border: 0; border-bottom: 1px solid var(--line); border-inline-start: 3px solid transparent; border-radius: 0; background: transparent; box-shadow: none; padding-inline: 0.75rem; transition: border-color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out); }

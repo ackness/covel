@@ -8,6 +8,7 @@
   "settings.clock.era": "纪年名称",
   "settings.clock.months": "月份列表",
   "settings.clock.weekdays": "星期名称",
+  "settings.clock.turnsPerPart": "每时段自动推进回合数",
   "settings.clock.rule": "时间规则",
   "title": "时间",
   "date": "日期",
@@ -16,6 +17,7 @@
   "rule": "时间规则",
   "day_num": "第 {day} 天",
   "calendar": "第 {year} 年 {month} {day} 日",
+  "calendar_ce": "{year} 年 {month} {day} 日",
   "calendar_era": "{era} {year} 年 {month} {day} 日",
   "part_0": "早晨",
   "part_1": "午后",
@@ -27,6 +29,7 @@
   "skipped_date": "时间推移：{month} {day} 日，{part}",
   "fact": "当前时间：{time}",
   "rules": "世界时间按以下每日时段依次推进：{parts}。每个玩家回合都会自动推进一个时段。",
+  "rules_paced": "世界时间按以下每日时段依次推进：{parts}。除非主动跨越时间，否则每 {count} 个玩家回合自动推进一个时段。",
   "time@1/skip": "当这段文字明确跨越了一段时间时（如睡到次日早晨、等到更晚的时段或赶路数日），将世界时钟向前推进。每个玩家回合本来就会自动推进一个时段，普通行动、计划或回忆不要调用。",
   "time@1/skip.to": "到达的时段名称，与列表完全一致",
   "time@1/skip.days": "经过的整天数；填 0 表示推进到下一个匹配的时段"

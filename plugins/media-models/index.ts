@@ -1,13 +1,15 @@
+import { join } from "node:path";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { APICallError, createGateway, generateImage, generateSpeech, transcribe as aiTranscribe, type ImageModel, type SpeechModel, type TranscriptionModel } from "ai";
-import { definePlugin, every, fail, toFailure } from "#kernel";
+import { definePlugin, every, fail, toFailure, translate } from "#kernel";
 import { assets, detectMediaMime } from "#contracts/assets";
 import { image } from "#contracts/image";
 import { speech, type SpeechFormat } from "#contracts/speech";
 import { MAX_TRANSCRIBE_BYTES, transcribe } from "#contracts/transcribe";
-import { cleanWith, describeUpstreamError, effectiveProviderUrl, errorChain, parseModelRef, readSource, resolveProviderAuth, temporary, type ModelsConfig, type ModelsSource, type ProviderType, type SavedKey } from "../models/index.ts";
+import { cleanWith, describeUpstreamError, errorChain, readSource, resolveProviderSpec, temporary, type ModelsConfig, type ModelsSource, type ProviderType, type SavedKey } from "../../cli/model-shared.ts";
+import { readTexts } from "../../cli/texts.ts";
 
 export type MediaProviderType = ProviderType;
 export type MediaModelsConfig = Pick<ModelsConfig, "providers" | "text">;
@@ -24,12 +26,7 @@ export type MediaAssetSink = {
 
 const SPEECH_TIMEOUT = 60_000, TRANSCRIBE_TIMEOUT = 60_000, IMAGE_TIMEOUT = 120_000;
 const MAX_SPEECH_BYTES = 15 * 1024 * 1024, MAX_IMAGE_BYTES = 5 * 1024 * 1024, MAX_IMAGE_HTTP_BYTES = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 256 * 1024;
-const EMOTION_HINTS: Readonly<Record<string, string>> = {
-  whisper: "Speak softly in a quiet, hushed whisper.", tense: "Speak with restrained urgency and tension.",
-  angry: "Speak with sharp anger and intensity.", sad: "Speak slowly with quiet sorrow.",
-  warm: "Speak gently with warmth and reassurance.", excited: "Speak brightly with lively enthusiasm.",
-  calm: "Speak calmly and steadily.", sigh: "Begin with a soft weary sigh and speak gently.",
-};
+const mediaTexts = readTexts(join(import.meta.dirname, "texts"));
 const detectMedia = (kind: "audio" | "image") => (bytes: Uint8Array): string | null => { const hit = detectMediaMime(bytes); return hit?.kind === kind ? hit.mime : null; };
 const readMediaSource = (source: MediaModelsSource) => readSource(source as ModelsSource) as { config?: MediaModelsConfig; keys?: Record<string, MediaSavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string; signal?: AbortSignal };
 
@@ -82,18 +79,10 @@ function resolveMediaTarget<K extends keyof MediaAdapter>(
   purpose: string, capability: K, fetchImpl?: typeof fetch,
 ): { name: string; apiKey?: string; type: MediaProviderType; model: ReturnType<NonNullable<MediaAdapter[K]>> } {
   if (!Object.hasOwn(config.text, role) || !config.text[role]) throw fail("unavailable", `No model is configured for "${role}"`);
-  const name = Object.hasOwn(config.text, purpose) ? config.text[purpose] : undefined;
-  if (!name) throw fail("unavailable", `No model is configured for "${purpose}"`);
-  const parsed = parseModelRef(name, config.providers);
-  if (!parsed) throw fail("unavailable", `"${name}" for "${purpose}" does not start with a known provider`);
-  const provider = config.providers[parsed.providerName]!, type = provider.type ?? "openai-compatible";
-  const baseURL = effectiveProviderUrl(provider);
-  if (!baseURL) throw fail("unavailable", `The provider "${parsed.providerName}" requires a url`);
-  const { apiKey, missingEnv } = resolveProviderAuth(parsed.providerName, provider, keys);
-  if (missingEnv !== undefined) throw fail("unavailable", `The provider "${parsed.providerName}" needs the environment variable ${missingEnv}`);
-  const build = makeMediaAdapter(type, { name: parsed.providerName, baseURL, apiKey, fetch: fetchImpl })[capability];
+  const { name, providerName, modelId, type, baseURL, apiKey } = resolveProviderSpec(config, keys, purpose, false);
+  const build = makeMediaAdapter(type, { name: providerName, baseURL, apiKey, fetch: fetchImpl })[capability];
   if (!build) throw fail("unavailable", `Provider type "${type}" does not support ${role === "image" ? "image generation" : role}`);
-  return { name, apiKey, type, model: build(parsed.modelId) as ReturnType<NonNullable<MediaAdapter[K]>> };
+  return { name, apiKey, type, model: build(modelId) as ReturnType<NonNullable<MediaAdapter[K]>> };
 }
 
 const mediaErrorCode = (error: unknown, aborted?: boolean) => {
@@ -102,8 +91,9 @@ const mediaErrorCode = (error: unknown, aborted?: boolean) => {
   return code === "save_too_large" || code === "invalid_input" ? code : cause === "save_too_large" || cause === "invalid_input" ? cause : "unavailable";
 };
 
-function resolveSpeechInstructions(emotion?: string, instructions?: string): string | undefined {
-  const hint = emotion ? EMOTION_HINTS[emotion.trim().toLowerCase()] : undefined;
+function resolveSpeechInstructions(emotion?: string, instructions?: string, language = "en"): string | undefined {
+  const key = emotion?.trim().toLowerCase();
+  const hint = key ? translate(mediaTexts, language, `emotion_${key}`) : undefined;
   const custom = instructions?.trim();
   if (hint && custom) return custom.toLowerCase().includes(hint.toLowerCase()) ? custom : `${hint} ${custom}`.slice(0, 300);
   return custom || hint;
@@ -158,7 +148,7 @@ export function synthesizeSpeech(
   input: { text: string; voice?: string; format?: SpeechFormat; emotion?: string; instructions?: string; speed?: number; language?: string; purpose?: string; label?: string; gameId?: string },
   options: MediaOptions = {},
 ): Promise<{ model: string; mime: string; asset?: string; audioBase64?: string }> {
-  const instructions = resolveSpeechInstructions(input.emotion, input.instructions);
+  const instructions = resolveSpeechInstructions(input.emotion, input.instructions, input.language);
   return runMedia(source, {
     kind: "audio", empty: "No speech model is configured", maxBytes: MAX_SPEECH_BYTES, defaultTimeout: SPEECH_TIMEOUT,
     label: input.label ?? input.text, gameId: input.gameId,

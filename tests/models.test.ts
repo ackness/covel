@@ -7,7 +7,7 @@ import { decision } from "#contracts/decision";
 import { model } from "#contracts/model";
 import { readTexts } from "../cli/texts.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
-import { defaultProviderUrls, estimateCost, models, modelsSchema, resolvePrice, testConnection, withReasoningSink } from "../plugins/models/index.ts";
+import { defaultProviderUrls, estimateCost, models, modelsSchema, resolvePrice, testConnection } from "../plugins/models/index.ts";
 import narrator from "../plugins/narrator/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { tempDir } from "./http-harness.ts";
@@ -304,18 +304,62 @@ test("reasoning-delta streams only when preview=true, scrubs keys, caps at 16KB,
     },
   );
   const textFn = plugin.provides.get("model@1")!.methods.text!;
-  const res = (await withReasoningSink((p) => streamedSink.push(p), () => textFn(
+  const res = (await textFn(
     { purpose: "narrate", preview: true, messages: [{ role: "user", text: "Open it" }], tools: [] },
-    { preview: async (p: string) => void previews.push(p), signal: new AbortController().signal },
-  ))) as { text: string; reasoning?: string };
+    { preview: async (p: string) => void previews.push(p), emit: async (k: string, d: unknown) => { if (k === "reasoning") streamedSink.push(String(d)); }, signal: new AbortController().signal },
+  )) as { text: string; reasoning?: string };
   assert.deepEqual([res.text, previews, res.reasoning?.length], ["The door opens.", ["The door opens."], 16_384]);
   assert.ok(res.reasoning!.startsWith("Plan: check *** then act. ") && !res.reasoning!.includes(key));
   assert.deepEqual([streamedSink.join(""), streamedHook.join("")], [res.reasoning, res.reasoning]);
 
   streamedHook.length = 0; streamedSink.length = 0;
-  const silent = (await withReasoningSink((p) => streamedSink.push(p), () => textFn(
+  const silent = (await textFn(
     { purpose: "judge", preview: false, messages: [{ role: "user", text: "Judge" }], tools: [] },
-    { preview: async () => {}, signal: new AbortController().signal },
-  ))) as { text: string; reasoning?: string };
+    { preview: async () => {}, emit: async (k: string, d: unknown) => { if (k === "reasoning") streamedSink.push(String(d)); }, signal: new AbortController().signal },
+  )) as { text: string; reasoning?: string };
   assert.deepEqual([silent.text, silent.reasoning?.length, streamedSink, streamedHook], ["The door opens.", 16_384, [], []]);
+
+  // Idle timeout extends while chunks keep arriving; toolChoice passes through; judge auto-low-reasoning degrades cleanly on 400.
+  const idleP = models(
+    { providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" } }, text: { default: "one/m" } },
+    { timeout: 45, fetch: async () => new Response(new ReadableStream({
+      async start(s) {
+        for (const word of ["Keep ", "going ", "now."]) {
+          await new Promise((r) => setTimeout(r, 20));
+          s.enqueue(new TextEncoder().encode(chunk({ content: word })));
+        }
+        s.enqueue(new TextEncoder().encode(chunk({}, "stop") + "data: [DONE]\n\n"));
+        s.close();
+      },
+    }), { status: 200, headers: { "content-type": "text/event-stream" } }) },
+  );
+  const idleRes = (await idleP.provides.get("model@1")!.methods.text!({ purpose: "narrate", preview: false, messages: [{ role: "user", text: "hi" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal })) as { text: string };
+  assert.equal(idleRes.text, "Keep going now.");
+
+  const choiceBodies: any[] = [];
+  const choiceP = models(
+    { providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" } }, text: { default: "one/m" } },
+    {
+      fetch: async (_u, init) => {
+        const b = JSON.parse(String(init?.body));
+        choiceBodies.push(b);
+        if (b.reasoning_effort === "low") return new Response(JSON.stringify({ error: { message: "unsupported" } }), { status: 400, headers: { "content-type": "application/json" } });
+        if (b.tool_choice) {
+          return new Response(
+            chunk({ tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "combat_1_start", arguments: "{}" } }] }) + chunk({}, "tool_calls") + "data: [DONE]\n\n",
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(chunk({ content: "none" }, "stop") + "data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    },
+  );
+  const cText = choiceP.provides.get("model@1")!.methods.text!;
+  await cText({ purpose: "narrate", preview: false, messages: [{ role: "user", text: "go" }], tools: [{ name: "combat@1/start", description: "d", input: { type: "object" } }], toolChoice: { tool: "combat@1/start" } }, { preview: async () => {}, signal: new AbortController().signal });
+  assert.deepEqual(choiceBodies[0].tool_choice, { type: "function", function: { name: "combat_1_start" } });
+  await cText({ purpose: "judge", preview: false, messages: [{ role: "user", text: "judge" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal });
+  await cText({ purpose: "judge", preview: false, messages: [{ role: "user", text: "judge 2" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal });
+  assert.equal(choiceBodies[1].reasoning_effort, "low");
+  assert.equal("reasoning_effort" in choiceBodies[2], false);
+  assert.equal("reasoning_effort" in choiceBodies[3], false);
 });

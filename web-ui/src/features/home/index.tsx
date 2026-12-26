@@ -1,6 +1,6 @@
 import { ArrowRight, ChevronDown, Compass, Copy, Languages, Palette, Pencil, Play, Puzzle, Sparkles, Trash2, Upload, Wand2 } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { playerDefaultsPayload, postApi } from "@/api/client.ts";
+import { playerDefaultsPayload, postApi, withLanguage } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -10,6 +10,7 @@ import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
 import { worldHasLanguage } from "@/lib/headless.ts";
 import type { AuthorMode } from "@/features/world-author/index.tsx";
 import { useApp } from "@/state/app.tsx";
+import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { useToast } from "@/state/toast.tsx";
 import { defaultReady, GettingReady, readyPayload, type ReadyDraft } from "./GettingReady.tsx";
 import { SavesSection } from "./SavesSection.tsx";
@@ -26,6 +27,7 @@ const openOnboarding = () => { window.dispatchEvent(new Event("covel:open-onboar
 
 export default function HomeView() {
   const { info, language, activeWorld, modelLost, setLookingAt, openSettings, navigateGame, navigateStudio, refreshStart, t } = useApp();
+  const { confirm } = useConfirm();
   const { toast } = useToast();
 
   const [starting, setStarting] = useState(false);
@@ -173,6 +175,31 @@ export default function HomeView() {
     if (mountedRef.current) await refreshStart();
   };
 
+  const removeWorld = async (target: { id: string; title: string }) => {
+    const ok = await confirm({
+      title: `${t("delete")}: ${target.title}`,
+      description: t("delete_world_confirm"),
+      confirmLabel: t("delete"),
+      cancelLabel: t("cancel"),
+      variant: "destructive",
+    });
+    if (!ok) return;
+    setStartError(null);
+    const res = await postApi<{ ok: true; id: string; reloadFailed?: boolean; reloadError?: string }>(withLanguage(`/worlds/${encodeURIComponent(target.id)}/remove`, language), null);
+    if (!mountedRef.current) return;
+    if ("ok" in res && res.ok) {
+      setReadyState(null);
+      await refreshStart();
+      toast(
+        res.reloadFailed
+          ? { title: t("studio_saved_reload_failed"), description: res.reloadError || target.title, variant: "warning", durationMs: 7000 }
+          : { title: t("world_deleted", { names: target.title }), variant: "success" },
+      );
+    } else if ("error" in res) {
+      setStartError(res.error.message || t(res.error.code));
+    }
+  };
+
   return (
     <ScrollArea data-slot="home" className="anim-view-swap flex-1">
       {/* L0: Full-bleed atmospheric selected-world backdrop with multi-stop vignette */}
@@ -240,7 +267,7 @@ export default function HomeView() {
             ) : null}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <Button variant="ghost" size="xs" disabled={starting} loading={restoring} onClick={() => fileInputRef.current?.click()}>
               <Upload aria-hidden="true" />
               {t("open_save")}
@@ -358,6 +385,10 @@ export default function HomeView() {
                     <Button variant="ghost" size="sm" onClick={() => setAuthorMode("translate")}>
                       <Languages aria-hidden="true" />
                       {t("author_translate")}
+                    </Button>
+                    <Button variant="ghost" size="sm" disabled={starting} onClick={() => void removeWorld(world)} className="text-destructive hover:bg-destructive/10 hover:text-destructive">
+                      <Trash2 aria-hidden="true" />
+                      {t("delete")}
                     </Button>
                   </div>
                 ) : canAuthor ? (

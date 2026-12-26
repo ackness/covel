@@ -1,102 +1,50 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as wait } from "node:timers/promises";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { APICallError, createGateway, experimental_decide, generateText, jsonSchema, streamText, tool, type Experimental_DecisionModel, type JSONSchema7, type LanguageModel } from "ai";
-import { z } from "zod";
-import { CovelError, definePlugin, fail, toFailure, type Json, type Plugin } from "#kernel";
+import type { z } from "zod";
+import { definePlugin, fail, toFailure, type Json, type Plugin } from "#kernel";
 import { decision } from "#contracts/decision";
 import { model } from "#contracts/model";
+import {
+  cleanParams, cleanWith, describeUpstreamError, effectiveProviderUrl, errorChain, findCovelError, formatUpstream,
+  keyNeedles, readSource, resolveOrFail, resolveParams, resolveProviderSpec, temporary,
+  type ModelsConfig, type ModelsSource, type ProviderType, type SavedKey,
+} from "../../cli/model-shared.ts";
 
-export const providerTypes = ["openai-compatible", "openai", "anthropic", "google", "vercel"] as const;
-export type ProviderType = (typeof providerTypes)[number];
-export const defaultProviderUrls: Partial<Record<ProviderType, string>> = {
-  openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com/v1",
-  google: "https://generativelanguage.googleapis.com/v1beta", vercel: "https://ai-gateway.vercel.sh/v4/ai",
-};
-export const effectiveProviderUrl = (provider: { type?: ProviderType; url?: string }): string | undefined =>
-  provider.url || defaultProviderUrls[provider.type ?? "openai-compatible"];
-export const isSafeProviderUrl = (raw: string): boolean => { const u = URL.parse(raw); return Boolean(u && (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.search && !u.hash && !raw.includes("?") && !raw.includes("#")); };
-export const providerUrlSchema = z.url().refine(isSafeProviderUrl, "Provider url must be http(s) without credentials, query or fragment");
-export const providerSchema = z.strictObject({ type: z.enum(providerTypes).optional(), url: providerUrlSchema.optional(), key: z.string().optional() })
-  .refine((p) => (p.type ?? "openai-compatible") !== "openai-compatible" || Boolean(p.url), "OpenAI-compatible providers require a url");
+export * from "../../cli/model-shared.ts";
 
-export const reasoningEfforts = ["provider-default", "none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-export type ReasoningEffort = (typeof reasoningEfforts)[number];
-export const modelParamsSchema = z.strictObject({
-  reasoningEffort: z.enum(reasoningEfforts).optional(), maxOutputTokens: z.int().min(1).max(1_000_000).optional(),
-  temperature: z.number().min(0).max(2).optional(), topP: z.number().min(0).max(1).optional(), topK: z.int().min(1).optional(),
-  presencePenalty: z.number().min(-2).max(2).optional(), frequencyPenalty: z.number().min(-2).max(2).optional(),
-  seed: z.int().optional(), stopSequences: z.array(z.string().min(1)).max(16).optional(),
-});
-export type ModelParams = z.infer<typeof modelParamsSchema>;
-export const modelPriceSchema = z.strictObject({ input: z.number().min(0), output: z.number().min(0), cached: z.number().min(0).optional() });
-export type ModelPrice = z.infer<typeof modelPriceSchema>;
-export const modelsSchema = z.strictObject({
-  providers: z.record(z.string(), providerSchema),
-  text: z.object({ default: z.string() }).catchall(z.string()),
-  params: z.record(z.string(), modelParamsSchema).optional(),
-  prices: z.record(z.string(), modelPriceSchema).optional(),
-}).refine((c) => Object.values(c.text).every((v) => Boolean(parseModelRef(v, c.providers))), "Model references must use a known provider/model");
-export type ModelsConfig = z.infer<typeof modelsSchema>;
-export type SavedKey = { url: string; key: string; type?: ProviderType };
-export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string; scrubTerms?: readonly string[]; signal?: AbortSignal });
 type TextOutput = z.output<typeof model.methods.text.output>;
 type DecisionOutput = z.output<typeof decision.methods.decide.output>;
 
-const PARAM_KEYS = ["reasoningEffort", "maxOutputTokens", "temperature", "topP", "topK", "presencePenalty", "frequencyPenalty", "seed"] as const;
-/** Drops unset fields and empty stop lists from a parameter block. */
-export function cleanParams(params?: ModelParams): ModelParams {
-  if (!params) return {};
-  const out: Record<string, unknown> = {};
-  for (const key of PARAM_KEYS) if (params[key] !== undefined) out[key] = params[key];
-  if (params.stopSequences?.length) out.stopSequences = params.stopSequences;
-  return out as ModelParams;
-}
+const IDLE_TIMEOUT = 90_000, MAX_STREAM_TIMEOUT = 30 * 60_000, TIMEOUT = 180_000, TEST_TIMEOUT = 60_000, MAX_REASONING_CHARS = 16_384;
+const CONCISE_PURPOSES = new Set(["judge", "suggest"]);
 
-/** Merges default parameters with any override for one purpose. */
-export function resolveParams(config: Pick<ModelsConfig, "params">, purpose: string): ModelParams {
-  const base = config.params && Object.hasOwn(config.params, "default") ? config.params.default : undefined;
-  const own = purpose !== "default" && config.params && Object.hasOwn(config.params, purpose) ? config.params[purpose] : undefined;
-  return cleanParams({ ...base, ...own });
+function createIdleAbort(idleMs: number, maxMs: number, external: readonly AbortSignal[]) {
+  const ac = new AbortController();
+  const onExt = (e: Event) => ac.abort((e.target as AbortSignal).reason);
+  for (const s of external) {
+    if (s.aborted) { ac.abort(s.reason); return { signal: ac.signal, touch: () => {}, clear: () => {} }; }
+    s.addEventListener("abort", onExt, { once: true });
+  }
+  const fire = () => ac.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+  let idle = setTimeout(fire, idleMs); idle.unref?.();
+  const max = setTimeout(fire, Math.max(idleMs, maxMs)); max.unref?.();
+  return {
+    signal: ac.signal,
+    touch: () => { clearTimeout(idle); idle = setTimeout(fire, idleMs); idle.unref?.(); },
+    clear: () => { clearTimeout(idle); clearTimeout(max); for (const s of external) s.removeEventListener("abort", onExt); },
+  };
 }
-
-/** Finds configured per-1M-token prices by exact "provider/model" or bare "model" name. */
-export function resolvePrice(config: Pick<ModelsConfig, "prices"> | undefined, modelName: string): ModelPrice | undefined {
-  const prices = config?.prices;
-  if (!prices) return undefined;
-  if (Object.hasOwn(prices, modelName)) return prices[modelName];
-  const slash = modelName.indexOf("/"), bare = slash > 0 ? modelName.slice(slash + 1) : "";
-  return bare && Object.hasOwn(prices, bare) ? prices[bare] : undefined;
-}
-
-/** Computes USD cost from token usage and configured prices, or undefined when unpriced. */
-export function estimateCost(config: Pick<ModelsConfig, "prices"> | undefined, modelName: string, usage: { input: number; cached: number; output: number }): number | undefined {
-  const price = resolvePrice(config, modelName);
-  if (!price) return undefined;
-  const cached = Math.min(Math.max(0, usage.cached), Math.max(0, usage.input));
-  return (Math.max(0, usage.input - cached) * price.input + cached * (price.cached ?? price.input) + Math.max(0, usage.output) * price.output) / 1_000_000;
-}
-
-const TIMEOUT = 180_000, MAX_REASONING_CHARS = 16_384;
-const reasoningSink = new AsyncLocalStorage<(text: string) => void>();
-export const withReasoningSink = <T>(fn: (text: string) => void, run: () => T): T => reasoningSink.run(fn, run);
 
 const encode = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
-function keyNeedles(apiKey?: string): string[] {
-  if (!apiKey) return [];
-  const enc = encodeURIComponent(apiKey);
-  return (enc !== apiKey ? [apiKey, enc] : [apiKey]).sort((a, b) => b.length - a.length);
-}
 function suffixPrefixLen(text: string, needles: readonly string[]): number {
   let keep = 0;
   for (const n of needles) for (let k = Math.min(text.length, n.length - 1); k > keep; k--) if (text.endsWith(n.slice(0, k))) { keep = k; break; }
   return keep;
 }
-/** Removes full keys (raw and URL-encoded) from model output or diagnostics without damaging ordinary prose. */
-export const scrubKey = (text: string, apiKey?: string): string => (!apiKey ? text : keyNeedles(apiKey).reduce((out, needle) => out.replaceAll(needle, "***"), text));
 function scrubJson(value: Json, clean: (text: string) => string): Json {
   if (typeof value === "string") return clean(value);
   if (Array.isArray(value)) return value.map((item) => scrubJson(item, clean));
@@ -105,77 +53,6 @@ function scrubJson(value: Json, clean: (text: string) => string): Json {
     if (clean(k) !== k) throw fail("not_allowed", "Model tool call contained sensitive text in an argument name");
     return [k, scrubJson(v, clean)];
   }));
-}
-
-export function errorChain(error: unknown, depth = 0): unknown[] {
-  if (!error || depth > 3) return [];
-  const out: unknown[] = [error];
-  if (typeof error === "object") {
-    const rec = error as { cause?: unknown; lastError?: unknown; causes?: unknown };
-    if (rec.cause !== undefined) out.push(...errorChain(rec.cause, depth + 1));
-    if (rec.lastError !== undefined) out.push(...errorChain(rec.lastError, depth + 1));
-    if (Array.isArray(rec.causes)) for (const c of rec.causes) out.push(...errorChain(c, depth + 1));
-  }
-  return out;
-}
-const findCovelError = (error: unknown): CovelError | undefined => errorChain(error).find((e): e is CovelError => e instanceof CovelError);
-
-const HTTP_ERRORS: Record<number, string> = {
-  401: "authentication failed", 402: "payment required", 403: "access forbidden",
-  404: "endpoint or model not found", 407: "proxy authentication failed", 408: "request timed out", 429: "rate limited",
-};
-const AI_ERRORS: Record<string, string> = {
-  AI_NoImageGeneratedError: "no image generated", AI_NoSpeechGeneratedError: "no audio generated",
-  AI_NoTranscriptGeneratedError: "no transcript generated",
-  AI_NoOutputGeneratedError: "empty response from provider", AI_EmptyResponseBodyError: "empty response from provider",
-  AI_JSONParseError: "invalid response from provider", AI_TypeValidationError: "invalid response from provider",
-  AI_InvalidResponseDataError: "invalid response from provider", AI_InvalidStreamPartError: "invalid response from provider",
-  AI_StreamProviderError: "provider stream error", AI_LoadAPIKeyError: "authentication failed",
-  AI_DecisionRefusalError: "decision refused by model", AI_DecisionUnsupportedQuestionTypeError: "unsupported decision question type",
-  GatewayAuthenticationError: "authentication failed", GatewayForbiddenError: "access forbidden", GatewayRateLimitError: "rate limited",
-  GatewayNotFoundError: "endpoint or model not found", GatewayModelNotFoundError: "endpoint or model not found", GatewayTimeoutError: "request timed out",
-};
-const NET_CODES = /^(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|EAI_AGAIN|ERR_TLS_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE)/;
-
-const isNetworkTypeError = (e: unknown) => e instanceof TypeError && /^(fetch failed|terminated)$/i.test(e.message);
-export const readSource = (source: ModelsSource) => (typeof source === "function" ? source() : { config: source, keys: {} });
-export const cleanWith = (scrub?: (text: string) => string, apiKey?: string) => (text: string) => { const c = scrubKey(text, apiKey); return scrub ? scrub(c) : c; };
-const formatUpstream = (name: string, error: unknown, signal: AbortSignal, clean: (text: string) => string) => { const d = describeUpstreamError(error, signal); return clean(d.startsWith(`${name} `) ? d : `${name} failed: ${d}`); };
-const resolveOrFail = <T>(fn: () => T, clean: (text: string) => string): T => { try { return fn(); } catch (error) { const f = toFailure(error); throw fail(f.code === "internal" ? "unavailable" : f.code, clean(f.message)); } };
-
-/** Maps upstream provider/network failures to fixed local categories without forwarding raw upstream bodies. */
-export function describeUpstreamError(error: unknown, signal?: AbortSignal): string {
-  const chain = errorChain(error), local = chain.find((e): e is CovelError => e instanceof CovelError);
-  if (local) return local.message;
-  const api = chain.find((e): e is APICallError => APICallError.isInstance(e));
-  if (api?.statusCode !== undefined) {
-    const s = api.statusCode;
-    if (HTTP_ERRORS[s]) return `${HTTP_ERRORS[s]} (HTTP ${s})`;
-    if (s >= 500 && s < 600) return `${api.responseHeaders?.["cf-mitigated"] === "challenge" ? "blocked by challenge" : "upstream server error"} (HTTP ${s})`;
-    return `${s >= 400 && s < 500 ? "request rejected" : "invalid response from provider"} (HTTP ${s})`;
-  }
-  for (const e of chain) {
-    if (!(e instanceof Error)) continue;
-    if (/^(?:Proxy request failed: )?Proxy authentication failed \(407\)$/.test(e.message)) return "proxy authentication failed (HTTP 407)";
-    const connect = /^(?:Proxy request failed: )?Proxy CONNECT rejected with status (\d+)$/.exec(e.message);
-    if (connect) return `proxy connection rejected (HTTP ${connect[1]})`;
-    if (/^(?:Proxy request failed: )?Proxy closed connection during TLS handshake$/.test(e.message)) return "proxy connection closed";
-    if (e.message === "Request body exceeds buffer limit") return "request body too large";
-  }
-  if ((signal?.reason instanceof Error && signal.reason.name === "TimeoutError") || chain.some((e) => e instanceof Error && e.name === "TimeoutError")) return "request timed out";
-  if (signal?.aborted || chain.some((e) => e instanceof Error && e.name === "AbortError")) return "request cancelled";
-  for (const e of chain) if (e instanceof Error && AI_ERRORS[e.name]) return AI_ERRORS[e.name]!;
-  if (chain.some((e) => e instanceof Error && e.message.startsWith("Proxy request failed:"))) return "proxy connection failed";
-  if (api || chain.some((e) => isNetworkTypeError(e) || (e instanceof Error && typeof (e as NodeJS.ErrnoException).code === "string" && NET_CODES.test((e as NodeJS.ErrnoException).code!)))) return "network error";
-  return "upstream request failed";
-}
-
-export function temporary(error: unknown): boolean {
-  const chain = errorChain(error);
-  if (chain.some((e) => e instanceof CovelError)) return false;
-  const api = chain.find((e): e is APICallError => APICallError.isInstance(e));
-  if (api) return api.responseHeaders?.["cf-mitigated"] !== "challenge" && (api.statusCode === undefined ? api.isRetryable : api.statusCode === 408 || (api.statusCode >= 500 && api.statusCode < 600));
-  return chain.some((e) => isNetworkTypeError(e) || (e instanceof Error && (e.name === "GatewayTimeoutError" || e.name === "GatewayInternalServerError")));
 }
 
 type ProviderInit = { name: string; baseURL: string; apiKey?: string; fetch?: typeof fetch };
@@ -206,41 +83,16 @@ function createDecisionModel(o: TargetInit): Experimental_DecisionModel {
   return makeNative(type as NativeProviderType, init).decision(o.model);
 }
 
-export function resolveProviderAuth(name: string, provider: { type?: ProviderType; url?: string; key?: string }, saved: Record<string, SavedKey>, entered?: string): { apiKey?: string; source: "env" | "file" | "none"; missingEnv?: string } {
-  const fromEnv = provider.key ? process.env[provider.key] : undefined;
-  if (fromEnv) return { apiKey: fromEnv, source: "env" };
-  const targetUrl = effectiveProviderUrl(provider), type = provider.type ?? "openai-compatible", fromFile = Object.hasOwn(saved, name) ? saved[name] : undefined;
-  if (entered) return { apiKey: entered, source: "none" };
-  return fromFile && targetUrl && fromFile.url === targetUrl && (fromFile.type ?? "openai-compatible") === type ? { apiKey: fromFile.key, source: "file" } : { apiKey: undefined, source: "none", ...(provider.key !== undefined ? { missingEnv: provider.key } : {}) };
-}
-export function parseModelRef(ref: string, providers: Record<string, unknown>): { providerName: string; modelId: string } | undefined {
-  const slash = ref.indexOf("/"), providerName = slash > 0 ? ref.slice(0, slash) : "", modelId = slash > 0 ? ref.slice(slash + 1) : "";
-  return providerName && modelId.trim() === modelId && modelId.length > 0 && Object.hasOwn(providers, providerName) ? { providerName, modelId } : undefined;
-}
-
-function resolveProvider(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fallbackDefault: boolean, fetchImpl?: typeof fetch) {
-  const name = Object.hasOwn(config.text, purpose) ? config.text[purpose] : (fallbackDefault ? config.text.default : undefined);
-  if (!name) throw fail("unavailable", `No model is configured for "${purpose}"`);
-  const parsed = parseModelRef(name, config.providers);
-  if (!parsed) throw new Error(`"${name}" for "${purpose}" does not start with a known provider`);
-  const provider = config.providers[parsed.providerName]!, targetUrl = effectiveProviderUrl(provider);
-  if (!targetUrl) throw new Error(`The provider "${parsed.providerName}" requires a url`);
-  const { apiKey, missingEnv } = resolveProviderAuth(parsed.providerName, provider, keys);
-  if (missingEnv !== undefined) throw new Error(`The provider "${parsed.providerName}" needs the environment variable ${missingEnv}`);
-  const type = provider.type ?? "openai-compatible";
-  return { name, apiKey, type, modelId: parsed.modelId, init: { name: parsed.providerName, baseURL: targetUrl, apiKey, fetch: fetchImpl }, target: { type, name: parsed.providerName, model: parsed.modelId, url: targetUrl, apiKey, fetch: fetchImpl } };
-}
-
 function resolveTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch) {
-  const { name, apiKey, target } = resolveProvider(config, keys, purpose, true, fetchImpl);
-  return { name, apiKey, model: createModel(target), params: resolveParams(config, purpose) };
+  const { name, providerName, modelId, type, baseURL, apiKey } = resolveProviderSpec(config, keys, purpose, true);
+  return { name, apiKey, model: createModel({ type, name: providerName, model: modelId, url: baseURL, apiKey, fetch: fetchImpl }), params: resolveParams(config, purpose) };
 }
 
 function resolveDecisionTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch) {
   const role = purpose !== "default" && Object.hasOwn(config.text, purpose) ? purpose : "decision";
-  const { name, apiKey, target } = resolveProvider(config, keys, role, false, fetchImpl);
+  const { name, providerName, modelId, type, baseURL, apiKey } = resolveProviderSpec(config, keys, role, false);
   const params = config.params && Object.hasOwn(config.params, role) ? cleanParams(config.params[role]) : {};
-  return { name, apiKey, model: createDecisionModel(target), params };
+  return { name, apiKey, model: createDecisionModel({ type, name: providerName, model: modelId, url: baseURL, apiKey, fetch: fetchImpl }), params };
 }
 
 /** Tests reachability and credentials for one text or decision provider/model through the Vercel AI SDK. */
@@ -248,7 +100,7 @@ export async function testConnection(options: {
   provider: string; model: string; type?: ProviderType; url?: string; apiKey?: string;
   kind?: "text" | "decision"; fetch?: typeof fetch; scrub?: (text: string) => string; timeout?: number;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const abortSignal = AbortSignal.timeout(options.timeout ?? 20_000);
+  const abortSignal = AbortSignal.timeout(options.timeout ?? TEST_TIMEOUT);
   const init: TargetInit = { type: options.type, name: options.provider, model: options.model, url: options.url, apiKey: options.apiKey, fetch: options.fetch };
   try {
     if (options.kind === "decision") await experimental_decide({ model: createDecisionModel(init), state: "ping", questions: { ok: { type: "boolean", instructions: "Return true if the state is ping." } }, maxRetries: 0, abortSignal });
@@ -264,6 +116,7 @@ export function models(
 ) {
   const demo = options.fallback?.provides.get(model.name)?.methods.text;
   const demoDecide = options.fallback?.provides.get(decision.name)?.methods.decide;
+  const noAutoReasoning = new Set<string>();
   if (typeof source !== "function") for (const purpose of Object.keys(source.text)) resolveTarget(source, {}, purpose, options.fetch);
 
   return definePlugin({ id: "official.models", scope: "host" })
@@ -271,18 +124,29 @@ export function models(
       async text(input, ctx) {
         const { config, keys = {}, fetch: sourceFetch, scrub, scrubTerms, signal: sourceSignal } = readSource(source);
         if (!config) { if (!demo) throw fail("unavailable", "No model is configured"); return (await demo(input, ctx)) as TextOutput; }
-        const { purpose, messages, tools, preview } = input;
+        const { purpose, messages, tools, toolChoice, preview } = input;
         const { name, apiKey, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch);
         const { reasoningEffort, ...callParams } = params, names = new Map(tools.map((t) => [encode(t.name), t.name]));
-        const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT), ...(sourceSignal ? [sourceSignal] : [])]);
+        const idleAbort = createIdleAbort(options.timeout ?? IDLE_TIMEOUT, MAX_STREAM_TIMEOUT, [ctx.signal, ...(sourceSignal ? [sourceSignal] : [])]);
+        const abortSignal = idleAbort.signal;
         const clean = cleanWith(scrub, apiKey);
         const allNeedles = [...new Set([...keyNeedles(apiKey), ...(scrubTerms ?? []).filter(Boolean)])].sort((a, b) => b.length - a.length);
-        const request = {
-          model, abortSignal, maxRetries: 0, ...callParams, ...(reasoningEffort && reasoningEffort !== "provider-default" ? { reasoning: reasoningEffort } : {}),
-          messages: messages.map(({ role, text }) => ({ role, content: text })), allowSystemInMessages: true,
-          tools: Object.fromEntries(tools.map((t) => [encode(t.name), tool({ description: t.description, inputSchema: jsonSchema(t.input as JSONSchema7) })])),
+        let autoReasoning = reasoningEffort === undefined && CONCISE_PURPOSES.has(purpose) && !noAutoReasoning.has(name);
+        const buildRequest = () => {
+          const eff = reasoningEffort === undefined ? (autoReasoning ? "low" : undefined) : reasoningEffort === "provider-default" ? undefined : reasoningEffort;
+          const activeThinking = Boolean(eff && eff !== "none");
+          const mappedChoice = toolChoice && tools.length > 0 && !activeThinking
+            ? (typeof toolChoice === "string" ? toolChoice : { type: "tool" as const, toolName: encode(toolChoice.tool) })
+            : undefined;
+          return {
+            model, abortSignal, maxRetries: 0, ...callParams,
+            ...(eff ? { reasoning: eff } : {}),
+            ...(mappedChoice ? { toolChoice: mappedChoice } : {}),
+            messages: messages.map(({ role, text }) => ({ role, content: text })), allowSystemInMessages: true,
+            tools: Object.fromEntries(tools.map((t) => [encode(t.name), tool({ description: t.description, inputSchema: jsonSchema(t.input as JSONSchema7) })])),
+          };
         };
-        const emitReasoning = (c: string) => { if (c) { reasoningSink.getStore()?.(c); options.onReasoning?.(c); } };
+        const emitReasoning = (c: string) => { if (c) { void ctx.emit?.("reasoning", c); options.onReasoning?.(c); } };
         const makeStream = (send: (s: string) => Promise<void> | void) => {
           let pending = "";
           const flush = async (all = false) => {
@@ -296,7 +160,7 @@ export function models(
         let output = false;
         const attempt = async () => {
           let failure: unknown, reasoning = "", reasoningFull = false;
-          const result = streamText({ ...request, onError: ({ error }) => { failure = error; } });
+          const result = streamText({ ...buildRequest(), onError: ({ error }) => { failure = error; } });
           const textOut = preview ? makeStream((s) => ctx.preview(s)) : undefined;
           const thinkOut = makeStream((s) => {
             const left = MAX_REASONING_CHARS - reasoning.length;
@@ -305,6 +169,7 @@ export function models(
             reasoning += piece; if (preview) emitReasoning(piece);
           });
           for await (const part of result.stream) {
+            idleAbort.touch();
             if (part.type === "text-delta" || part.type === "reasoning-delta" || part.type.startsWith("tool-")) output = true;
             if (part.type === "text-delta") await textOut?.push(part.text);
             else if (part.type === "reasoning-delta" && !reasoningFull && part.text) await thinkOut.push(part.text);
@@ -322,13 +187,20 @@ export function models(
         try {
           for (const delay of [1000, 4000]) {
             try { return await attempt(); }
-            catch (error) { if (output || abortSignal.aborted || !temporary(error)) throw error; await wait(delay, undefined, { signal: abortSignal }); }
+            catch (error) {
+              const apiErr = errorChain(error).find((e): e is APICallError => APICallError.isInstance(e));
+              if (autoReasoning && !output && !abortSignal.aborted && apiErr?.statusCode === 400) {
+                noAutoReasoning.add(name); autoReasoning = false; continue;
+              }
+              if (output || abortSignal.aborted || !temporary(error)) throw error;
+              await wait(delay, undefined, { signal: abortSignal });
+            }
           }
           return await attempt();
         } catch (error) {
           const code = findCovelError(error)?.code ?? toFailure(error).code;
           throw fail(code === "not_allowed" ? "not_allowed" : "unavailable", formatUpstream(name, error, abortSignal, clean), { retryable: !output && !abortSignal.aborted && temporary(error) });
-        }
+        } finally { idleAbort.clear(); }
       },
     })
     .provide(decision, {

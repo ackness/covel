@@ -130,7 +130,7 @@
 
   /* 3 Typography roles */
   --sans: "Geist", "Inter", system-ui, sans-serif;
-  --serif: "Newsreader", ui-serif, Georgia, serif;
+  --serif: "Newsreader", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif, ui-serif;
   --display: var(--sans);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --font-ui: var(--sans);

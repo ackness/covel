@@ -98,38 +98,40 @@ async function resolveMusic(ctx: C): Promise<MusicState> {
 export default definePlugin({ id: "official.music", uses, state, settings })
   .provide(music, {
     current: (_, ctx: C) => resolveMusic(ctx),
-    async control(input, ctx: C) {
-      if (input.mode === "auto") return (await ctx.state.set("mode", "auto"), await ctx.state.set("override", null), await ctx.state.set("pinned", false), null);
-      if (input.mode === "muted") return (await ctx.state.set("mode", "muted"), await ctx.state.set("override", null), await ctx.state.set("pinned", true), null);
-      const hit = findTrack(await allTracks(ctx), { track: input.track }, false);
-      if (!hit) throw fail("invalid_input", "No configured music track matches that id or tag");
-      if (!hit.track.loop) return (await ctx.show({ type: "sound", asset: hit.track.asset, loop: false }), null);
-      await ctx.state.set("mode", "manual");
-      await ctx.state.set("override", hit.id);
-      await ctx.state.set("pinned", true);
-      return null;
-    },
     async play(input, ctx: C) {
       const hit = findTrack(await allTracks(ctx), input, input.once);
       if (!hit) throw fail("invalid_input", "No configured music track matches that id or tag");
       const [pinned, mode] = await Promise.all([ctx.state.get("pinned"), ctx.state.get("mode")]);
       if (input.once || !hit.track.loop) {
-        if (pinned && mode === "muted") return null;
+        if (ctx.caller !== "player" && pinned && mode === "muted") return null;
         return (await ctx.show({ type: "sound", asset: hit.track.asset, loop: false }), null);
       }
-      if (pinned) return null;
+      if (ctx.caller !== "player" && pinned) return null;
       await ctx.state.set("mode", "manual");
       await ctx.state.set("override", hit.id);
+      if (ctx.caller === "player") await ctx.state.set("pinned", true);
       return null;
     },
-    async auto(_, ctx: C) { if (await ctx.state.get("pinned")) return null; await ctx.state.set("mode", "auto"); await ctx.state.set("override", null); return null; },
-    async silence(_, ctx: C) { if (await ctx.state.get("pinned")) return null; await ctx.state.set("mode", "muted"); await ctx.state.set("override", null); return null; },
+    async auto(_, ctx: C) {
+      if (ctx.caller !== "player" && (await ctx.state.get("pinned"))) return null;
+      await ctx.state.set("mode", "auto");
+      await ctx.state.set("override", null);
+      if (ctx.caller === "player") await ctx.state.set("pinned", false);
+      return null;
+    },
+    async silence(_, ctx: C) {
+      if (ctx.caller !== "player" && (await ctx.state.get("pinned"))) return null;
+      await ctx.state.set("mode", "muted");
+      await ctx.state.set("override", null);
+      if (ctx.caller === "player") await ctx.state.set("pinned", true);
+      return null;
+    },
     async register(input, ctx: C) {
       const parsed = trackSchema.safeParse({ id: input.id, asset: input.asset, ...(input.title ? { title: input.title } : {}), ...(input.place ? { place: input.place } : {}), ...(input.mood ? { mood: input.mood } : {}), ...(input.time ? { time: input.time } : {}), tags: input.tags, loop: input.loop });
       if (!parsed.success) throw fail("invalid_input", parsed.error.issues[0]?.message ?? "Invalid track");
       const cur = await ctx.state.get("runtimeTracks");
       await ctx.state.set("runtimeTracks", [...cur.filter((t) => !same(t.id, input.id)), parsed.data]);
-      if (input.play && !(await ctx.state.get("pinned"))) {
+      if (input.play && (ctx.caller === "player" || !(await ctx.state.get("pinned")))) {
         if (!parsed.data.loop) await ctx.show({ type: "sound", asset: parsed.data.asset, loop: false });
         else { await ctx.state.set("mode", "manual"); await ctx.state.set("override", input.id); }
       }

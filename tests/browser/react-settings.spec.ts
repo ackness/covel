@@ -75,7 +75,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
 
   // 1. General tab: desktop vertical tablist roving focus + aria-controls/aria-labelledby + Developer mode switch.
   const desktopTabs = dialog.locator('nav[role="tablist"]');
-  const generalTabBtn = desktopTabs.getByRole("tab", { name: "Settings" });
+  const generalTabBtn = desktopTabs.getByRole("tab", { name: "General" });
   await generalTabBtn.focus();
   await page.keyboard.press("ArrowDown");
   const desktopRoving = await page.evaluate(() => {
@@ -97,7 +97,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
     labelledByMatches: true,
   });
   await page.keyboard.press("Home");
-  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Settings");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "General");
 
   assert.equal(await desktopTabs.getByRole("tab", { name: "Developer" }).count(), 0);
   assert.equal(debugRequests.length, 0, "hidden Developer tab must not fetch /debug");
@@ -112,7 +112,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await dialog.getByRole("button", { name: "Breeze Stage", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "breeze-stage" && document.documentElement.dataset.mode === "dark");
   // Every built-in theme is dual-mode, so Light/Dark switch remains available in General tab.
-  await clickTab("Settings");
+  await clickTab("General");
   assert.equal(await dialog.locator("#settings-mode").count(), 1);
 
   await clickTab("Appearance");
@@ -236,7 +236,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
 
   // 6. Plugins tab + Data tab synchronous form rebind on import (even with delayed abyss CSS!) + media delete + reset.
   await clickTab("Plugins");
-  await dialog.getByRole("combobox", { name: "Passage length" }).click();
+  await dialog.getByRole("combobox", { name: "Passage length" }).first().click();
   await page.getByRole("option", { name: "Long" }).click();
   assert.equal(
     await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["official.narrator"]?.length),
@@ -289,8 +289,8 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await importConfirm.getByRole("button", { name: "Confirm" }).click();
   await importConfirm.waitFor({ state: "detached" });
   await clickTab("Plugins");
-  assert.equal(await dialog.getByRole("combobox", { name: "Passage length" }).textContent(), "Short");
-  await dialog.getByRole("combobox", { name: "Perspective" }).click();
+  assert.equal(await dialog.getByRole("combobox", { name: "Passage length" }).first().textContent(), "Short");
+  await dialog.getByRole("combobox", { name: "Perspective" }).first().click();
   await page.getByRole("option", { name: "First person (I)" }).click();
   releaseCss();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "lantern-chronicle");
@@ -314,7 +314,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await selectRadixOption(page, dialog.getByRole("combobox", { name: "Keep records" }), "30 days");
 
   // 8. Light mode + Russian locale switch & reload persistence (folded from russian.spec.ts).
-  await clickTab("Settings");
+  await clickTab("General");
   await dialog.getByRole("switch", { name: "Light mode" }).click();
   await page.waitForFunction(() => document.documentElement.dataset.mode === "light");
   await assertNoOverflow(page, "desktop light react settings");
@@ -342,7 +342,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "Models" }).click();
   await dlg1.locator('[data-slot="alert"][role="alert"]').waitFor({ state: "visible" });
   assert.equal(await dlg1.getByRole("button", { name: "Save" }).count(), 0);
-  await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "Settings" }).click();
+  await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "General" }).click();
   await dlg1.getByRole("switch", { name: "Developer mode" }).click();
   await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "Developer" }).click();
   await dlg1.getByRole("tabpanel").getByText("No model calls recorded yet.").waitFor({ state: "visible" });
@@ -588,7 +588,7 @@ test("phone 390x844 & zh-CN: localized tabbed Settings modal and Game Settings S
 
   const mobileTabs = dialog.locator('div[role="tablist"]');
   // Phone horizontal tablist: ArrowRight moves BOTH selection and DOM focus with aria-controls/aria-labelledby linked!
-  await mobileTabs.getByRole("tab", { name: "\u8bbe\u7f6e" }).focus();
+  await mobileTabs.getByRole("tab", { name: "\u901a\u7528" }).focus();
   await page.keyboard.press("ArrowRight");
   const phoneRoving = await page.evaluate(() => {
     const active = document.activeElement as HTMLElement | null;
@@ -615,7 +615,7 @@ test("phone 390x844 & zh-CN: localized tabbed Settings modal and Game Settings S
   }
 
   // Verify DeveloperTab renders localized Chinese token labels and error badge (zero hardcoded English 'in / out' or 'unavailable').
-  await mobileTabs.getByRole("tab", { name: "\u8bbe\u7f6e" }).click();
+  await mobileTabs.getByRole("tab", { name: "\u901a\u7528" }).click();
   await page.route("**/debug*", (route) =>
     route.fulfill({
       status: 200,
@@ -750,7 +750,7 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
   );
 
   // 5. Switch language to zh-CN and verify localized null-unset button aria-label!
-  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Settings" }).click();
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "General" }).click();
   await dialog.getByRole("combobox", { name: "Language" }).click();
   await page.getByRole("option", { name: /\u4e2d\u6587|Chinese/ }).click();
   const zhDialog = page.getByRole("dialog", { name: "\u8bbe\u7f6e" });
@@ -758,7 +758,7 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
   await zhDialog.locator('nav[role="tablist"]').getByRole("tab", { name: "\u63d2\u4ef6" }).click();
   await zhDialog.getByRole("button", { name: "note\uff1a\u7f6e\u7a7a" }).waitFor({ state: "visible" });
   // Switch back to English before checking Permissions tab.
-  await zhDialog.locator('nav[role="tablist"]').getByRole("tab", { name: "\u8bbe\u7f6e" }).click();
+  await zhDialog.locator('nav[role="tablist"]').getByRole("tab", { name: "\u901a\u7528" }).click();
   await zhDialog.getByRole("combobox", { name: "\u8bed\u8a00" }).click();
   await page.getByRole("option", { name: /English/ }).click();
   await dialog.waitFor({ state: "visible" });

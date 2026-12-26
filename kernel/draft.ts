@@ -1,11 +1,41 @@
 import { fail, type Json } from "./contract.ts";
 import type { Shown, Change, Step } from "./contracts.ts";
 
+/** Ways back; they may leave an unfinished handoff behind, and are no action that could itself be undone. */
+const NAVIGATION_CALLS = new Set(["kernel@1/goto", "kernel@1/undo"]);
+export const isNavigationCall = (name: string): boolean => NAVIGATION_CALLS.has(name);
+export const isNavigationStep = (step: Pick<Step, "call">): boolean => NAVIGATION_CALLS.has(step.call.name);
+
+/** Follows parent links past navigation steps to the underlying content step (or null). */
+export function resolveStep(steps: readonly Pick<Step, "parent" | "call">[], at: number | null): number | null {
+  let cur = at;
+  while (cur !== null && isNavigationStep(steps[cur]!)) cur = steps[cur]!.parent;
+  return cur;
+}
+
+/** Precomputes resolved non-navigation step indices and real (non-navigation) parents in O(N). */
+export function resolveParents(steps: readonly Pick<Step, "parent" | "call">[]): {
+  resolved: (number | null)[];
+  realParent: (number | null)[];
+} {
+  const n = steps.length, resolved = new Array<number | null>(n), realParent = new Array<number | null>(n);
+  for (let i = 0; i < n; i++) {
+    const step = steps[i]!, nav = isNavigationStep(step), p = step.parent === null ? null : resolved[step.parent]!;
+    resolved[i] = nav ? p : i;
+    realParent[i] = nav ? null : p;
+  }
+  return { resolved, realParent };
+}
+
 export type Lookup = (plugin: string, key: string) => Json | undefined;
 
 function apply(value: Json | undefined, change: Change): Json {
   if (change.op === "set") return change.value;
-  return [...((value as Json[] | undefined) ?? []), change.value];
+  if (change.op === "append") return [...((value as Json[] | undefined) ?? []), change.value];
+  const next: Record<string, Json> = { ...((value as Record<string, Json> | undefined) ?? {}) };
+  if (change.op === "put") next[change.entry] = change.value;
+  else delete next[change.entry];
+  return next;
 }
 
 /** Changes that are not committed yet. Every call gets its own child, so a failed call leaves nothing. */
@@ -37,9 +67,15 @@ export class Draft {
   absorb(child: Draft): void {
     // Only calls running side by side can get here; keeping the last one would lose the other.
     const meanwhile = this.changes.slice(child.start);
-    for (const { plugin, key, op } of child.changes)
-      if (op === "set" && meanwhile.some((c) => c.plugin === plugin && c.key === key))
-        throw fail("conflict", `Two calls changed ${plugin}/${key} at the same time`);
+    for (const ch of child.changes) {
+      if (ch.op === "set" && meanwhile.some((c) => c.plugin === ch.plugin && c.key === ch.key))
+        throw fail("conflict", `Two calls changed ${ch.plugin}/${ch.key} at the same time`);
+      if (
+        (ch.op === "put" || ch.op === "del") &&
+        meanwhile.some((c) => c.plugin === ch.plugin && c.key === ch.key && (c.op === "set" || ((c.op === "put" || c.op === "del") && c.entry === ch.entry)))
+      )
+        throw fail("conflict", `Two calls changed ${ch.plugin}/${ch.key}[${ch.entry}] at the same time`);
+    }
     this.changes.push(...child.changes);
     this.shows.push(...child.shows);
   }
@@ -48,6 +84,7 @@ export class Draft {
 /** The stored steps of a game and the state at its last step. */
 export class History {
   readonly steps: Step[] = [];
+  private readonly depths: number[] = [];
   private state = new Map<string, Json>();
 
   constructor(steps: readonly Step[]) {
@@ -56,6 +93,11 @@ export class History {
   }
 
   readonly get: Lookup = (plugin, key) => this.state.get(`${plugin}/${key}`);
+
+  /** Number of steps along the active branch ending at `seq` (0 for step 0). */
+  depth(seq = this.steps.length - 1): number {
+    return seq >= 0 ? (this.depths[seq] ?? 0) : 0;
+  }
 
   add(step: Step): void {
     const head = this.steps.length - 1;
@@ -70,6 +112,7 @@ export class History {
     const parentIsEarlier = step.parent === null ? step.seq === 0 : step.parent < step.seq;
     if (step.seq !== head + 1 || !parentIsEarlier) throw fail("internal", `The save is damaged at step ${head + 1}`);
     this.steps.push(freeze(step));
+    this.depths.push(step.parent === null ? 0 : this.depths[step.parent]! + 1);
   }
 
   private stateAt(seq: number): Map<string, Json> {
@@ -100,10 +143,12 @@ export class History {
 function applyStep(state: Map<string, Json>, step: Step): void {
   for (const change of step.changes) {
     const key = `${change.plugin}/${change.key}`;
-    const list = state.get(key) as Json[] | undefined;
-    // This list belongs to this state alone; copying it at every step would take ever longer.
-    if (change.op === "append" && list) list.push(change.value);
-    else state.set(key, apply(list, change));
+    const prev = state.get(key);
+    // These containers belong to this state alone; copying them at every step would take ever longer.
+    if (change.op === "append" && Array.isArray(prev)) prev.push(change.value);
+    else if (change.op === "put" && prev && typeof prev === "object" && !Array.isArray(prev)) (prev as Record<string, Json>)[change.entry] = change.value;
+    else if (change.op === "del" && prev && typeof prev === "object" && !Array.isArray(prev)) delete (prev as Record<string, Json>)[change.entry];
+    else state.set(key, apply(prev, change));
   }
 }
 

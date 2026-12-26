@@ -7,6 +7,7 @@ import type { SchemaFormHandle, SchemaFormProps, SchemaReadResult } from "@/comp
 import { Button, IconButton } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { Slider } from "@/components/ui/slider.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
 import { useApp } from "@/state/app.tsx";
@@ -93,7 +94,7 @@ function buildFieldDraft(raw: SchemaNode, initial: Json | undefined, required: b
   if (type === "string") {
     const imgRef = isImageRef(initial);
     const text = imgRef ? initial.image : typeof current === "string" ? current : "";
-    const multiline = !imgRef && (key === "world" || key === "party" || key === "text" || text.includes("\n") || text.length > 100);
+    const multiline = !imgRef && (key === "world" || key === "party" || key === "text" || key === "note" || (spec.maxLength ?? 0) >= 200 || text.includes("\n") || text.length > 100);
     return { kind: "string", hadInitial, touched, edited: false, initialNull, text, isNull: nullable && !imgRef && current === null, imageRef: imgRef, multiline };
   }
 
@@ -429,7 +430,55 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, comp
 
     if (draft.kind === "number") {
       const isInt = type === "integer";
+      const stepNum = spec.multipleOf !== undefined && spec.multipleOf > 0 ? spec.multipleOf : isInt ? 1 : 0.1;
       const step = spec.multipleOf !== undefined ? String(spec.multipleOf) : isInt ? "1" : "any";
+      const useSlider = !nullable && spec.minimum !== undefined && spec.maximum !== undefined && spec.maximum > spec.minimum && spec.maximum - spec.minimum <= 1000;
+      if (useSlider) {
+        const parsed = Number(draft.text);
+        const cur = Number.isFinite(parsed) ? Math.min(spec.maximum!, Math.max(spec.minimum!, parsed)) : spec.minimum!;
+        return (
+          <SettingRow
+            key={key}
+            compact={compact}
+            label={label}
+            description={desc}
+            htmlFor={inputId}
+            control={
+              <div className={compact ? "flex w-full items-center gap-2 sm:w-48" : "flex w-full items-center gap-2.5 sm:w-56"}>
+                <Slider
+                  min={spec.minimum!}
+                  max={spec.maximum!}
+                  step={stepNum}
+                  value={[cur]}
+                  disabled={disabled}
+                  aria-label={`${label} slider`}
+                  onValueChange={(vals) => {
+                    if (vals[0] === undefined) return;
+                    draft.text = String(vals[0]);
+                    touchField();
+                  }}
+                  className="flex-1"
+                />
+                <Input
+                  id={inputId}
+                  type="number"
+                  className="covel-tabular h-7 w-16 shrink-0 px-1.5 text-center text-xs"
+                  value={draft.text}
+                  disabled={disabled}
+                  min={spec.minimum}
+                  max={spec.maximum}
+                  step={step}
+                  aria-label={label}
+                  onChange={(e) => {
+                    draft.text = e.target.value;
+                    touchField();
+                  }}
+                />
+              </div>
+            }
+          />
+        );
+      }
       return (
         <SettingRow
           key={key}

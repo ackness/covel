@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { fail, pick, translate, type Texts } from "#kernel";
-import type { SchemaNode } from "../web/messages.ts";
+import type { SchemaNode, ThemeSettingMeta } from "../web/messages.ts";
 import { sanitizeColor } from "../web/shared/appearance.ts";
 
 export const worldsFolder = join(import.meta.dirname, "../worlds");
@@ -277,4 +277,32 @@ export function missing(packs: Packs, ids: string[]) {
     if (!entry) return `Plugin ${id} is not installed`;
     if (entry.problem) return `${id}: ${entry.problem}`;
   }
+}
+
+/** Localizes declarative theme setting metadata for Web `/start` and Theme Studio preview. */
+export function localizeThemeSettings(
+  settings: Record<string, ThemeSettingSpec> | undefined,
+  language: string,
+): Record<string, ThemeSettingMeta> | undefined {
+  if (!settings || Object.keys(settings).length === 0) return undefined;
+  const textOf = (map: Record<string, string>, fallback: string) => pick(map, language) ?? Object.values(map)[0] ?? fallback;
+  return Object.fromEntries(
+    Object.entries(settings).map(([key, spec]) => {
+      const base = {
+        label: textOf(spec.label, key),
+        ...(spec.description ? { description: textOf(spec.description, "") } : {}),
+        ...(spec.cssVar ? { cssVar: spec.cssVar } : { attr: spec.attr! }),
+      };
+      if (spec.type === "enum") {
+        const optionLabels = spec.optionLabels
+          ? Object.fromEntries(Object.entries(spec.optionLabels).map(([opt, labels]) => [opt, textOf(labels, opt)]))
+          : undefined;
+        return [key, { ...base, type: "enum" as const, options: spec.options, default: spec.default, ...(optionLabels ? { optionLabels } : {}) }];
+      }
+      if (spec.type === "number") {
+        return [key, { ...base, type: "number" as const, default: spec.default, min: spec.min, max: spec.max, ...(spec.step !== undefined ? { step: spec.step } : {}), ...(spec.unit !== undefined ? { unit: spec.unit } : {}) }];
+      }
+      return [key, { ...base, type: spec.type, default: spec.default } as ThemeSettingMeta];
+    }),
+  );
 }

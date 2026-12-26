@@ -32,14 +32,14 @@
   "style_dialogue_high": "Share of dialogue: lean heavily on spoken dialogue and direct character exchanges, with brief action beats between lines.",
   "style_note": "Author's note: {note}",
   "style_note_clear": "Author's note: cleared; return to normal narration.",
-  "compact_rules": "You condense earlier turns of an interactive story in {language}. Write a concise, factual summary that preserves all proper names, locations, promises, clues, items gained or lost, relationships, injuries, and unresolved threads. Do not invent events or add commentary.",
-  "compact_first": "Summarize these earlier passages into a compact chronological story summary:\n\n{excerpt}",
-  "compact_update": "Update the existing story summary by folding in the newer passages below. Keep important earlier facts and drop only redundant detail.\n\nExisting summary:\n{previous}\n\nNewer passages:\n{excerpt}",
-  "summary_prefix": "[summary]\nStory so far (condensed from earlier turns):\n{summary}",
+  "compact_rules": "You condense a slice of an interactive story in {language} into a factual episode summary. Use four brief labeled sections when applicable (omit empty sections): Events, Decisions & Promises, Open Threads, State Changes. Preserve all proper names, places, clues, items, relationships, and injuries. Do not invent events or add commentary.",
+  "summary_prefix": "[summary]\nEarlier story episode:\n{summary}",
   "summary_ack": "Understood. I will keep these established events and details in mind as the story continues.",
   "summary_title": "Story summary",
   "summary_covered": "Condensed",
   "summary_turns": "{count, plural, one {1 turn} other {# turns}}",
   "opening_title": "Choose how the story begins",
-  "opening_choose": "Pick one of the openings first."
+  "opening_choose": "Pick one of the openings first.",
+  "compact_episode": "Summarize turns {from} to {until} into a standalone chronological episode summary:\n\n{excerpt}",
+  "hook_failed": "Background state or suggestions update did not finish; you can continue or retry this turn."
 }

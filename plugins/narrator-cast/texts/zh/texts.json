@@ -15,5 +15,10 @@
   "settings.strategy.round-robin": "按顺序轮换",
   "settings.strategy.smart": "智能选择（决策模型）",
   "opening_title": "选择故事的开端",
-  "opening_choose": "请先选择一个开端。"
+  "opening_choose": "请先选择一个开端。",
+  "compact_rules": "你需要用 {language} 将一段互动故事切片浓缩为客观的分段摘要。按需保留四个简短小节（空节可略）：关键事件、决定与承诺、未解伏笔、状态变化。务必保留所有人名、地名、线索、物品、人物关系与伤势，不编造也不添加评论。",
+  "compact_episode": "请将第 {from} 至第 {until} 回合浓缩为一段独立且按时间顺序排列的分段摘要：\n\n{excerpt}",
+  "summary_prefix": "[summary]\n前情分段摘要：\n{summary}",
+  "summary_ack": "明白，我将牢记这些既定经过与细节，继续讲述故事。",
+  "hook_failed": "本回合后台状态更新或行动建议未完成，可继续游玩或重试本回合。"
 }

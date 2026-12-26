@@ -11,5 +11,6 @@
     { "name": "May", "days": 31 }
   ],
   "weekdays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+  "turnsPerPart": 2,
   "rule": "Advance one period for a full club meeting, errand, rehearsal, or town outing. Brief hallway banter stays in the same period. Twenty-one days lead up to the Sea Breeze Culture Festival on Sunday, April 28."
 }

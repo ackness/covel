@@ -109,7 +109,7 @@ export async function startCovelServer(options: StartServerOptions): Promise<Run
         "--packs",
         packsDir,
       ],
-      { cwd: serverRoot, env, stdio: ["pipe", "pipe", "pipe"] },
+      { cwd: serverRoot, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
     );
 
     let pendingLine = "";

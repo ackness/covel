@@ -178,7 +178,7 @@ test("Reading preferences (streamText, updatesOpen, visibleMessages, reset), spe
   assert.equal(await page.locator(".story .prose-actions .speech-error").textContent(), "Mock TTS outage");
 
   // 5. Light mode + Data Reset restores defaults live + streamText back ON streams .live .prose.
-  dialog = await openGlobalSettings(page, "Settings");
+  dialog = await openGlobalSettings(page, "General");
   await dialog.getByRole("switch", { name: /Light mode|Dark mode/ }).click();
   await assertNoOverflow(page, "desktop light reading settings");
   await dialog.getByRole("tab", { name: "Data" }).click();

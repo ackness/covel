@@ -306,8 +306,8 @@ test("music@1 supports agent/player manual switch, semantic tags, one-shot cues,
   assert.ok((await h.game.call("kernel@1/undo", null)).ok);
   assert.equal((await curMusic()).mode, "muted");
 
-  // Player-pinned track via music@1/control stays locked across new turns even if bookkeeper tries music@1/auto or play.
-  assert.ok((await h.game.call("music@1/control", { mode: "manual", track: "storm-surge" })).ok);
+  // Player-pinned track via music@1/play stays locked across new turns even if bookkeeper tries music@1/auto or play.
+  assert.ok((await h.game.call("music@1/play", { track: "storm-surge" })).ok);
   const pinnedTurn = await h.turn("The harbor grows calm again.", "Quiet waters.", { name: "music@1/auto", input: null });
   assert.doesNotMatch(pinnedTurn.judge, /\[Music\]/);
   assert.equal((await curMusic()).mode, "manual");
@@ -315,11 +315,11 @@ test("music@1 supports agent/player manual switch, semantic tags, one-shot cues,
   assert.deepEqual(await soundOf(), { type: "sound", asset: "port/storm.ogg", loop: true });
   await h.turn("Keep sailing.", "Waves lap softly.", { name: "music@1/play", input: { track: "harbor-calm" } });
   assert.equal((await curMusic()).track, "storm-surge");
-  assert.ok((await h.game.call("music@1/control", { mode: "muted" })).ok);
+  assert.ok((await h.game.call("music@1/silence", null)).ok);
   await h.turn("A fog bell rings.", "Silence holds.", { name: "music@1/auto", input: null });
   assert.equal((await curMusic()).mode, "muted");
   assert.equal(await soundOf(), undefined);
-  assert.ok((await h.game.call("music@1/control", { mode: "auto" })).ok);
+  assert.ok((await h.game.call("music@1/auto", null)).ok);
   assert.equal((await curMusic()).mode, "auto");
   assert.deepEqual(await soundOf(), { type: "sound", asset: "port/harbor.ogg", loop: true });
 

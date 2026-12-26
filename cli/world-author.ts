@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, createKernel, definePlugin, fail, main as mainContract, pick, toFailure, type Json, type Plugin } from "#kernel";
@@ -9,13 +9,12 @@ import { models } from "../plugins/models/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { DATA_FILE, WORLD_SLUG, worldAuthor, worldPackSchema, type WorldPackData } from "../plugins/world-author/index.ts";
 import { checkPack } from "./check.ts";
-import { EXCLUSIVE_SLOTS, loadGameplayPacks } from "./gameplay.ts";
+import { characterPluginConflict, EXCLUSIVE_SLOTS, loadGameplayPacks } from "./gameplay.ts";
 import { statNoFollow } from "./host-io.ts";
-import { dirIdentity, updateManagedPackDirId, withPackLock, type CommitHooks } from "./install.ts";
-import { readModelsConfig, readSavedKeys } from "./models.ts";
+import { commitEditablePackDir, dirIdentity, listInstalledPacks, removeInstalledPack, withPackLock, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
+import { readLiveModelSource } from "./models.ts";
 import { findPacks, missing, parseJson, worldsFolder, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
-import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
 export const CODE_FILE = /\.(?:[cm]?[tj]s)$/i;
 export const SAFE_STATIC = /^[\w-]+(?:\.[\w-]+)*\.(?:css|webp|png|jpg|jpeg|gif|woff2|woff|ttf|otf|ogg|mp3|wav|webm|mp4)$/i;
@@ -94,22 +93,39 @@ export function worldPackVersion(packsDir: string, slug: string): string {
 /** Reads an editable user pure-data world pack into structured data (reusable by G3 world editor). */
 export const readWorldPackData = (packsDir: string, slug: string): WorldPackData => readEditablePack(packsDir, slug).data;
 
+/** Safely removes an editable user-authored pure-data world pack from packsDir (never built-in worlds). */
+export function removeEditableWorldPack(packsDir: string, slug: string, opts: { gamesFile?: string } = {}): { id: string } {
+  ensureSlug(slug);
+  const root = assertRealPacksDir(packsDir);
+  if (opts.gamesFile && listInstalledPacks(root, opts.gamesFile, false).some((p) => p.slug === slug)) {
+    openEditableFolder(root, slug);
+    removeInstalledPack({ slug, packsDir: root, gamesPath: opts.gamesFile });
+    return { id: slug };
+  }
+  withPackLock(root, opts.gamesFile, () => {
+    const { folder } = openEditableFolder(root, slug);
+    rmSync(folder, { recursive: true, force: false });
+  });
+  return { id: slug };
+}
+
 export function precheckPack(data: WorldPackData, packs: Packs): string[] {
   const { main, plugins } = data.manifest, miss = missing(packs, plugins);
+  const charConflict = characterPluginConflict(plugins);
   const errs = [
     ...(!plugins.includes(main) ? [`Main plugin ${main} must be listed in plugins`] : []),
     ...(plugins.filter((id) => EXCLUSIVE_SLOTS.main.includes(id)).length > 1 ? ["Choose only one narrator plugin"] : []),
     ...(plugins.filter((id) => EXCLUSIVE_SLOTS.combat.includes(id)).length > 1 ? ["Choose only one combat plugin"] : []),
-    ...(plugins.includes("official.character") && plugins.includes("official.persona") ? ["Choose only one player character plugin (official.character, official.persona)"] : []),
+    ...(charConflict ? [charConflict] : []),
     ...(miss ? [miss] : []),
   ];
   for (const [name, text] of Object.entries(data.files)) if (name.endsWith(".json")) try { JSON.parse(text); } catch { errs.push(`${name}: invalid JSON`); }
   return errs;
 }
 
-type SavedPack = { id: string; folder: string; files: string[]; title: Record<string, string> };
+type SavedPack = EditablePackCommitResult;
 type StageResult = { problems: string[]; commit?: () => SavedPack; cleanup: () => void };
-type StageOpts = { mode: "create" | "update"; gamesFile?: string; expectedVersion?: string; prechecked?: boolean; hooks?: CommitHooks };
+type StageOpts = { mode: "create" | "update"; gamesFile?: string; expectedVersion?: string; prechecked?: boolean; hooks?: CommitHooks; beforeCommit?: () => void };
 
 export async function stageAndValidate(packsDir: string, slug: string, data: WorldPackData, opts: StageOpts & { extraStaticDir?: string }): Promise<StageResult> {
   ensureSlug(slug);
@@ -154,35 +170,12 @@ export async function stageAndValidate(packsDir: string, slug: string, data: Wor
     }
     return {
       problems: [], cleanup,
-      commit: () => {
-        let keepBackup = false;
-        try {
-          return withPackLock(root, opts.gamesFile, () => {
-            const doRename = opts.hooks?.rename ?? renameSync, backup = join(tmpRoot, ".prev");
-            if (opts.mode === "create") {
-              if (readdirSync(root).some((n) => n.toLowerCase() === slug.toLowerCase())) throw fail("conflict", `World pack "${slug}" already exists`);
-              doRename(staged, target);
-            } else {
-              const { id: prevDirId } = openEditableFolder(root, slug, opts.expectedVersion ? "conflict" : "not_allowed");
-              if (opts.expectedVersion && hashEditableFolder(target, prevDirId) !== opts.expectedVersion) throw fail("conflict", `World pack "${slug}" changed while editing; reload and try again`);
-              const nextDirId = dirIdentity(staged);
-              if (!nextDirId) throw fail("unavailable", `Could not inspect world pack "${slug}"`);
-              doRename(target, backup);
-              try { doRename(staged, target); } catch (err) {
-                try { doRename(backup, target); } catch { keepBackup = true; throw fail("unavailable", `Failed to update world pack "${slug}" and could not restore backup; previous copy preserved at ${backup}`); }
-                throw err;
-              }
-              try {
-                updateManagedPackDirId({ packsDir: root, slug, gamesPath: opts.gamesFile, prevDirId, nextDirId, title: pick(parsed.manifest.title, "en") ?? Object.values(parsed.manifest.title)[0], hooks: opts.hooks });
-              } catch (err) {
-                try { doRename(target, staged); doRename(backup, target); } catch { keepBackup = true; throw fail("unavailable", `Failed to update install record for "${slug}" and could not restore backup; previous copy preserved at ${backup}`); }
-                throw err;
-              }
-            }
-            return { id: slug, folder: target, files: readdirSync(target).sort(), title: parsed.manifest.title };
-          });
-        } finally { if (!keepBackup) cleanup(); }
-      },
+      commit: () => commitEditablePackDir({
+        root, slug, staged, tmpRoot, mode: opts.mode, title: parsed.manifest.title,
+        gamesFile: opts.gamesFile, expectedVersion: opts.expectedVersion, hooks: opts.hooks,
+        beforeCommit: opts.beforeCommit, checkEditable: isEditableWorldPack, versionOf: worldPackVersion,
+        nonEditableCode: opts.expectedVersion ? "conflict" : "not_allowed", label: "World pack",
+      }),
     };
   } catch (error) { cleanup(); throw error; }
 }
@@ -208,10 +201,7 @@ export async function pluginSchemasFor(packsDir: string, ids: string[], gamesFil
 }
 
 const resolveModel = (modelsPath?: string, modelPlugin?: Plugin): Plugin =>
-  modelPlugin ?? models(() => {
-    const config = readModelsConfig(modelsPath);
-    return config ? { config, keys: modelsPath ? readSavedKeys(modelsPath) : {}, fetch: resolveProxyFetch(modelsPath), scrub: createProxyScrubber(modelsPath) } : {};
-  }, { fallback: modelDemo() });
+  modelPlugin ?? models(readLiveModelSource(modelsPath), { fallback: modelDemo() });
 
 export type CommitWrap = <R>(fn: () => Promise<R> | R) => Promise<R>;
 type AuthorBaseOpts = { packsDir: string; modelsPath?: string; gamesFile?: string; modelPlugin?: Plugin; commitWrap?: CommitWrap; hooks?: CommitHooks };

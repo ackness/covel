@@ -315,7 +315,7 @@ export function PacksTab() {
 
       <PanelSection title={t("installed_packs")}>
         {info.installedPacks.length === 0 ? (
-          <EmptyState icon={<Package aria-hidden="true" />} title={t("installed_packs")} />
+          <EmptyState icon={<Package aria-hidden="true" />} title={t("installed_packs_empty")} />
         ) : (
           <div className="space-y-2.5">
             {info.installedPacks.map((pack) => (

@@ -6,7 +6,7 @@ import { toFailure, translate, type Game, type Json, type ReadableBlock, type Re
 import { createProgram, forkGame, formPayload, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save, trySolveForm, type ReadableForm } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
 import { proposalCards } from "../web/shared/format.ts";
-import { applyGameplaySelection } from "./gameplay.ts";
+import { applyGameplaySelection, conflictsWithCharacter, shouldAutoEnablePersona } from "./gameplay.ts";
 import { describePlugins } from "./packs.ts";
 import { readTexts } from "./texts.ts";
 
@@ -191,10 +191,12 @@ async function start(): Promise<Game> {
   });
   const personaName = args["persona-name"]?.trim() ?? "";
   const personaText = args.persona?.trim() ?? "";
+  const persona = personaName || personaText ? { name: personaName, text: personaText } : undefined;
   const active = new Set([...start.plugins, ...start.with.flatMap((w) => w.on)]);
+  const autoPersona = shouldAutoEnablePersona(persona, active, packs);
   const withEntries =
-    (personaName || personaText) && !active.has("official.character")
-      ? [...start.with, { on: active.has("official.persona") ? [] : ["official.persona"], add: {}, set: { "official.persona": { name: personaName, text: personaText } } }]
+    persona && (autoPersona || (active.has("official.persona") && !conflictsWithCharacter("official.persona", active)))
+      ? [...start.with, { on: autoPersona ? ["official.persona"] : [], add: {}, set: { "official.persona": persona } }]
       : start.with;
   const id = args.new ? await freshId(kernel, basename(args.world)) : args.game;
   out(`${title} (--game ${id})\n`);
@@ -213,6 +215,7 @@ function printStory(): void {
 }
 printStory();
 game.subscribe((event) => {
+  if (event.type === "event") return;
   if (event.type === "preview") {
     if (!previewed) out("\n");
     previewed += event.text;
@@ -297,6 +300,32 @@ for await (const raw of createInterface({ input: process.stdin })) {
       const info = res.value as { formatted: string; rule?: string };
       out(`\n${info.formatted}${info.rule ? ` | ${info.rule}` : ""}\n`);
     } else report(res);
+  } else if (line === "/search" || line.startsWith("/search ")) {
+    const query = line.slice(7).trim();
+    const res = await game.call("history@1/search", { query, limit: 10, cursor: 0 });
+    if (res.ok) {
+      const data = res.value as { totalTurns: number; episodes: { from: number; until: number; text: string }[]; totalHits: number; hits: { turn: number; snippet: string }[] };
+      if (!query) {
+        out(`\n[${data.totalTurns} turns, ${data.episodes.length} episodes]\n`);
+        for (const ep of data.episodes) out(`- Turns ${ep.from + 1}-${ep.until}: ${ep.text.replace(/\s+/g, " ")}\n`);
+      } else if (data.hits.length === 0) out("\n(no matches)\n");
+      else {
+        out(`\n[${data.totalHits} matches]\n`);
+        for (const hit of data.hits) out(`#${hit.turn + 1}: ${hit.snippet}\n`);
+      }
+    } else report(res);
+  } else if (line === "/expand" || line.startsWith("/expand ")) {
+    const match = /^\/expand\s+(\d+)(?:\s+(\d+))?$/.exec(line);
+    if (!match) out(`${t("invalid_input")}\n`);
+    else {
+      const from = Math.max(0, Number(match[1]) - 1);
+      const until = match[2] ? Math.max(from + 1, Number(match[2])) : from + 1;
+      const res = await game.call("history@1/expand", { from, until });
+      if (res.ok) {
+        const data = res.value as { turns: { turn: number; player?: string; story: string }[] };
+        for (const item of data.turns) out(`\n--- #${item.turn + 1} ---\n${item.player ? `> ${item.player}\n` : ""}${item.story}\n`);
+      } else report(res);
+    }
   } else if (line === "/form" || line.startsWith("/form ")) {
     const match = /^\/form\s+(\d+)(?:\s+(.*))?$/.exec(line);
     const target = match ? forms[Number(match[1]) - 1] : undefined;
@@ -308,12 +337,21 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const count = /^\d+$/.test(rawCount) ? Number(rawCount) : 0;
     if (count < 1 || count > 20) out(`${t("invalid_input")}\n`);
     else {
+      const mainId = game.steps()[0]?.changes.find((c) => c.plugin === "kernel" && c.key === "main")?.value as string | undefined;
       autoStop = false;
       for (let i = 0; i < count && !autoStop; i++) {
         if (!game.canChange()) break;
         const views = await game.views();
         if (autoStop || !game.canChange() || views.some((v) => v.place === "focus" && (v.block.type === "choices" || v.block.type === "form"))) break;
-        await call("main@1/respond", { text: t("auto_prompt") });
+        const repeat = views
+          .filter((v) => v.place === "ideas" && v.plugin === mainId && v.block.type === "choices")
+          .flatMap((v) => (v.block.type === "choices" ? v.block.options : []))
+          .find((option) => option.repeat && option.call === "main@1/respond");
+        if (!repeat) {
+          if (i === 0) out(`${t("not_allowed")}\n`);
+          break;
+        }
+        await call(repeat.call, repeat.input);
         if (failed || autoStop || !game.canChange()) break;
       }
     }

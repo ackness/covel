@@ -62,8 +62,8 @@ function GraphSvg({
     return out;
   }, [base.pos, offsets, w, h]);
   const showAllEdgePills = expanded || focused !== undefined || data.nodes.length <= 7;
-  const labelFontSize = expanded ? 12 : data.nodes.length > 8 ? 10 : 10.5;
-  const maxNodeChars = expanded ? 18 : data.nodes.length > 8 ? 8 : 12;
+  const labelFontSize = expanded ? 12 : data.nodes.length > 8 ? 9 : 10.5;
+  const maxNodeChars = expanded ? 18 : data.nodes.length > 8 ? 6 : 12;
   const panRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const nodeDragRef = useRef<{ id: string; startX: number; startY: number; baseRx: number; baseRy: number; moved: boolean } | null>(null);
   const suppressNodeClickRef = useRef(false);
@@ -250,7 +250,7 @@ function GraphSvg({
  * Accessible, interactive SVG network of people and factions with crossing-minimizing auto layout,
  * draggable node adjustment, and an expandable full-view Dialog paired with an accessible connection list.
  */
-export function RelationsGraph({ data, title }: { data: RelationsGraphData; title: string }) {
+export function RelationsGraph({ data, title, pluginId }: { data: RelationsGraphData; title: string; pluginId?: string }) {
   const { t } = useApp();
   const [focused, setFocused] = useState<string | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
@@ -332,7 +332,7 @@ export function RelationsGraph({ data, title }: { data: RelationsGraphData; titl
 
   return (
     <>
-      <section role="region" aria-label={title} data-slot="relations-graph" data-plugin="official.relations" className="card rel-graph-card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-border bg-card p-3 shadow-[var(--card-shadow)]">
+      <section role="region" aria-label={title} data-slot="relations-graph" data-plugin={pluginId ?? "official.relations"} className="card rel-graph-card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-border bg-card p-3 shadow-[var(--card-shadow)]">
         <div className="flex items-center justify-between gap-2">
           <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">{title}</h2>
           <div className="flex shrink-0 items-center gap-0.5">

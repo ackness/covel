@@ -41,6 +41,7 @@ function readStoredPanelWidth(): number | null {
 export type SidePanelProps = {
   world: WorldInfo | undefined;
   studioKind?: "world" | "theme" | "plugin";
+  relationsPlugin?: string;
   encodedId: string;
   seen: number;
   status: readonly ViewBlock[];
@@ -73,6 +74,7 @@ type SideTabContentProps = {
   busy: boolean;
   pendingChoiceKey?: string | null;
   onChoose: ChooseHandler;
+  relationsPlugin?: string;
   relationsTitle: string;
   graphState: GraphState;
   graphKey: string;
@@ -93,6 +95,7 @@ function SideTabContent({
   busy,
   pendingChoiceKey,
   onChoose,
+  relationsPlugin,
   relationsTitle,
   graphState,
   graphKey,
@@ -125,16 +128,20 @@ function SideTabContent({
     );
   }
 
+  const isRelationsTab = Boolean(relationsPlugin && id === relationsPlugin);
   const graphMatches = graphState.key === graphKey;
   const graphData = graphMatches ? graphState.data : null;
-  const items = grouped.get(id) ?? [];
+  const skipDuplicateRelations = isRelationsTab && Boolean(graphData && graphData.nodes.length > 0);
+  const items = skipDuplicateRelations
+    ? (grouped.get(id) ?? []).filter((item) => item.block.type !== "card")
+    : (grouped.get(id) ?? []);
   const keys = viewBlockKeys(items, `panel:${id}:`);
 
   return (
     <>
-      {id === "official.relations" ? (
+      {isRelationsTab ? (
         graphData && graphData.nodes.length > 0 ? (
-          <RelationsGraph data={graphData} title={relationsTitle} />
+          <RelationsGraph data={graphData} title={relationsTitle} pluginId={relationsPlugin} />
         ) : graphMatches && graphState.status === "error" ? (
           <div
             data-slot="relations-error"
@@ -181,6 +188,7 @@ function SideTabContent({
 export function SidePanel({
   world,
   studioKind,
+  relationsPlugin,
   encodedId,
   seen,
   status,
@@ -291,12 +299,16 @@ export function SidePanel({
     setPoppedTab(null);
   }, [activePopped, handleSelectTab]);
 
-  /* Load relations graph through `session.callDirect` so public-mode 404 restores automatically. */
-  const relationsBlocks = grouped.get("official.relations");
-  const graphKey = `${encodedId}:${relationsBlocks?.length ?? 0}:${JSON.stringify(relationsBlocks ?? [])}`;
-  const needGraph =
-    (activeTab === "official.relations" || activePopped === "official.relations") &&
-    Boolean(relationsBlocks && relationsBlocks.length > 0 && encodedId);
+  /* Load relations graph through `relations@1` contract capability, refreshing whenever `seen` advances. */
+  const relationsBlocks = relationsPlugin ? grouped.get(relationsPlugin) : undefined;
+  const graphKey = relationsPlugin ? `${encodedId}:${relationsPlugin}:${seen}` : "";
+  const needGraph = Boolean(
+    relationsPlugin &&
+    encodedId &&
+    (activeTab === relationsPlugin || activePopped === relationsPlugin) &&
+    relationsBlocks &&
+    relationsBlocks.length > 0,
+  );
 
   useEffect(() => {
     if (!needGraph) return;
@@ -304,9 +316,9 @@ export function SidePanel({
     setGraphState((prev) =>
       prev.key === graphKey && prev.status === "ready"
         ? prev
-        : { key: graphKey, status: "loading", data: prev.key === graphKey ? prev.data : null },
+        : { key: graphKey, status: "loading", data: null },
     );
-    void callDirect("relations@1/list", null).then((res) => {
+    void callDirect("relations@1/list", null, seen).then((res) => {
       if (!alive) return;
       if (res.ok && res.value && typeof res.value === "object" && "nodes" in res.value) {
         setGraphState({ key: graphKey, status: "ready", data: res.value as RelationsGraphData });
@@ -317,7 +329,7 @@ export function SidePanel({
     return () => {
       alive = false;
     };
-  }, [needGraph, graphKey, graphRetry, callDirect]);
+  }, [needGraph, encodedId, relationsPlugin, seen, graphKey, graphRetry, callDirect]);
 
   const commitWidth = useCallback((next: number | null) => {
     if (next === null) {
@@ -385,14 +397,14 @@ export function SidePanel({
 
   const loadingLabel = t("asset_loading");
   const failedLabel = t("asset_failed");
-  const relationsTitle = tabTitle("official.relations");
+  const relationsTitle = relationsPlugin ? tabTitle(relationsPlugin) : "";
 
   const statusKeys = useMemo(() => viewBlockKeys(status, "status:"), [status]);
 
   const renderSideBody = (allowPopOut: boolean) => (
     <div className="@container/side flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
       {status.length > 0 ? (
-        <div className="side-status min-w-0 space-y-2.5 border-b border-border p-3.5">
+        <div className="side-status max-h-[30vh] min-w-0 space-y-2.5 overflow-y-auto border-b border-border p-3.5">
           {status.map((item, i) => (
             <BlockView
               key={statusKeys[i]!}
@@ -482,6 +494,7 @@ export function SidePanel({
                     busy={busy}
                     pendingChoiceKey={pendingChoiceKey}
                     onChoose={onChoose}
+                    relationsPlugin={relationsPlugin}
                     relationsTitle={relationsTitle}
                     graphState={graphState}
                     graphKey={graphKey}
@@ -602,6 +615,7 @@ export function SidePanel({
             busy={busy}
             pendingChoiceKey={pendingChoiceKey}
             onChoose={onChoose}
+            relationsPlugin={relationsPlugin}
             relationsTitle={relationsTitle}
             graphState={graphState}
             graphKey={graphKey}

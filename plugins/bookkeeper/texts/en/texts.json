@@ -1,0 +1,4 @@
+{
+  "prose_retry": "Reply used prose instead of tool calls or \"none\". Call every matching tool directly, or answer only: none",
+  "already_applied": "Already applied (do not repeat)"
+}

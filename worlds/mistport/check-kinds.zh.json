@@ -1,6 +1,6 @@
 [
-  { "id": "investigate", "about": "勘查信件、账簿、潮痕与隐藏线索" },
-  { "id": "appraise", "about": "辨识活性遗物、雾蚀征兆与造者铭文" },
-  { "id": "parley", "about": "在港口各方势力间周旋、谈判或套话" },
-  { "id": "stealth", "about": "避开封潮巡逻、栈桥眼线或浓雾中的雾兽" }
+  { "id": "investigate", "label": "勘查", "about": "勘查信件、账簿、潮痕与隐藏线索" },
+  { "id": "appraise", "label": "鉴定", "about": "辨识活性遗物、雾蚀征兆与造者铭文" },
+  { "id": "parley", "label": "周旋", "about": "在港口各方势力间周旋、谈判或套话" },
+  { "id": "stealth", "label": "潜行", "about": "避开封潮巡逻、栈桥眼线或浓雾中的雾兽" }
 ]

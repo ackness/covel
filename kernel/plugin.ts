@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { Client, Contract, Json, Methods } from "./contract.ts";
+import type { Caller, Client, Contract, Json, Methods } from "./contract.ts";
 import type { BlockInput } from "./contracts.ts";
 import type { Values } from "./texts.ts";
 
@@ -21,12 +21,22 @@ export function appendOnly<T extends z.ZodType>(item: T): AppendOnly<T> {
   return { appendOnly: true, item };
 }
 
-/** Every plain state value needs a default, so a new game has a state without setup code. */
-export type StateSpec = Record<string, z.ZodDefault<any> | AppendOnly<any>>;
+/** Keyed map state: each put/del stores only one entry delta in the step log and supports O(1) entry lookup. */
+export type Keyed<T extends z.ZodType> = { keyed: true; value: T };
+export function keyed<T extends z.ZodType>(value: T): Keyed<T> {
+  return { keyed: true, value };
+}
 
-type ValueOf<S> = S extends AppendOnly<infer T> ? z.output<T>[] : S extends z.ZodType ? z.output<S> : never;
+/** Every plain state value needs a default, so a new game has a state without setup code. */
+export type StateSpec = Record<string, z.ZodDefault<any> | AppendOnly<any> | Keyed<any>>;
+
+type ValueOf<S> = S extends AppendOnly<infer T> ? z.output<T>[] : S extends Keyed<infer T> ? Record<string, z.output<T>> : S extends z.ZodType ? z.output<S> : never;
 type ItemOf<S> = S extends AppendOnly<infer T> ? z.input<T> : never;
+type EntryInOf<S> = S extends Keyed<infer T> ? z.input<T> : never;
+type EntryOutOf<S> = S extends Keyed<infer T> ? z.output<T> : never;
 type ListKey<S> = { [K in keyof S]: S[K] extends AppendOnly<any> ? K : never }[keyof S] & string;
+type KeyedKey<S> = { [K in keyof S]: S[K] extends Keyed<any> ? K : never }[keyof S] & string;
+type PlainKey<S> = Exclude<keyof S & string, ListKey<S> | KeyedKey<S>>;
 
 /** What a world tells the plugin. Lists with `.meta({ grows: true })` can grow, and fields with `.meta({ player: true })` can change in a running game. */
 export type SettingsSpec = z.ZodObject<any, any>;
@@ -35,13 +45,27 @@ export type Ctx<U = {}, S extends StateSpec = {}, G extends SettingsSpec | undef
   use: { [K in keyof U]: ClientOf<U[K]> };
   state: {
     get<K extends keyof S & string>(key: K): Promise<ValueOf<S[K]>>;
-    set<K extends Exclude<keyof S & string, ListKey<S>>>(key: K, value: ValueOf<S[K]>): Promise<void>;
+    /** O(1) length of an append-only list without cloning its items. */
+    len<K extends ListKey<S>>(key: K): Promise<number>;
+    /** Returns a cloned slice of an append-only list (supports negative indices like Array.prototype.slice). */
+    slice<K extends ListKey<S>>(key: K, start?: number, end?: number): Promise<ValueOf<S[K]>>;
+    /** O(1) single-entry lookup on a keyed map without cloning the full record. */
+    entry<K extends KeyedKey<S>>(key: K, entry: string): Promise<EntryOutOf<S[K]> | undefined>;
+    set<K extends PlainKey<S>>(key: K, value: ValueOf<S[K]>): Promise<void>;
     append<K extends ListKey<S>>(key: K, item: ItemOf<S[K]>): Promise<void>;
+    put<K extends KeyedKey<S>>(key: K, entry: string, value: EntryInOf<S[K]>): Promise<void>;
+    del<K extends KeyedKey<S>>(key: K, entry: string): Promise<void>;
   };
+  /** Who invoked this contract method: "player", "model", "plugin", or "kernel". */
+  caller: Caller;
+  /** Active branch step coordinates: next seq/depth while writing, current head seq/depth while reading. */
+  step: Readonly<{ seq: number; depth: number }>;
   /** Add something to the story. */
   show(block: BlockInput): Promise<void>;
   /** Text shown while the step is still running; it is not saved. */
   preview(text: string): Promise<void>;
+  /** Typed ephemeral event emitted while a step is running; not saved to the step log. */
+  emit(kind: string, data: Json): Promise<void>;
   /** The language of this game, such as "en" or "zh-CN". */
   language: string;
   /** One of this plugin's texts in that language, for the model. For players, put the key in a block instead. */

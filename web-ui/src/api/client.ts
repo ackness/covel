@@ -1,6 +1,7 @@
 import type { Failure, Json, Result } from "#kernel";
 import type {
   Branch, CatalogPackView, Choice, DebugReportView, ExternalPluginPermission, GameplayPackView,
+  HistoryEpisode, HistoryExpandResult, HistoryHit, HistorySearchResult, HistoryTurnView,
   InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
   Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, ViewBlock, WorldEditorState,
 } from "../../../web/messages.ts";
@@ -15,6 +16,7 @@ export type Screen = Extract<ScreenEvent, { type: "screen" }>;
 export type ViewsEvent = Extract<ScreenEvent, { type: "views" }>;
 export type {
   Branch, CatalogPackView, Choice, DebugReportView, ExternalPluginPermission, GameplayPackView,
+  HistoryEpisode, HistoryExpandResult, HistoryHit, HistorySearchResult, HistoryTurnView,
   InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
   Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, ViewBlock, WorldEditorState,
 };

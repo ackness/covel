@@ -45,6 +45,7 @@ export const studio = defineContract("studio@1", {
         status: z.array(studioPreviewBlockSchema),
         panel: z.array(studioPreviewBlockSchema),
         problems: z.array(z.string()),
+        relationsPlugin: z.string().optional(),
       }),
       effect: "read",
       callers: ["player", "plugin"],

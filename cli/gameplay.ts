@@ -33,6 +33,34 @@ export type GameplaySelection = {
   without?: string[];
 };
 
+export const CHARACTER_PLUGINS = ["official.character", "official.persona"] as const;
+export const CHARACTER_CONFLICT = "Choose only one player character plugin (official.character, official.persona)";
+
+/** Returns a validation error when mutually exclusive player character plugins are both active. */
+export function characterPluginConflict(plugins: Iterable<string>): string | undefined {
+  let seen = 0;
+  for (const id of new Set(plugins)) if ((CHARACTER_PLUGINS as readonly string[]).includes(id) && ++seen > 1) return CHARACTER_CONFLICT;
+  return undefined;
+}
+
+/** True when enabling `id` conflicts with another already-active player character plugin. */
+export function conflictsWithCharacter(id: string, active: ReadonlySet<string>): boolean {
+  return (CHARACTER_PLUGINS as readonly string[]).includes(id) && CHARACTER_PLUGINS.some((other) => other !== id && active.has(other));
+}
+
+/** Determines whether `official.persona` should be auto-enabled for a new game given persona values and active plugins. */
+export function shouldAutoEnablePersona(
+  persona: Record<string, Json> | undefined,
+  activeIds: ReadonlySet<string>,
+  packs?: Packs,
+): boolean {
+  const hasPersona = Boolean(
+    persona && ((typeof persona.name === "string" && persona.name.trim()) || (typeof persona.text === "string" && persona.text.trim())),
+  );
+  if (!hasPersona || activeIds.has("official.persona") || conflictsWithCharacter("official.persona", activeIds)) return false;
+  return !packs || Boolean(packs.plugins.get("official.persona") && !packs.plugins.get("official.persona")!.problem);
+}
+
 const gameplayFile = join(import.meta.dirname, "gameplay.json");
 
 function validatePluginSet(plugins: string[], mainId: string, worldMain: string, packs: Packs): void {
@@ -43,8 +71,8 @@ function validatePluginSet(plugins: string[], mainId: string, worldMain: string,
   if (mains.length > 1) throw fail("invalid_input", `Choose only one narrator plugin (${mains.join(", ")})`);
   const combats = plugins.filter((id) => EXCLUSIVE_SLOTS.combat.includes(id));
   if (combats.length > 1) throw fail("invalid_input", `Choose only one combat plugin (${combats.join(", ")})`);
-  if (plugins.includes("official.character") && plugins.includes("official.persona"))
-    throw fail("invalid_input", "Choose only one player character plugin (official.character, official.persona)");
+  const charConflict = characterPluginConflict(plugins);
+  if (charConflict) throw fail("invalid_input", charConflict);
   const problem = missing(packs, plugins);
   if (problem) throw fail("not_allowed", problem);
 }
@@ -113,11 +141,7 @@ export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Pa
   const nextWith = start.with.map((extra) => {
     const origOn = extra.on ?? [];
     const on = origOn.filter((id) => {
-      if (dropped.has(id)) { excluded.add(id); return false; }
-      if ((id === "official.persona" && active.has("official.character")) || (id === "official.character" && active.has("official.persona"))) {
-        excluded.add(id);
-        return false;
-      }
+      if (dropped.has(id) || conflictsWithCharacter(id, active)) { excluded.add(id); return false; }
       const slot = pluginSlot(id);
       if (slot && occupiedSlots.has(slot) && !active.has(id)) { excluded.add(id); return false; }
       active.add(id);
@@ -146,6 +170,7 @@ export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Pa
     const carried: Record<string, Json> = {};
     if (typeof prev?.world === "string") carried.world = prev.world;
     if (Array.isArray(prev?.openings)) carried.openings = prev.openings;
+    if (typeof prev?.compactAt === "number") carried.compactAt = prev.compactAt;
     if (Object.keys(carried).length > 0) nextSettings[nextMain] = carried;
   }
   const first = start.first && nextPlugins.includes(start.first) ? start.first : undefined;

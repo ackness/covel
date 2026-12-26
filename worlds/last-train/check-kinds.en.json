@@ -1,7 +1,7 @@
 [
-  { "id": "stamina", "about": "Wading rising water, climbing emergency stairs, or supporting a passenger" },
-  { "id": "mechanics", "about": "Forcing latched doors, working seat breakers, tuning the radio, or cranking the bypass wheel" },
-  { "id": "wayfinding", "about": "Reading stencilled cross-passage numbers and keeping bearings on the dark walkway" },
-  { "id": "insight", "about": "Checking timestamps and photo details, or spotting what someone is holding back" },
-  { "id": "rapport", "about": "Holding a frightened carriage together and persuading stubborn strangers to cooperate" }
+  { "id": "stamina", "label": "Stamina", "about": "Wading rising water, climbing emergency stairs, or supporting a passenger" },
+  { "id": "mechanics", "label": "Mechanics", "about": "Forcing latched doors, working seat breakers, tuning the radio, or cranking the bypass wheel" },
+  { "id": "wayfinding", "label": "Wayfinding", "about": "Reading stencilled cross-passage numbers and keeping bearings on the dark walkway" },
+  { "id": "insight", "label": "Insight", "about": "Checking timestamps and photo details, or spotting what someone is holding back" },
+  { "id": "rapport", "label": "Rapport", "about": "Holding a frightened carriage together and persuading stubborn strangers to cooperate" }
 ]

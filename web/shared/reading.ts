@@ -25,8 +25,17 @@ export function setReadingPref<K extends keyof ReadingPrefs>(key: K, value: Read
   if (typeof dispatchEvent === "function") dispatchEvent(new Event("covel:reading"));
 }
 
+const AUTO_LONG_THRESHOLD = 120;
+const AUTO_LONG_WINDOW = 100;
+
 export function visibleWindow(total: number, limit: VisibleMessages, extra = 0): { start: number; hidden: number } {
-  if (limit === "all" || total <= 0) return { start: 0, hidden: 0 };
+  if (total <= 0) return { start: 0, hidden: 0 };
+  if (limit === "all") {
+    if (total <= AUTO_LONG_THRESHOLD) return { start: 0, hidden: 0 };
+    const keep = AUTO_LONG_WINDOW + Math.max(0, Math.trunc(extra));
+    const start = Math.max(0, total - keep);
+    return { start, hidden: start };
+  }
   const keep = limit + Math.max(0, Math.trunc(extra));
   const start = Math.max(0, total - keep);
   return { start, hidden: start };

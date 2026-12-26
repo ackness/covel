@@ -1,8 +1,8 @@
 [
-  { "id": "might", "about": "Forcing bronze doors, climbing, lifting heavy stone, or prying rusted mechanisms" },
-  { "id": "agility", "about": "Moving silently, dodging falling masonry, picking locks, or crossing slick ledges" },
-  { "id": "endurance", "about": "Enduring marsh cold, black water, poison, or long marches underground" },
-  { "id": "wits", "about": "Reading lamp-script, recalling legends, solving floor-tile puzzles, or studying seals" },
-  { "id": "insight", "about": "Spotting ambushes, hidden doors, counterweighted tiles, or reading motives" },
-  { "id": "presence", "about": "Persuading villagers, steadying allies, or bargaining with the barrow's dead" }
+  { "id": "might", "label": "Might", "about": "Forcing bronze doors, climbing, lifting heavy stone, or prying rusted mechanisms" },
+  { "id": "agility", "label": "Agility", "about": "Moving silently, dodging falling masonry, picking locks, or crossing slick ledges" },
+  { "id": "endurance", "label": "Endurance", "about": "Enduring marsh cold, black water, poison, or long marches underground" },
+  { "id": "wits", "label": "Wits", "about": "Reading lamp-script, recalling legends, solving floor-tile puzzles, or studying seals" },
+  { "id": "insight", "label": "Insight", "about": "Spotting ambushes, hidden doors, counterweighted tiles, or reading motives" },
+  { "id": "presence", "label": "Presence", "about": "Persuading villagers, steadying allies, or bargaining with the barrow's dead" }
 ]

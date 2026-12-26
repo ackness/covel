@@ -185,13 +185,13 @@ export function DeveloperTab() {
           </div>
 
           <div className="space-y-1">
-            <span className="text-xs text-muted-foreground">{t("debug_calls_count", { count: maxVal })}</span>
+            <span className="text-xs text-muted-foreground">{t("debug_max_records")}</span>
             <Select
               value={String(maxVal)}
               disabled={savingRetention}
               onValueChange={(val) => void saveRetention(daysVal, Number(val))}
             >
-              <SelectTrigger aria-label={t("debug_calls_count", { count: maxVal })}>
+              <SelectTrigger aria-label={t("debug_max_records")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

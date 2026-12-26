@@ -290,11 +290,18 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
   .provide(view, {
     async show(_, ctx) {
       const now = await ctx.state.get("now");
-      const row = (v: Value) => { const at = now[v.id] ?? v.start; return { name: v.name, value: words(ctx, v, at), share: "stages" in v ? undefined : (at - v.min) / (v.max - v.min) }; };
+      const row = (v: Value) => {
+        const at = now[v.id] ?? v.start;
+        return { name: v.name, value: words(ctx, v, at), share: "stages" in v || (v.min < 0 && v.max > 0) ? undefined : (at - v.min) / (v.max - v.min) };
+      };
       const personRow = (v: Value) => {
         const at = now[v.id] ?? v.start;
         if ("stages" in v) return { name: v.name, value: v.stages[at]!, share: v.stages.length > 1 ? at / (v.stages.length - 1) : 1 };
-        return { name: v.name, value: { key: "level_val", values: { level: levelOf(ctx, v, at)!.token, value: at } }, share: (at - v.min) / (v.max - v.min) };
+        return {
+          name: v.name,
+          value: { key: "level_val", values: { level: levelOf(ctx, v, at)!.token, value: at } },
+          share: v.min < 0 && v.max > 0 ? undefined : (at - v.min) / (v.max - v.min),
+        };
       };
       const visible = all(ctx).filter((v) => !v.hidden);
       const statusRows = visible.filter((v) => !v.world && !v.person).map(row);

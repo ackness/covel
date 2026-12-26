@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { Textarea } from "@/components/ui/textarea.tsx";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import type { ChooseHandler } from "./Prose.tsx";
@@ -570,23 +571,37 @@ export function FormBlock({
       );
     }
 
+    const longText = !block.inline && (field.name === "look" || field.name === "note" || String(field.value ?? "").length > 28);
     return (
       <div key={field.name} data-slot="form-field" data-field={field.name} className="min-w-0 space-y-1">
         <span className="block truncate text-[11px] font-medium text-muted-foreground">{field.label}</span>
-        <Input
-          value={strVal}
-          disabled={disabled || submitting}
-          placeholder={field.placeholder}
-          aria-label={field.label}
-          onChange={(e) => setFieldValue(field.name, e.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-              event.preventDefault();
-              if (canSubmit) submitValues({ ...values, [field.name]: strVal });
-            }
-          }}
-          className="h-8 w-full min-w-0 px-2.5 text-xs"
-        />
+        {longText ? (
+          <Textarea
+            autoGrow
+            rows={2}
+            value={strVal}
+            disabled={disabled || submitting}
+            placeholder={field.placeholder}
+            aria-label={field.label}
+            onChange={(e) => setFieldValue(field.name, e.target.value)}
+            className="min-h-[3.25rem] w-full min-w-0 px-2.5 py-1.5 text-xs"
+          />
+        ) : (
+          <Input
+            value={strVal}
+            disabled={disabled || submitting}
+            placeholder={field.placeholder}
+            aria-label={field.label}
+            onChange={(e) => setFieldValue(field.name, e.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                event.preventDefault();
+                if (canSubmit) submitValues({ ...values, [field.name]: strVal });
+              }
+            }}
+            className="h-8 w-full min-w-0 px-2.5 text-xs"
+          />
+        )}
       </div>
     );
   };

@@ -89,7 +89,7 @@ test("story-fight-story preserves cache prefix, survives restart/goto/flee, and 
   down.hook(({ purpose }) => { if (purpose === "judge") throw new Error("down"); });
   await play(dg, "main@1/respond", { text: "I start a fight" });
   assert.ok(down.requests.some(({ purpose }) => purpose === "judge"));
-  assert.match(texts(dg).at(-1)!, /A wolf steps out/);
+  assert.match(texts(dg).slice(-2).join("\n"), /A wolf steps out[\s\S]*Background state or suggestions update did not finish/);
   assert.ok(!(await fighting(dg)));
 });
 
@@ -364,7 +364,7 @@ test("CLI /roll, /r, /time, budgeted focus form auto & /auto pause, and solveFor
   const timeRes = runPlay(["--games", games, "--language", "en", "--world", "last-train", "--game", "t1"], "/time\n/quit\n");
   assert.equal(timeRes.status, 0, timeRes.stderr);
   assert.doesNotMatch(timeRes.stdout, /^\s*!/m);
-  assert.match(timeRes.stdout, /Year 2026, November 16 \(Monday\), 00:06 \| Each slot is fifteen minutes/);
+  assert.match(timeRes.stdout, /November 16, 2026 \(Monday\), 00:06 \| Each slot is fifteen minutes/);
 
   // Lantern Barrow budgeted 27-point-buy focus form: /auto pauses, `auto` submits allocation cleanly.
   const barrow = runPlay(["--games", games, "--language", "en", "--world", "lantern-barrow", "--game", "b1"], "1\n1\n/auto 2\nauto\nI am Rowan.\n/quit\n");

@@ -17,6 +17,7 @@ export type StudioPreviewResult = {
   status: { plugin: string; block: Json }[];
   panel: { plugin: string; block: Json }[];
   relations: { nodes: z.output<typeof relationNodeSchema>[]; edges: z.output<typeof relationEdgeSchema>[] };
+  relationsPlugin?: string;
   problems: string[];
   plugins: string[];
   fileCount: number;
@@ -102,25 +103,14 @@ const STUDIO_TOOLS = [
 
 function systemPrompt(ctx: C, meta: StudioMeta, host: StudioHost): string {
   const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
-  const kindRule = meta.kind === "theme"
-    ? "2. Theme packs contain only theme.json, theme.css, and static assets. Never use !important, @import, external/data URLs, or scripts; style semantic CSS tokens and [data-slot=...] hooks (read theme.guide and inspect theme.manifest)."
-    : meta.kind === "plugin"
-      ? "2. Plugin packs run inside QuickJS sandbox (plugin.json, index.ts, relative .ts files, texts/<lang>/texts.json). Import ONLY #kernel, #contracts/*, zod, and local relative files -- never Node/fs/net/AI-SDK. Code is validated statically on edit_files and NEVER auto-executed; remind the user to review uses + digest, click Dry-run, and grant consent in Permissions after Save."
-      : "2. Never write executable code (.ts/.js) into a world pack; world packs are strictly pure-data world.json + .md/.json files.";
-  return [
-    `You are Covel Pack Studio, a focused authoring agent editing a Covel V3 ${meta.kind} pack draft (slug: "${meta.slug}", pack language: "${meta.language}").`,
-    "You are NOT playing a story. Every turn edits, inspects, or explains this pack draft only.",
-    `Respond to the user in ${language}. Keep replies concise, concrete, and structured around what changed.`,
-    "Rules:",
-    "1. Call inspect_schema before writing unfamiliar manifests or plugin settings, and call read_guide when you need exact Covel rules.",
-    kindRule,
-    "3. Keep all ids, references, numbers, and translations consistent. Never invent fake binary asset filenames not listed by list_files.",
-    "4. Always verify edits: edit_files runs pack validation automatically. If problems remain, fix them in the next tool call before answering.",
-    "5. You cannot write directly to the user's disk library; remind the user to click Save when ready.",
-    "",
-    "Available guide topics for read_guide:",
-    host.guideCatalog(),
-  ].join("\n");
+  return ctx.t("prompt_system", {
+    kind: meta.kind,
+    slug: meta.slug,
+    packLanguage: meta.language,
+    language,
+    kindRule: ctx.t(`prompt_kind_${meta.kind}`),
+    guideCatalog: host.guideCatalog(),
+  });
 }
 
 function demoFallbackPatch(meta: StudioMeta, patches: readonly StudioPatch[], host: StudioHost, text: string): StudioPatch {
@@ -184,11 +174,13 @@ export function studioPlugin(host: StudioHost) {
         const files = host.listFiles(meta, patches);
         const problems = await ctx.state.get("lastProblems");
         const snapshotSummary = `[draft slug=${meta.slug} kind=${meta.kind} lang=${meta.language} files=${files.map((f) => f.path).join(",")}${problems.length ? ` problems=${problems.length}` : " check=ok"}]`;
+        // Append the latest draft snapshot to the tail of the current user message and persist it verbatim so cross-turn prefixes stay byte-identical.
+        const userMessage = `${text}\n\n${snapshotSummary}`;
 
         const messages: Message[] = [
           { role: "system", text: systemPrompt(ctx, meta, host) },
           ...past.map((h) => ({ role: h.role, text: h.text })),
-          { role: "user", text: `${snapshotSummary}\n\n${text}` },
+          { role: "user", text: userMessage },
         ];
 
         const applied: StudioPatch[] = [];
@@ -288,10 +280,7 @@ export function studioPlugin(host: StudioHost) {
             }
           }
           if (round === MAX_TOOL_ROUNDS - 1) {
-            messages.push({
-              role: "user",
-              text: "All tool calls are finished and no more tools are available. Summarize concisely for the user what changed in this draft, current validation status, and recommended next steps. Do NOT output any tool-call tags, XML, or DSML markup.",
-            });
+            messages.push({ role: "user", text: ctx.t("prompt_closing_summary") });
             const closing = await ctx.use.model.text({ purpose: "author", messages, preview: false });
             finalReply = stripRawToolMarkup(closing.text);
           }
@@ -303,7 +292,7 @@ export function studioPlugin(host: StudioHost) {
         }
 
         for (const p of applied) await ctx.state.append("patches", p);
-        await ctx.state.append("history", { role: "user", text });
+        await ctx.state.append("history", { role: "user", text: userMessage });
         await ctx.state.append("history", { role: "assistant", text: finalReply });
         await ctx.state.set("lastProblems", latestProblems);
         await ctx.state.set("checked", true);
@@ -347,7 +336,12 @@ export function studioPlugin(host: StudioHost) {
         const meta = metaOf(ctx);
         const patches = await ctx.state.get("patches");
         const out = await host.previewDraft(meta, patches, ctx.language);
-        return { status: out.status, panel: out.panel, problems: out.problems };
+        return {
+          status: out.status,
+          panel: out.panel,
+          problems: out.problems,
+          ...(out.relationsPlugin ? { relationsPlugin: out.relationsPlugin } : {}),
+        };
       },
       async check(_, ctx) {
         const meta = metaOf(ctx);

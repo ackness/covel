@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createKernel, definePlugin, type Json } from "#kernel";
+import { createKernel, definePlugin, view, type Json } from "#kernel";
 import { decision, type DecisionAnswer } from "#contracts/decision";
 import { facts } from "#contracts/facts";
 import { model, type Message } from "#contracts/model";
@@ -720,4 +720,197 @@ test("seeded openings work across narrators with zero-LLM start, focus picker, u
   assert.equal(calls.length, 0);
   assert.deepEqual(await viewsBy(spec, "focus"), []);
   assert.ok((await viewsBy(spec, "ideas")).some((b) => b.type === "choices" && b.options.some((o) => o.label === "Continue story")));
+
+  // (e) Dialogue narrator perspective/length/note settings, bookkeeper prose-drift retry, and visible hook_failed notice.
+  calls.length = 0;
+  let judgeReplies = 0;
+  let failHook = false;
+  const driftModel = definePlugin({ id: "test.drift-model", scope: "host" }).provide(model, {
+    async text({ purpose, messages }) {
+      calls.push({ purpose, messages: structuredClone(messages) });
+      if (purpose === "judge") {
+        judgeReplies++;
+        if (failHook) throw new Error("judge down");
+        if (judgeReplies === 1) return { model: "test", text: "I should update trust now.", toolCalls: [], usage };
+        return { model: "test", text: "", toolCalls: [{ name: "sheet@1/change", input: { id: "trust", by: 2 } }], usage };
+      }
+      return { model: "test", text: 'Mio: "Welcome back."', toolCalls: [], usage };
+    },
+  });
+  const dk = createKernel({ plugins: [storageMemory(), driftModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const dg = await dk.create({
+    id: "dlg-style", main: "official.narrator-dialogue", plugins: ["official.narrator-dialogue", "official.bookkeeper", "official.sheet"],
+    settings: {
+      "official.narrator-dialogue": { world: "Clubroom.", perspective: "first", length: "short", note: "Keep it crisp." },
+      "official.sheet": { values: [{ id: "trust", name: "Trust", rule: "Trust", start: 0, min: 0, max: 10 }] },
+    },
+  });
+  await dg.resume();
+  const dlgMsgs = calls.find((c) => c.purpose === "narrate")!.messages.map((m) => m.text).join("\n");
+  assert.match(dlgMsgs, /first person[\s\S]*Keep it crisp\./i);
+  assert.equal(judgeReplies, 2, "Bookkeeper must retry once when first answer is non-none prose with 0 tool calls");
+  assert.match(JSON.stringify((await dg.views()).map((v) => dg.render(v, "en"))), /2\/10/);
+  failHook = true;
+  assert.ok((await dg.call("main@1/respond", { text: "Next beat." })).ok);
+  const failedShows = dg.steps().at(-1)!.shows.map((s) => dg.render(s, "en"));
+  assert.ok(failedShows.some((b) => b.type === "text" && /Background state or suggestions update did not finish/.test(b.text)));
+});
+
+test("review@1 partial failures clear Guide stale ideas without rollback and surface Bookkeeper retry failures", async () => {
+  let guideMode: "ok" | "fail" = "ok";
+  let bookMode: "ok" | "prose_retry_fail" | "prose_retry_prose" | "refuse_ask_fail" | "refuse_tool_fail" = "ok";
+  let viewShouldFail = false;
+  let judgeTurnCall = 0;
+  let storyTurn = 0;
+  const mockModel = definePlugin({ id: "test.review-partial-model", scope: "host" }).provide(model, {
+    async text({ purpose }) {
+      if (purpose === "narrate") {
+        judgeTurnCall = 0;
+        return { model: "test", text: `Scene ${++storyTurn}.`, toolCalls: [], usage };
+      }
+      if (purpose === "suggest") {
+        if (guideMode === "fail") throw new Error("suggest unavailable");
+        return { model: "test", text: "- Inspect the lantern\n- Call the watch", toolCalls: [], usage };
+      }
+      if (purpose === "judge") {
+        judgeTurnCall++;
+        if (bookMode === "prose_retry_fail") {
+          if (judgeTurnCall === 1) return { model: "test", text: "Trust should rise.", toolCalls: [], usage };
+          throw new Error("prose retry failed");
+        }
+        if (bookMode === "prose_retry_prose") {
+          return { model: "test", text: "Trust still rose without calling a tool.", toolCalls: [], usage };
+        }
+        if (bookMode === "refuse_ask_fail") {
+          if (judgeTurnCall === 1) {
+            return {
+              model: "test", text: "", usage,
+              toolCalls: [
+                { name: "sheet@1/change", input: { id: "trust", by: 2 } },
+                { name: "sheet@1/change", input: { id: "missing", by: 1 } },
+              ],
+            };
+          }
+          throw new Error("correction ask failed");
+        }
+        if (bookMode === "refuse_tool_fail") {
+          if (judgeTurnCall === 1) {
+            return {
+              model: "test", text: "", usage,
+              toolCalls: [
+                { name: "sheet@1/change", input: { id: "trust", by: 1 } },
+                { name: "sheet@1/change", input: { id: "missing", by: 1 } },
+              ],
+            };
+          }
+          return { model: "test", text: "", usage, toolCalls: [{ name: "sheet@1/change", input: { id: "still_missing", by: 1 } }] };
+        }
+        return { model: "test", text: "none", toolCalls: [], usage };
+      }
+      return { model: "test", text: "ok", toolCalls: [], usage };
+    },
+  });
+  const flakyView = definePlugin({ id: "test.flaky-view" }).provide(view, {
+    async show() {
+      if (viewShouldFail) throw new Error("view unavailable");
+      return [];
+    },
+  });
+  const k = createKernel({ plugins: [storageMemory(), mockModel, flakyView, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const g = await k.create({
+    id: "review-partial", main: "official.narrator",
+    plugins: ["official.narrator", "official.guide", "official.bookkeeper", "official.sheet", "test.flaky-view"],
+    settings: {
+      "official.narrator": { world: "Harbor." },
+      "official.sheet": { values: [{ id: "trust", name: "Trust", rule: "Trust", start: 0, min: 0, max: 10 }] },
+    },
+  });
+  const hookErrors = () =>
+    g.steps().at(-1)!.shows.map((s) => g.render(s, "en"))
+      .filter((b) => b.type === "text" && /Background state or suggestions update did not finish/.test(b.text));
+  const ideas = async () =>
+    (await g.views()).filter((v) => v.place === "ideas").map((v) => g.render(v, "en"));
+  const trustText = async () => JSON.stringify((await g.views()).map((v) => g.render(v, "en")));
+
+  // 1. Turn 1 generates ideas; Turn 2 Guide fails -> story kept, stale ideas cleared, single hook notice, undo restores ideas.
+  await g.resume();
+  assert.equal((await ideas()).length, 1);
+  guideMode = "fail";
+  assert.ok((await g.call("main@1/respond", { text: "Walk to the pier." })).ok);
+  assert.ok(g.steps().at(-1)!.shows.some((s) => s.block.type === "text" && s.block.text === "Scene 2."));
+  assert.deepEqual(await ideas(), [], "Guide model failure must clear stale ideas instead of rolling back");
+  assert.equal(hookErrors().length, 1);
+  assert.ok((await g.call("kernel@1/undo", null)).ok);
+  assert.equal((await ideas()).length, 1, "Undo must restore the prior turn's ideas");
+
+  // 2. Bookkeeper prose-drift retry failure surfaces hook notice; concurrent Guide failure still emits notice once.
+  bookMode = "prose_retry_fail";
+  assert.ok((await g.call("main@1/respond", { text: "Hail the keeper." })).ok);
+  assert.equal(hookErrors().length, 1);
+  assert.deepEqual(await ideas(), []);
+
+  // 3. Bookkeeper refused-tool retry ask failure preserves accepted write (trust = 2) and surfaces notice.
+  guideMode = "ok";
+  bookMode = "refuse_ask_fail";
+  assert.ok((await g.call("main@1/respond", { text: "Share the letter." })).ok);
+  assert.match(await trustText(), /2\/10/);
+  assert.equal(hookErrors().length, 1);
+
+  // 4. Bookkeeper second-pass useTool failure preserves accepted write (trust = 3) and surfaces notice.
+  bookMode = "refuse_tool_fail";
+  assert.ok((await g.call("main@1/respond", { text: "Offer the lantern." })).ok);
+  assert.match(await trustText(), /3\/10/);
+  assert.equal(hookErrors().length, 1);
+
+  // 5. Bookkeeper second-pass prose drift (still returning non-"none" prose with 0 tool calls) surfaces hook notice.
+  bookMode = "prose_retry_prose";
+  assert.ok((await g.call("main@1/respond", { text: "Check the ledger." })).ok);
+  assert.equal(hookErrors().length, 1);
+
+  // 6. Guide view-collection failure clears stale ideas without rollback and surfaces hook notice.
+  bookMode = "ok";
+  assert.equal((await ideas()).length, 1);
+  viewShouldFail = true;
+  assert.ok((await g.call("main@1/respond", { text: "Cross the jetty." })).ok);
+  viewShouldFail = false;
+  assert.deepEqual(await ideas(), []);
+  assert.equal(hookErrors().length, 1);
+});
+
+test("repeat: true continue option matches manual vs CLI /auto input across UI languages and works with custom plugin IDs", async (t) => {
+  const clean = cleanup(t);
+  const dir = await mkdtemp(join(tmpdir(), "covel-repeat-opt-"));
+  clean.dir(dir);
+  const root = resolve(import.meta.dirname, "..");
+  const packsDir = join(dir, "packs");
+  const worldDir = join(packsDir, "en-watch");
+  await mkdir(worldDir, { recursive: true });
+  await writeFile(
+    join(worldDir, "world.json"),
+    JSON.stringify({
+      title: { en: "English Watch", zh: "\u82f1\u6587\u65c1\u89c2" },
+      main: "official.narrator-spectator",
+      plugins: ["official.narrator-spectator"],
+      settings: { "official.narrator-spectator": { world: "Quiet harbor." } },
+    }),
+  );
+  const dbPath = join(dir, "en-watch.db");
+  // Start game in English so game language is "en".
+  const init = spawnSync(
+    process.execPath,
+    [join(root, "cli/play.ts"), "--demo", "--packs", packsDir, "--world", "en-watch", "--language", "en", "--games", dbPath, "--game", "g1"],
+    { cwd: root, input: "/quit\n", encoding: "utf8" },
+  );
+  assert.equal(init.status, 0, init.stderr);
+
+  // Reopen the SAME English game with Chinese reader UI (--language zh): pick manual option 1 AND run /auto 1.
+  const zhRun = spawnSync(
+    process.execPath,
+    [join(root, "cli/play.ts"), "--demo", "--packs", packsDir, "--world", "en-watch", "--language", "zh", "--games", dbPath, "--game", "g1"],
+    { cwd: root, input: "1\n/auto 1\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(zhRun.status, 0, zhRun.stderr);
+  // Both manual continue and /auto must send the exact English continue_prompt from the plugin, never Chinese UI text.
+  assert.equal((zhRun.stdout.match(/\[spectator\] Continue the story\./g) ?? []).length, 2);
+  assert.doesNotMatch(zhRun.stdout, /\u7ee7\u7eed\u63a8\u8fdb\u6545\u4e8b/);
 });

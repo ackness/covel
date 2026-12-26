@@ -609,7 +609,7 @@ test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Co
   page.on("request", (req) => { if (new URL(req.url()).pathname === `/assets/${suPending.id}/info`) infoPolls++; });
 
   // 15 dialogue lines referencing the SAME pending avatar trigger 1 shared /info poll per cycle, not 15!
-  const manyLines = "Cold mist.\n" + Array.from({ length: 15 }, (_, i) => `Su Yao: "Line ${i + 1}."`).join("\n");
+  const manyLines = "Cold mist.\n" + Array.from({ length: 15 }, (_, i) => `Su Yao: "Line ${i + 1}."\nA beat passes.`).join("\n");
   await startDemoGame(page, { world: "Pending Stage", intro: manyLines });
   await page.locator(".story .dialogue-line").first().waitFor({ state: "visible" });
   assert.equal(await page.locator(".story .dialogue-line").count(), 15);

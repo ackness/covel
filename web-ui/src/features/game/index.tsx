@@ -1,7 +1,7 @@
 import type { Json } from "#kernel";
 import {
-  ArrowLeft, BookOpen, Check, Download, GitBranch, Loader2, Mic, MoreVertical, Music2, PanelRight, Play, RotateCcw,
-  Save, Send, Sparkles, Square, Trash2, Volume2, VolumeX, X,
+  ArrowLeft, BookOpen, Check, Download, FileText, GitBranch, Loader2, Mic, MoreVertical, Music2, PanelRight, Play, RotateCcw,
+  Save, Search, Send, Sparkles, Square, Trash2, Volume2, VolumeX, X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { postApi, statusOf, withLanguage, type OpenHandoff, type ShownStep } from "@/api/client.ts";
@@ -26,7 +26,9 @@ import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 import { useGameSession } from "./session.ts";
+import { HistoryDialog } from "./HistoryDialog.tsx";
 import { SessionNoticeAlert } from "./SessionNoticeAlert.tsx";
+import { formatStoryMarkdown, markdownFilename } from "../../../../web/shared/export-markdown.ts";
 
 /**
  * Complete Covel V3 Game Workspace:
@@ -49,14 +51,16 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
 
   const gameMeta = useMemo(() => (isStudio ? undefined : info?.games.find((g) => g.id === gameId)), [info?.games, gameId, isStudio]);
   const studioMeta = useMemo(() => (isStudio ? info?.studioSessions?.find((s) => s.id === gameId) : undefined), [info?.studioSessions, gameId, isStudio]);
-  const [savingStudio, setSavingStudio] = useState(false);
-  const [studioSavedBanner, setStudioSavedBanner] = useState<{ kind: "world" | "theme" | "plugin"; id: string } | null>(null);
+  const [studioAction, setStudioAction] = useState<"save" | "reload" | null>(null);
+  const studioOpRef = useRef(0);
+  const [studioSavedBanner, setStudioSavedBanner] = useState<{ kind: "world" | "theme" | "plugin"; id: string; reloadError?: string } | null>(null);
   const [draft, setDraft] = useState("");
   const [ideaUndoDraft, setIdeaUndoDraft] = useState<string | null>(null);
   const [pendingChoiceKey, setPendingChoiceKey] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [forkingSeq, setForkingSeq] = useState<number | null>(null);
   const [musicOpen, setMusicOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [musicMenu, setMusicMenu] = useState<{ mode: "auto" | "manual" | "muted"; track: string | null; tracks: { id: string; title?: string; loop: boolean }[] } | null>(null);
   const [voiceState, setVoiceState] = useState<"idle" | "requesting" | "recording" | "transcribing">("idle");
   const musicMenuRef = useRef<HTMLDivElement | null>(null);
@@ -122,6 +126,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   useEffect(() => {
     if (prevEncodedRef.current === encodedId) return;
     prevEncodedRef.current = encodedId;
+    studioOpRef.current += 1;
+    setStudioAction(null);
     setStudioSavedBanner(null);
     cancelVoiceInput();
     if (preserveDraftForRef.current === encodedId) {
@@ -257,7 +263,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const ideaBlocks = snap.views?.ideas ?? [];
   const needsChoice = focusBlocks.length > 0;
   const composerHidden = needsChoice && !snap.editing;
-  const showAutoBar = snap.isSpectator && !needsChoice;
+  const showAutoBar = Boolean(snap.repeatAction) && !needsChoice;
   const inStage = snap.hasScene && viewPref === "stage";
   const stageImmersive = inStage && immersive;
 
@@ -593,38 +599,65 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   }, [busy, inStage, session, setViewMode, snap.hasScene, snap.undoable, sound]);
 
   const handleSaveStudio = useCallback(async () => {
-    if (!isStudio || savingStudio) return;
-    const originEncoded = encodedId;
-    setSavingStudio(true);
+    if (!isStudio || studioAction) return;
+    const originEncoded = encodedId, op = ++studioOpRef.current;
+    const isCurrent = () => mountedRef.current && activeEncodedRef.current === originEncoded && studioOpRef.current === op;
+    setStudioAction("save");
     try {
-      const res = await postApi<{ ok: true; id: string; kind: "world" | "theme" | "plugin"; title: string; needsConsent?: boolean }>(
+      const res = await postApi<{ ok: true; id: string; kind: "world" | "theme" | "plugin"; title: string; needsConsent?: boolean; reloadFailed?: boolean; reloadError?: string }>(
         withLanguage(`/studio/${originEncoded}/save`, language),
         { expectedSeen: snap.seen },
       );
-      if (!mountedRef.current) return;
+      if (!isCurrent()) return;
       if ("ok" in res && res.ok) {
-        await refreshStart();
-        if (!mountedRef.current) return;
-        const sameSession = activeEncodedRef.current === originEncoded;
         const savedKind = res.kind ?? studioMeta?.kind ?? "world";
+        if (res.reloadFailed) {
+          setStudioSavedBanner({ kind: savedKind, id: res.id, reloadError: res.reloadError ?? "" });
+          toast({ title: t("studio_saved_reload_failed"), description: res.reloadError || res.id, variant: "warning", durationMs: 7000 });
+          return;
+        }
+        await refreshStart();
+        if (!isCurrent()) return;
         if (savedKind === "plugin" || res.needsConsent) {
-          if (sameSession) setStudioSavedBanner({ kind: "plugin", id: res.id });
+          setStudioSavedBanner({ kind: "plugin", id: res.id });
           toast({ title: t("studio_saved_plugin"), description: res.id, variant: "success" });
         } else if (savedKind === "theme") {
-          if (sameSession) setStudioSavedBanner({ kind: "theme", id: res.id });
+          setStudioSavedBanner({ kind: "theme", id: res.id });
           toast({ title: t("studio_saved_theme"), description: res.id, variant: "success" });
         } else {
-          if (sameSession) setStudioSavedBanner(null);
+          setStudioSavedBanner(null);
           toast({ title: t("studio_saved"), description: res.id, variant: "success" });
         }
-      } else if (activeEncodedRef.current === originEncoded) {
+      } else {
         const err = "error" in res ? res.error : { code: "invalid_input", message: "" };
         toast({ title: t(err.code), description: err.message, variant: "destructive" });
       }
     } finally {
-      if (mountedRef.current) setSavingStudio(false);
+      if (isCurrent()) setStudioAction(null);
     }
-  }, [encodedId, isStudio, language, refreshStart, savingStudio, snap.seen, studioMeta?.kind, t, toast]);
+  }, [encodedId, isStudio, language, refreshStart, snap.seen, studioAction, studioMeta?.kind, t, toast]);
+
+  const handleRetryStudioReload = useCallback(async () => {
+    if (!isStudio || studioAction) return;
+    const originEncoded = encodedId, op = ++studioOpRef.current;
+    const isCurrent = () => mountedRef.current && activeEncodedRef.current === originEncoded && studioOpRef.current === op;
+    setStudioAction("reload");
+    try {
+      const res = await postApi<{ ok: true }>(withLanguage(`/studio/${originEncoded}/reload`, language), null);
+      if (!isCurrent()) return;
+      if ("ok" in res && res.ok) {
+        await refreshStart();
+        if (!isCurrent()) return;
+        setStudioSavedBanner((prev) => (prev && prev.kind !== "world" ? { kind: prev.kind, id: prev.id } : null));
+        toast({ title: t("studio_saved"), variant: "success" });
+      } else {
+        const err = "error" in res ? res.error : { code: "unavailable", message: "" };
+        toast({ title: t(err.code), description: err.message, variant: "destructive" });
+      }
+    } finally {
+      if (isCurrent()) setStudioAction(null);
+    }
+  }, [encodedId, isStudio, language, refreshStart, studioAction, t, toast]);
 
   const loadingLabel = t("asset_loading");
   const failedLabel = t("asset_failed");
@@ -699,9 +732,9 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
           ) : null}
         </div>
 
-        <div className="topbar-actions flex shrink-0 items-center gap-1.5">
+        <div className="topbar-actions flex shrink-0 items-center gap-1 sm:gap-1.5">
           {isStudio ? (
-            <Button variant="primary" size="xs" disabled={busy} loading={savingStudio} onClick={() => void handleSaveStudio()}>
+            <Button variant="primary" size="xs" disabled={busy || studioAction !== null} loading={studioAction === "save"} onClick={() => void handleSaveStudio()}>
               <Save aria-hidden="true" />
               {t("studio_save")}
             </Button>
@@ -724,6 +757,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                 data-slot="segmented-control-item"
                 data-state={!inStage ? "active" : "inactive"}
                 aria-pressed={!inStage}
+                aria-label={t("view_read")}
+                title={t("view_read")}
                 onClick={() => setViewMode("read")}
                 className={cn(
                   "inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-sm px-2 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
@@ -731,13 +766,15 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                 )}
               >
                 <BookOpen className="size-3.5" aria-hidden="true" />
-                <span>{t("view_read")}</span>
+                <span className="hidden sm:inline">{t("view_read")}</span>
               </button>
               <button
                 type="button"
                 data-slot="segmented-control-item"
                 data-state={inStage ? "active" : "inactive"}
                 aria-pressed={inStage}
+                aria-label={t("view_stage")}
+                title={t("view_stage")}
                 onClick={() => setViewMode("stage")}
                 className={cn(
                   "inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-sm px-2 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
@@ -745,13 +782,19 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                 )}
               >
                 <Sparkles className="size-3.5" aria-hidden="true" />
-                <span>{t("view_stage")}</span>
+                <span className="hidden sm:inline">{t("view_stage")}</span>
               </button>
             </div>
           ) : null}
 
+          {!isStudio && snap.views?.canSearchHistory ? (
+            <IconButton variant={historyOpen ? "secondary" : "ghost"} size="icon-sm" data-slot="history-trigger" aria-label={t("history_title")} onClick={() => setHistoryOpen(true)}>
+              <Search aria-hidden="true" />
+            </IconButton>
+          ) : null}
+
           {!isStudio ? (
-          <div className="inline-flex items-center gap-1 rounded-md px-0.5">
+          <div className="inline-flex items-center gap-1 rounded-md px-0.5 sm:border-s sm:border-border/70 sm:ps-1.5">
             <IconButton variant={sound.enabled ? "ghost" : "secondary"} size="icon-sm" data-slot="sound-toggle" aria-label={t(sound.enabled ? "sound_mute" : "sound_unmute")} aria-pressed={!sound.enabled} onClick={() => { if (!sound.enabled && sound.volume <= 0) sound.setSoundVolume(0.6); sound.setSoundEnabled(!sound.enabled); }}>
               {sound.enabled ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}
             </IconButton>
@@ -761,7 +804,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               aria-label={t("sound_volume")}
               title={`${t("sound_volume")}: ${sound.enabled ? Math.round(sound.volume * 100) : 0}%`}
               onChange={(e) => onVolumeChange(Number(e.target.value))}
-              className="hidden h-1 w-16 cursor-pointer accent-primary sm:block"
+              className={cn("hidden h-1 w-16 cursor-pointer accent-primary sm:block", !sound.enabled && "opacity-45")}
             />
             <div ref={musicMenuRef} className="relative">
               <IconButton variant={musicOpen ? "secondary" : "ghost"} size="icon-sm" aria-label={t("music_tracks")} aria-haspopup="menu" aria-expanded={musicOpen} onClick={() => setMusicOpen((v) => !v)}>
@@ -775,17 +818,17 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                   </div>
                   {musicMenu && musicMenu.tracks.length > 0 ? (
                     <>
-                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/control", { mode: "auto" })} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/auto", null)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
                         <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" />
                         <span>{t("music_auto")}</span>
                       </button>
-                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/control", { mode: "muted" })} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/silence", null)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
                         <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" />
                         <span>{t("music_silence")}</span>
                       </button>
                       <div className="my-1 h-px bg-border" />
                       {musicMenu.tracks.map((tr) => (
-                        <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/control", { mode: "manual", track: tr.id }, true)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                        <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/play", { track: tr.id }, true)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
                           <Check className={cn("size-3.5 shrink-0", !(musicMenu.mode !== "muted" && musicMenu.track === tr.id) && "opacity-0")} aria-hidden="true" />
                           <span className="truncate">{tr.title || tr.id}</span>
                         </button>
@@ -835,6 +878,16 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               >
                 <Download aria-hidden="true" />
                 {t("download")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={snap.steps.length === 0}
+                onSelect={() => {
+                  downloadBlob(new Blob([formatStoryMarkdown(titleText, snap.steps)], { type: "text/markdown;charset=utf-8" }), markdownFilename(titleText, gameId));
+                  toast({ title: t("export_markdown_done"), variant: "success" });
+                }}
+              >
+                <FileText aria-hidden="true" />
+                {t("export_markdown")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -945,18 +998,27 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3">
               {isStudio && studioSavedBanner ? (
                 <Alert
-                  variant="info"
+                  variant={studioSavedBanner.reloadError !== undefined ? "warning" : "info"}
                   action={
-                    <Button
-                      variant="primary"
-                      size="xs"
-                      onClick={() => openSettings(studioSavedBanner.kind === "plugin" ? "permissions" : "appearance")}
-                    >
-                      {t(studioSavedBanner.kind === "plugin" ? "permissions" : "appearance")}
-                    </Button>
+                    studioSavedBanner.reloadError !== undefined ? (
+                      <Button variant="secondary" size="xs" disabled={studioAction !== null} loading={studioAction === "reload"} onClick={() => void handleRetryStudioReload()}>
+                        <RotateCcw aria-hidden="true" />
+                        {t("studio_retry_reload")}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        onClick={() => openSettings(studioSavedBanner.kind === "plugin" ? "permissions" : "appearance")}
+                      >
+                        {t(studioSavedBanner.kind === "plugin" ? "permissions" : "appearance")}
+                      </Button>
+                    )
                   }
                 >
-                  {t(studioSavedBanner.kind === "plugin" ? "studio_saved_plugin_consent" : "studio_saved_theme_hint")}
+                  {studioSavedBanner.reloadError !== undefined
+                    ? `${t("studio_saved_reload_failed")}${studioSavedBanner.reloadError ? ` (${studioSavedBanner.reloadError})` : ""}`
+                    : t(studioSavedBanner.kind === "plugin" ? "studio_saved_plugin_consent" : "studio_saved_theme_hint")}
                 </Alert>
               ) : null}
 
@@ -985,22 +1047,23 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                 </Alert>
               ) : null}
 
-              {!snap.editing && (focusBlocks.length > 0 || ideaBlocks.length > 0) ? (() => {
+              {!snap.editing && (focusBlocks.length > 0 || (!busy && !stageImmersive && ideaBlocks.length > 0)) ? (() => {
                 const focusKeys = viewBlockKeys(focusBlocks, "focus:");
-                const ideaKeys = viewBlockKeys(ideaBlocks, "idea:");
-                const hasIdeaForm = ideaBlocks.some((b) => b.block.type === "form");
+                const visibleIdeas = busy || stageImmersive ? [] : ideaBlocks;
+                const ideaKeys = viewBlockKeys(visibleIdeas, "idea:");
+                const hasIdeaForm = visibleIdeas.some((b) => b.block.type === "form");
                 return (
                 <div ref={focusRef} data-slot={focusBlocks.length === 0 ? "ideas-bar" : "focus-area"} className={cn("focus space-y-2.5", focusBlocks.length === 0 && "ideas")}>
                   {focusBlocks.map((item, i) => (
                     <BlockView key={focusKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={busy} showKeyCaps pendingChoiceKey={pendingChoiceKey} onChoose={handleFocusChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
                   ))}
-                  {focusBlocks.length === 0 && ideaBlocks.length > 0 ? (
+                  {focusBlocks.length === 0 && visibleIdeas.length > 0 ? (
                     <p className="ideas-intro flex items-center gap-1.5 text-xs text-muted-foreground">
                       <Sparkles className="size-3.5 shrink-0 text-primary/80" aria-hidden="true" />
                       <span>{t(isStudio ? "studio_ideas_intro" : hasIdeaForm ? "ideas_form_intro" : "ideas_intro")}</span>
                     </p>
                   ) : null}
-                  {ideaBlocks.map((item, i) => (
+                  {visibleIdeas.map((item, i) => (
                     <BlockView key={ideaKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={busy} pendingChoiceKey={pendingChoiceKey} onChoose={handleChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
                   ))}
                 </div>
@@ -1040,9 +1103,9 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
 
               {showAutoBar ? (
                 <div className="auto-bar flex flex-wrap items-center gap-2 rounded-md border border-border bg-secondary/50 px-3 py-2">
-                  <Button variant="secondary" size="xs" disabled={busy || snap.autoRunning} onClick={() => void session.call("main@1/respond", { text: t("auto_prompt") })}>
+                  <Button variant="secondary" size="xs" disabled={busy || snap.autoRunning} onClick={() => snap.repeatAction && void session.call(snap.repeatAction.call, snap.repeatAction.input)}>
                     <Play aria-hidden="true" />
-                    {t("continue")}
+                    {snap.repeatAction?.label || t("continue")}
                   </Button>
                   <Input
                     type="number" min={1} max={20} value={autoTurns} disabled={busy || snap.autoRunning} aria-label={t("auto_limit")}
@@ -1072,8 +1135,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                     autoGrow
                     rows={1}
                     value={draft}
-                    placeholder={t(isStudio ? "studio_prompt" : "say")}
-                    aria-label={t(isStudio ? "studio_prompt" : "say")}
+                    placeholder={t(isStudio ? "studio_prompt" : (focusBlocks.length === 0 && ideaBlocks.some((b) => b.block.type === "form")) ? "ideas_form_prompt" : "say")}
+                    aria-label={t(isStudio ? "studio_prompt" : (focusBlocks.length === 0 && ideaBlocks.some((b) => b.block.type === "form")) ? "ideas_form_prompt" : "say")}
                     onChange={(e) => {
                       if (ideaUndoDraft !== null) setIdeaUndoDraft(null);
                       updateDraft(e.target.value);
@@ -1155,6 +1218,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
             key={gameId}
             world={activeWorld}
             studioKind={isStudio ? (studioMeta?.kind ?? "world") : undefined}
+            relationsPlugin={snap.views?.relationsPlugin}
             encodedId={encodedId}
             seen={snap.seen}
             status={snap.views?.status ?? []}
@@ -1171,6 +1235,16 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         </ErrorBoundary>
       </div>
       <MediaLightboxHost />
+      {!isStudio && snap.views?.canSearchHistory ? (
+        <HistoryDialog
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          encodedId={encodedId}
+          seen={snap.seen}
+          callDirect={session.callDirect}
+          t={t}
+        />
+      ) : null}
     </div>
   );
 }

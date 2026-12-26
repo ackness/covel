@@ -11,14 +11,14 @@ import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import { estimateCost, models } from "../plugins/models/index.ts";
 import narrator from "../plugins/narrator/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
-import { checkTestHygiene, extractCodeDataSlots, extractDocDataSlots, findModuleSpecifiers, isAiSdkSpecifier } from "../scripts/check.ts";
+import { checkTestHygiene, extractCodeDataSlots, extractDocDataSlots, findModuleSpecifiers, isAiSdkSpecifier, isAllowedContractImport, isAllowedPluginImport, isHostPluginSource } from "../scripts/check.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 import { cleanup } from "./cleanup.ts";
 import { startWeb, tempDir } from "./http-harness.ts";
 
 test("debug store records model & decision calls, sanitizes paths/purposes, enforces retention/expiry, isolates trace, and checks AI SDK boundary", async (t) => {
   const dir = await tempDir(t, "covel-a9-store-");
-  let clock = Date.parse("2026-12-25T12:00:00.000Z");
+  let clock = Date.now();
   const summaryPath = join(dir, "debug.summary.json");
   const tracePath = join(dir, "debug.trace.jsonl");
   let failRename = false;
@@ -134,6 +134,25 @@ test("debug store records model & decision calls, sanitizes paths/purposes, enfo
   const rawWeb = ["create", "Web({})"].join(""), rawPlay = ["cli", "play.ts"].join("/");
   const hygiene = checkTestHygiene([{ path: "tests/foo-fixes.test.ts", src: "" }, { path: "tests/new.test.ts", src: `${rawWeb}; "${rawPlay}"` }, { path: "tests/http-harness.ts", src: rawWeb }]);
   assert.deepEqual([hygiene.problems.length, hygiene.alarms.length], [2, 1]);
+  // Plugin/contract border predicates: reject cross-plugin imports (including ../models/index.ts), allow host cli shared modules only for host plugins.
+  assert.equal(isAllowedPluginImport("../models/index.ts", true), false);
+  assert.equal(isAllowedPluginImport("../models/index.ts", false), false);
+  assert.equal(isAllowedPluginImport("./../models/index.ts", true), false);
+  assert.equal(isAllowedPluginImport("../../cli/model-shared.ts", true), true);
+  assert.equal(isAllowedPluginImport("../../cli/texts.ts", true), true);
+  assert.equal(isAllowedPluginImport("../../cli/server.ts", true), false);
+  assert.equal(isAllowedPluginImport("../../cli/model-shared.ts", false), false);
+  assert.equal(isAllowedContractImport("#kernel"), true);
+  assert.equal(isAllowedContractImport("./model.ts"), true);
+  assert.equal(isAllowedContractImport("./../plugins/models/index.ts"), false);
+  assert.equal(isAllowedContractImport("../plugins/models/index.ts"), false);
+  assert.equal(isAllowedContractImport("node:fs"), false);
+  assert.equal(isHostPluginSource('definePlugin({ id: "official.models", scope: "host" })'), true);
+  assert.equal(isHostPluginSource('const u = "https://example.com"; definePlugin({ id: "official.models", uses: { a: b }, scope: "host" })'), true);
+  assert.equal(isHostPluginSource('// scope: "host"\ndefinePlugin({ id: "official.guide" })'), false);
+  assert.equal(isHostPluginSource('definePlugin({ id: "x", uses: { scope: "host" }, desc: \'scope: "host"\' })'), false);
+  assert.equal(isHostPluginSource('const ex = \'definePlugin({ id: "x", scope: "host" })\';'), false);
+  assert.equal(isHostPluginSource('const re = /"[^"]*\'/; definePlugin({ id: "official.pg", uses: { a: b }, scope: "host" })'), true);
 });
 
 test("in-memory debug store leaves undo/restart unaffected and web /debug enforces auth, CSRF, publicMode 403, pricing, and clear", async (t) => {

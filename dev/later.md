@@ -19,7 +19,9 @@ One line each. Work out how to express it with the three concepts before startin
 - Pruning abandoned branches from a save (full single-file JSON export/restore is already there)
 - Converting saves and plugin state between major versions (around the first public release)
 - Plugins in other languages: a separate process speaking the same JSON contract boundary, validated by the contract tests
+- Third-party OAuth / custom model provider source plugins (such as OpenAI Codex OAuth; until an out-of-sandbox host plugin boundary exists, connect via a local OpenAI-compatible gateway like Magpie or cc-switch)
 - Additional model abilities (`listen`, `embed`) if playtesting proves they beat text input and keyword search (`decision@1` is shipped for structured `choice`/`score`/`boolean` judgements)
+- Depth-2 Act episode rollups, passive in-narrator recall, SQLite FTS5 derived search index, 1-hop relation graph expansion, and active model history-drilldown tools only if long-save playtesting proves immutable Depth-1 episodes + `history@1` player search fall short
 
 ## To measure
 - Cache hit rates of the different providers and relays across long runs

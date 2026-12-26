@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
-import { canonicalLanguage, createKernel, fail, pick, shortId, toFailure, translate, type Game, type Json, type Kernel, type Plugin, type Texts } from "#kernel";
+import { canonicalLanguage, CovelError, createKernel, fail, pick, shortId, toFailure, translate, type Game, type Json, type Kernel, type Plugin, type Texts } from "#kernel";
 import { studioKindSchema, type StudioKind, type StudioPatch } from "#contracts/studio";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
@@ -12,20 +12,21 @@ import { studioPlugin, type StudioFileEntry, type StudioMeta, type StudioPreview
 import { DATA_FILE, MAX_DATA_FILE_BYTES, MAX_DATA_FILES, slugifyWorld, worldManifestSchema, worldPackSchema, type WorldPackData } from "../plugins/world-author/index.ts";
 import { checkPack } from "./check.ts";
 import { loadGameplayPacks } from "./gameplay.ts";
-import { readModelsConfig, readSavedKeys } from "./models.ts";
-import { findPacks, parseJson, themesFolder, worldsFolder, type ThemeSettingValue } from "./packs.ts";
+import { readLiveModelSource } from "./models.ts";
+import { findPacks, localizeThemeSettings, parseJson, themesFolder, worldsFolder, type ThemeSettingValue } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 import { loadWorld } from "./program.ts";
-import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 import { inspectStudioSchema, listStudioGuides, readStudioGuide } from "./studio-guides.ts";
+import { buildDraftFilesBlock, buildWorldInspectorPanels, type StudioPanelItem } from "./studio-preview.ts";
 import {
   copyPluginSnapshot, copyThemeSnapshot, ensurePluginPackSlug, ensureThemeSlug, isAllowedPluginDraftPath,
   isEditablePluginPack, isEditableThemePack, packFolderVersion, pickFreePackSlug, renderThemePreviewHtml,
-  runPluginDryRun, savePluginDraft, saveThemeDraft, slugifyTheme, validatePluginDraftStatic, validateThemeDraft,
+  runPluginDryRun, slugifyTheme, stagePluginDraft, stageThemeDraft, validatePluginDraftStatic, validateThemeDraft,
   writeBlankPluginSnapshot, writeBlankThemeSnapshot,
 } from "./studio-packs.ts";
+import type { EditablePackCommitResult } from "./install.ts";
 import { readTexts } from "./texts.ts";
-import { assertRealPacksDir, ensureSlug, isEditableWorldPack, precheckPack, SAFE_STATIC, stageAndValidate, worldPackVersion, type CommitWrap } from "./world-author.ts";
+import { assertRealPacksDir, ensureSlug, isEditableWorldPack, precheckPack, SAFE_STATIC, stageAndValidate, worldPackVersion } from "./world-author.ts";
 
 const ASSET_REF_KEYS = new Set(["cover", "image", "backdrop", "foreground", "asset", "avatar", "src"]);
 const STUDIO_TEXTS_DIR = join(import.meta.dirname, "../plugins/studio/texts");
@@ -189,13 +190,18 @@ function readTitleFromManifest(baseDir: string, kind: StudioKind, lang: string, 
   }
 }
 
+export type StudioCommitRunner = <R>(
+  commit: () => Promise<R> | R,
+  afterCommit: (committed: R) => Promise<void> | void,
+) => Promise<{ committed: R; reloadFailed?: boolean; reloadError?: string }>;
+
 export type StudioManagerOptions = {
   packsDir: string;
   gamesPath?: string;
   modelsPath?: string;
   modelPlugin?: Plugin;
-  commitWrap?: CommitWrap;
-  onSaved?: () => Promise<void>;
+  runCommit?: StudioCommitRunner;
+  writeMeta?: (target: string, content: string) => void;
 };
 
 /** Isolated Pack Studio kernel & draft manager (`studio.db` + `studio/<id>/base/` + append-only text patches) for World, Theme, and Plugin packs. */
@@ -211,18 +217,31 @@ export async function createStudioManager(options: StudioManagerOptions) {
   const studioTexts: Record<string, Texts> = existsSync(STUDIO_TEXTS_DIR) ? { "official.studio": readTexts(STUDIO_TEXTS_DIR) } : {};
   const previewCache = new Map<string, StudioPreviewResult>();
 
-  const makeLiveModel = (): Plugin =>
-    options.modelPlugin ?? models(() => {
-      const config = readModelsConfig(options.modelsPath);
-      return config ? { config, keys: options.modelsPath ? readSavedKeys(options.modelsPath) : {}, fetch: resolveProxyFetch(options.modelsPath), scrub: createProxyScrubber(options.modelsPath) } : {};
-    }, { fallback: modelDemo() });
+  const makeLiveModel = (): Plugin => options.modelPlugin ?? models(readLiveModelSource(options.modelsPath), { fallback: modelDemo() });
+  const mergeTempWorld = (slug: string, tmpRoot: string) => {
+    const single = findPacks({ packs: tmpRoot });
+    return single.worlds.has(slug)
+      ? { ...builtinPacks, worlds: new Map([...builtinPacks.worlds, [slug, single.worlds.get(slug)!]]) }
+      : builtinPacks;
+  };
 
   const baseDirOf = (sessionId: string) => join(studioRoot, sessionId, "base");
   const metaPathOf = (sessionId: string) => join(studioRoot, sessionId, "meta.json");
-  const readHostMeta = (sessionId: string): HostSessionMeta => parseJson(readFileSync(metaPathOf(sessionId), "utf8"), "meta.json") as HostSessionMeta;
+  const pendingMeta = new Map<string, HostSessionMeta>();
+  const readHostMeta = (sessionId: string): HostSessionMeta =>
+    pendingMeta.get(sessionId) ?? (parseJson(readFileSync(metaPathOf(sessionId), "utf8"), "meta.json") as HostSessionMeta);
   const writeHostMeta = (sessionId: string, meta: HostSessionMeta) => {
-    mkdirSync(join(studioRoot, sessionId), { recursive: true, mode: 0o700 });
-    writeFileSync(metaPathOf(sessionId), `${JSON.stringify(meta, null, 2)}\n`);
+    const target = metaPathOf(sessionId), content = `${JSON.stringify(meta, null, 2)}\n`, tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      mkdirSync(join(studioRoot, sessionId), { recursive: true, mode: 0o700 });
+      if (options.writeMeta) options.writeMeta(target, content);
+      else { writeFileSync(tmp, content, { mode: 0o600 }); renameSync(tmp, target); }
+      pendingMeta.delete(sessionId);
+    } catch (error) {
+      try { rmSync(tmp, { force: true }); } catch {}
+      if (error instanceof CovelError) throw error;
+      throw fail("unavailable", `Could not update studio metadata: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   const guideCatalogText = listStudioGuides().map((g) => `- ${g.id}: ${g.title} [${g.sections.slice(0, 6).join(", ")}]`).join("\n");
@@ -230,35 +249,17 @@ export async function createStudioManager(options: StudioManagerOptions) {
   const runPreview = async (meta: StudioMeta, patches: readonly StudioPatch[], language: string): Promise<StudioPreviewResult> => {
     const { text, binaries } = overlayTextFiles(baseDirOf(meta.sessionId), meta.kind, patches);
     const fileCount = text.size + binaries.length;
+    const tStudio = (key: string, values?: Record<string, string | number>) =>
+      translate(studioTexts["official.studio"] ?? {}, language, key, values) ?? key;
+    const filesCard = buildDraftFilesBlock(text, binaries, tStudio);
 
     if (meta.kind === "theme") {
       const checked = validateThemeDraft(text, new Set(binaries.map((b) => b.path)));
-      const textOf = (map: Record<string, string>, fb: string) => pick(map, language) ?? Object.values(map)[0] ?? fb;
-      const localizedSettings = checked.manifest?.settings
-        ? Object.fromEntries(
-            Object.entries(checked.manifest.settings).map(([key, spec]) => {
-              const base = {
-                label: textOf(spec.label, key),
-                ...(spec.description ? { description: textOf(spec.description, "") } : {}),
-                ...(spec.cssVar ? { cssVar: spec.cssVar } : { attr: spec.attr! }),
-              };
-              if (spec.type === "enum") {
-                const optionLabels = spec.optionLabels
-                  ? Object.fromEntries(Object.entries(spec.optionLabels).map(([opt, labels]) => [opt, textOf(labels, opt)]))
-                  : undefined;
-                return [key, { ...base, type: "enum", options: spec.options, default: spec.default, ...(optionLabels ? { optionLabels } : {}) } as Json];
-              }
-              if (spec.type === "number") {
-                return [key, { ...base, type: "number", default: spec.default, min: spec.min, max: spec.max, ...(spec.step !== undefined ? { step: spec.step } : {}), ...(spec.unit !== undefined ? { unit: spec.unit } : {}) } as Json];
-              }
-              return [key, { ...base, type: spec.type, default: spec.default } as Json];
-            }),
-          )
-        : undefined;
+      const localizedSettings = localizeThemeSettings(checked.manifest?.settings, language) as Record<string, Json> | undefined;
       return {
-        status: [], panel: [], relations: EMPTY_RELATIONS, problems: checked.problems, plugins: [], fileCount,
+        status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: checked.problems, plugins: [], fileCount,
         themeModes: checked.manifest?.modes ?? ["dark"],
-        ...(localizedSettings && Object.keys(localizedSettings).length > 0 ? { themeSettings: localizedSettings } : {}),
+        ...(localizedSettings ? { themeSettings: localizedSettings } : {}),
       };
     }
 
@@ -266,7 +267,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
       // Purely static analysis: NEVER executes guest plugin code automatically during chat or preview.
       const checked = validatePluginDraftStatic(text);
       return {
-        status: [], panel: [], relations: EMPTY_RELATIONS, problems: checked.problems, plugins: [], fileCount,
+        status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: checked.problems, plugins: [], fileCount,
         ...(checked.digest ? { digest: checked.digest } : {}),
         uses: checked.uses,
         sensitive: checked.sensitive,
@@ -279,7 +280,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
     if (hit) return hit;
 
     const parsed = parseWorldDraft(text);
-    if (!parsed.pack) return { status: [], panel: [], relations: EMPTY_RELATIONS, problems: parsed.problems, plugins: [], fileCount };
+    if (!parsed.pack) return { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: parsed.problems, plugins: [], fileCount };
     const { manifest } = parsed.pack;
     const externalPlugins = manifest.plugins.filter((id) => !builtinPacks.plugins.has(id));
     const problems = [
@@ -287,7 +288,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
       ...externalPlugins.map((id) => `External plugin "${id}" is not executed in Studio preview and requires explicit verification before play`),
     ];
     if (problems.length > 0) {
-      const out: StudioPreviewResult = { status: [], panel: [], relations: EMPTY_RELATIONS, problems, plugins: manifest.plugins, fileCount };
+      const out: StudioPreviewResult = { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems, plugins: manifest.plugins, fileCount };
       previewCache.set(cacheKey, out);
       return out;
     }
@@ -295,29 +296,48 @@ export async function createStudioManager(options: StudioManagerOptions) {
     const tmp = materializeTempWorld(meta.slug, baseDirOf(meta.sessionId), text);
     try {
       const lang = canonicalLanguage(language);
-      const single = findPacks({ packs: tmp.root });
-      const mergedPacks = single.worlds.has(meta.slug)
-        ? { ...builtinPacks, worlds: new Map([...builtinPacks.worlds, [meta.slug, single.worlds.get(meta.slug)!]]) }
-        : builtinPacks;
-      const { start } = await loadWorld(tmp.folder, lang, [], mergedPacks);
+      const { start } = await loadWorld(tmp.folder, lang, [], mergeTempWorld(meta.slug, tmp.root));
       const previewKernel = createKernel({ plugins: [storageMemory(), modelDemo(), ...builtinLoaded.plugins], texts: builtinLoaded.texts });
       const previewGame = await previewKernel.create({ id: "studio-preview", ...start, first: undefined, language: lang });
       const rawViews = await previewGame.views();
       const status = rawViews.filter((v) => v.place === "status").map((v) => ({ plugin: v.plugin, block: previewGame.render(v, lang) as Json }));
-      const panel = rawViews.filter((v) => v.place === "panel").map((v) => ({ plugin: v.plugin, block: previewGame.render(v, lang) as Json }));
+      const livePanel = rawViews.filter((v) => v.place === "panel").map((v) => ({ plugin: v.plugin, block: previewGame.render(v, lang) as Json }));
+      const inspector = buildWorldInspectorPanels({
+        manifest,
+        settings: start.settings,
+        lang,
+        existingPanelPlugins: new Set(livePanel.map((p) => p.plugin)),
+        t: tStudio,
+      });
+      const byPlugin = new Map<string, StudioPanelItem[]>();
+      for (const item of [...livePanel, ...inspector.filter((p) => p.plugin !== "official.studio")]) {
+        const list = byPlugin.get(item.plugin);
+        if (list) list.push(item);
+        else byPlugin.set(item.plugin, [item]);
+      }
+      const orderedIds = [...new Set([manifest.main, ...byPlugin.keys()])];
+      const panel: StudioPanelItem[] = [
+        ...inspector.filter((p) => p.plugin === "official.studio"),
+        filesCard,
+        ...orderedIds.flatMap((id) => byPlugin.get(id) ?? []),
+      ];
       let relData: StudioPreviewResult["relations"] = EMPTY_RELATIONS;
-      if (manifest.plugins.includes("official.relations")) {
+      const relationsPlugin = previewGame.plugins().find((p) => p.on && p.provides.includes("relations@1"))?.id;
+      if (relationsPlugin) {
         const relRes = await previewGame.call("relations@1/list", null);
         if (relRes.ok && relRes.value && typeof relRes.value === "object" && "nodes" in relRes.value) {
           relData = relRes.value as StudioPreviewResult["relations"];
         }
       }
-      const out: StudioPreviewResult = { status, panel, relations: relData, problems: [], plugins: manifest.plugins, fileCount };
+      const out: StudioPreviewResult = {
+        status, panel, relations: relData, ...(relationsPlugin ? { relationsPlugin } : {}),
+        problems: [], plugins: manifest.plugins, fileCount,
+      };
       if (previewCache.size >= MAX_PREVIEW_CACHE) previewCache.delete(previewCache.keys().next().value!);
       previewCache.set(cacheKey, out);
       return out;
     } catch (err) {
-      return { status: [], panel: [], relations: EMPTY_RELATIONS, problems: [toFailure(err).message], plugins: manifest.plugins, fileCount };
+      return { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: [toFailure(err).message], plugins: manifest.plugins, fileCount };
     } finally {
       tmp.cleanup();
     }
@@ -361,11 +381,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
     const tmp = materializeTempWorld(meta.slug, baseDirOf(meta.sessionId), text);
     try {
       const lang = canonicalLanguage(language);
-      const single = findPacks({ packs: tmp.root });
-      const mergedPacks = single.worlds.has(meta.slug)
-        ? { ...builtinPacks, worlds: new Map([...builtinPacks.worlds, [meta.slug, single.worlds.get(meta.slug)!]]) }
-        : builtinPacks;
-      const { start } = await loadWorld(tmp.folder, lang, [], mergedPacks);
+      const { start } = await loadWorld(tmp.folder, lang, [], mergeTempWorld(meta.slug, tmp.root));
       const testKernel = createKernel({
         plugins: [storageMemory(), useRealModel ? makeLiveModel() : modelDemo(), ...builtinLoaded.plugins],
         texts: builtinLoaded.texts,
@@ -481,6 +497,10 @@ export async function createStudioManager(options: StudioManagerOptions) {
     let sourceFolder: string | undefined;
     let sourceSlug: string | undefined;
 
+    const assertFreeSlug = (slug: string, label: string) => {
+      if (readdirSync(root).some((n) => n.toLowerCase() === slug.toLowerCase())) throw fail("conflict", `${label} "${slug}" already exists`);
+    };
+
     if (input.kind === "world") {
       if (input.mode === "edit") {
         if (!input.sourceSlug) throw fail("invalid_input", "sourceSlug is required when editing an existing world");
@@ -495,10 +515,10 @@ export async function createStudioManager(options: StudioManagerOptions) {
         if (!src) throw fail("not_found", `World "${input.sourceSlug}" not found`);
         sourceFolder = src.folder; sourceSlug = src.id;
         targetSlug = input.slug ? ensureSlug(slugifyWorld(input.slug)) : pickFreePackSlug(root, `${src.id}-custom`, new Set([...builtinWorlds, ...activeDraftSlugs]));
-        if (readdirSync(root).some((n) => n.toLowerCase() === targetSlug.toLowerCase())) throw fail("conflict", `World pack "${targetSlug}" already exists`);
+        assertFreeSlug(targetSlug, "World pack");
       } else {
         targetSlug = input.slug ? ensureSlug(slugifyWorld(input.slug)) : pickFreePackSlug(root, "new-world", new Set([...builtinWorlds, ...activeDraftSlugs]));
-        if (readdirSync(root).some((n) => n.toLowerCase() === targetSlug.toLowerCase())) throw fail("conflict", `World pack "${targetSlug}" already exists`);
+        assertFreeSlug(targetSlug, "World pack");
       }
     } else if (input.kind === "theme") {
       if (input.mode === "edit") {
@@ -514,10 +534,10 @@ export async function createStudioManager(options: StudioManagerOptions) {
         if (!src) throw fail("not_found", `Theme "${input.sourceSlug}" not found`);
         sourceFolder = src.folder; sourceSlug = src.id;
         targetSlug = input.slug ? ensureThemeSlug(slugifyTheme(input.slug)) : pickFreePackSlug(root, slugifyTheme(`${src.id}-custom`), new Set([...builtinThemes, ...activeDraftSlugs]));
-        if (readdirSync(root).some((n) => n.toLowerCase() === targetSlug.toLowerCase())) throw fail("conflict", `Theme pack "${targetSlug}" already exists`);
+        assertFreeSlug(targetSlug, "Theme pack");
       } else {
         targetSlug = input.slug ? ensureThemeSlug(slugifyTheme(input.slug)) : pickFreePackSlug(root, "custom-theme", new Set([...builtinThemes, ...activeDraftSlugs]));
-        if (readdirSync(root).some((n) => n.toLowerCase() === targetSlug.toLowerCase())) throw fail("conflict", `Theme pack "${targetSlug}" already exists`);
+        assertFreeSlug(targetSlug, "Theme pack");
       }
     } else {
       if (input.mode === "clone") throw fail("not_allowed", "Plugin cloning is not supported; create a new plugin or edit an existing pack");
@@ -531,7 +551,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
         expectedVersion = packFolderVersion(root, targetSlug);
       } else {
         targetSlug = input.slug ? ensurePluginPackSlug(slugifyWorld(input.slug)) : pickFreePackSlug(root, "custom-plugin", activeDraftSlugs);
-        if (readdirSync(root).some((n) => n.toLowerCase() === targetSlug.toLowerCase())) throw fail("conflict", `Plugin pack "${targetSlug}" already exists`);
+        assertFreeSlug(targetSlug, "Plugin pack");
       }
     }
 
@@ -642,64 +662,53 @@ export async function createStudioManager(options: StudioManagerOptions) {
       };
       const st = statusRes.value as { slug: string; patches: StudioPatch[]; language: string };
       const hostMeta = readHostMeta(sessionId);
+      type CommittedPack = EditablePackCommitResult & { pluginId?: string; digest?: string; uses?: string[]; needsConsent?: true };
+      const commonOpts = { mode: hostMeta.targetMode, gamesFile: options.gamesPath, expectedVersion: hostMeta.expectedVersion, beforeCommit: assertUnchangedAtCommit };
+      let staged: { commit: () => CommittedPack; cleanup: () => void };
 
       if (hostMeta.kind === "theme") {
         const { text, binaries } = overlayTextFiles(baseDirOf(sessionId), "theme", st.patches);
-        const committed = await saveThemeDraft(
-          options.packsDir, hostMeta.targetSlug, baseDirOf(sessionId), text, new Set(binaries.map((b) => b.path)),
-          { mode: hostMeta.targetMode, gamesFile: options.gamesPath, expectedVersion: hostMeta.expectedVersion, commitWrap: options.commitWrap, beforeCommit: assertUnchangedAtCommit },
-        );
-        writeHostMeta(sessionId, { ...hostMeta, targetMode: "update", expectedVersion: packFolderVersion(options.packsDir, hostMeta.targetSlug) });
-        const title = pick(committed.title, opts.language ?? st.language) ?? Object.values(committed.title)[0] ?? committed.id;
-        await kernel.rename(sessionId, title);
-        await options.onSaved?.();
-        return { ...committed, kind: "theme" as const, title };
-      }
-
-      if (hostMeta.kind === "plugin") {
+        staged = stageThemeDraft(options.packsDir, hostMeta.targetSlug, baseDirOf(sessionId), text, new Set(binaries.map((b) => b.path)), commonOpts);
+      } else if (hostMeta.kind === "plugin") {
         const { text } = overlayTextFiles(baseDirOf(sessionId), "plugin", st.patches);
-        const committed = await savePluginDraft(
-          options.packsDir, hostMeta.targetSlug, text,
-          { mode: hostMeta.targetMode, gamesFile: options.gamesPath, expectedVersion: hostMeta.expectedVersion, commitWrap: options.commitWrap, beforeCommit: assertUnchangedAtCommit },
-        );
-        writeHostMeta(sessionId, { ...hostMeta, targetMode: "update", expectedVersion: packFolderVersion(options.packsDir, hostMeta.targetSlug) });
-        const title = pick(committed.title, opts.language ?? st.language) ?? Object.values(committed.title)[0] ?? committed.id;
-        await kernel.rename(sessionId, title);
-        await options.onSaved?.();
-        return { ...committed, kind: "plugin" as const, title };
+        staged = stagePluginDraft(options.packsDir, hostMeta.targetSlug, text, commonOpts);
+      } else {
+        const { text } = overlayTextFiles(baseDirOf(sessionId), "world", st.patches);
+        const parsed = parseWorldDraft(text);
+        if (!parsed.pack) throw fail("invalid_input", parsed.problems.join("\n"));
+        const res = await stageAndValidate(options.packsDir, hostMeta.targetSlug, parsed.pack, { ...commonOpts, extraStaticDir: baseDirOf(sessionId) });
+        if (res.problems.length > 0 || !res.commit) { res.cleanup(); throw fail("invalid_input", res.problems.join("\n")); }
+        staged = { commit: res.commit, cleanup: res.cleanup };
       }
 
-      const { text } = overlayTextFiles(baseDirOf(sessionId), "world", st.patches);
-      const parsed = parseWorldDraft(text);
-      if (!parsed.pack) throw fail("invalid_input", parsed.problems.join("\n"));
-      const staged = await stageAndValidate(options.packsDir, hostMeta.targetSlug, parsed.pack, {
-        mode: hostMeta.targetMode,
-        gamesFile: options.gamesPath,
-        expectedVersion: hostMeta.expectedVersion,
-        extraStaticDir: baseDirOf(sessionId),
-      });
-      if (staged.problems.length > 0 || !staged.commit) {
-        staged.cleanup();
-        throw fail("invalid_input", staged.problems.join("\n"));
-      }
-      let cleanupPending = staged.cleanup;
-      let committed;
+      let cleanupPending = staged.cleanup, title = "", reloadFailed = false, reloadError: string | undefined;
+      const doCommit = (): CommittedPack => { const run = staged.commit; cleanupPending = () => {}; return run(); };
+      const afterCommit = async (res: CommittedPack) => {
+        const nextMeta: HostSessionMeta = { ...hostMeta, targetMode: "update", expectedVersion: res.version };
+        pendingMeta.set(sessionId, nextMeta);
+        title = pick(res.title, opts.language ?? st.language) ?? Object.values(res.title)[0] ?? res.id;
+        // Persist session targetMode + lock-captured expectedVersion immediately after disk commit, before runtime reload.
+        writeHostMeta(sessionId, nextMeta);
+        try { await kernel.rename(sessionId, title); } catch {}
+      };
+      let committed: CommittedPack;
       try {
-        const runCommit = () => {
-          assertUnchangedAtCommit();
-          const doCommit = staged.commit!;
-          cleanupPending = () => {};
-          return doCommit();
-        };
-        committed = options.commitWrap ? await options.commitWrap(runCommit) : runCommit();
-      } finally {
-        cleanupPending();
-      }
-      writeHostMeta(sessionId, { ...hostMeta, targetMode: "update", expectedVersion: worldPackVersion(options.packsDir, hostMeta.targetSlug) });
-      const title = pick(committed.title, opts.language ?? st.language) ?? Object.values(committed.title)[0] ?? committed.id;
-      await kernel.rename(sessionId, title);
-      await options.onSaved?.();
-      return { ...committed, kind: "world" as const, title };
+        if (options.runCommit) ({ committed, reloadFailed = false, reloadError } = await options.runCommit(doCommit, afterCommit));
+        else {
+          committed = doCommit();
+          try { await afterCommit(committed); }
+          catch (err) { reloadFailed = true; reloadError = toFailure(err).message; }
+        }
+      } finally { cleanupPending(); }
+      return { ...committed, kind: hostMeta.kind, title, ...(reloadFailed ? { reloadFailed: true as const, reloadError } : {}) };
+    });
+  }
+
+  async function syncSession(sessionId: string): Promise<void> {
+    return withSessionLock(sessionId, async () => {
+      await openSession(sessionId);
+      const pending = pendingMeta.get(sessionId);
+      if (pending) writeHostMeta(sessionId, pending);
     });
   }
 
@@ -711,6 +720,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
       const sessionDir = resolve(studioRoot, sessionId);
       if (dirname(sessionDir) !== resolve(studioRoot)) throw fail("not_allowed", "Invalid studio session path");
       openSessions.delete(sessionId);
+      pendingMeta.delete(sessionId);
       await kernel.remove(sessionId);
       rmSync(sessionDir, { recursive: true, force: true });
     });
@@ -723,6 +733,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
     listSessions,
     renderThemePreview,
     saveSession,
+    syncSession,
     removeSession,
     async close() {
       openSessions.clear();

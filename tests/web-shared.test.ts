@@ -51,6 +51,8 @@ test("reading preferences defaults, parsing, persistence, and visibleWindow slic
   assert.deepEqual(visibleWindow(5, 10), { start: 0, hidden: 0 });
   assert.deepEqual(visibleWindow(10, 10), { start: 0, hidden: 0 });
   assert.deepEqual(visibleWindow(25, "all"), { start: 0, hidden: 0 });
+  assert.deepEqual(visibleWindow(500, "all"), { start: 400, hidden: 400 });
+  assert.deepEqual(visibleWindow(500, "all", 100), { start: 300, hidden: 300 });
   assert.deepEqual(visibleWindow(25, 10), { start: 15, hidden: 15 });
   assert.deepEqual(visibleWindow(25, 10, 10), { start: 5, hidden: 5 });
   assert.deepEqual(visibleWindow(25, 10, 20), { start: 0, hidden: 0 });

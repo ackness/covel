@@ -2,5 +2,6 @@
   "parts": ["Dawn", "Day", "Dusk", "Night", "Dead of night"],
   "start": 3,
   "day": 1,
+  "turnsPerPart": 3,
   "rule": "Advance one phase for village rounds, searching the cottage, or exploring a chamber; advance one or two phases when resting underground. Short tavern talk does not move time."
 }

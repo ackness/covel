@@ -141,4 +141,18 @@ test("time keeps narrator prefix stable, supports time@1/skip, undo/branch/resto
   assert.match(JSON.stringify(await cal.viewsOf(cal.game, "en", "panel")), /Year \(1\/1\)/);
   const now2 = await cal.game.call("time@1/now", null);
   assert.ok(now2.ok && (now2.value as { formatted: string }).formatted === "Campus year 2, Spring 1 (Sun), Morning");
+
+  // turnsPerPart pacing delays automatic advance, emits a notice on tick, resets on skip, and formats CE years cleanly in zh.
+  const paced = await createPluginHarness(
+    { "official.time": { clock: { parts: ["Morning", "Noon", "Night"], start: 0, day: 16, year: 2026, month: 1, months: [{ name: "\u5341\u4e00\u6708", days: 30 }], turnsPerPart: 3 } } },
+    { plugins: TIME_PLUGINS, language: "zh", spy: true },
+  );
+  const nowPaced = await paced.game.call("time@1/now", null);
+  assert.ok(nowPaced.ok && (nowPaced.value as { formatted: string }).formatted.startsWith("2026 \u5e74"));
+  await paced.turn("Chat 1");
+  await paced.turn("Chat 2");
+  assert.equal((await paced.read()).part, "Morning");
+  const t3 = await paced.turn("Chat 3");
+  assert.equal((await paced.read()).part, "Noon");
+  assert.ok(t3.messages.some((m) => m.includes("Noon")));
 });

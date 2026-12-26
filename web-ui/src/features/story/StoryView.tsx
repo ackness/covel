@@ -226,7 +226,7 @@ export function StoryView({
     prevStepCountRef.current = visibleSteps.length;
     prevAnchoredGenRef.current = screenGen;
     setShowToEnd(el.scrollHeight - el.scrollTop - el.clientHeight >= 80);
-  }, [active, shown, preview, pendingSaid, busy, visibleSteps.length, screenGen]);
+  }, [active, shown, preview, reasoning, pendingSaid, busy, visibleSteps.length, screenGen]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -248,9 +248,9 @@ export function StoryView({
   const handleShowEarlier = useCallback(() => {
     const el = scrollRef.current;
     if (el) preserveRef.current = { fromBottom: el.scrollHeight - el.scrollTop };
-    const inc = typeof prefs.visibleMessages === "number" ? prefs.visibleMessages : hidden;
+    const inc = typeof prefs.visibleMessages === "number" ? prefs.visibleMessages : 100;
     setExtraShown((n) => n + inc);
-  }, [prefs.visibleMessages, hidden]);
+  }, [prefs.visibleMessages]);
 
   const toggleCompare = useCallback((seq: number) => {
     setComparingSeqs((prev) => {

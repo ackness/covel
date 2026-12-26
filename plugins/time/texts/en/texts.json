@@ -8,6 +8,7 @@
   "settings.clock.era": "Era",
   "settings.clock.months": "Months",
   "settings.clock.weekdays": "Weekdays",
+  "settings.clock.turnsPerPart": "Turns per part",
   "settings.clock.rule": "Time rules",
   "title": "Time",
   "date": "Date",
@@ -16,6 +17,7 @@
   "rule": "Time rules",
   "day_num": "Day {day}",
   "calendar": "Year {year}, {month} {day}",
+  "calendar_ce": "{month} {day}, {year}",
   "calendar_era": "{era} {year}, {month} {day}",
   "part_0": "Morning",
   "part_1": "Afternoon",
@@ -26,5 +28,6 @@
   "skipped_day": "Time passed: Day {day}, {part}",
   "skipped_date": "Time passed: {month} {day}, {part}",
   "fact": "Current time: {time}",
-  "rules": "World time moves through these parts of the day in order: {parts}. Each player turn advances one part automatically."
+  "rules": "World time moves through these parts of the day in order: {parts}. Each player turn advances one part automatically.",
+  "rules_paced": "World time moves through these parts of the day in order: {parts}. The clock advances one part automatically every {count} player turns unless skipped sooner."
 }

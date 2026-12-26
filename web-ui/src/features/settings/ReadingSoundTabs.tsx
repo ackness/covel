@@ -106,9 +106,9 @@ export function SoundTab() {
                 onValueChange={(vals) => {
                   if (vals[0] !== undefined) setSoundVolume(vals[0] / 100);
                 }}
-                className="flex-1"
+                className={enabled ? "flex-1" : "flex-1 opacity-45"}
               />
-              <span className="covel-tabular w-10 text-end text-xs text-muted-foreground">{`${pct}%`}</span>
+              <span className="covel-tabular w-10 text-end text-xs text-muted-foreground">{`${enabled ? pct : 0}%`}</span>
             </div>
           }
         />

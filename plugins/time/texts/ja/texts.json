@@ -8,6 +8,7 @@
   "settings.clock.era": "元号",
   "settings.clock.months": "月の一覧",
   "settings.clock.weekdays": "曜日の一覧",
+  "settings.clock.turnsPerPart": "時間帯が進むターン数",
   "settings.clock.rule": "時間ルール",
   "title": "時間",
   "date": "日付",
@@ -16,6 +17,7 @@
   "rule": "時間ルール",
   "day_num": "{day}日目",
   "calendar": "{year}年{month}{day}日",
+  "calendar_ce": "{year}年{month}{day}日",
   "calendar_era": "{era}{year}年{month}{day}日",
   "part_0": "朝",
   "part_1": "昼",
@@ -27,6 +29,7 @@
   "skipped_date": "時間が経過しました：{month}{day}日、{part}",
   "fact": "現在時刻：{time}",
   "rules": "世界の時間は次の時間帯の順に進みます：{parts}。プレイヤーのターンごとに自動で1つ進みます。",
+  "rules_paced": "世界の時間は次の時間帯の順に進みます：{parts}。時間を飛ばさない限り、{count}ターンごとに自動で1つ進みます。",
   "time@1/skip": "朝まで眠る、後の時間帯まで待つ、数日旅をするなど、物語が明確に時間を飛ばしたときに時計を進めます。通常の行動・予定・回想では呼ばないでください。",
   "time@1/skip.to": "到達した時間帯の名前（一覧と一致）",
   "time@1/skip.days": "経過した日数。0の場合は次の一致する時間帯へ進みます"

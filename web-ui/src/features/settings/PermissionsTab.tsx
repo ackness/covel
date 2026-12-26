@@ -124,7 +124,7 @@ export function PermissionsTab() {
       }
     >
       {info.permissions.length === 0 ? (
-        <EmptyState icon={<ShieldCheck aria-hidden="true" />} title={t("perm_no_contracts")} />
+        <EmptyState icon={<ShieldCheck aria-hidden="true" />} title={t("perm_empty")} />
       ) : (
         <div className="space-y-3">
           {info.permissions.map((perm) => {

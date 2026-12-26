@@ -90,11 +90,18 @@ const validateSummary = (raw: unknown) => {
 
 function summarize(raw: unknown): StoredCall | null {
   const call = obj(raw);
-  if (!call || typeof call.name !== "string" || (!call.name.startsWith("model@1/") && !call.name.startsWith("decision@1/"))) return null;
-  const rawIn = obj(call.input), res = obj(call.result), ok = res?.ok === true;
-  const val = ok ? obj(res?.value) : undefined, usage = obj(val?.usage), err = !ok ? obj(res?.error) : undefined;
-  const purpose = safePurpose(rawIn?.purpose ?? (call.name.startsWith("decision@1/") ? "decision" : undefined));
-  return buildSummary(call.id, call.time, call.game, call.step, purpose, val?.model, ok, err?.code, usage?.input, usage?.cached, usage?.output, call.ms, call.plugin, val?.model, extractDetail(purpose, rawIn, val));
+  if (!call || typeof call.name !== "string") return null;
+  const res = obj(call.result), ok = res?.ok === true;
+  const isModel = call.name.startsWith("model@1/") || call.name.startsWith("decision@1/");
+  const isFailedHook = !ok && (call.name.startsWith("review@1/") || call.name.startsWith("after@1/") || call.name === "kernel@1/useTool");
+  if (!isModel && !isFailedHook) return null;
+  const rawIn = obj(call.input), val = ok ? obj(res?.value) : undefined, usage = obj(val?.usage), err = !ok ? obj(res?.error) : undefined;
+  const purpose = isModel
+    ? safePurpose(rawIn?.purpose ?? (call.name.startsWith("decision@1/") ? "decision" : undefined))
+    : safePurpose(call.name === "kernel@1/useTool" ? "tool" : call.name.startsWith("after@1/") ? "after" : "review");
+  const modelVal = isModel ? val?.model : (typeof call.plugin === "string" ? call.plugin : "");
+  const detail = isModel ? extractDetail(purpose, rawIn, val) : (typeof call.plugin === "string" ? { output: `${call.name} (${call.plugin})` } : undefined);
+  return buildSummary(call.id, call.time, call.game, call.step, purpose, modelVal, ok, err?.code, usage?.input, usage?.cached, usage?.output, call.ms, call.plugin, isModel ? val?.model : undefined, detail);
 }
 
 /** Keeps bounded, key-free model-call metrics with atomic persisted retention, isolated from optional raw JSONL traces. */

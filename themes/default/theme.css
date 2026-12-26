@@ -9,7 +9,7 @@
   --page-bg: radial-gradient(ellipse 70% 45% at 18% -8%, rgb(155 135 245 / 0.1), transparent 62%), var(--ground);
   --card-shadow: 0 4px 16px -8px rgb(0 0 0 / 0.45); --hero-shadow: 0 8px 22px -10px rgb(155 135 245 / 0.42);
   --radius-sm: 0.45rem; --radius: 0.7rem; --radius-lg: 0.875rem; --story-width: 47.5rem; --panel-width: 21.5rem;
-  --display: var(--sans); --serif: "Newsreader", ui-serif, Georgia, serif;
+  --display: var(--sans); --serif: "Newsreader", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif, ui-serif;
   --stage-box-bg: rgb(21 24 32 / 0.88); --stage-box-border: var(--line-strong);
   --stage-box-blur: blur(16px) saturate(1.15); --stage-hud-bg: rgb(21 24 32 / 0.8);
 }

@@ -40,7 +40,7 @@ const harderSchema = z.strictObject({
 
 const settings = z.strictObject({
   system: systemSchema.optional().describe("Check rules of this world (d20, percentile or pool); defaults to 1d20"),
-  kinds: z.array(z.strictObject({ id: kindStr, about: z.string().default("") })).default([]).meta({ description: "Named kinds of checks in this world, for matching failure costs and penalties", grows: true }),
+  kinds: z.array(z.strictObject({ id: kindStr, label: idStr.max(40).optional(), about: z.string().default("") })).default([]).meta({ description: "Named kinds of checks in this world, for matching failure costs and penalties", grows: true }),
   costs: z.array(costSchema).default([]).meta({ description: "Prices paid on a failed check, most specific match first", grows: true }),
   harder: z.array(harderSchema).default([]).meta({ description: "Value conditions, such as full clocks, that make matching checks harder", grows: true }),
 });
@@ -75,7 +75,10 @@ async function activeHarder(ctx: C, kind?: string) {
 }
 
 function kindList(ctx: C): string[] {
-  const seen = new Map(ctx.settings.kinds.map(({ id, about }) => [id.toLowerCase(), about ? `- ${id}: ${about}` : `- ${id}`]));
+  const seen = new Map(ctx.settings.kinds.map(({ id, label, about }) => {
+    const head = label && !same(label, id) ? `${id} (${label})` : id;
+    return [id.toLowerCase(), about ? `- ${head}: ${about}` : `- ${head}`];
+  }));
   const add = (id: string) => { if (!seen.has(id.toLowerCase())) seen.set(id.toLowerCase(), `- ${id}`); };
   for (const cost of ctx.settings.costs) if (cost.kind) add(cost.kind);
   for (const rule of ctx.settings.harder) for (const id of rule.kinds) add(id);
@@ -242,7 +245,7 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
       const options: Extract<Block, { type: "choices" }>["options"] = [
         { label: { key: "quick_roll", values: { dice: def } }, call: "check@1/roll", input: { dice: def } },
         ...(kinds.length > 0
-          ? kinds.slice(0, 4).map((k) => { const about = k.about.trim(); return { label: { key: "quick_check_kind", values: { kind: k.id } }, call: "check@1/start", input: { what: about && about.length <= 80 ? about : k.id, kind: k.id, difficulty: "normal" } }; })
+          ? kinds.slice(0, 4).map((k) => { const about = k.about.trim(), shown = k.label || k.id; return { label: { key: "quick_check_kind", values: { kind: shown } }, call: "check@1/start", input: { what: about && about.length <= 80 ? about : shown, kind: k.id, difficulty: "normal" } }; })
           : [{ label: { key: "quick_check" }, call: "check@1/start", input: { what: ctx.t("quick_check_what"), difficulty: "normal" } }]),
       ];
       const rollForm: BlockInput = {
@@ -256,7 +259,7 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
         type: "form", title: { key: "custom_check_title" }, inline: true, call: "check@1/start", submit: { key: "check_submit" },
         fields: [
           { kind: "text", name: "what", label: { key: "field_what" }, value: "", placeholder: { key: "field_what_hint" } },
-          ...(kinds.length > 0 ? [{ kind: "select" as const, name: "kind", label: { key: "field_kind" }, value: "", options: [{ value: "", label: { key: "kind_any" } }, ...kinds.slice(0, 99).map((k) => ({ value: k.id, label: k.about.trim() ? `${k.id} (${k.about.trim().slice(0, 32)})` : k.id }))] }] : []),
+          ...(kinds.length > 0 ? [{ kind: "select" as const, name: "kind", label: { key: "field_kind" }, value: "", options: [{ value: "", label: { key: "kind_any" } }, ...kinds.slice(0, 99).map((k) => { const shown = k.label || k.id; return { value: k.id, label: k.about.trim() ? `${shown} (${k.about.trim().slice(0, 32)})` : shown }; })] }] : []),
           { kind: "select", name: "difficulty", label: { key: "field_difficulty" }, value: "normal", options: DIFFICULTIES.map((d) => ({ value: d, label: { key: d } })) },
         ],
       };

@@ -24,9 +24,9 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await wizard.getByText("Step 1 / 3").waitFor({ state: "visible" });
 
   // Step 1: live language switch (EN -> ZH -> EN).
-  await wizard.getByRole("radio", { name: "ZH" }).click();
+  await wizard.getByRole("radio", { name: "\u4e2d\u6587" }).click();
   await page.waitForFunction(() => document.documentElement.lang === "zh");
-  await wizard.getByRole("radio", { name: "EN" }).click();
+  await wizard.getByRole("radio", { name: "English" }).click();
   await page.waitForFunction(() => document.documentElement.lang === "en");
   await wizard.getByRole("button", { name: "Next" }).click();
 

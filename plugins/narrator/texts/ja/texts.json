@@ -32,14 +32,14 @@
   "style_dialogue_high": "会話の割合：登場人物の掛け合いや会話を中心にし、合間に短い動作描写を入れてください。",
   "style_note": "作者メモ：{note}",
   "style_note_clear": "作者メモ：解除されました。通常の描写に戻してください。",
-  "compact_rules": "インタラクティブ物語の序盤を {language} で簡潔かつ事実に基づいて要約してください。人名、場所、約束、手がかり、入手・喪失した品、人間関係、負傷、未解決の伏線はすべて残し、創作や感想を加えないでください。",
-  "compact_first": "以下の序盤の場面を時系列で簡潔に要約してください：\n\n{excerpt}",
-  "compact_update": "以下の新しい場面を既存の要約に統合してください。重要な以前の事実は残し、重複した細部だけを省いてください。\n\n既存の要約：\n{previous}\n\n新しい場面：\n{excerpt}",
-  "summary_prefix": "[summary]\nこれまでのあらすじ（以前の場面の要約）：\n{summary}",
+  "compact_rules": "インタラクティブ物語の区間を {language} で事実に基づくエピソード要約にまとめてください。該当する4項目（出来事、決定と約束、未解決の伏線、状態変化；空の項目は省略）を使い、人名・場所・手がかり・所持品・人間関係・負傷を残し、創作や感想は加えないでください。",
+  "summary_prefix": "[summary]\nこれまでのエピソード要約：\n{summary}",
   "summary_ack": "承知しました。ここまでの経緯と細部を踏まえて物語を続けます。",
   "summary_title": "物語の要約",
   "summary_covered": "要約済み",
   "summary_turns": "{count} ターン",
   "opening_title": "物語の始まりを選ぶ",
-  "opening_choose": "先に始まりを一つ選んでください。"
+  "opening_choose": "先に始まりを一つ選んでください。",
+  "compact_episode": "第 {from}〜{until} ターンを独立した時系列のエピソード要約にまとめてください：\n\n{excerpt}",
+  "hook_failed": "このターンのバックグラウンド更新または提案が完了しませんでした。続行するか再試行できます。"
 }

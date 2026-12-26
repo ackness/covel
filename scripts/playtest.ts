@@ -157,7 +157,7 @@ const extendsPrevious = (request: Text, i: number) => {
 // Replay committed steps to capture remembered facts and notes before and after each compaction.
 const liveTold = new Map<string, string>();
 let keptNotes: { text: string }[] = [];
-let latestSummary: { upTo: number; text: string } | undefined;
+let latestSummary: { upTo?: number; until?: number; text: string } | undefined;
 const stepSnapshots: { before: { liveFacts: number; notes: string[] }; after: { liveFacts: number; notes: string[] } }[] = [];
 for (const step of game.steps()) {
   const hadCompaction = step.changes.some((c) => c.plugin === "official.narrator" && c.key === "summary");
@@ -170,7 +170,7 @@ for (const step of game.steps()) {
       }
     }
     if (change.plugin === "official.narrator" && change.key === "summary" && change.value && typeof change.value === "object")
-      latestSummary = change.value as { upTo: number; text: string };
+      latestSummary = change.value as { upTo?: number; until?: number; text: string };
     if (change.plugin === "official.journal" && change.key === "kept" && Array.isArray(change.value))
       keptNotes = change.value as { text: string }[];
   }
@@ -237,7 +237,7 @@ const summary = {
     remembered: {
       liveFacts: liveTold.size,
       notes: keptNotes.map((n) => n.text),
-      condensedTurns: latestSummary ? Math.floor((latestSummary.upTo - 1) / 2) : 0,
+      condensedTurns: latestSummary ? (latestSummary.until ?? Math.floor(((latestSummary.upTo ?? 1) - 1) / 2)) : 0,
       summary: latestSummary?.text ?? null,
     },
   },

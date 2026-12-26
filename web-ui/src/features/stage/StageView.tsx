@@ -406,7 +406,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
       {/* Tall Visual-Novel Cast Lineup Anchored Cleanly Along the Dialogue Frame (single-row responsive scaling) */}
       <div
         data-slot="stage-cast"
-        className="stage-cast relative z-10 -mb-2 flex min-h-0 flex-1 flex-nowrap items-end justify-center gap-2 overflow-hidden px-3 pt-2 @sm/stage:gap-4 @md/stage:gap-8"
+        className="stage-cast relative z-10 mb-1 flex min-h-0 flex-1 flex-nowrap items-end justify-center gap-2 overflow-hidden px-3 pt-2 @sm/stage:gap-4 @md/stage:gap-8"
       >
         {roster.map(({ card, leaving }) => {
           const key = norm(card.title);
@@ -415,7 +415,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
           const monogram = (
             <div
               aria-hidden="true"
-              className="stage-monogram flex aspect-[3/4] h-[clamp(10rem,30vh,19rem)] max-w-full items-center justify-center rounded-[var(--radius)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-3xl font-semibold text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)]"
+              className="stage-monogram flex aspect-[3/4] max-h-full h-[clamp(6.5rem,26vh,19rem)] sm:h-[clamp(10rem,30vh,19rem)] max-w-full items-center justify-center rounded-[var(--radius)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-3xl font-semibold text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)]"
             >
               {card.title.slice(0, 1).toUpperCase()}
             </div>
@@ -430,7 +430,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
               aria-hidden={leaving || undefined}
               onTransitionEnd={leaving ? (e) => { if (e.propertyName === "opacity") setRoster((prev) => prev.filter((item) => !item.leaving || norm(item.card.title) !== key)); } : undefined}
               className={cn(
-                "relative flex min-w-0 shrink flex-col items-center transition-[opacity,transform,filter] duration-[var(--dur-base)] ease-[var(--ease-out)]",
+                "relative flex h-full max-h-full min-h-0 min-w-0 shrink flex-col items-center justify-end transition-[opacity,transform,filter] duration-[var(--dur-base)] ease-[var(--ease-out)]",
                 leaving
                   ? "pointer-events-none scale-95 opacity-0"
                   : cn(
@@ -448,7 +448,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
                   data-slot="stage-portrait"
                   loadingLabel={loadingLabel}
                   failedLabel={failedLabel}
-                  className="stage-portrait h-[clamp(12rem,40vh,25rem)] w-auto max-w-full object-contain object-bottom"
+                  className="stage-portrait min-h-0 max-h-full h-[clamp(7rem,32vh,25rem)] sm:h-[clamp(12rem,40vh,25rem)] w-auto max-w-full object-contain object-bottom"
                   fallback={monogram}
                 />
               ) : (
@@ -457,7 +457,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
               <figcaption
                 data-slot="stage-nameplate"
                 className={cn(
-                  "stage-actor-tag relative z-10 -mt-5 mb-2 flex max-w-full items-center gap-1.5 truncate rounded-[var(--radius-sm)] border px-2.5 py-0.5 text-[11px] [backdrop-filter:var(--stage-hud-blur)]",
+                  "stage-actor-tag relative z-10 -mt-5 mb-2.5 flex max-w-full shrink-0 items-center gap-1.5 truncate rounded-[var(--radius-sm)] border px-2.5 py-0.5 text-[11px] [backdrop-filter:var(--stage-hud-blur)]",
                   speakerState === "active"
                     ? "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)] shadow-[var(--shadow-sm)]"
                     : "border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-[var(--stage-hud-text)]",

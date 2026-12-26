@@ -349,7 +349,7 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   await dialog.getByRole("button", { name: "Safe External", exact: true }).click();
   await trialBanner.waitFor({ state: "visible" });
 
-  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Settings" }).click();
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "General" }).click();
   await dialog.getByRole("combobox", { name: "Theme" }).click();
   await page.getByRole("option", { name: "Ink & Mist", exact: true }).click();
   assert.equal(await trialBanner.isVisible(), true, "GeneralTab Global theme switch must not keep an active world-scoped trial");
@@ -539,7 +539,7 @@ test("Settings dirty close/tab guards, SecretInput visibility toggle, DataTab re
   await dialog.locator('[data-slot="action-bar-dirty"]').waitFor({ state: "visible" });
 
   // Attempting to switch tabs while dirty opens ConfirmDialog; Keep editing preserves typed API key.
-  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Settings" }).click();
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "General" }).click();
   const confirmDlg = page.locator('[data-slot="confirm-dialog"]');
   await confirmDlg.waitFor({ state: "visible" });
   await confirmDlg.getByRole("button", { name: "Keep editing" }).click();
@@ -558,7 +558,7 @@ test("Settings dirty close/tab guards, SecretInput visibility toggle, DataTab re
   await dialog.waitFor({ state: "visible" });
   await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Data" }).click();
   await dialog.getByRole("button", { name: "Back up now" }).click();
-  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Settings" }).click();
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "General" }).click();
   await dialog.getByRole("combobox", { name: "Reading width" }).click();
   await page.getByRole("option", { name: "Wide" }).click();
   assert.equal(await page.evaluate(() => localStorage.getItem("readingWidth")), "wide");
@@ -649,7 +649,7 @@ test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), s
   await modeCtrl.getByRole("radio", { name: "Dark mode" }).click();
   await page.waitForFunction(() => document.documentElement.dataset.mode === "dark");
 
-  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Settings" }).click();
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "General" }).click();
   const generalModeSwitch = dialog.locator("#settings-mode");
   assert.equal(await generalModeSwitch.getAttribute("aria-checked"), "true");
   await generalModeSwitch.click();

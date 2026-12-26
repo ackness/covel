@@ -17,11 +17,12 @@ export const textSchema = z.union([
 export type Text = z.infer<typeof textSchema>;
 
 /** A call a player can make by picking an option. */
-const safeProp = (k: string) => !(k in {}) && k !== "prototype";
+export const safeProp = (k: string) => k.length > 0 && !(k in {}) && k !== "prototype";
 const safeKey = z.string().min(1).refine(safeProp, "unsafe key");
 const safeWebUrl = (src: string) => /^https?:\/\/(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:]+\])(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i.test(src);
 const safeRecord = z.custom<Record<string, Json>>((v) => Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every(safeProp)), "unsafe key").pipe(z.record(safeKey, json));
-const optionOf = <T extends z.ZodType>(text: T) => z.object({ label: text, call: z.string(), input: json });
+const optionOf = <T extends z.ZodType>(text: T) =>
+  z.object({ label: text, call: z.string(), input: json, repeat: z.boolean().optional() });
 const formFieldOf = <T extends z.ZodType>(text: T) =>
   z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("number"), name: safeKey, label: text, value: z.int(), min: z.int(), max: z.int(), step: z.int().min(1).default(1), base: z.int().optional(), display: z.enum(["score", "value", "range"]).optional(), note: text.optional() }).refine((f) => f.min <= f.max, "min must not exceed max"),
@@ -218,7 +219,12 @@ export const stepSchema = z.object({
   }),
   result: json,
   changes: z.array(
-    z.object({ plugin: z.string(), key: z.string(), op: z.enum(["set", "append"]), value: json }),
+    z.discriminatedUnion("op", [
+      z.object({ plugin: z.string(), key: z.string(), op: z.literal("set"), value: json }),
+      z.object({ plugin: z.string(), key: z.string(), op: z.literal("append"), value: json }),
+      z.object({ plugin: z.string(), key: z.string(), op: z.literal("put"), entry: safeKey, value: json }),
+      z.object({ plugin: z.string(), key: z.string(), op: z.literal("del"), entry: safeKey, value: z.null().default(null) }),
+    ]),
   ),
   shows: z.array(shownSchema).refine((xs) => xs.every(({ block }) => block.type !== "choices" && block.type !== "form"), "choices and forms belong in views"),
 });

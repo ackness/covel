@@ -15,6 +15,8 @@ export const model = defineContract("model@1", {
         purpose: z.string(),
         messages: z.array(messageSchema),
         tools: z.array(z.object({ name: z.string(), description: z.string(), input: json })).default([]),
+        /** Optional tool choice constraint ("auto", "required", "none", or a specific tool name). */
+        toolChoice: z.union([z.enum(["auto", "required", "none"]), z.strictObject({ tool: z.string().min(1) })]).optional(),
         /** Show the text to the player while it is being written. */
         preview: z.boolean().default(false),
       }),

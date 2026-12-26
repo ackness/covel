@@ -46,7 +46,7 @@ export type PreparedPack = {
   zipBytes: Buffer; slug: string; source: PackSource; subpath?: string; replace?: boolean;
   expectedRecord?: InstalledPackRecord; verifySource?: (sources: readonly string[]) => void;
 };
-export type CommitHooks = { writeFd?: (fd: number, data: Buffer | string) => void; rename?: typeof renameSync; beforeJsonCommit?: () => void };
+export type CommitHooks = { writeFd?: (fd: number, data: Buffer | string) => void; rename?: typeof renameSync; beforeJsonCommit?: () => void; removeDir?: (path: string) => void };
 
 const installedStoreSchema = z.record(z.string(), installedRecordSchema);
 const sourcesStoreSchema = z.object({ sources: z.array(z.string()).default([]) });
@@ -410,6 +410,82 @@ export function updateManagedPackDirId(opts: { packsDir: string; slug: string; g
   if (rawRec.dirId && opts.prevDirId && rawRec.dirId !== opts.prevDirId) return;
   const nextRec: InstalledPackRecord = { ...rawRec, ...(opts.title ? { title: opts.title } : {}), dirId: opts.nextDirId, updatedAt: new Date().toISOString() };
   commitJsonFiles([{ path: storePath, content: `${JSON.stringify({ ...store, [opts.slug]: nextRec }, null, 2)}\n`, label: "installed.json" }], opts.hooks);
+}
+
+export type EditablePackCommitResult = {
+  id: string;
+  folder: string;
+  files: string[];
+  title: Record<string, string>;
+  version: string;
+};
+
+/** Atomically creates or replaces an editable pack directory under `withPackLock`, returning the lock-captured version. */
+export function commitEditablePackDir(opts: {
+  root: string;
+  slug: string;
+  staged: string;
+  tmpRoot: string;
+  mode: "create" | "update";
+  title: Record<string, string>;
+  gamesFile?: string;
+  expectedVersion?: string;
+  hooks?: CommitHooks;
+  beforeCommit?: () => void;
+  checkEditable: (folder: string, root: string) => boolean;
+  versionOf: (root: string, slug: string) => string;
+  listFiles?: (folder: string) => string[];
+  nonEditableCode?: "not_allowed" | "conflict";
+  label?: string;
+}): EditablePackCommitResult {
+  const target = join(opts.root, opts.slug);
+  const label = opts.label ?? "Pack";
+  let keepBackup = false;
+  try {
+    return withPackLock(opts.root, opts.gamesFile, () => {
+      opts.beforeCommit?.();
+      const doRename = opts.hooks?.rename ?? renameSync;
+      const backup = join(opts.tmpRoot, ".prev");
+      const files = opts.listFiles ? opts.listFiles(opts.staged) : readdirSync(opts.staged).sort();
+      const version = opts.versionOf(opts.tmpRoot, opts.slug);
+      if (opts.mode === "create") {
+        if (readdirSync(opts.root).some((n) => n.toLowerCase() === opts.slug.toLowerCase()))
+          throw fail("conflict", `${label} "${opts.slug}" already exists`);
+        doRename(opts.staged, target);
+      } else {
+        const prevDirId = dirIdentity(target);
+        if (!prevDirId || !opts.checkEditable(target, opts.root))
+          throw fail(opts.nonEditableCode ?? "not_allowed", `${label} "${opts.slug}" is not editable`);
+        if (opts.expectedVersion && opts.versionOf(opts.root, opts.slug) !== opts.expectedVersion)
+          throw fail("conflict", `${label} "${opts.slug}" changed while editing; reload and try again`);
+        const nextDirId = dirIdentity(opts.staged);
+        if (!nextDirId) throw fail("unavailable", `Could not inspect ${label.toLowerCase()} "${opts.slug}"`);
+        doRename(target, backup);
+        try { doRename(opts.staged, target); } catch (err) {
+          try { doRename(backup, target); } catch {
+            keepBackup = true;
+            throw fail("unavailable", `Failed to update ${label.toLowerCase()} "${opts.slug}" and could not restore backup; previous copy preserved at ${backup}`);
+          }
+          throw err;
+        }
+        try {
+          updateManagedPackDirId({
+            packsDir: opts.root, slug: opts.slug, gamesPath: opts.gamesFile, prevDirId, nextDirId,
+            title: pick(opts.title, "en") ?? Object.values(opts.title)[0], hooks: opts.hooks,
+          });
+        } catch (err) {
+          try { doRename(target, opts.staged); doRename(backup, target); } catch {
+            keepBackup = true;
+            throw fail("unavailable", `Failed to update install record for "${opts.slug}" and could not restore backup; previous copy preserved at ${backup}`);
+          }
+          throw err;
+        }
+      }
+      return { id: opts.slug, folder: target, files, title: opts.title, version };
+    });
+  } finally {
+    if (!keepBackup) try { (opts.hooks?.removeDir ?? ((p: string) => rmSync(p, { recursive: true, force: true })))(opts.tmpRoot); } catch {}
+  }
 }
 
 function linkedPlugins(packsDir: string, slug: string, store: Record<string, InstalledPackRecord>): string[] {

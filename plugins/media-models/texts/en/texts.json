@@ -1,0 +1,10 @@
+{
+  "emotion_whisper": "Speak softly in a quiet, hushed whisper.",
+  "emotion_tense": "Speak with restrained urgency and tension.",
+  "emotion_angry": "Speak with sharp anger and intensity.",
+  "emotion_sad": "Speak slowly with quiet sorrow.",
+  "emotion_warm": "Speak gently with warmth and reassurance.",
+  "emotion_excited": "Speak brightly with lively enthusiasm.",
+  "emotion_calm": "Speak calmly and steadily.",
+  "emotion_sigh": "Begin with a soft weary sigh and speak gently."
+}

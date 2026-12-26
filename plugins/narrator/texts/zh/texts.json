@@ -32,14 +32,14 @@
   "style_dialogue_high": "对话比例：以人物对话和来回交谈为主，穿插简短的动作描写。",
   "style_note": "作者备注：{note}",
   "style_note_clear": "作者备注：已清除，恢复常规叙述。",
-  "compact_rules": "你需要用 {language} 压缩一段互动故事的早期剧情。写出简洁、客观的摘要，务必保留所有人名、地名、约定、线索、物品得失、人物关系、伤势与未解伏笔。不要编造事件，不要添加评论。",
-  "compact_first": "请将以下早期段落浓缩为一段按时间顺序排列的故事摘要：\n\n{excerpt}",
-  "compact_update": "请将下方新段落融入已有的故事摘要中，保留关键的早期事实，仅删去重复细节。\n\n已有摘要：\n{previous}\n\n新增段落：\n{excerpt}",
-  "summary_prefix": "[summary]\n前情提要（浓缩自更早的回合）：\n{summary}",
+  "compact_rules": "你需要用 {language} 将一段互动故事切片浓缩为客观的分段摘要。按需保留四个简短小节（空节可略）：关键事件、决定与承诺、未解伏笔、状态变化。务必保留所有人名、地名、线索、物品、人物关系与伤势，不编造也不添加评论。",
+  "summary_prefix": "[summary]\n前情分段摘要：\n{summary}",
   "summary_ack": "明白，我将牢记这些既定经过与细节，继续讲述故事。",
   "summary_title": "故事摘要",
   "summary_covered": "已浓缩",
   "summary_turns": "{count} 回合",
   "opening_title": "选择故事的开端",
-  "opening_choose": "请先选择一个开端。"
+  "opening_choose": "请先选择一个开端。",
+  "compact_episode": "请将第 {from} 至第 {until} 回合浓缩为一段独立且按时间顺序排列的分段摘要：\n\n{excerpt}",
+  "hook_failed": "本回合后台状态更新或行动建议未完成，可继续游玩或重试本回合。"
 }

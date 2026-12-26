@@ -72,8 +72,12 @@ test("Story, Undo, Edit-Rewrite, Version Compare (desktop dark/light + phone zh-
   const charForm = page.locator('[data-slot="ideas-bar"] [data-slot="form-block"]');
   await charForm.waitFor({ state: "visible" });
   assert.ok((await page.locator('[data-slot="ideas-bar"] .choices button').count()) >= 3, "expected Mistport presets + skip button");
-  await charForm.locator('[data-field="name"] input').fill("Xu Yan");
-  await charForm.locator('[data-field="look"] input').fill("Salt-stained coat");
+  const nameInput = charForm.locator('[data-field="name"] input');
+  await nameInput.click();
+  await page.keyboard.type("Xu Yan of the Northern Lantern Watch");
+  assert.equal(await nameInput.evaluate((el) => document.activeElement === el), true, "input must keep focus past 28 chars");
+  await nameInput.fill("Xu Yan");
+  await charForm.locator('[data-field="look"] textarea').fill("Salt-stained coat");
   await charForm.locator('[data-slot="form-submit"]').click();
   await page.locator(".story .prose").first().waitFor({ state: "visible" });
   await waitForState(page, "idle");
@@ -390,6 +394,7 @@ test("Play modes: spectator bounded auto-advance, Stop, cross-tab goto cancel, n
   const gameId = decodeURIComponent(new URL(page.url()).hash.replace(/^#\/?/, ""));
   const autoBar = page.locator(".auto-bar");
   await autoBar.waitFor({ state: "visible" });
+  await autoBar.getByRole("button", { name: "Continue story" }).waitFor({ state: "visible" });
   const startCount = await page.locator(".story .prose").count();
   await autoBar.getByRole("spinbutton").fill("2");
   await autoBar.getByRole("button", { name: "Auto-advance" }).click();
@@ -483,5 +488,25 @@ test("Turn failure recovery: model auth failure opens Models settings + Retry, a
   assert.equal(await alert.getByRole("button", { name: "Try again" }).count(), 0);
   await page.unroute("**/games/*/call");
   await page.unroute("**/games/*/stop");
+
+  // (c) Branch-safe history@1 search dialog finds earlier turns, expands original text, and drops undone turns cleanly.
+  await sendAnswer(page, "Inspect the sapphire harbor bell");
+  await page.locator('[data-slot="history-trigger"]').click();
+  const hDlg = page.locator('[data-slot="history-dialog"]');
+  await hDlg.waitFor({ state: "visible" });
+  await hDlg.getByRole("textbox").fill("sapphire harbor bell");
+  await hDlg.getByRole("button", { name: "Search" }).click();
+  await hDlg.getByText(/1 matches/i).waitFor({ state: "visible" });
+  await hDlg.getByRole("button", { name: "Read original" }).click();
+  await hDlg.getByText("Inspect the sapphire harbor bell").first().waitFor({ state: "visible" });
+  await page.keyboard.press("Escape");
+  await hDlg.waitFor({ state: "detached" });
+  await undo(page);
+  await page.locator('[data-slot="history-trigger"]').click();
+  await hDlg.waitFor({ state: "visible" });
+  await hDlg.getByRole("textbox").fill("sapphire harbor bell");
+  await hDlg.getByRole("button", { name: "Search" }).click();
+  await hDlg.getByText("No matching turns on this branch.").waitFor({ state: "visible" });
+  await page.keyboard.press("Escape");
   await assertClean();
 });

@@ -1,18 +1,26 @@
 import assert from "node:assert/strict";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { definePlugin, type Json } from "#kernel";
+import { EventEmitter } from "node:events";
+import type { ServerResponse } from "node:http";
+import { createKernel, definePlugin, fail, type Json } from "#kernel";
 import { model } from "#contracts/model";
 import { checkPack } from "../cli/check.ts";
+import { commitEditablePackDir } from "../cli/install.ts";
 import { findPacks } from "../cli/packs.ts";
 import { snapshot } from "../cli/plugins.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
 import { createStudioManager } from "../cli/studio.ts";
 import { isEditablePluginPack, packFolderVersion, saveThemeDraft, validatePluginDraftStatic, validateThemeCss } from "../cli/studio-packs.ts";
+import { readTexts } from "../cli/texts.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldEditorState, readWorldPackData, saveWorldEditorData, saveWorldPackData } from "../cli/world-author.ts";
-import type { Start } from "../web/messages.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
+import { storageMemory } from "../plugins/storage-memory/index.ts";
+import { studioPlugin, type StudioHost } from "../plugins/studio/index.ts";
+import type { ScreenEvent, Start } from "../web/messages.ts";
+import { follow } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 import { cleanup } from "./cleanup.ts";
 import { runCli, startWeb, tempDir } from "./http-harness.ts";
@@ -291,7 +299,14 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   assert.equal(relRes.ok, true);
   assert.equal((relRes.ok ? (relRes.value as { nodes: unknown[] }).nodes.length : 0), 2);
   const prevRes = await sGame.call("studio@1/preview", null);
-  assert.equal(prevRes.ok && (prevRes.value as { panel: { plugin: string }[] }).panel.some((p) => p.plugin === "official.relations"), true);
+  const prevVal = prevRes.ok ? (prevRes.value as { status: { plugin: string }[]; panel: { plugin: string; block: { title?: string; text?: string; rows?: { name: string; value: string }[] } }[] }) : undefined;
+  assert.ok(prevVal);
+  assert.ok(prevVal.status.some((s) => s.plugin === "official.sheet"), "Live sheet status meters must surface in Studio preview");
+  for (const pid of ["official.studio", "official.narrator", "official.relations", "official.sheet"]) {
+    assert.ok(prevVal.panel.some((p) => p.plugin === pid), `Expected Studio preview panel for ${pid}`);
+  }
+  assert.ok(prevVal.panel.some((p) => p.plugin === "official.studio" && p.block.title === "Draft files" && p.block.rows?.some((r) => r.name === "world.en.md")));
+  assert.ok(prevVal.panel.some((p) => p.plugin === "official.narrator" && /Rain rattles the dispatch room/.test(p.block.text ?? "")));
   const ptRes = await sGame.call("studio@1/playtest", {});
   assert.equal(ptRes.ok && (ptRes.value as { ok: boolean }).ok, true);
   assert.equal(existsSync(join(studioPacks, "harbor-spy")), false, "Playtest must not write to packs/");
@@ -304,8 +319,15 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
   assert.equal(existsSync(join(studioPacks, "harbor-spy", "world.json")), true);
 
-  // Clone built-in mistport: rewrites in-pack asset refs to new slug & copies static binary assets cleanly on Save.
+  // Clone built-in mistport: rewrites in-pack asset refs to new slug, exposes full plugin inspector tabs (incl. character/lore/scene/plot/music/checks/journal), & copies static binary assets cleanly on Save.
   const cloned = await mgr.createSession({ mode: "clone", sourceSlug: "mistport", slug: "mistport-remix", language: "en" });
+  const cloneGame = await mgr.openSession(cloned.id);
+  const clonePrev = await cloneGame.call("studio@1/preview", null);
+  assert.ok(clonePrev.ok);
+  const clonePanels = (clonePrev.value as { panel: { plugin: string; block: { title?: string; rows?: { name: string; value: string }[] } }[] }).panel;
+  for (const pid of ["official.studio", "official.narrator", "official.character", "official.sheet", "official.lore", "official.relations", "official.scene", "official.plot", "official.journal", "official.music", "official.checks"]) {
+    assert.ok(clonePanels.some((p) => p.plugin === pid), `Mistport Studio preview must expose tab for ${pid}`);
+  }
   const savedClone = await mgr.saveSession(cloned.id);
   assert.equal(savedClone.id, "mistport-remix");
   const cloneWorld = await readFile(join(studioPacks, "mistport-remix", "world.json"), "utf8");
@@ -321,6 +343,10 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   const wSave = await web.post(`/studio/${encodeURIComponent(wCreate.body.id)}/save?language=en`, {}, auth);
   assert.equal(wSave.status === 200 && wSave.body.id === "web-studio-demo", true);
   assert.equal((await web.post(`/studio/${encodeURIComponent(wCreate.body.id)}/remove`, null, auth)).status, 200);
+  assert.equal((await web.post("/worlds/mistport/remove?language=en", null, auth)).status, 403);
+  const wDel = await web.post("/worlds/web-studio-demo/remove?language=en", null, auth);
+  assert.equal(wDel.status === 200 && wDel.body.ok === true && wDel.body.id === "web-studio-demo", true);
+  assert.equal(wDel.body.worlds.some((w: { id: string }) => w.id === "web-studio-demo"), false);
 
   // 4. Stage 2 — Theme Studio: escape-defeating CSS validator, sandboxed preview route CSP/Safe Mode, clone & Save.
   for (const badCss of [
@@ -435,4 +461,297 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   assert.equal(permEntry?.status, "untrusted");
   assert.equal(permEntry?.digest, pDigest);
   assert.equal(permEntry?.editable, true);
+});
+
+test("Studio save separates disk commit from runtime reload: reload failure preserves session version, allows reload retry, and avoids false conflicts", async (t) => {
+  const clean = cleanup(t);
+  const dir = await tempDir(clean, "covel-studio-reload-");
+  const packsDir = join(dir, "packs"), gamesDb = join(dir, "games.db"), modelsPath = join(dir, "none.json");
+  await mkdir(packsDir, { recursive: true });
+
+  const prog = await createProgram({ games: gamesDb, packs: packsDir, models: modelsPath });
+  clean.add(() => prog.close());
+  let failReloadOnce = true;
+  let failMetaWrite = false;
+  const web = await startWeb(clean, {
+    ...prog,
+    studioWriteMeta: (target: string, content: string) => {
+      if (failMetaWrite) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      writeFileSync(target, content);
+    },
+    reload: async () => {
+      if (failReloadOnce) {
+        failReloadOnce = false;
+        throw new Error("simulated reload failure");
+      }
+      return prog.reload();
+    },
+  });
+
+  // 1. Create-mode save where runtime reload throws: disk commit succeeds, HTTP 200 reports reloadFailed, and retry /studio/:id/reload recovers.
+  const created = await web.post("/studio?language=en", { mode: "blank", slug: "reload-world", language: "en" });
+  assert.equal(created.status, 201);
+  const sid = encodeURIComponent(created.body.id as string);
+  const firstSave = await web.post(`/studio/${sid}/save?language=en`, {});
+  assert.equal(firstSave.status, 200);
+  assert.equal(firstSave.body.ok, true);
+  assert.equal(firstSave.body.id, "reload-world");
+  assert.equal(firstSave.body.reloadFailed, true);
+  assert.match(String(firstSave.body.reloadError ?? ""), /simulated reload failure/);
+  assert.equal(existsSync(join(packsDir, "reload-world", "world.json")), true, "Disk commit must remain intact when runtime reload fails");
+
+  const retriedReload = await web.post(`/studio/${sid}/reload?language=en`, null);
+  assert.equal(retriedReload.status, 200);
+  assert.equal(retriedReload.body.ok, true);
+  assert.ok(retriedReload.body.worlds.some((w: { id: string }) => w.id === "reload-world"));
+
+  // 2. Subsequent edit + save after create-reload failure must transition cleanly to update mode without "already exists" or version conflict.
+  const edit1 = await web.post(`/studio/${sid}/call`, { name: "main@1/respond", input: { text: "Add coastal fog" }, request: "rw-1" });
+  assert.equal(edit1.status === 200 && edit1.body.ok === true, true);
+  failReloadOnce = true;
+  const secondSave = await web.post(`/studio/${sid}/save?language=en`, {});
+  assert.equal(secondSave.status, 200);
+  assert.equal(secondSave.body.ok, true);
+  assert.equal(secondSave.body.reloadFailed, true);
+  assert.match(await readFile(join(packsDir, "reload-world", "world.en.md"), "utf8"), /Add coastal fog/);
+
+  // 3. Third save (reload succeeds) still matches lock-captured version cleanly.
+  const edit2 = await web.post(`/studio/${sid}/call`, { name: "main@1/respond", input: { text: "Add harbor bell" }, request: "rw-2" });
+  assert.equal(edit2.status === 200 && edit2.body.ok === true, true);
+  const thirdSave = await web.post(`/studio/${sid}/save?language=en`, {});
+  assert.equal(thirdSave.status, 200);
+  assert.equal(thirdSave.body.ok, true);
+  assert.equal(thirdSave.body.reloadFailed, undefined);
+  assert.match(await readFile(join(packsDir, "reload-world", "world.en.md"), "utf8"), /Add harbor bell/);
+
+  // 4. External disk edit after save is still caught as 409 conflict (optimistic concurrency intact).
+  await writeFile(join(packsDir, "reload-world", "world.en.md"), "# External Edit\n");
+  const conflictSave = await web.post(`/studio/${sid}/save?language=en`, {});
+  assert.equal(conflictSave.status, 409);
+
+  // 5. World editor save and world remove also report reloadFailed (HTTP 200) instead of false failure after disk commit.
+  const edRes = await web.get("/worlds/editor/reload-world?language=en");
+  assert.equal(edRes.status, 200);
+  const ed = edRes.body as { version: string; language: string; title: string; summary: string; main: string; plugins: string[]; settings: Record<string, Record<string, unknown>> };
+  failReloadOnce = true;
+  const edSave = await web.post("/worlds/editor/reload-world/save?language=en", {
+    version: ed.version, language: ed.language, title: "Edited Reload World", summary: ed.summary,
+    main: ed.main, plugins: ed.plugins, settings: ed.settings,
+  });
+  assert.equal(edSave.status, 200);
+  assert.equal(edSave.body.ok, true);
+  assert.equal(edSave.body.reloadFailed, true);
+  assert.match(await readFile(join(packsDir, "reload-world", "world.json"), "utf8"), /Edited Reload World/);
+
+  failReloadOnce = true;
+  const delRes = await web.post("/worlds/reload-world/remove?language=en", null);
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.body.ok, true);
+  assert.equal(delRes.body.reloadFailed, true);
+  assert.equal(existsSync(join(packsDir, "reload-world")), false);
+
+  // 6. Cross-platform post-commit Studio metadata write failure: disk commit succeeds, /reload fails until meta write recovers, then update + 409 conflict both work cleanly.
+  const created2 = await web.post("/studio?language=en", { kind: "theme", mode: "blank", slug: "meta-fail-theme", language: "en" });
+  assert.equal(created2.status, 201);
+  const sid2 = created2.body.id as string;
+  const sid2Enc = encodeURIComponent(sid2);
+  failMetaWrite = true;
+  const metaFailSave = await web.post(`/studio/${sid2Enc}/save?language=en`, {});
+  assert.equal(metaFailSave.status, 200);
+  assert.equal(metaFailSave.body.ok, true);
+  assert.equal(metaFailSave.body.reloadFailed, true);
+  assert.match(String(metaFailSave.body.reloadError ?? ""), /ENOSPC/);
+  assert.equal(existsSync(join(packsDir, "meta-fail-theme", "theme.json")), true);
+
+  // While meta write still fails with a native FS error, /studio/:id/reload maps it to unavailable rather than internal or ok.
+  const failedRetry = await web.post(`/studio/${sid2Enc}/reload?language=en`, null);
+  assert.equal(failedRetry.status >= 500 && failedRetry.body.ok === false && failedRetry.body.error?.code === "unavailable", true);
+  assert.match(String(failedRetry.body.error?.message ?? ""), /ENOSPC/);
+
+  // Once meta write recovers, /studio/:id/reload flushes meta.json + reloads runtime; follow-up edit+save succeeds and external edit triggers 409.
+  failMetaWrite = false;
+  const okRetry = await web.post(`/studio/${sid2Enc}/reload?language=en`, null);
+  assert.equal(okRetry.status, 200);
+  assert.equal(okRetry.body.ok, true);
+  const metaDisk = JSON.parse(await readFile(join(dir, "studio", sid2, "meta.json"), "utf8")) as { targetMode: string; expectedVersion?: string };
+  assert.equal(metaDisk.targetMode, "update");
+  assert.equal(metaDisk.expectedVersion, packFolderVersion(packsDir, "meta-fail-theme"));
+
+  const themeEdit = await web.post(`/studio/${sid2Enc}/call`, { name: "main@1/respond", input: { text: "Refine spacing" }, request: "mf-1" });
+  assert.equal(themeEdit.status === 200 && themeEdit.body.ok === true, true);
+  const followSave = await web.post(`/studio/${sid2Enc}/save?language=en`, {});
+  assert.equal(followSave.status, 200);
+  assert.equal(followSave.body.ok, true);
+  assert.equal(followSave.body.reloadFailed, undefined);
+
+  await writeFile(join(packsDir, "meta-fail-theme", "theme.css"), "/* external edit */\n");
+  const extConflict = await web.post(`/studio/${sid2Enc}/save?language=en`, {});
+  assert.equal(extConflict.status, 409);
+
+  // 7. commitEditablePackDir computes version strictly before rename and ignores post-commit temp cleanup EBUSY errors.
+  const tmpStageRoot = join(dir, ".stage-order-check"), stagedPack = join(tmpStageRoot, "order-pack");
+  await mkdir(stagedPack, { recursive: true });
+  await writeFile(join(stagedPack, "theme.json"), JSON.stringify({ title: { en: "Order" } }));
+  let renamed = false, cleanupTried = false;
+  const orderCommitted = commitEditablePackDir({
+    root: packsDir, slug: "order-pack", staged: stagedPack, tmpRoot: tmpStageRoot,
+    mode: "create", title: { en: "Order" }, gamesFile: gamesDb,
+    checkEditable: () => true,
+    versionOf: (rootDir, s) => {
+      assert.equal(renamed, false, "versionOf must run before directory rename");
+      return packFolderVersion(rootDir, s);
+    },
+    hooks: {
+      rename: (from, to) => { renamed = true; renameSync(from, to); },
+      removeDir: () => { cleanupTried = true; throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" }); },
+    },
+  });
+  assert.equal(renamed && cleanupTried, true);
+  assert.equal(orderCommitted.version, packFolderVersion(packsDir, "order-pack"));
+  await rm(tmpStageRoot, { recursive: true, force: true });
+});
+
+test("Studio SSE follow() keeps views, preview, and seen snapshot-consistent across concurrent commits and expired previews", async () => {
+  const studioTexts = { "official.studio": readTexts(join(import.meta.dirname, "../plugins/studio/texts")) };
+  const previewStarted = Promise.withResolvers<void>();
+  const releasePreview = Promise.withResolvers<void>();
+  let zeroPatchCalls = 0;
+  let failPreview = false;
+  let threePatchCalls = 0;
+  const host: StudioHost = {
+    guideCatalog: () => "",
+    readGuide: () => "",
+    inspectSchema: async () => ({}),
+    listFiles: (_meta, patches) => [{ path: "world.json", kind: "text", bytes: 10 }, { path: "world.en.md", kind: "text", bytes: 10 + patches.length }],
+    readFile: () => "1: # Harbor\n",
+    validateEdit: () => null,
+    checkDraft: async () => ({ ok: true, problems: [] }),
+    async previewDraft(_meta, patches) {
+      if (patches.length === 0 && ++zeroPatchCalls === 2) {
+        previewStarted.resolve();
+        await releasePreview.promise;
+      }
+      if (failPreview && patches.length >= 3 && ++threePatchCalls === 2) throw fail("unavailable", "preview renderer down");
+      return {
+        status: [],
+        panel: [{ plugin: "official.narrator", block: { type: "card", title: "Preview", text: `PREVIEW_PATCHES_${patches.length}`, rows: [] } }],
+        relations: { nodes: [], edges: [] },
+        problems: [],
+        plugins: ["official.narrator"],
+        fileCount: 2 + patches.length,
+      };
+    },
+    playtestDraft: async () => ({ ok: true, opening: "Ok", problems: [] }),
+    dryRunDraft: async () => ({ ok: true, digest: "0".repeat(64), uses: [], summary: "Ok", problems: [] }),
+  };
+
+  const kernel = createKernel({ plugins: [storageMemory(), modelDemo(), studioPlugin(host)], texts: studioTexts });
+  const game = await kernel.create({
+    id: "studio-sse-consistency",
+    main: "official.studio",
+    plugins: ["official.studio"],
+    language: "en",
+    settings: { "official.studio": { kind: "world", slug: "sse-world", language: "en", sessionId: "studio-sse-consistency" } },
+  });
+  await game.resume();
+  assert.equal(game.steps().at(-1)!.seq, 1);
+
+  const viewsEvents: Extract<ScreenEvent, { type: "views" }>[] = [];
+  const failedEvents: Extract<ScreenEvent, { type: "failed" }>[] = [];
+  const gotLatest = Promise.withResolvers<void>();
+  const gotNonExpiredFail = Promise.withResolvers<void>();
+  const emitter = new EventEmitter();
+  const fakeRes = Object.assign(emitter, {
+    writableEnded: false,
+    writeHead() { return this; },
+    write(chunk: string) {
+      for (const line of String(chunk).split("\n")) {
+        if (!line.startsWith("data: ")) continue;
+        const ev = JSON.parse(line.slice(6)) as ScreenEvent;
+        if (ev.type === "views") {
+          viewsEvents.push(ev);
+          if (ev.seen === 3) gotLatest.resolve();
+        } else if (ev.type === "failed") {
+          failedEvents.push(ev);
+          if (ev.error.message.includes("preview renderer down")) gotNonExpiredFail.resolve();
+        }
+      }
+      return true;
+    },
+  }) as unknown as ServerResponse;
+
+  follow(game, "en", fakeRes, findPacks(), true);
+  try {
+    // Wait until sendViews() finished game.views() for seq=1 and is suspended inside studio@1/preview.
+    await previewStarted.promise;
+    // Commit two new Studio turns while seq=1 preview is still in flight -> seq advances 1 -> 2 -> 3.
+    assert.equal((await game.call("main@1/respond", { text: "Edit one" })).ok, true);
+    assert.equal((await game.call("main@1/respond", { text: "Edit two" })).ok, true);
+    assert.equal(game.steps().at(-1)!.seq, 3);
+    // Release stale seq=1 preview (kernel returns expired); sendViews() must discard it and immediately re-fetch seq=3.
+    releasePreview.resolve();
+    await gotLatest.promise;
+
+    assert.ok(viewsEvents.length >= 1);
+    for (const ev of viewsEvents) {
+      const studioCard = ev.panel.find((p) => p.plugin === "official.studio" && p.block.type === "card");
+      const filesRow = studioCard?.block.type === "card" ? studioCard.block.rows.find((r) => r.name === "Files")?.value : undefined;
+      const previewCard = ev.panel.find((p) => p.plugin === "official.narrator" && p.block.type === "card");
+      const previewText = previewCard?.block.type === "card" ? previewCard.block.text : undefined;
+      assert.equal(filesRow, String(ev.seen + 1), `Studio view card must match seen=${ev.seen}`);
+      assert.equal(previewText, `PREVIEW_PATCHES_${ev.seen - 1}`, `Preview card must match seen=${ev.seen} and never be dropped on expired`);
+    }
+    assert.equal(viewsEvents.at(-1)!.seen, 3);
+
+    // Non-expired preview error on seq=4 must still publish base views (updating seen=4) and then emit failed.
+    failPreview = true;
+    assert.equal((await game.call("main@1/respond", { text: "Edit three" })).ok, true);
+    await gotNonExpiredFail.promise;
+    assert.equal(viewsEvents.at(-1)!.seen, 4);
+    assert.equal(failedEvents.at(-1)!.error.code, "unavailable");
+  } finally {
+    (fakeRes as unknown as { writableEnded: boolean }).writableEnded = true;
+    emitter.emit("close");
+  }
+});
+
+test("Studio cross-turn messages preserve byte-identical prompt prefix and externalize system prompt to texts/", async () => {
+  const studioTexts = { "official.studio": readTexts(join(import.meta.dirname, "../plugins/studio/texts")) };
+  const recorded: { role: string; text: string }[][] = [];
+  let turn = 0;
+  const probeModel = definePlugin({ id: "test.studio-prefix-model", scope: "host" }).provide(model, {
+    async text({ messages }) {
+      recorded.push(structuredClone(messages));
+      return { model: "probe", text: `Reply ${++turn}`, toolCalls: [], usage: { input: 10, cached: 0, output: 10 } };
+    },
+  });
+  const host: StudioHost = {
+    guideCatalog: () => "- world.guide: World Guide",
+    readGuide: () => "",
+    inspectSchema: async () => ({}),
+    listFiles: (_meta, patches) => [{ path: "world.json", kind: "text", bytes: 10 }, ...(patches.length ? [{ path: "notes.md", kind: "text" as const, bytes: 20 }] : [])],
+    readFile: () => "1: # Harbor\n",
+    validateEdit: () => null,
+    checkDraft: async () => ({ ok: true, problems: [] }),
+    previewDraft: async () => ({ status: [], panel: [], relations: { nodes: [], edges: [] }, problems: [], plugins: [], fileCount: 1 }),
+    playtestDraft: async () => ({ ok: true, opening: "Ok", problems: [] }),
+    dryRunDraft: async () => ({ ok: true, digest: "0".repeat(64), uses: [], summary: "Ok", problems: [] }),
+  };
+  const kernel = createKernel({ plugins: [storageMemory(), probeModel, studioPlugin(host)], texts: studioTexts });
+  const game = await kernel.create({
+    id: "studio-prefix", main: "official.studio", plugins: ["official.studio"], language: "en",
+    settings: { "official.studio": { kind: "world", slug: "prefix-world", language: "en", sessionId: "studio-prefix" } },
+  });
+  await game.resume();
+  assert.equal((await game.call("main@1/respond", { text: "First request" })).ok, true);
+  assert.equal((await game.call("main@1/respond", { text: "Second request" })).ok, true);
+  assert.equal(recorded.length, 2);
+  const [m1, m2] = recorded as [{ role: string; text: string }[], { role: string; text: string }[]];
+  assert.match(m1[0]!.text, /prefix-world/);
+  assert.match(m1[0]!.text, /world\.guide/);
+  assert.match(m1[1]!.text, /^First request\n\n\[draft slug=prefix-world /);
+  // Turn 2 prefix [system, user1, assistant1] must be byte-for-byte identical to Turn 1's sent prefix + reply.
+  assert.deepEqual(m2.slice(0, 2), m1.slice(0, 2));
+  assert.deepEqual(m2[2], { role: "assistant", text: "Reply 1" });
+  assert.match(m2[3]!.text, /^Second request\n\n\[draft slug=prefix-world /);
 });

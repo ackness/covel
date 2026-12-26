@@ -17,6 +17,7 @@ export type SessionNotice =
   | { kind: "model_lost"; withContinue: boolean };
 
 export type EditState = { seq: number; parent: number; said?: string; request?: string };
+export type RepeatAction = { label: string; call: string; input: Json };
 
 export type GameSessionSnapshot = {
   steps: readonly ShownStep[];
@@ -33,7 +34,7 @@ export type GameSessionSnapshot = {
   turnCount: number;
   seen: number;
   undoable: boolean;
-  isSpectator: boolean;
+  repeatAction: RepeatAction | null;
   working: boolean;
   sending: boolean;
   removed: boolean;
@@ -81,7 +82,7 @@ const INITIAL: GameSessionSnapshot = {
   turnCount: 0,
   seen: 0,
   undoable: false,
-  isSpectator: false,
+  repeatAction: null,
   working: true,
   sending: false,
   removed: false,
@@ -100,6 +101,16 @@ const matchesEdit = (target: EditState, step: ShownStep) =>
   step.parent === target.parent &&
   (target.request === undefined || step.request === target.request) &&
   (target.said === undefined || step.said === target.said);
+
+function findRepeatOption(views: ViewsEvent | null): RepeatAction | null {
+  if (!views || !views.main) return null;
+  for (const { plugin, block } of views.ideas) {
+    if (plugin !== views.main || block.type !== "choices") continue;
+    const opt = block.options.find((o) => o.repeat && o.call === "main@1/respond");
+    if (opt) return { label: opt.label, call: opt.call, input: opt.input };
+  }
+  return null;
+}
 
 /**
  * Single authoritative session controller for one open game.
@@ -584,7 +595,7 @@ export class GameSession {
   };
 
   startAuto = (count: number): void => {
-    if (!this.snap.isSpectator || this.needsChoice() || this.busy()) return;
+    if (!this.snap.repeatAction || this.needsChoice() || this.busy()) return;
     const n = Math.min(20, Math.max(1, Math.trunc(count || 3)));
     this.autoGen += 1;
     this.emit({ autoLeft: n, autoRunning: true });
@@ -592,7 +603,8 @@ export class GameSession {
   };
 
   private async stepAuto(gen: number, expectedSeen: number): Promise<void> {
-    if (gen !== this.autoGen || this.snap.autoLeft <= 0 || !this.snap.isSpectator || this.ac.signal.aborted || this.needsChoice() || this.busy()) {
+    const action = this.snap.repeatAction;
+    if (gen !== this.autoGen || this.snap.autoLeft <= 0 || !action || this.ac.signal.aborted || this.needsChoice() || this.busy()) {
       return;
     }
     if (this.snap.seen !== expectedSeen) {
@@ -600,7 +612,7 @@ export class GameSession {
       return;
     }
     const before = this.snap.seen;
-    const ok = await this.call("main@1/respond", { text: this.host.t("auto_prompt") }, undefined, expectedSeen);
+    const ok = await this.call(action.call, action.input, undefined, expectedSeen);
     if (!ok || gen !== this.autoGen) return;
     const nextLeft = Math.max(0, this.snap.autoLeft - 1);
     this.emit({ autoLeft: nextLeft, autoRunning: nextLeft > 0 });
@@ -609,7 +621,7 @@ export class GameSession {
         gen !== this.autoGen ||
         this.snap.autoLeft <= 0 ||
         this.autoTimer !== undefined ||
-        !this.snap.isSpectator ||
+        !this.snap.repeatAction ||
         this.ac.signal.aborted ||
         this.needsChoice() ||
         this.snap.notice?.kind === "error" ||
@@ -759,9 +771,11 @@ export class GameSession {
     if (!mine.arrived) {
       this.cancelAlts();
       this.stopAuto(false);
+      this.clearPreviewNow();
       if (text || rewriteText) this.restoreDraft(text || rewriteText!);
       this.emit({
         sending: false,
+        working: false,
         pendingSaid: null,
         notice: {
           kind: "error",
@@ -1083,11 +1097,11 @@ export class GameSession {
         this.liveStepPending = false;
         const cast = castFromScene(event.scene);
         const hasScene = event.scene.some((v) => v.block.type === "card");
-        const isSpectator = event.main === "official.narrator-spectator";
         this.sound?.syncViews([...event.scene, ...event.panel, ...event.focus], fromLiveStep);
         const trends = this.computeTrends([...event.status, ...event.panel, ...event.focus]);
         const focusBlocks = event.focus.filter((item) => item.block.type !== "sound");
-        if (!isSpectator || focusBlocks.length > 0) this.stopAuto(false);
+        const repeatAction = focusBlocks.length === 0 ? findRepeatOption(event) : null;
+        if (!repeatAction) this.stopAuto(false);
 
         const info = this.host.getInfo();
         let nextNotice = this.snap.notice;
@@ -1104,7 +1118,7 @@ export class GameSession {
           hasScene,
           seen: event.seen,
           undoable: event.undo,
-          isSpectator,
+          repeatAction,
           working: false,
           preview: "",
           reasoning: "",

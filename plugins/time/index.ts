@@ -24,6 +24,7 @@ const clockSchema = z
     era: z.string().trim().min(1).optional().describe("Optional calendar era name"),
     months: z.array(monthSchema).min(1).optional().describe("Months in order, each with a name and day count"),
     weekdays: z.array(z.string().trim().min(1)).min(1).optional().describe("Weekday names in order"),
+    turnsPerPart: z.int().min(1).max(20).default(1).describe("Player turns before the clock automatically advances one part"),
     rule: z.string().trim().min(1).optional().describe("Timetable or pacing note for the bookkeeper"),
   })
   .refine(({ parts }) => !parts || new Set(parts.map((p) => p.toLowerCase())).size === parts.length, "parts must have distinct names")
@@ -32,13 +33,15 @@ const clockSchema = z
   .refine(({ months, month, day }) => !months || day <= (months[month - 1]?.days ?? Infinity), "day must lie within the starting month")
   .refine(({ weekdays, weekday }) => !weekdays || weekday < weekdays.length, "weekday must be a position in weekdays");
 
-const settings = z.strictObject({ clock: clockSchema.default({ start: 0, day: 1, year: 1, month: 1, weekday: 0 }) });
+const settings = z.strictObject({ clock: clockSchema.default({ start: 0, day: 1, year: 1, month: 1, weekday: 0, turnsPerPart: 1 }) });
 const uses = { listeners: every(changes) };
 const state = {
   /** Parts of the day elapsed since the game began. */
   elapsed: z.int().min(0).default(0),
   /** Whether time@1/skip already moved the clock during this turn. */
   moved: z.boolean().default(false),
+  /** Player turns elapsed within the current part when turnsPerPart > 1. */
+  ticks: z.int().min(0).default(0),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
@@ -83,7 +86,7 @@ function dateText(ctx: C, snap: ReturnType<typeof at>): { key: string; values: R
   if (snap.month !== undefined && snap.year !== undefined) {
     return era
       ? { key: "calendar_era", values: { era, year: snap.year, month: snap.month, day: snap.day } }
-      : { key: "calendar", values: { year: snap.year, month: snap.month, day: snap.day } };
+      : { key: snap.year >= 100 ? "calendar_ce" : "calendar", values: { year: snap.year, month: snap.month, day: snap.day } };
   }
   return { key: "day_num", values: { day: snap.day } };
 }
@@ -128,6 +131,7 @@ export default definePlugin({ id: "official.time", uses, state, settings })
         delta = days > 0 ? days * parts.length + (target - partIndex) : target > partIndex ? target - partIndex : parts.length - partIndex + target;
       }
       await ctx.state.set("moved", true);
+      await ctx.state.set("ticks", 0);
       const next = at(ctx, elapsed + delta);
       const notice: Text = next.month !== undefined
         ? { key: "skipped_date", values: { month: next.month, day: next.day, part: next.part } }
@@ -152,8 +156,10 @@ export default definePlugin({ id: "official.time", uses, state, settings })
       return { time: ctx.t("fact", { time: describeTime(ctx, await ctx.state.get("elapsed")) }) };
     },
     async check(_, ctx) {
-      const { rule } = ctx.settings.clock;
-      const base = ctx.t("rules", { parts: partsOf(ctx).join(" > ") });
+      const { rule, turnsPerPart } = ctx.settings.clock;
+      const base = turnsPerPart > 1
+        ? ctx.t("rules_paced", { parts: partsOf(ctx).join(" > "), count: turnsPerPart })
+        : ctx.t("rules", { parts: partsOf(ctx).join(" > ") });
       return {
         rules: rule ? `${base}\n${rule}` : base,
         current: ctx.t("fact", { time: describeTime(ctx, await ctx.state.get("elapsed")) }),
@@ -166,7 +172,25 @@ export default definePlugin({ id: "official.time", uses, state, settings })
         await ctx.state.set("moved", false);
         return null;
       }
-      if (news.startsWith("[player]")) await move(ctx, 1);
+      if (news.startsWith("[player]")) {
+        const pace = ctx.settings.clock.turnsPerPart;
+        const ticks = (await ctx.state.get("ticks")) + 1;
+        if (ticks >= pace) {
+          await ctx.state.set("ticks", 0);
+          await move(ctx, 1);
+          if (pace > 1) {
+            const next = at(ctx, await ctx.state.get("elapsed"));
+            await ctx.show({
+              type: "text",
+              text: next.month !== undefined
+                ? { key: "skipped_date", values: { month: next.month, day: next.day, part: next.part } }
+                : { key: "skipped_day", values: { day: next.day, part: next.part } },
+            });
+          }
+        } else {
+          await ctx.state.set("ticks", ticks);
+        }
+      }
       return null;
     },
   })

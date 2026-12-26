@@ -17,7 +17,7 @@ import { cleanup } from "./cleanup.ts";
 import { startWeb, tempDir } from "./http-harness.ts";
 
 const imports = `
-  import { defineContract, definePlugin, appendOnly, main, view, kernel, every } from "#kernel";
+  import { defineContract, definePlugin, appendOnly, keyed, main, view, kernel, every } from "#kernel";
   import { z } from "zod";
 `;
 function load(src: string, id = "test.first") {
@@ -45,7 +45,7 @@ const source = contracts + `
     settings: z.strictObject({
       days: z.array(z.string()).default(["Mon"]).meta({ grows: true }), max: z.int().default(2)
     }).refine(v => v.max >= v.days.length, "too many days"),
-    state: { maybe: z.string().nullable().default(null), n: z.int().refine(v => v >= 0, "negative").default(0), log: appendOnly(z.string()) }
+    state: { maybe: z.string().nullable().default(null), n: z.int().refine(v => v >= 0, "negative").default(0), log: appendOnly(z.string()), bag: keyed(z.int().min(0)) }
   }).provide(main, { takeOver: async () => null, respond: async () => null })
     .provide(first, {
       length: async () => "four",
@@ -87,6 +87,15 @@ const source = contracts + `
           case "SELF": await ctx.use.control.handoff({to:"test.first",data:null}); break;
           case "BACK": await ctx.use.all[0].handoff({data:null}); break;
           case "BRIDGE": return String(Object.isFrozen(bridge) && !Object.getOwnPropertyDescriptor(globalThis,"bridge").configurable);
+          case "PRIMS": {
+            await ctx.emit("ping", { ok: true });
+            await ctx.state.append("log", ctx.caller + "@" + ctx.step.seq + ":" + ctx.step.depth);
+            await ctx.state.put("bag", "hp", 42);
+            const [len, tail, hp] = await Promise.all([ctx.state.len("log"), ctx.state.slice("log", -1), ctx.state.entry("bag", "hp")]);
+            await ctx.state.del("bag", "hp");
+            const gone = await ctx.state.entry("bag", "hp");
+            return [len, tail[0], hp, gone === undefined].join("|");
+          }
           case "ERROR": throw Object.assign(Error("x".repeat(9000)), {code:"added", retryable:true});
           case "LONG": return ctx.t("long",{n:"x".repeat(250000)});
         }
@@ -169,9 +178,11 @@ test("guest isolation, schemas, globals, handoffs, bridge, errors, and resource 
   }
   for (const cmd of ["self", "back"]) assert.ok((await g3.call("first@1/run", cmd)).ok);
 
-  // Frozen bridge, string-only preview, no idle guest waits, bounded error code & length.
+  // Frozen bridge, kernel primitives (caller/step/len/slice/keyed), string-only preview, no idle guest waits, bounded error code & length.
   const g4 = await create("g4");
   assert.deepEqual(await g4.call("first@1/run", "bridge"), { ok: true, value: "true" });
+  const prims = await g4.call("first@1/run", "prims");
+  assert.ok(prims.ok && /^1\|player@\d+:\d+\|42\|true$/.test(String(prims.value)), JSON.stringify(prims));
   const previews: unknown[] = [];
   g4.subscribe((e) => { if (e.type === "preview") previews.push(e.text); });
   for (const [cmd, err] of [["preview", /Expected preview text/], ["empty", /waits for nothing/]] as const) {

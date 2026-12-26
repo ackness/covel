@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { canonicalLanguage, createKernel, fail, pick, toFailure, translate, type
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { MAX_DATA_FILE_BYTES } from "../plugins/world-author/index.ts";
-import { dirIdentity, updateManagedPackDirId, withPackLock, type CommitHooks } from "./install.ts";
+import { commitEditablePackDir, dirIdentity, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
 import { findPacks, parseJson, pluginManifest, themeManifest, themesFolder, validateThemeSettings, type Packs, type ThemeSettingSpec, type ThemeSettingValue } from "./packs.ts";
 import { consent } from "./plugins.ts";
 import { limit } from "./sandbox/limits.ts";
@@ -26,9 +26,11 @@ const PLUGIN_TEXT_PATH = /^texts\/[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*\/(?:texts\
 const REGEX_PREV = new Set(["", "(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "^", "~", "+", "-", "*", "%", "<", ">", "return", "throw", "case", "of", "in", "typeof", "void", "delete", "await", "yield"]);
 const KNOWN_CONTRACTS = new Set(globSync("contracts/*.ts", { cwd: REPO_ROOT }).map((p) => `#${p.replaceAll("\\", "/").replace(/\.ts$/, "")}`));
 
-/** Parses TS/JS module specifiers (static imports/exports, dynamic import/require, parenthesized & concatenated literals) without external AST deps. */
-export function findModuleSpecifiers(source: string): string[] {
-  const tokens: { k: "id" | "str" | "tpl" | "p"; v: string }[] = [];
+export type TsToken = { k: "id" | "str" | "tpl" | "p"; v: string };
+
+/** Lightweight TS/JS lexer handling comments, regex literals, quotes, and template interpolations without external AST deps. */
+export function tokenizeSource(source: string): TsToken[] {
+  const tokens: TsToken[] = [];
   const tplStack: number[] = [];
   let i = 0, prev = "", braces = 0;
   const readQuoted = (q: string, tpl = false): { v: string; interp: boolean } => {
@@ -66,6 +68,12 @@ export function findModuleSpecifiers(source: string): string[] {
     if (ch === "{") braces++; else if (ch === "}") braces = Math.max(0, braces - 1);
     tokens.push({ k: "p", v: ch }); prev = ch; i++;
   }
+  return tokens;
+}
+
+/** Parses TS/JS module specifiers (static imports/exports, dynamic import/require, parenthesized & concatenated literals) without external AST deps. */
+export function findModuleSpecifiers(source: string): string[] {
+  const tokens = tokenizeSource(source);
   const readArgString = (start: number): string | undefined => {
     let k = start;
     while (tokens[k]?.k === "p" && tokens[k]?.v === "(") k++;
@@ -810,75 +818,29 @@ type SavePackOpts = {
   beforeCommit?: () => void;
 };
 
-async function commitStagedDir(
-  packsDir: string,
-  slug: string,
-  staged: string,
-  tmpRoot: string,
-  title: Record<string, string>,
-  opts: SavePackOpts,
-  editableCheck: (folder: string, root: string) => boolean,
-) {
-  const root = assertRealPacksDir(packsDir, opts.mode === "create");
-  const target = join(root, slug);
-  const runCommit = () => {
-    let keepBackup = false;
-    try {
-      return withPackLock(root, opts.gamesFile, () => {
-        opts.beforeCommit?.();
-        const doRename = opts.hooks?.rename ?? renameSync;
-        const backup = join(tmpRoot, ".prev");
-        if (opts.mode === "create") {
-          if (readdirSync(root).some((n) => n.toLowerCase() === slug.toLowerCase())) throw fail("conflict", `Pack "${slug}" already exists`);
-          doRename(staged, target);
-        } else {
-          const prevDirId = dirIdentity(target);
-          if (!prevDirId || !editableCheck(target, root)) throw fail("not_allowed", `Pack "${slug}" is not editable`);
-          if (opts.expectedVersion && packFolderVersion(root, slug) !== opts.expectedVersion) {
-            throw fail("conflict", `Pack "${slug}" changed while editing; reload and try again`);
-          }
-          const nextDirId = dirIdentity(staged);
-          if (!nextDirId) throw fail("unavailable", `Could not inspect pack "${slug}"`);
-          doRename(target, backup);
-          try { doRename(staged, target); } catch (err) {
-            try { doRename(backup, target); } catch { keepBackup = true; throw fail("unavailable", `Failed to update pack "${slug}" and restore backup; previous copy preserved at ${backup}`); }
-            throw err;
-          }
-          try {
-            updateManagedPackDirId({ packsDir: root, slug, gamesPath: opts.gamesFile, prevDirId, nextDirId, title: pick(title, "en") ?? Object.values(title)[0], hooks: opts.hooks });
-          } catch (err) {
-            try { doRename(target, staged); doRename(backup, target); } catch { keepBackup = true; throw fail("unavailable", `Failed to update install record for "${slug}"; previous copy preserved at ${backup}`); }
-            throw err;
-          }
-        }
-        const files: string[] = [];
-        for (const ent of readdirSync(target, { recursive: true, withFileTypes: true })) {
-          if (ent.isFile()) files.push(relative(target, join(ent.parentPath, ent.name)).split(sep).join("/"));
-        }
-        return { id: slug, folder: target, files: files.sort(), title };
-      });
-    } finally {
-      if (!keepBackup) rmSync(tmpRoot, { recursive: true, force: true });
-    }
-  };
-  return opts.commitWrap ? await opts.commitWrap(runCommit) : runCommit();
+function listRecursiveFiles(folder: string): string[] {
+  const files: string[] = [];
+  for (const ent of readdirSync(folder, { recursive: true, withFileTypes: true })) {
+    if (ent.isFile()) files.push(relative(folder, join(ent.parentPath, ent.name)).split(sep).join("/"));
+  }
+  return files.sort();
 }
 
-export async function saveThemeDraft(
+export function stageThemeDraft(
   packsDir: string,
   slug: string,
   baseDir: string,
   textFiles: ReadonlyMap<string, string>,
   staticFiles: ReadonlySet<string>,
   opts: SavePackOpts,
-) {
+): { commit: () => EditablePackCommitResult; cleanup: () => void } {
   ensureThemeSlug(slug);
   const checked = validateThemeDraft(textFiles, staticFiles);
   if (!checked.ok || !checked.manifest) throw fail("invalid_input", checked.problems.join("\n"));
   const root = assertRealPacksDir(packsDir, opts.mode === "create");
   const tmpRoot = mkdtempSync(join(dirname(root), ".covel-studio-theme-"));
   const staged = join(tmpRoot, slug);
-  let ownsTmp = true;
+  const cleanup = () => rmSync(tmpRoot, { recursive: true, force: true });
   try {
     mkdirSync(staged, { mode: 0o700 });
     if (existsSync(baseDir)) {
@@ -895,20 +857,45 @@ export async function saveThemeDraft(
     if (single.errors.size > 0 || !single.themes.has(slug)) {
       throw fail("invalid_input", [...single.errors.values()].join("\n") || "Invalid theme pack");
     }
-    ownsTmp = false;
-    return await commitStagedDir(packsDir, slug, staged, tmpRoot, checked.manifest.title, opts, isEditableThemePack);
+    const title = checked.manifest.title;
+    return {
+      cleanup,
+      commit: () => commitEditablePackDir({
+        root, slug, staged, tmpRoot, mode: opts.mode, title, gamesFile: opts.gamesFile,
+        expectedVersion: opts.expectedVersion, hooks: opts.hooks, beforeCommit: opts.beforeCommit,
+        checkEditable: isEditableThemePack, versionOf: packFolderVersion, listFiles: listRecursiveFiles,
+      }),
+    };
   } catch (err) {
-    if (ownsTmp) rmSync(tmpRoot, { recursive: true, force: true });
+    cleanup();
     throw err;
   }
 }
 
-export async function savePluginDraft(
+export async function saveThemeDraft(
+  packsDir: string,
+  slug: string,
+  baseDir: string,
+  textFiles: ReadonlyMap<string, string>,
+  staticFiles: ReadonlySet<string>,
+  opts: SavePackOpts,
+) {
+  const staged = stageThemeDraft(packsDir, slug, baseDir, textFiles, staticFiles, opts);
+  let cleanupPending = staged.cleanup;
+  try {
+    const runCommit = () => { cleanupPending = () => {}; return staged.commit(); };
+    return opts.commitWrap ? await opts.commitWrap(runCommit) : runCommit();
+  } finally {
+    cleanupPending();
+  }
+}
+
+export function stagePluginDraft(
   packsDir: string,
   slug: string,
   textFiles: ReadonlyMap<string, string>,
   opts: SavePackOpts,
-) {
+): { commit: () => EditablePackCommitResult & { pluginId: string; digest: string; uses: string[]; needsConsent: true }; cleanup: () => void } {
   ensurePluginPackSlug(slug);
   const checked = validatePluginDraftStatic(textFiles);
   if (!checked.ok || !checked.manifest || !checked.digest) throw fail("invalid_input", checked.problems.join("\n"));
@@ -924,7 +911,7 @@ export async function savePluginDraft(
   checkUniquePluginId();
   const tmpRoot = mkdtempSync(join(dirname(root), ".covel-studio-plugin-"));
   const staged = join(tmpRoot, slug);
-  let ownsTmp = true;
+  const cleanup = () => rmSync(tmpRoot, { recursive: true, force: true });
   try {
     mkdirSync(staged, { mode: 0o700 });
     for (const [rel, content] of textFiles) {
@@ -937,18 +924,24 @@ export async function savePluginDraft(
     if (single.errors.size > 0 || !single.plugins.has(checked.manifest.id)) {
       throw fail("invalid_input", [...single.errors.values()].join("\n") || "Invalid plugin pack");
     }
-    ownsTmp = false;
-    const committed = await commitStagedDir(packsDir, slug, staged, tmpRoot, checked.manifest.title, {
-      ...opts,
-      beforeCommit: () => {
-        opts.beforeCommit?.();
-        checkUniquePluginId();
-      },
-    }, isEditablePluginPack);
-    // Explicitly NEVER writes trusted.json: the user must review digest + uses in Settings -> Permissions.
-    return { ...committed, pluginId: checked.manifest.id, digest: checked.digest, uses: checked.uses, needsConsent: true as const };
+    const manifest = checked.manifest;
+    const digest = checked.digest;
+    const uses = checked.uses;
+    return {
+      cleanup,
+      // Explicitly NEVER writes trusted.json: the user must review digest + uses in Settings -> Permissions.
+      commit: () => ({
+        ...commitEditablePackDir({
+          root, slug, staged, tmpRoot, mode: opts.mode, title: manifest.title, gamesFile: opts.gamesFile,
+          expectedVersion: opts.expectedVersion, hooks: opts.hooks,
+          beforeCommit: () => { opts.beforeCommit?.(); checkUniquePluginId(); },
+          checkEditable: isEditablePluginPack, versionOf: packFolderVersion, listFiles: listRecursiveFiles,
+        }),
+        pluginId: manifest.id, digest, uses, needsConsent: true as const,
+      }),
+    };
   } catch (err) {
-    if (ownsTmp) rmSync(tmpRoot, { recursive: true, force: true });
+    cleanup();
     throw err;
   }
 }

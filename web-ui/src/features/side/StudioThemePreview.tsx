@@ -100,7 +100,7 @@ export function StudioThemePreview({
         sandbox=""
         title={t("studio_theme_preview")}
         src={previewSrc}
-        className="h-80 w-full rounded-sm border border-border bg-background"
+        className="h-[28rem] w-full rounded-sm border border-border bg-background"
       />
     </section>
   );

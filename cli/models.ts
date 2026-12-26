@@ -6,6 +6,7 @@ import { assetTagsSchema } from "#contracts/assets";
 import { MAX_IMAGE_PROMPT, aspectRatioSchema, imageSizeSchema } from "#contracts/image";
 import { MAX_SPEECH_INSTRUCTIONS, MAX_SPEECH_TEXT, speechFormats } from "#contracts/speech";
 import { generatePicture, synthesizeSpeech, transcribeAudio, type MediaAssetSink } from "../plugins/media-models/index.ts";
+import { testConnection } from "../plugins/models/index.ts";
 import {
   cleanParams,
   effectiveProviderUrl,
@@ -16,13 +17,12 @@ import {
   providerTypes,
   providerUrlSchema,
   resolveProviderAuth,
-  testConnection,
   type ModelParams,
   type ModelPrice,
   type ModelsConfig,
   type ProviderType,
   type SavedKey,
-} from "../plugins/models/index.ts";
+} from "./model-shared.ts";
 import { statNoFollow } from "./host-io.ts";
 import { commitFilePair, createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
@@ -294,6 +294,20 @@ export async function testModelConnection(
     scrub,
     timeout: options.timeout,
   });
+}
+
+/** Builds a live model source callback backed by `models.json`, saved keys, and proxy settings. */
+export function readLiveModelSource(modelsPath?: string) {
+  return () => {
+    const config = readModelsConfig(modelsPath);
+    if (!config) return {};
+    return {
+      config,
+      keys: modelsPath ? readSavedKeys(modelsPath) : {},
+      fetch: resolveProxyFetch(modelsPath),
+      scrub: createProxyScrubber(modelsPath),
+    };
+  };
 }
 
 function mediaContext(modelsPath: string | undefined, emptyMessage: string, fetchOverride?: typeof fetch) {

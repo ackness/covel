@@ -3,11 +3,10 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
-import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type ReadableBlock, type Step } from "#kernel";
-import { inspectModelsConfig, readModelsConfig, readSavedKeys } from "./models.ts";
+import { canonicalLanguage, createKernel, fail, isNavigationStep, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type ReadableBlock, type Step } from "#kernel";
+import { inspectModelsConfig, readLiveModelSource } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
-import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 import { assetIdSchema } from "#contracts/assets";
 import { assetsPlugin, createAssetStore, type AssetStore } from "../plugins/assets/index.ts";
 import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
@@ -79,16 +78,7 @@ export async function createProgram(options: { games: string; models?: string; d
     while (bgJobs.size > 0) await Promise.allSettled([...bgJobs]);
   };
   let closePromise: Promise<void> | undefined;
-  const readModelSource = () => {
-    const current = readModelsConfig(options.models);
-    if (!current) return {};
-    return {
-      config: current,
-      keys: options.models ? readSavedKeys(options.models) : {},
-      fetch: resolveProxyFetch(options.models),
-      scrub: createProxyScrubber(options.models),
-    };
-  };
+  const readModelSource = readLiveModelSource(options.models);
   const modelPlugin = models(readModelSource, { fallback: modelDemo() });
   const mediaPlugin = mediaModels(readModelSource, { assets, shutdownSignal: shutdown.signal, trackJob });
   const assemble = async () => {
@@ -257,12 +247,13 @@ const mapStepAssets = (steps: Step[], fn: (id: string) => string): Step[] => ste
       : name === "music@1/current" && isObj(res) ? mapRef(res, "asset", fn) : res) as Json;
   return {
     ...step, call, result,
-    changes: step.changes.map((c) =>
-      c.plugin === "kernel" && c.key === "settings" ? { ...c, value: mapPluginSettings(c.value, fn) as Json }
-        : c.plugin === "official.scene" && (c.key === "placeMedia" || c.key === "castMedia") ? { ...c, value: mapSceneChange(c.key, c.value, fn) }
-          : c.plugin === "official.music" && c.key === "runtimeTracks" && Array.isArray(c.value) ? { ...c, value: c.value.map((t) => mapRef(t, "asset", fn)) as Json }
-            : c,
-    ),
+    changes: step.changes.map((c) => {
+      if (c.op === "del") return c;
+      if (c.plugin === "kernel" && c.key === "settings") return { ...c, value: mapPluginSettings(c.value, fn) as Json };
+      if (c.plugin === "official.scene" && (c.key === "placeMedia" || c.key === "castMedia")) return { ...c, value: mapSceneChange(c.key, c.value, fn) };
+      if (c.plugin === "official.music" && c.key === "runtimeTracks" && Array.isArray(c.value)) return { ...c, value: c.value.map((t) => mapRef(t, "asset", fn)) as Json };
+      return c;
+    }),
     shows: step.shows.map((s) => {
       if (s.block.type === "sound") return isAssetRef(s.block.asset) ? { ...s, block: { ...s.block, asset: fn(s.block.asset) } } : s;
       if (s.block.type !== "card") return s;
@@ -292,7 +283,7 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
       if (!cur || (cur.parent !== null && cur.parent >= at)) throw fail("invalid_save", `Invalid step ${at}`);
       rawLine.push(cur); at = cur.parent;
     }
-    const kept = rawLine.reverse().filter((s) => !((s.call.name === "kernel@1/goto" || s.call.name === "kernel@1/undo") && s.changes.length === 0 && s.shows.length === 0));
+    const kept = rawLine.reverse().filter((s) => !(isNavigationStep(s) && s.changes.length === 0 && s.shows.length === 0));
     const oldToNew = new Map(kept.map((s, i) => [s.seq, i]));
     forkedSteps = kept.map((s, i) => {
       const c = cloneStep(s, i, i === 0 ? null : i - 1);

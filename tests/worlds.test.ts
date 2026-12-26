@@ -92,7 +92,8 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   assert.ok((await viewJson(game, "en")).includes("First Week: Opening Notice"));
 
   assert.ok((await game.call("main@1/respond", { text: "Talk to Mio Kamishiro and Rin Asakura about Spring Mint and Class 2-B." })).ok);
-  for (let i = 0; i < 3; i++) assert.ok((await game.call("main@1/respond", { text: `Prepare step ${i + 1}` })).ok);
+  assert.equal((await readScene(game)).timeOfDay, "Morning");
+  for (let i = 0; i < 7; i++) assert.ok((await game.call("main@1/respond", { text: `Prepare step ${i + 1}` })).ok);
   const dusk = await readScene(game);
   assert.equal(dusk.timeOfDay, "Dusk");
   assert.equal(dusk.backdrop, "haruka-academy/classroom-2b-night.webp");
@@ -122,7 +123,7 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   assert.equal((await game.views()).filter((v) => v.block.type === "card").map((v) => JSON.stringify(game.render(v, "en"))).join("\n").includes("Preserved"), false);
   assert.ok((await game.call("sheet@1/set", { id: "club_review", value: "Preserved" })).ok);
 
-  for (let i = 0; i < 116; i++) assert.ok((await game.call("main@1/respond", { text: `Festival prep ${i + 1}` })).ok);
+  for (let i = 0; i < 232; i++) assert.ok((await game.call("main@1/respond", { text: `Festival prep ${i + 1}` })).ok);
   assert.ok((await viewJson(game, "en")).includes("Festival Day"));
 
   const saved = await prog.kernel.save("haruka-en");
@@ -144,7 +145,8 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   assert.equal((await readScene(zhGame)).timeOfDay, "\u65e9\u8bfb");
   assert.ok((await viewJson(zhGame, "zh")).includes("\u7b2c\u4e00\u5468\uff1a\u7b79\u5907\u542f\u52a8"));
   assert.ok((await zhGame.call("main@1/respond", { text: "\u548c\u795e\u4ee3\u6faa\u3001\u671d\u4ed3\u51db\u5728\u4e8c\u5e74 B \u7ec4\u804a\u8d77\u300a\u6625\u98ce\u8584\u8377\u300b\u3002" })).ok);
-  for (let i = 0; i < 3; i++) assert.ok((await zhGame.call("main@1/respond", { text: `step ${i}` })).ok);
+  assert.equal((await readScene(zhGame)).timeOfDay, "\u65e9\u8bfb");
+  for (let i = 0; i < 7; i++) assert.ok((await zhGame.call("main@1/respond", { text: `step ${i}` })).ok);
   const zhDusk = await readScene(zhGame);
   assert.equal(zhDusk.timeOfDay, "\u9ec4\u660f");
   assert.equal(zhDusk.backdrop, "haruka-academy/classroom-2b-night.webp");

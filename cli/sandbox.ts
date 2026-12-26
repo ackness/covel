@@ -2,7 +2,7 @@ import { fork } from "node:child_process";
 import { globSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { appendOnly, defineContract, fail, toFailure, type Contract, type Ctx, type Json, type Plugin, type Texts } from "#kernel";
+import { appendOnly, defineContract, fail, keyed, toFailure, type Contract, type Ctx, type Json, type Plugin, type Texts } from "#kernel";
 import { limit, wire } from "./sandbox/limits.ts";
 
 const known = new Map<string, Contract>();
@@ -80,7 +80,7 @@ async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin:
     }) - 1;
   }
   const api = ctx && plugin && {
-    state: encode(ctx.state), show: encode(ctx.show), preview: encode(ctx.preview),
+    state: encode(ctx.state), show: encode(ctx.show), preview: encode(ctx.preview), emit: encode(ctx.emit),
     use: Object.fromEntries(Object.entries(ctx.use).map(([k, v]) => [k, encode(v, plugin.uses[k]!.contract.name)])),
   };
   const { promise, resolve, reject } = Promise.withResolvers<unknown>();
@@ -110,8 +110,9 @@ async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin:
       for (const [seq, index, args] of result) {
         if (++open > limit.open || ++requests > limit.requests) throw unavailable("Sandbox request limit");
         const fn = Number.isInteger(index) && functions[index];
-        if (!fn || !Array.isArray(args) || args.length > 2 || !Number.isInteger(seq)) throw Error("Bad request");
+        if (!fn || !Array.isArray(args) || args.length > 3 || !Number.isInteger(seq)) throw Error("Bad request");
         if (fn === ctx.preview && typeof args[0] !== "string") throw fail("invalid_input", "Expected preview text");
+        if (fn === ctx.emit && typeof args[0] !== "string") throw fail("invalid_input", "Expected event kind");
         if (Object.values(ctx.state).some(op => op === fn) && typeof args[0] !== "string") throw Error("Expected state key");
         fn(...args).then(value => ({ seq, value }), e => ({ seq, error: toFailure(e) }))
           .then(reply => { open--; send(reply); }).catch(reject);
@@ -121,7 +122,7 @@ async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin:
   }
   calls.set(id, { reject, receive });
   try {
-    send({ ...message, ...(ctx ? { api, language: ctx.language, settings: ctx.settings } : {}) }, pack);
+    send({ ...message, ...(ctx ? { api, caller: ctx.caller, step: ctx.step, language: ctx.language, settings: ctx.settings } : {}) }, pack);
     return await promise;
   } finally {
     if (calls.delete(id)) post(id);
@@ -145,7 +146,7 @@ const method = z.object({
 });
 const description = z.object({
   id: z.string(), scope: z.literal("game"), settings: shape.optional(),
-  state: z.record(field, z.object({ append: z.boolean(), schema: shape })),
+  state: z.record(field, z.object({ append: z.boolean(), keyed: z.boolean().optional(), schema: shape })),
   uses: z.record(field, z.object({ name: contractName, every: z.boolean() })),
   provides: z.array(contractName),
   contracts: z.record(contractName, z.record(field.refine(k => !["then", "toJSON"].includes(k), "Reserved method name"), method)),
@@ -206,8 +207,8 @@ export async function sandbox(id: string, digest: string, modules: Map<string, B
   const state: Plugin["state"] = Object.create(null);
   for (const [k, s] of Object.entries(data.state)) {
     const value = schema(s.schema, "state." + k);
-    if (!s.append && !(value instanceof z.ZodDefault)) throw Error("Missing default for " + k);
-    state[k] = s.append ? appendOnly(value) : value as z.ZodDefault;
+    if (!s.append && !s.keyed && !(value instanceof z.ZodDefault)) throw Error("Missing default for " + k);
+    state[k] = s.append ? appendOnly(value) : s.keyed ? keyed(value) : value as z.ZodDefault;
   }
   const plugin: Plugin = {
     id, scope: "game", state, settings,
