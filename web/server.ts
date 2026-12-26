@@ -146,8 +146,19 @@ async function prepareNewGame(input: z.output<typeof newGame>, targetPacks: Pack
   const { start: loaded } = await loadWorld(world.folder, input.language, extensions, targetPacks);
   const start = applyGameplaySelection(loaded, targetPacks, { gameplay: input.gameplay, main: input.main, plugins: input.plugins });
   const activeIds = new Set([...start.plugins, ...start.with.flatMap((w) => w.on)]);
+  const persona = input.settings["official.persona"];
+  const hasPersona = Boolean(
+    persona && ((typeof persona.name === "string" && persona.name.trim()) || (typeof persona.text === "string" && persona.text.trim())),
+  );
+  const autoPersona =
+    hasPersona &&
+    !activeIds.has("official.character") &&
+    !activeIds.has("official.persona") &&
+    Boolean(targetPacks.plugins.get("official.persona") && !targetPacks.plugins.get("official.persona")!.problem);
+  if (autoPersona) activeIds.add("official.persona");
   const set = playerDefaultsFor(input.settings, activeIds, targetPacks);
-  return { ...start, with: Object.keys(set).length > 0 ? [...start.with, { on: [], add: {}, set }] : start.with };
+  const on = autoPersona ? ["official.persona"] : [];
+  return { ...start, with: on.length > 0 || Object.keys(set).length > 0 ? [...start.with, { on, add: {}, set }] : start.with };
 }
 
 const realStep = (steps: readonly Step[], at: number | null): number | null => {

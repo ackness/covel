@@ -61,7 +61,7 @@ test("world manifest security, circular files, bundled worlds checkPack, plugin 
   // Every game plugin settings schema converts to JSON Schema.
   assert.deepEqual(
     gamePlugins.filter((p) => p.settings).map((p) => { assert.equal(z.toJSONSchema(p.settings!, { io: "input" }).type, "object", p.id); return p.id; }).sort(),
-    ["official.character", "official.checks", "official.combat-dnd", "official.items", "official.journal", "official.lore", "official.music", "official.narrator", "official.narrator-cast", "official.narrator-dialogue", "official.narrator-gm", "official.narrator-spectator", "official.plot", "official.relations", "official.scene", "official.sheet", "official.time"],
+    ["official.character", "official.checks", "official.combat-dnd", "official.items", "official.journal", "official.lore", "official.music", "official.narrator", "official.narrator-cast", "official.narrator-dialogue", "official.narrator-gm", "official.narrator-spectator", "official.persona", "official.plot", "official.relations", "official.scene", "official.sheet", "official.time"],
   );
 
   // Bad settings refused at creation; starting with additions commits once.

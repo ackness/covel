@@ -608,3 +608,43 @@ test("shared UI helpers: proposalCards, parseInline, initialWorld, selective app
   assert.deepEqual(indexed(5), indexed(3));
   for (const seq of [0, 1, 4, 6, 7, 9, 10, 12, 13]) assert.equal(indexed(seq), undefined);
 });
+
+test("POST /games auto-enables official.persona only on worlds without official.character when configured", async (t) => {
+  const { postRaw, watch, kernel } = await setup(t);
+  const persona = { name: "Lin", text: "Sketch artist." };
+
+  // (a) World without official.character auto-enables official.persona and surfaces its card + settings.
+  const noChar = await postRaw("/games", { world: "haruka-academy", language: "en", settings: { "official.persona": persona } });
+  assert.ok(noChar.id);
+  const stream = await watch(noChar.id, "en");
+  const init = await stream(UNTIL_DONE);
+  const views = init.at(-1)!;
+  assert.equal(views.type, "views");
+  assert.deepEqual(views.settings?.["official.persona"], persona);
+  assert.ok(
+    views.panel.some(
+      (item) =>
+        item.plugin === "official.persona" &&
+        item.block.type === "card" &&
+        item.block.title === "Player persona" &&
+        item.block.text === "Sketch artist." &&
+        item.block.rows.some((r) => r.name === "Name" && r.value === "Lin"),
+    ),
+  );
+
+  // (b) World with official.character does NOT auto-enable official.persona.
+  const withChar = await postRaw("/games", { world: "mistport", language: "en", settings: { "official.persona": persona } });
+  assert.ok(withChar.id);
+  const mistGame = await kernel.open(withChar.id);
+  assert.equal(mistGame.plugins().find((p) => p.id === "official.persona")?.on, false);
+
+  // (c) Empty persona values do NOT auto-enable official.persona.
+  const empty = await postRaw("/games", { world: "haruka-academy", language: "en", settings: { "official.persona": { name: "", text: "   " } } });
+  assert.ok(empty.id);
+  const emptyGame = await kernel.open(empty.id);
+  assert.equal(emptyGame.plugins().find((p) => p.id === "official.persona")?.on, false);
+
+  // (d) Unknown/non-player field on official.persona is still rejected with not_allowed.
+  const bad = await postRaw("/games", { world: "haruka-academy", language: "en", settings: { "official.persona": { name: "Lin", secret: "nope" } } });
+  assert.equal(bad.error?.code, "not_allowed");
+});

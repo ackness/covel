@@ -23,6 +23,8 @@ const { values: args } = parseArgs({
     gameplay: { type: "string" },
     plugins: { type: "string", multiple: true },
     without: { type: "string", multiple: true },
+    "persona-name": { type: "string" },
+    persona: { type: "string" },
     world: { type: "string", default: "mistport" },
     language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
   },
@@ -34,6 +36,8 @@ if (args.help) {
   --gameplay <pack>    Start with a named gameplay pack (story, tabletop-rpg, visual-novel, chronicle, minimal, ensemble, gm, spectator)
   --plugins <ids>      Override enabled plugins (comma-separated or repeatable)
   --without <ids>      Remove plugins from the starting set (comma-separated or repeatable)
+  --persona-name <n>   Set player character name for worlds without character creation
+  --persona <text>     Set player persona description for worlds without character creation
   --game <name>        Open or create a named game (default "default")
   --save <file>        Write this game to a new file and exit
   --restore <file>     Play a new copy of a saved game
@@ -185,9 +189,16 @@ async function start(): Promise<Game> {
     plugins: splitList(args.plugins),
     without: splitList(args.without),
   });
+  const personaName = args["persona-name"]?.trim() ?? "";
+  const personaText = args.persona?.trim() ?? "";
+  const active = new Set([...start.plugins, ...start.with.flatMap((w) => w.on)]);
+  const withEntries =
+    (personaName || personaText) && !active.has("official.character")
+      ? [...start.with, { on: active.has("official.persona") ? [] : ["official.persona"], add: {}, set: { "official.persona": { name: personaName, text: personaText } } }]
+      : start.with;
   const id = args.new ? await freshId(kernel, basename(args.world)) : args.game;
   out(`${title} (--game ${id})\n`);
-  return kernel.create({ id, ...start });
+  return kernel.create({ id, ...start, with: withEntries });
 }
 
 const game = await start();

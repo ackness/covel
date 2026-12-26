@@ -229,3 +229,78 @@ test("plot dependencies, guide privacy, belongings, checks, fact withdrawal, lat
   assert.ok((await restored.call("main@1/respond", { text: "Board ferry." })).ok);
   assert.ok(restored.steps().length > exported.steps.length);
 });
+
+test("official.persona emits facts/view, stays quiet when empty, updates cache-safely, and feeds narrator-cast", async () => {
+  // 1. Empty persona stays quiet across facts@1/tell, facts@1/check, and view@1/show.
+  const empty = await createPluginHarness(
+    { "official.persona": { name: "  ", text: "" } },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.persona"] },
+  );
+  assert.deepEqual(await empty.viewsOf(empty.game, "en", "panel"), []);
+  const emptyTurn = await empty.turn("Look around.", "Quiet street.");
+  assert.doesNotMatch(emptyTurn.narrator + emptyTurn.judge, /persona|player character/i);
+
+  // 2. Full persona emits facts@1/tell, facts@1/check, and panel card; mid-game update keeps prompt prefix intact and undo/restore work.
+  const full = await createPluginHarness(
+    { "official.persona": { name: "Lin", text: "Sketch artist." } },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.items", "official.persona"] },
+  );
+  const openingReq = full.asked.find((r) => r.purpose === "narrate")!;
+  assert.match(openingReq.last, /The player character is Lin\. Persona: Sketch artist\./);
+  assert.deepEqual((await full.viewsOf(full.game, "en", "panel")).map((v) => v.block), [
+    { type: "card", title: "Player persona", text: "Sketch artist.", rows: [{ name: "Name", value: "Lin" }] },
+  ]);
+  const t1 = await full.turn("Open sketchbook.", "Charcoal smudges.");
+  assert.match(t1.judge, /Lin: Sketch artist\./);
+  const beforeMsgs = t1.narrateMessages;
+
+  // Name-only and text-only templates + cache-safe mid-game update.
+  assert.ok((await full.game.call("kernel@1/change", { set: { "official.persona": { name: "Sora", text: "" } } })).ok);
+  assert.deepEqual((await full.viewsOf(full.game, "en", "panel")).map((v) => v.block), [
+    { type: "card", title: "Player persona", rows: [{ name: "Name", value: "Sora" }] },
+  ]);
+  const t2 = await full.turn("Walk on.", "Footsteps echo.");
+  assert.match(t2.narrator, /The player character's name is Sora\./);
+  const afterMsgs = t2.narrateMessages;
+  assert.deepEqual(afterMsgs.slice(0, beforeMsgs.length), beforeMsgs);
+
+  assert.ok((await full.game.call("kernel@1/change", { set: { "official.persona": { name: "", text: "Quiet archivist." } } })).ok);
+  assert.deepEqual((await full.viewsOf(full.game, "en", "panel")).map((v) => v.block), [
+    { type: "card", title: "Player persona", text: "Quiet archivist.", rows: [] },
+  ]);
+  assert.match((await full.turn("Listen.", "Rain taps.")).narrator, /The player character's persona: Quiet archivist\./);
+
+  // Undo restores previous persona card, and save/restore preserves it.
+  for (let i = 0; i < 2; i++) assert.ok((await full.game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await full.viewsOf(full.game, "en", "panel")).map((v) => v.block), [
+    { type: "card", title: "Player persona", rows: [{ name: "Name", value: "Sora" }] },
+  ]);
+  const restored = await full.roundTrip("persona-copy");
+  assert.deepEqual((await full.viewsOf(restored, "en", "panel")).map((v) => v.block), [
+    { type: "card", title: "Player persona", rows: [{ name: "Name", value: "Sora" }] },
+  ]);
+
+  // 3. Works alongside official.narrator-cast so every isolated actor receives the player persona.
+  const cast = await createPluginHarness(
+    {
+      "official.narrator-cast": {
+        world: "Harbor cafe.",
+        maxSpeakers: 2,
+        strategy: "round-robin",
+        cast: [
+          { id: "mia", name: "Mia", voice: "Warm barista." },
+          { id: "ken", name: "Ken", voice: "Dry regular." },
+        ],
+      },
+      "official.persona": { name: "Lin", text: "Sketch artist." },
+    },
+    { main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.persona"] },
+  );
+  cast.asked.length = 0;
+  await cast.turn("Hello Mia and Ken.", "Welcome.");
+  const actorCalls = cast.asked.filter((r) => r.purpose === "actor");
+  assert.equal(actorCalls.length, 2);
+  for (const req of actorCalls) {
+    assert.match(req.messages.map((m) => m.text).join("\n"), /The player character is Lin\. Persona: Sketch artist\./);
+  }
+});

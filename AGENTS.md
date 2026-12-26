@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 29 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), pack installer, and world editor; external plugins run in QuickJS after consent (see `docs/authors.md`). **Read `progress/state.md` and `progress/README.md` in the main checkout before starting** (first path of `git worktree list`; local only—skip `progress/archive/`).
+Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 30 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), pack installer, and world editor; external plugins run in QuickJS after consent (see `docs/authors.md`). **Read `progress/state.md` and `progress/README.md` in the main checkout before starting** (first path of `git worktree list`; local only—skip `progress/archive/`).
 
 ## Principles that matter most
 

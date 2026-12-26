@@ -1,0 +1,10 @@
+{
+  "title": "プレイヤーペルソナ",
+  "settings.name": "名前",
+  "settings.name.description": "プレイヤーキャラクターの名前。",
+  "settings.text": "ペルソナ",
+  "settings.text.description": "短いペルソナの説明（人称、外見、役割、性格など）。",
+  "tell_full": "プレイヤーキャラクターの名前は{name}です。ペルソナ：{text}",
+  "tell_name": "プレイヤーキャラクターの名前は{name}です。",
+  "tell_text": "プレイヤーキャラクターのペルソナ：{text}"
+}

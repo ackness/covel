@@ -1,0 +1,16 @@
+{
+  "id": "official.persona",
+  "title": {
+    "en": "Player persona",
+    "zh": "玩家人设",
+    "ja": "プレイヤーペルソナ",
+    "ru": "Персона игрока"
+  },
+  "summary": {
+    "en": "Supplies a reusable player name and short profile for worlds without bespoke character creation.",
+    "zh": "为没有专属角色创建的世界提供可复用的玩家名字与简短人设。",
+    "ja": "専用のキャラクター作成がない世界に、再利用できるプレイヤー名と短いプロフィールを提供します。",
+    "ru": "Передаёт многоразовое имя и краткий профиль игрока в миры без отдельного создания персонажа."
+  },
+  "uses": []
+}
