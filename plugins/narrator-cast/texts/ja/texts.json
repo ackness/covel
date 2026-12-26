@@ -13,5 +13,7 @@
   "settings.strategy.description": "名指しされた人物を優先するか、順番に交代するかを選びます。",
   "settings.strategy.mention": "名指し優先・順に交代",
   "settings.strategy.round-robin": "順番に交代",
-  "settings.strategy.smart": "スマート（判断モデル）"
+  "settings.strategy.smart": "スマート（判断モデル）",
+  "opening_title": "物語の始まりを選ぶ",
+  "opening_choose": "先に始まりを一つ選んでください。"
 }

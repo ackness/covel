@@ -1,4 +1,6 @@
 {
   "gone": "Больше не актуально: {list}",
-  "settings.world": "Мир"
+  "settings.world": "Мир",
+  "opening_title": "Выберите начало истории",
+  "opening_choose": "Сначала выберите один из вариантов начала."
 }

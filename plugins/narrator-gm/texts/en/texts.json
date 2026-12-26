@@ -1,4 +1,6 @@
 {
   "gone": "No longer true: {list}",
-  "party": "Protagonist / party you play:\n{party}"
+  "party": "Protagonist / party you play:\n{party}",
+  "opening_title": "Choose how the story begins",
+  "opening_choose": "Pick one of the openings first."
 }

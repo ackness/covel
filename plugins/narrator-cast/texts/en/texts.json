@@ -13,5 +13,7 @@
   "settings.strategy.description": "Choose whether addressed characters reply first or characters take turns in order.",
   "settings.strategy.mention": "Addressed first, then rotate",
   "settings.strategy.round-robin": "Rotate in order",
-  "settings.strategy.smart": "Smart (decision model)"
+  "settings.strategy.smart": "Smart (decision model)",
+  "opening_title": "Choose how the story begins",
+  "opening_choose": "Pick one of the openings first."
 }

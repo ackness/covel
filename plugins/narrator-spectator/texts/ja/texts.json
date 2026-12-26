@@ -1,5 +1,7 @@
 {
   "gone": "以下はもう当てはまりません：{list}",
   "continue": "物語を進める",
-  "continue_prompt": "物語を続けてください。"
+  "continue_prompt": "物語を続けてください。",
+  "opening_title": "物語の始まりを選ぶ",
+  "opening_choose": "先に始まりを一つ選んでください。"
 }

@@ -3,6 +3,7 @@ import { appendOnly, definePlugin, every, fail, main, view, type Ctx } from "#ke
 import { after } from "#contracts/after";
 import { facts } from "#contracts/facts";
 import { messageSchema, model, type Message } from "#contracts/model";
+import { handleOpeningPick, handleOpeningRespond, handleOpeningTakeOver, opening, openingFocusIfAwaiting, openingsSchema, seedProseOpening } from "#contracts/opening";
 import { plot } from "#contracts/plot";
 import { review } from "#contracts/review";
 
@@ -26,9 +27,11 @@ const state = {
   told: appendOnly(z.record(z.string(), z.string().nullable())),
   // Chunked compaction snapshots: append-only so undo restores earlier summaries cleanly while talk stays complete.
   summary: appendOnly(summarySchema),
+  awaitingOpening: z.boolean().default(false),
 };
 const settings = z.strictObject({
   world: z.string().optional().describe("Background and rules of the world, sent to the narrator at the start"),
+  openings: openingsSchema,
   perspective: perspectiveSchema
     .default("default")
     .describe("Narrative point of view; default keeps the world's own style")
@@ -49,11 +52,15 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 /** Only tells the story. What it means for the game is somebody else's work, once it is told. */
 export default definePlugin({ id: "official.narrator", uses, state, settings })
   .provide(main, {
-    respond: ({ text }, ctx) => tell(ctx, `[player] ${text}`),
-    takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
+    respond: ({ text }, ctx) => handleOpeningRespond(ctx, () => tell(ctx, `[player] ${text}`)),
+    takeOver: async ({ data }, ctx) =>
+      handleOpeningTakeOver(ctx, data, (await ctx.state.get("talk")).length === 0, (o) => seedProseOpening(ctx, buildSystem(ctx), o, (n) => learn(ctx, n, "")), () => tell(ctx, `[event] ${JSON.stringify(data)}`)),
   })
+  .provide(opening, { pick: ({ id }, ctx) => handleOpeningPick(ctx, id, (o) => seedProseOpening(ctx, buildSystem(ctx), o, (n) => learn(ctx, n, ""))) })
   .provide(view, {
     async show(_, ctx) {
+      const focus = await openingFocusIfAwaiting(ctx);
+      if (focus) return focus;
       const latest = (await ctx.state.get("summary")).at(-1);
       if (!latest) return [];
       const turns = Math.floor((latest.upTo - 1) / 2);
@@ -71,6 +78,14 @@ export default definePlugin({ id: "official.narrator", uses, state, settings })
     },
   });
 
+function buildSystem(ctx: C): { role: "system"; text: string } {
+  const { world } = ctx.settings;
+  // A model follows a language's English name more reliably than its tag.
+  const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+  const rules = ctx.t("rules", { language });
+  return { role: "system", text: world ? `${rules}\n\n${world}` : rules };
+}
+
 async function tell(ctx: C, news: string): Promise<null> {
   const talk = await ctx.state.get("talk");
   const add = async (message: Message) => {
@@ -78,13 +93,7 @@ async function tell(ctx: C, news: string): Promise<null> {
     await ctx.state.append("talk", message);
   };
   const before = talk.at(-1)?.text ?? "";
-  if (talk.length === 0) {
-    const { world } = ctx.settings;
-    // A model follows a language's English name more reliably than its tag.
-    const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
-    const rules = ctx.t("rules", { language });
-    await add({ role: "system", text: world ? `${rules}\n\n${world}` : rules });
-  }
+  if (talk.length === 0) await add(buildSystem(ctx));
   const latestSummary = (await ctx.state.get("summary")).at(-1);
   const compacted = await maybeCompact(ctx, talk, latestSummary);
   const activeSummary = compacted ?? latestSummary;

@@ -1,4 +1,6 @@
 {
   "gone": "No longer true: {list}",
-  "settings.world": "World"
+  "settings.world": "World",
+  "opening_title": "Choose how the story begins",
+  "opening_choose": "Pick one of the openings first."
 }

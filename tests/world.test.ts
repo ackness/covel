@@ -295,6 +295,10 @@ test("theme.json declarative settings, gameplay packs, and 100% Russian i18n cov
 
   const vn = applyGameplaySelection(mistport, prog.packs, { gameplay: "visual-novel" });
   assert.deepEqual([vn.main, vn.first, typeof vn.settings["official.narrator-dialogue"]?.world, "official.items" in vn.settings], ["official.narrator-dialogue", undefined, "string", false]);
+  const openingsSample = [{ id: "o1", text: "Fog lifts." }];
+  const withOpenings: typeof mistport = { ...mistport, settings: { ...mistport.settings, "official.narrator": { ...mistport.settings["official.narrator"], openings: openingsSample } } };
+  assert.deepEqual(applyGameplaySelection(withOpenings, prog.packs, { gameplay: "visual-novel" }).settings["official.narrator-dialogue"]?.openings, openingsSample);
+  assert.deepEqual(applyGameplaySelection(withOpenings, prog.packs, { gameplay: "gm" }).settings["official.narrator-gm"]?.openings, openingsSample);
   const rpgGame = await prog.kernel.create({ id: "rpg-game", ...applyGameplaySelection(mistport, prog.packs, { gameplay: "tabletop-rpg" }) });
   await rpgGame.resume();
   assert.ok(rpgGame.plugins().some((p) => p.id === "official.combat-dnd" && p.on) && !rpgGame.plugins().some((p) => p.id === "official.combat" && p.on));

@@ -13,5 +13,7 @@
   "settings.strategy.description": "决定先由被提及的角色回应，还是按顺序轮流发言。",
   "settings.strategy.mention": "被提及者优先，再轮换",
   "settings.strategy.round-robin": "按顺序轮换",
-  "settings.strategy.smart": "智能选择（决策模型）"
+  "settings.strategy.smart": "智能选择（决策模型）",
+  "opening_title": "选择故事的开端",
+  "opening_choose": "请先选择一个开端。"
 }

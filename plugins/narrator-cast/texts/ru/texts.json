@@ -13,5 +13,7 @@
   "settings.strategy.description": "Отвечать сначала упомянутым персонажам или чередовать по очереди.",
   "settings.strategy.mention": "Сначала упомянутые",
   "settings.strategy.round-robin": "По очереди",
-  "settings.strategy.smart": "Умный выбор (модель решений)"
+  "settings.strategy.smart": "Умный выбор (модель решений)",
+  "opening_title": "Выберите начало истории",
+  "opening_choose": "Сначала выберите один из вариантов начала."
 }

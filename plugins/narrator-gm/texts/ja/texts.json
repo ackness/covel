@@ -1,4 +1,6 @@
 {
   "gone": "以下はもう当てはまりません：{list}",
-  "party": "あなたが演じる主人公 / パーティ：\n{party}"
+  "party": "あなたが演じる主人公 / パーティ：\n{party}",
+  "opening_title": "物語の始まりを選ぶ",
+  "opening_choose": "先に始まりを一つ選んでください。"
 }

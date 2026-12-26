@@ -39,5 +39,7 @@
   "summary_ack": "明白，我将牢记这些既定经过与细节，继续讲述故事。",
   "summary_title": "故事摘要",
   "summary_covered": "已浓缩",
-  "summary_turns": "{count} 回合"
+  "summary_turns": "{count} 回合",
+  "opening_title": "选择故事的开端",
+  "opening_choose": "请先选择一个开端。"
 }

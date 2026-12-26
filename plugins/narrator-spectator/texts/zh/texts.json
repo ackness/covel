@@ -1,5 +1,7 @@
 {
   "gone": "以下已不再适用：{list}",
   "continue": "继续故事",
-  "continue_prompt": "继续推进故事。"
+  "continue_prompt": "继续推进故事。",
+  "opening_title": "选择故事的开端",
+  "opening_choose": "请先选择一个开端。"
 }

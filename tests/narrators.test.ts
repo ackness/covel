@@ -556,3 +556,121 @@ test("CLI /auto enforces 1..20 limit, stops on active focus/character baton, and
   assert.equal(code, 0, stderr);
   assert.equal(reqCount, 4);
 });
+
+test("seeded openings work across narrators with zero-LLM start, focus picker, undo, character handoff, cast presence, and spectator gating", async () => {
+  const calls: { purpose: string; messages: Message[] }[] = [];
+  const trackModel = definePlugin({ id: "test.opening-model", scope: "host" }).provide(model, {
+    async text({ purpose, messages }) {
+      calls.push({ purpose, messages: structuredClone(messages) });
+      return { model: "test", text: purpose === "actor" ? '"Ack."' : `Reply ${calls.length}.`, toolCalls: [], usage };
+    },
+  });
+  const k = createKernel({ plugins: [storageMemory(), trackModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const viewsBy = async (g: Awaited<ReturnType<typeof k.create>>, place: string) =>
+    (await g.views()).filter((v) => v.place === place).map((v) => g.render(v, "en"));
+
+  // (a) Single opening on official.narrator: 0 LLM calls on start, time stays Morning, prefix cache preserved, works after character handoff.
+  const single = await k.create({
+    id: "open-single", main: "official.narrator", plugins: ["official.narrator", "official.time", "official.sheet"],
+    settings: {
+      "official.narrator": { world: "Mist pier.", openings: [{ id: "pier", text: "Cold salt fog clings to the pier." }] },
+      "official.sheet": { values: [{ id: "tide", name: "Tide", rule: "Height", start: 3, min: 0, max: 10 }] },
+    },
+  });
+  await single.resume();
+  assert.equal(calls.length, 0);
+  assert.deepEqual(single.render(single.steps().at(-1)!.shows[0]!, "en"), { type: "text", text: "Cold salt fog clings to the pier." });
+  assert.match(JSON.stringify(await viewsBy(single, "panel")), /Morning/);
+  assert.ok((await single.call("main@1/respond", { text: "Check the mooring." })).ok);
+  assert.equal(calls.length, 1);
+  const t1Msgs = calls[0]!.messages;
+  assert.deepEqual(t1Msgs.map((m) => m.role), ["system", "user", "assistant", "user"]);
+  assert.match(t1Msgs[1]!.text, /^\[event\] \{"reason":"start"\}[\s\S]*Tide/);
+  assert.deepEqual([t1Msgs[2]!.text, t1Msgs[3]!.text], ["Cold salt fog clings to the pier.", "[player] Check the mooring."]);
+  assert.ok((await single.call("main@1/respond", { text: "Walk on." })).ok);
+  assert.deepEqual(calls[1]!.messages.slice(0, t1Msgs.length), t1Msgs);
+
+  calls.length = 0;
+  const charGame = await k.create({
+    id: "open-char", main: "official.narrator", first: "official.character", plugins: ["official.character", "official.narrator"],
+    settings: {
+      "official.character": { questions: [{ id: "role", title: "Role", options: [{ id: "scout", name: "Scout" }] }] },
+      "official.narrator": { world: "Pass.", openings: [{ id: "gate", text: "Snow buries the gatehouse." }] },
+    },
+  });
+  await charGame.resume();
+  assert.ok((await charGame.call("character@1/choose", { option: "scout" })).ok);
+  assert.ok((await charGame.call("main@1/respond", { text: "I am Ash." })).ok);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(charGame.render(charGame.steps().at(-1)!.shows[0]!, "en"), { type: "text", text: "Snow buries the gatehouse." });
+  assert.ok((await charGame.call("main@1/respond", { text: "Open the gate." })).ok);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0]!.messages[1]!.text, /Scout[\s\S]*I am Ash/);
+  assert.equal(calls[0]!.messages[2]!.text, "Snow buries the gatehouse.");
+
+  // (b) Multiple openings: focus picker with 0 LLM calls, free text refused, invalid/second pick refused, undo restores picker.
+  calls.length = 0;
+  const longText = `${"Rain drums on slate roofs. ".repeat(8)}Lanterns sway.`;
+  const multi = await k.create({
+    id: "open-multi", main: "official.narrator", plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: "Harbor.", openings: [{ id: "a", title: "At the pier", summary: "Start by the water.", text: "Pier opening." }, { id: "b", text: longText }] } },
+  });
+  await multi.resume();
+  assert.equal(calls.length, 0);
+  const focus0 = await viewsBy(multi, "focus");
+  assert.ok(focus0.length === 2 && focus0[0]!.type === "card" && focus0[0]!.title === "Choose how the story begins");
+  assert.deepEqual(focus0[0]!.rows[0], { name: "At the pier", value: "Start by the water." });
+  assert.ok(focus0[0]!.rows[1]!.name === "#2" && focus0[0]!.rows[1]!.value.length <= 140 && focus0[0]!.rows[1]!.value.endsWith("..."));
+  assert.ok(focus0[1]!.type === "choices" && focus0[1]!.options[0]!.call === "opening@1/pick");
+  assert.ok((await multi.call("main@1/respond", { text: "Skip." })).ok);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(multi.render(multi.steps().at(-1)!.shows[0]!, "en"), { type: "text", text: "Pick one of the openings first." });
+  const badPick = await multi.call("opening@1/pick", { id: "missing" });
+  assert.equal(!badPick.ok && badPick.error.code, "not_found");
+  assert.ok((await multi.call("opening@1/pick", { id: "b" })).ok);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(multi.render(multi.steps().at(-1)!.shows[0]!, "en"), { type: "text", text: longText });
+  assert.deepEqual(await viewsBy(multi, "focus"), []);
+  const secondPick = await multi.call("opening@1/pick", { id: "a" });
+  assert.equal(!secondPick.ok && secondPick.error.code, "not_allowed");
+  assert.ok((await multi.call("kernel@1/undo", null)).ok);
+  assert.equal((await viewsBy(multi, "focus")).length, 2);
+  assert.ok((await multi.call("opening@1/pick", { id: "a" })).ok);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(multi.render(multi.steps().at(-1)!.shows[0]!, "en"), { type: "text", text: "Pier opening." });
+
+  // (c) official.narrator-cast + official.scene: 0 LLM calls on start; present actor sees opening, absent actor entering later does not.
+  calls.length = 0;
+  const cast = await k.create({
+    id: "open-cast", main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.scene"],
+    settings: {
+      "official.narrator-cast": { world: "Dock.", openings: [{ id: "dock", text: "SEEDED_DOCK_OPENING" }], cast: [{ id: "su", name: "Su Yao", voice: "Measured." }, { id: "lin", name: "Captain Lin", voice: "Blunt." }] },
+      "official.scene": { places: [{ id: "pier", name: "Pier" }], cast: [{ id: "su", name: "Su Yao" }, { id: "lin", name: "Captain Lin" }], start: { place: "pier", present: ["su"] } },
+    },
+  });
+  await cast.resume();
+  assert.equal(calls.length, 0);
+  assert.ok((await cast.call("main@1/respond", { text: "Su Yao, listen." })).ok);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0]!.messages.at(-1)!.text, /SEEDED_DOCK_OPENING/);
+  assert.ok((await cast.call("scene@1/move", { place: "pier", present: ["su", "lin"] })).ok);
+  calls.length = 0;
+  assert.ok((await cast.call("main@1/respond", { text: "Captain Lin, report." })).ok);
+  const linCall = calls.find((c) => c.messages[0]!.text.includes("Captain Lin"))!;
+  assert.ok(linCall && !JSON.stringify(linCall.messages).includes("SEEDED_DOCK_OPENING"));
+
+  // (d) official.narrator-spectator with 2 openings emits focus without Continue story ideas until picked.
+  calls.length = 0;
+  const spec = await k.create({
+    id: "open-spec", main: "official.narrator-spectator", plugins: ["official.narrator-spectator"],
+    settings: { "official.narrator-spectator": { world: "Quiet hall.", openings: [{ id: "s1", title: "Dawn", text: "Dawn breaks." }, { id: "s2", title: "Dusk", text: "Dusk falls." }] } },
+  });
+  await spec.resume();
+  assert.equal(calls.length, 0);
+  assert.equal((await viewsBy(spec, "focus")).length, 2);
+  assert.deepEqual(await viewsBy(spec, "ideas"), []);
+  assert.ok((await spec.call("opening@1/pick", { id: "s1" })).ok);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await viewsBy(spec, "focus"), []);
+  assert.ok((await viewsBy(spec, "ideas")).some((b) => b.type === "choices" && b.options.some((o) => o.label === "Continue story")));
+});

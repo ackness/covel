@@ -26,11 +26,11 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
-| `official.narrator` · `world`, `compactAt`, plus player settings `perspective`, `length`, `dialogue`, `note` | Story, editable style & author's note controls in Settings, and condensed story summary once compacted | Background, voice, rules, opening scene, condensed summary and active style/note preferences in newest message | Passage |
-| `official.narrator-dialogue` · `world` | Plain `Name: "..."` dialogue lines (rendered with Read nameplates and avatars when `official.scene` is active) and narration | World rules, dialogue formatting rules, and updated facts | Passage |
-| `official.narrator-cast` · `world`, `cast[]` (`id`, `name`, `aliases[]`, `voice`, `rules[]`, `secrets[]`), plus player settings `maxSpeakers` (`1..4`), `strategy` | Plain `Name: "..."` lines (with Read nameplates when `official.scene` is active) and speaker controls in Settings | Each speaking character hears its own system voice, rules, private secrets (merged with `official.lore`), world background, presence-isolated missed lines, and updated facts | Combined passage |
-| `official.narrator-gm` · `world`, optional `party` | Protagonist and party replies to player GM scenes | World rules, party description, GM scenes, and updated facts | Passage |
-| `official.narrator-spectator` · `world` | Autonomous story passages, `Continue story` idea, and bounded auto-advance bar (`1..20`) with Stop button | World rules, continuation nudges or light player steers, and updated facts | Passage |
+| `official.narrator` · `world`, `openings[]`, `compactAt`, plus player settings `perspective`, `length`, `dialogue`, `note` | Story, opening picker (when 2+ `openings`), editable style & author's note controls in Settings, and condensed story summary once compacted | Background, voice, rules, opening scene, condensed summary and active style/note preferences in newest message | Passage |
+| `official.narrator-dialogue` · `world`, `openings[]` | Plain `Name: "..."` dialogue lines (rendered with Read nameplates and avatars when `official.scene` is active) and narration | World rules, dialogue formatting rules, and updated facts | Passage |
+| `official.narrator-cast` · `world`, `openings[]`, `cast[]` (`id`, `name`, `aliases[]`, `voice`, `rules[]`, `secrets[]`), plus player settings `maxSpeakers` (`1..4`), `strategy` | Plain `Name: "..."` lines (with Read nameplates when `official.scene` is active) and speaker controls in Settings | Each speaking character hears its own system voice, rules, private secrets (merged with `official.lore`), world background, presence-isolated missed lines, and updated facts | Combined passage |
+| `official.narrator-gm` · `world`, `openings[]`, optional `party` | Protagonist and party replies to player GM scenes | World rules, party description, GM scenes, and updated facts | Passage |
+| `official.narrator-spectator` · `world`, `openings[]` | Autonomous story passages, `Continue story` idea, and bounded auto-advance bar (`1..20`) with Stop button | World rules, continuation nudges or light player steers, and updated facts | Passage |
 | `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items (`name`, optional `about`, `count`, `slot`, `equipped`, `equippable`, `usable`, `price`, `effects`), plus optional `currency`, `shop[]` | Held items, equipment, shop and currency | Held items and equipped gear | Same plus generated ids and trade/use tools |
@@ -52,6 +52,8 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.author` · no settings | Proposed additions for approval | Accepted content follows its plugin | Same |
 
 Use integers for numbers. For stages, `start` is a zero-based index. `forward: true` prevents going backwards. Mark one visible number with a nonnegative minimum as `health: true` to carry wounds between fights. Write a precise `rule` giving both the trigger and amount.
+
+Any official narrator also accepts optional `openings[]` (`{ id, title?, summary?, text }`): one entry seeds the opening passage verbatim with zero model calls (including after `official.character` handoff), while two or more present a focus picker (`opening@1/pick`) before the story starts.
 
 A setting can use `{"file":{"en":"world.en.md","zh":"world.zh.md"}}`. A JSON file supplies a value such as a whole list. Other files supply text. Files cannot reference further files. Use `{"image":"keeper.webp"}` for a lore picture. Keep assets beside the manifest. Translate words, including stage names in conditions. Keep ids, order, references and numbers stable. Missing translations fall back to English.
 

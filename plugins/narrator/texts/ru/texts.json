@@ -39,5 +39,7 @@
   "summary_ack": "Понял. Буду учитывать эти события и детали при продолжении истории.",
   "summary_title": "Сводка истории",
   "summary_covered": "Сжато",
-  "summary_turns": "{count, plural, one {1 ход} few {# хода} many {# ходов} other {# ходов}}"
+  "summary_turns": "{count, plural, one {1 ход} few {# хода} many {# ходов} other {# ходов}}",
+  "opening_title": "Выберите начало истории",
+  "opening_choose": "Сначала выберите один из вариантов начала."
 }

@@ -1,4 +1,6 @@
 {
   "gone": "以下已不再适用：{list}",
-  "settings.world": "世界设定"
+  "settings.world": "世界设定",
+  "opening_title": "选择故事的开端",
+  "opening_choose": "请先选择一个开端。"
 }

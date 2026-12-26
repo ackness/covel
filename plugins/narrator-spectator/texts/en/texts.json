@@ -1,5 +1,7 @@
 {
   "gone": "No longer true: {list}",
   "continue": "Continue story",
-  "continue_prompt": "Continue the story."
+  "continue_prompt": "Continue the story.",
+  "opening_title": "Choose how the story begins",
+  "opening_choose": "Pick one of the openings first."
 }

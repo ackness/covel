@@ -136,8 +136,11 @@ export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Pa
     EXCLUSIVE_SLOTS.main.includes(nextMain) &&
     !Object.hasOwn(nextSettings, nextMain)
   ) {
-    const worldPrompt = start.settings[start.main]?.world;
-    if (typeof worldPrompt === "string") nextSettings[nextMain] = { world: worldPrompt };
+    const prev = start.settings[start.main];
+    const carried: Record<string, Json> = {};
+    if (typeof prev?.world === "string") carried.world = prev.world;
+    if (Array.isArray(prev?.openings)) carried.openings = prev.openings;
+    if (Object.keys(carried).length > 0) nextSettings[nextMain] = carried;
   }
   const first = start.first && nextPlugins.includes(start.first) ? start.first : undefined;
   return { ...start, main: nextMain, plugins: nextPlugins, first, settings: nextSettings, with: nextWith };

@@ -39,5 +39,7 @@
   "summary_ack": "承知しました。ここまでの経緯と細部を踏まえて物語を続けます。",
   "summary_title": "物語の要約",
   "summary_covered": "要約済み",
-  "summary_turns": "{count} ターン"
+  "summary_turns": "{count} ターン",
+  "opening_title": "物語の始まりを選ぶ",
+  "opening_choose": "先に始まりを一つ選んでください。"
 }

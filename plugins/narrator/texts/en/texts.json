@@ -39,5 +39,7 @@
   "summary_ack": "Understood. I will keep these established events and details in mind as the story continues.",
   "summary_title": "Story summary",
   "summary_covered": "Condensed",
-  "summary_turns": "{count, plural, one {1 turn} other {# turns}}"
+  "summary_turns": "{count, plural, one {1 turn} other {# turns}}",
+  "opening_title": "Choose how the story begins",
+  "opening_choose": "Pick one of the openings first."
 }

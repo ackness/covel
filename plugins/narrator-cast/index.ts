@@ -1,10 +1,11 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, main, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, every, fail, main, view, type Ctx } from "#kernel";
 import { after } from "#contracts/after";
 import { decision } from "#contracts/decision";
 import { diffFacts, facts } from "#contracts/facts";
 import { lore, type LoreProfile } from "#contracts/lore";
 import { messageSchema, model, type Message } from "#contracts/model";
+import { handleOpeningPick, handleOpeningRespond, handleOpeningTakeOver, opening, openingFocusIfAwaiting, openingsSchema, type Opening } from "#contracts/opening";
 import { plot } from "#contracts/plot";
 import { review } from "#contracts/review";
 import { scene } from "#contracts/scene";
@@ -52,10 +53,12 @@ const state = {
   heard: z.record(z.string(), z.int().min(0)).default({}),
   lastSpeaker: z.string().nullable().default(null),
   cursor: z.int().min(0).default(0),
+  awaitingOpening: z.boolean().default(false),
 };
 const settings = z
   .strictObject({
     world: z.string().optional().describe("Background and rules of the world"),
+    openings: openingsSchema,
     cast: z.array(actorSchema).default([]).meta({ description: "Characters voiced individually", grows: true }),
     maxSpeakers: z.int().min(1).max(4).default(2).describe("Maximum characters who speak in a single turn").meta({ player: true }),
     strategy: z.enum(["mention", "round-robin", "smart"]).default("mention").describe("How to pick who speaks next").meta({ player: true }),
@@ -71,10 +74,45 @@ const isNarrator = (e: { kind?: string; speaker: string }) => (e.kind ? e.kind =
 const isActor = (e: { kind?: string; speaker: string }, id: string) => (e.kind ? e.kind === "actor" && e.speaker === id : e.speaker === id);
 
 /** Voices each speaking character in its own model@1 call and outputs plain `Name: "..."` lines. */
-export default definePlugin({ id: "official.narrator-cast", uses, state, settings }).provide(main, {
-  respond: ({ text }, ctx) => tell(ctx, `[player] ${text}`),
-  takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
-});
+export default definePlugin({ id: "official.narrator-cast", uses, state, settings })
+  .provide(main, {
+    respond: ({ text }, ctx) => handleOpeningRespond(ctx, () => tell(ctx, `[player] ${text}`)),
+    takeOver: async ({ data }, ctx) =>
+      handleOpeningTakeOver(
+        ctx,
+        data,
+        (await ctx.state.get("talk")).length === 0 && (await ctx.state.get("log")).length === 0,
+        (o) => seedOpening(ctx, o),
+        () => tell(ctx, `[event] ${JSON.stringify(data)}`),
+      ),
+  })
+  .provide(opening, { pick: ({ id }, ctx) => handleOpeningPick(ctx, id, (o) => seedOpening(ctx, o)) })
+  .provide(view, { show: async (_, ctx) => (await openingFocusIfAwaiting(ctx)) ?? [] });
+
+async function seedOpening(ctx: C, chosen: Opening): Promise<null> {
+  for (const keeper of ctx.use.plots) await keeper.settle(null);
+  const news = '[event] {"reason":"start"}';
+  const { eligible, scoped } = await eligibleCast(ctx);
+  const presentIds = scoped ? eligible.map((a) => a.id) : undefined;
+  const entry = (kind: "news" | "narrator", text: string) =>
+    presentIds ? { kind, speaker: "", text, present: presentIds } : { kind, speaker: "", text };
+  await ctx.state.append("log", entry("news", news));
+  await ctx.state.append("log", entry("narrator", chosen.text));
+  if (eligible.length === 0) {
+    const factGroups: [string, string][][] = [];
+    for (const keeper of ctx.use.facts) factGroups.push(Object.entries(await keeper.tell({ news, before: "" })));
+    const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+    const sys: Message = { role: "system", text: [ctx.t("fallback_rules", { language }), ctx.settings.world].filter(Boolean).join("\n\n") };
+    const { text: updates, changes } = speakerFacts(ctx, [], isNarrator, factGroups);
+    const user: Message = { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news };
+    await ctx.state.append("talk", { kind: "narrator", speaker: "", message: sys });
+    await ctx.state.append("talk", { kind: "narrator", speaker: "", message: user });
+    await ctx.state.append("talk", { kind: "narrator", speaker: "", message: { role: "assistant", text: chosen.text } });
+    if (Object.keys(changes).length > 0) await ctx.state.append("told", { kind: "narrator", speaker: "", changes });
+  }
+  await ctx.show({ type: "text", text: chosen.text });
+  return null;
+}
 
 function matchLore(profiles: LoreProfile[], ids: readonly string[], names: readonly string[]): LoreProfile | undefined {
   return (
