@@ -2,7 +2,7 @@ import type { Failure, Json, Result } from "#kernel";
 import type {
   Branch, CatalogPackView, Choice, DebugReportView, ExternalPluginPermission, GameplayPackView,
   InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
-  Start, TrustedSourcesView, ViewBlock, WorldEditorState,
+  Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, ViewBlock, WorldEditorState,
 } from "../../../web/messages.ts";
 import {
   applyAppearanceToElement, applyThemeSettingsToElement, enforceSafeModeOnDocument, isSafeMode,
@@ -16,7 +16,7 @@ export type ViewsEvent = Extract<ScreenEvent, { type: "views" }>;
 export type {
   Branch, CatalogPackView, Choice, DebugReportView, ExternalPluginPermission, GameplayPackView,
   InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
-  Start, TrustedSourcesView, ViewBlock, WorldEditorState,
+  Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, ViewBlock, WorldEditorState,
 };
 
 export type WorldInfo = Start["worlds"][number];
@@ -75,10 +75,11 @@ export async function streamGameEvents(
     onDisconnect?: () => void;
   },
   signal: AbortSignal,
+  apiPrefix = "/games",
 ): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(withLanguage(`/games/${encodedGameId}/events`, language), {
+    response = await fetch(withLanguage(`${apiPrefix}/${encodedGameId}/events`, language), {
       method: "POST",
       headers: JSON_HEADERS,
       body: "null",

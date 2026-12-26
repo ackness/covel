@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useApp, type GameCallResult } from "@/state/app.tsx";
 import { FloatingPanel } from "./FloatingPanel.tsx";
 import { RelationsGraph, type RelationsGraphData } from "./RelationsGraph.tsx";
+import { StudioThemePreview } from "./StudioThemePreview.tsx";
 
 const PANEL_WIDTH_KEY = "panelWidth";
 const MIN_PANEL_WIDTH = 240;
@@ -39,6 +40,7 @@ function readStoredPanelWidth(): number | null {
 
 export type SidePanelProps = {
   world: WorldInfo | undefined;
+  studioKind?: "world" | "theme" | "plugin";
   encodedId: string;
   seen: number;
   status: readonly ViewBlock[];
@@ -62,6 +64,10 @@ type GraphState = {
 type SideTabContentProps = {
   id: string;
   world: WorldInfo | undefined;
+  studioKind?: "world" | "theme" | "plugin";
+  encodedId: string;
+  seen: number;
+  callDirect: (name: string, input: Json, at?: number) => Promise<GameCallResult>;
   grouped: ReadonlyMap<string, ViewBlock[]>;
   trends: ReadonlyMap<string, "up" | "down">;
   busy: boolean;
@@ -78,6 +84,10 @@ type SideTabContentProps = {
 function SideTabContent({
   id,
   world,
+  studioKind,
+  encodedId,
+  seen,
+  callDirect,
   grouped,
   trends,
   busy,
@@ -157,6 +167,9 @@ function SideTabContent({
           failedLabel={failedLabel}
         />
       ))}
+      {id === "official.studio" && studioKind === "theme" ? (
+        <StudioThemePreview key={encodedId} encodedId={encodedId} seen={seen} callDirect={callDirect} />
+      ) : null}
     </>
   );
 }
@@ -167,6 +180,7 @@ function SideTabContent({
  */
 export function SidePanel({
   world,
+  studioKind,
   encodedId,
   seen,
   status,
@@ -365,7 +379,7 @@ export function SidePanel({
   };
 
   const tabTitle = useCallback(
-    (id: string) => (id === "__world__" ? t("world") : (info?.plugins.find((p) => p.id === id)?.title ?? id)),
+    (id: string) => (id === "__world__" ? t("world") : id === "official.studio" ? t("studio_title") : (info?.plugins.find((p) => p.id === id)?.title ?? id)),
     [info?.plugins, t],
   );
 
@@ -459,6 +473,10 @@ export function SidePanel({
                   <SideTabContent
                     id={id}
                     world={world}
+                    studioKind={studioKind}
+                    encodedId={encodedId}
+                    seen={seen}
+                    callDirect={callDirect}
                     grouped={grouped}
                     trends={trends}
                     busy={busy}
@@ -575,6 +593,10 @@ export function SidePanel({
           <SideTabContent
             id={activePopped}
             world={world}
+            studioKind={studioKind}
+            encodedId={encodedId}
+            seen={seen}
+            callDirect={callDirect}
             grouped={grouped}
             trends={trends}
             busy={busy}

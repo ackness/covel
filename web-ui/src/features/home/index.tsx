@@ -1,9 +1,10 @@
-import { ArrowRight, Compass, Languages, Pencil, Play, Sparkles, Upload, Wand2 } from "lucide-react";
+import { ArrowRight, ChevronDown, Compass, Copy, Languages, Palette, Pencil, Play, Puzzle, Sparkles, Trash2, Upload, Wand2 } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { playerDefaultsPayload, postApi } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
 import { worldHasLanguage } from "@/lib/headless.ts";
@@ -24,7 +25,7 @@ function readGuideDismissed(): boolean {
 const openOnboarding = () => { window.dispatchEvent(new Event("covel:open-onboarding")); };
 
 export default function HomeView() {
-  const { info, language, activeWorld, modelLost, setLookingAt, openSettings, navigateGame, refreshStart, t } = useApp();
+  const { info, language, activeWorld, modelLost, setLookingAt, openSettings, navigateGame, navigateStudio, refreshStart, t } = useApp();
   const { toast } = useToast();
 
   const [starting, setStarting] = useState(false);
@@ -155,6 +156,23 @@ export default function HomeView() {
     setLookingAt(targetId);
   };
 
+  const openStudio = async (payload: { kind?: "world" | "theme" | "plugin"; mode: "blank" | "edit" | "clone"; sourceSlug?: string }) => {
+    if (starting) return;
+    setStarting(true);
+    setStartError(null);
+    try {
+      const res = await postApi<{ id: string }>("/studio", { kind: payload.kind ?? "world", ...payload, language });
+      if (!mountedRef.current) return;
+      if ("id" in res) { await refreshStart(); navigateStudio(res.id); }
+      else setStartError(res.error.message || t(res.error.code));
+    } finally { if (mountedRef.current) setStarting(false); }
+  };
+
+  const removeStudio = async (sid: string) => {
+    await postApi(`/studio/${encodeURIComponent(sid)}/remove`, null);
+    if (mountedRef.current) await refreshStart();
+  };
+
   return (
     <ScrollArea data-slot="home" className="anim-view-swap flex-1">
       {/* L0: Full-bleed atmospheric selected-world backdrop with multi-stop vignette */}
@@ -228,10 +246,35 @@ export default function HomeView() {
               {t("open_save")}
             </Button>
             {canAuthor ? (
-              <Button variant="ghost" size="xs" onClick={() => setAuthorMode("create")}>
-                <Sparkles aria-hidden="true" />
-                {t("author_create")}
-              </Button>
+              <>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="xs" disabled={starting}>
+                      <Wand2 aria-hidden="true" />
+                      {t("studio_new")}
+                      <ChevronDown className="size-3 opacity-70" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => void openStudio({ kind: "world", mode: "blank" })}>
+                      <Wand2 aria-hidden="true" />
+                      {t("studio_new_world")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void openStudio({ kind: "theme", mode: "blank" })}>
+                      <Palette aria-hidden="true" />
+                      {t("studio_new_theme")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void openStudio({ kind: "plugin", mode: "blank" })}>
+                      <Puzzle aria-hidden="true" />
+                      {t("studio_new_plugin")}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button variant="ghost" size="xs" onClick={() => setAuthorMode("create")}>
+                  <Sparkles aria-hidden="true" />
+                  {t("author_create")}
+                </Button>
+              </>
             ) : null}
             {!showModelGuide ? (
               <Button variant="ghost" size="xs" data-slot="onboarding-trigger" onClick={openOnboarding}>
@@ -304,19 +347,24 @@ export default function HomeView() {
 
                 {canEditWorld ? (
                   <div className="flex flex-wrap items-center gap-1">
+                    <Button variant="secondary" size="sm" disabled={starting} onClick={() => void openStudio({ mode: "edit", sourceSlug: world.id })}>
+                      <Wand2 aria-hidden="true" />
+                      {t("studio_edit")}
+                    </Button>
                     <Button variant="ghost" size="sm" onClick={() => setEditorOpen(true)}>
                       <Pencil aria-hidden="true" />
                       {t("editor_open")}
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setAuthorMode("revise")}>
-                      <Wand2 aria-hidden="true" />
-                      {t("author_revise")}
                     </Button>
                     <Button variant="ghost" size="sm" onClick={() => setAuthorMode("translate")}>
                       <Languages aria-hidden="true" />
                       {t("author_translate")}
                     </Button>
                   </div>
+                ) : canAuthor ? (
+                  <Button variant="ghost" size="sm" disabled={starting} onClick={() => void openStudio({ mode: "clone", sourceSlug: world.id })}>
+                    <Copy aria-hidden="true" />
+                    {t("studio_clone")}
+                  </Button>
                 ) : null}
               </div>
 
@@ -335,6 +383,19 @@ export default function HomeView() {
 
         {/* L3: Clean Cinematic Poster Strip */}
         <WorldSelector worlds={info.worlds} selectedId={worldId} onSelect={handleSelectWorld} />
+
+        {canAuthor && (info.studioSessions?.length ?? 0) > 0 ? (
+          <section className="mx-auto flex w-full max-w-[var(--measure)] flex-wrap items-center gap-2 px-1">
+            <span className="text-xs font-medium text-muted-foreground">{t("studio_drafts")}</span>
+            {info.studioSessions!.map((s) => (
+              <div key={s.id} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card/80 px-2 py-1 text-xs">
+                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t(`studio_kind_${s.kind}`)}</span>
+                <button type="button" onClick={() => navigateStudio(s.id)} className="cursor-pointer font-medium text-foreground hover:text-primary">{s.title}</button>
+                <button type="button" aria-label={t("remove")} onClick={() => void removeStudio(s.id)} className="cursor-pointer text-muted-foreground hover:text-destructive"><Trash2 className="size-3" aria-hidden="true" /></button>
+              </div>
+            ))}
+          </section>
+        ) : null}
 
         {/* L4: Borderless Hairline Saves (omitted when 0 saves & no restore error) */}
         <SavesSection

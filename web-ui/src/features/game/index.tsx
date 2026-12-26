@@ -1,7 +1,7 @@
 import type { Json } from "#kernel";
 import {
   ArrowLeft, BookOpen, Check, Download, GitBranch, Loader2, Mic, MoreVertical, Music2, PanelRight, Play, RotateCcw,
-  Send, Sparkles, Square, Trash2, Volume2, VolumeX, X,
+  Save, Send, Sparkles, Square, Trash2, Volume2, VolumeX, X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { postApi, statusOf, withLanguage, type OpenHandoff, type ShownStep } from "@/api/client.ts";
@@ -36,7 +36,7 @@ import { SessionNoticeAlert } from "./SessionNoticeAlert.tsx";
  * - Focus cards / choices, Idea quick-chips, Spectator auto-advance, Edit-rewrite banner,
  *   auto-growing Composer, Public-mode E2/E3 recovery banners, and keyboard shortcuts gated by `openOverlays`.
  */
-export default function GameView({ encodedId }: { encodedId: string }) {
+export default function GameView({ encodedId, isStudio = false }: { encodedId: string; isStudio?: boolean }) {
   const {
     info, language, activeWorld, gameId: routeGameId, modelLost, openOverlays,
     navigateHome, navigateGame, consumeHandoff, clearModelLost,
@@ -47,7 +47,10 @@ export default function GameView({ encodedId }: { encodedId: string }) {
 
   const gameId = routeGameId ?? encodedId;
 
-  const gameMeta = useMemo(() => info?.games.find((g) => g.id === gameId), [info?.games, gameId]);
+  const gameMeta = useMemo(() => (isStudio ? undefined : info?.games.find((g) => g.id === gameId)), [info?.games, gameId, isStudio]);
+  const studioMeta = useMemo(() => (isStudio ? info?.studioSessions?.find((s) => s.id === gameId) : undefined), [info?.studioSessions, gameId, isStudio]);
+  const [savingStudio, setSavingStudio] = useState(false);
+  const [studioSavedBanner, setStudioSavedBanner] = useState<{ kind: "world" | "theme" | "plugin"; id: string } | null>(null);
   const [draft, setDraft] = useState("");
   const [ideaUndoDraft, setIdeaUndoDraft] = useState<string | null>(null);
   const [pendingChoiceKey, setPendingChoiceKey] = useState<string | null>(null);
@@ -119,6 +122,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   useEffect(() => {
     if (prevEncodedRef.current === encodedId) return;
     prevEncodedRef.current = encodedId;
+    setStudioSavedBanner(null);
     cancelVoiceInput();
     if (preserveDraftForRef.current === encodedId) {
       preserveDraftForRef.current = null;
@@ -165,9 +169,10 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   const { session, snap } = useGameSession({
     encodedId,
     gameId,
+    apiPrefix: isStudio ? "/studio" : "/games",
     language,
-    worldId: activeWorld?.id ?? gameMeta?.world ?? null,
-    gameTitle: gameMeta?.title,
+    worldId: isStudio ? null : (activeWorld?.id ?? gameMeta?.world ?? null),
+    gameTitle: studioMeta?.title ?? gameMeta?.title,
     getInfo: () => infoRef.current,
     refreshStart,
     consumeHandoff,
@@ -587,9 +592,45 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     return () => window.removeEventListener("covel:game-command", onCommand);
   }, [busy, inStage, session, setViewMode, snap.hasScene, snap.undoable, sound]);
 
+  const handleSaveStudio = useCallback(async () => {
+    if (!isStudio || savingStudio) return;
+    const originEncoded = encodedId;
+    setSavingStudio(true);
+    try {
+      const res = await postApi<{ ok: true; id: string; kind: "world" | "theme" | "plugin"; title: string; needsConsent?: boolean }>(
+        withLanguage(`/studio/${originEncoded}/save`, language),
+        { expectedSeen: snap.seen },
+      );
+      if (!mountedRef.current) return;
+      if ("ok" in res && res.ok) {
+        await refreshStart();
+        if (!mountedRef.current) return;
+        const sameSession = activeEncodedRef.current === originEncoded;
+        const savedKind = res.kind ?? studioMeta?.kind ?? "world";
+        if (savedKind === "plugin" || res.needsConsent) {
+          if (sameSession) setStudioSavedBanner({ kind: "plugin", id: res.id });
+          toast({ title: t("studio_saved_plugin"), description: res.id, variant: "success" });
+        } else if (savedKind === "theme") {
+          if (sameSession) setStudioSavedBanner({ kind: "theme", id: res.id });
+          toast({ title: t("studio_saved_theme"), description: res.id, variant: "success" });
+        } else {
+          if (sameSession) setStudioSavedBanner(null);
+          toast({ title: t("studio_saved"), description: res.id, variant: "success" });
+        }
+      } else if (activeEncodedRef.current === originEncoded) {
+        const err = "error" in res ? res.error : { code: "invalid_input", message: "" };
+        toast({ title: t(err.code), description: err.message, variant: "destructive" });
+      }
+    } finally {
+      if (mountedRef.current) setSavingStudio(false);
+    }
+  }, [encodedId, isStudio, language, refreshStart, savingStudio, snap.seen, studioMeta?.kind, t, toast]);
+
   const loadingLabel = t("asset_loading");
   const failedLabel = t("asset_failed");
-  const titleText = activeWorld?.title || gameMeta?.title || gameId;
+  const titleText = isStudio
+    ? (studioMeta?.title ?? t("studio_title"))
+    : (activeWorld?.title || gameMeta?.title || gameId);
 
   if (snap.removed) {
     return (
@@ -641,7 +682,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             <ArrowLeft className="rtl:rotate-180" aria-hidden="true" />
             <span className="sr-only sm:not-sr-only">{t("worlds")}</span>
           </Button>
-          {activeWorld?.cover ? (
+          {!isStudio && activeWorld?.cover ? (
             <img
               src={`/worlds/${activeWorld.cover}`}
               alt=""
@@ -649,7 +690,9 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             />
           ) : null}
           <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">{titleText}</h1>
-          {snap.turnCount > 0 ? (
+          {isStudio ? (
+            <StatusBadge tone="active" className="hidden sm:inline-flex">{t("studio_title")}</StatusBadge>
+          ) : snap.turnCount > 0 ? (
             <StatusBadge tone={busy ? "active" : "idle"} className="turn-badge covel-tabular hidden sm:inline-flex">
               {t("turn", { count: snap.turnCount })}
             </StatusBadge>
@@ -657,7 +700,13 @@ export default function GameView({ encodedId }: { encodedId: string }) {
         </div>
 
         <div className="topbar-actions flex shrink-0 items-center gap-1.5">
-          {snap.hasScene ? (
+          {isStudio ? (
+            <Button variant="primary" size="xs" disabled={busy} loading={savingStudio} onClick={() => void handleSaveStudio()}>
+              <Save aria-hidden="true" />
+              {t("studio_save")}
+            </Button>
+          ) : null}
+          {!isStudio && snap.hasScene ? (
             <div
               role="group"
               data-slot="segmented-control"
@@ -701,6 +750,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             </div>
           ) : null}
 
+          {!isStudio ? (
           <div className="inline-flex items-center gap-1 rounded-md px-0.5">
             <IconButton variant={sound.enabled ? "ghost" : "secondary"} size="icon-sm" data-slot="sound-toggle" aria-label={t(sound.enabled ? "sound_mute" : "sound_unmute")} aria-pressed={!sound.enabled} onClick={() => { if (!sound.enabled && sound.volume <= 0) sound.setSoundVolume(0.6); sound.setSoundEnabled(!sound.enabled); }}>
               {sound.enabled ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}
@@ -748,7 +798,9 @@ export default function GameView({ encodedId }: { encodedId: string }) {
               ) : null}
             </div>
           </div>
+          ) : null}
 
+          {!isStudio ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton variant="ghost" size="icon-sm" aria-label={t("more")}>
@@ -799,6 +851,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          ) : null}
 
           <IconButton
             variant={(isDesktop ? desktopSideOpen : mobileSideOpen) ? "secondary" : "ghost"}
@@ -860,6 +913,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   key={gameId}
                   gameId={gameId}
                   active={!inStage}
+                  isStudio={isStudio}
                   steps={snap.steps}
                   screenGen={snap.screenGen}
                   pendingSaid={snap.pendingSaid}
@@ -889,6 +943,23 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             {/* Persistent Dock: Alerts + Focus/Ideas + Edit Banner + Spectator Auto + Composer */}
             <div className="composer-dock shrink-0 border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
               <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3">
+              {isStudio && studioSavedBanner ? (
+                <Alert
+                  variant="info"
+                  action={
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      onClick={() => openSettings(studioSavedBanner.kind === "plugin" ? "permissions" : "appearance")}
+                    >
+                      {t(studioSavedBanner.kind === "plugin" ? "permissions" : "appearance")}
+                    </Button>
+                  }
+                >
+                  {t(studioSavedBanner.kind === "plugin" ? "studio_saved_plugin_consent" : "studio_saved_theme_hint")}
+                </Alert>
+              ) : null}
+
               {snap.notice ? (
                 <SessionNoticeAlert
                   notice={snap.notice}
@@ -926,7 +997,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   {focusBlocks.length === 0 && ideaBlocks.length > 0 ? (
                     <p className="ideas-intro flex items-center gap-1.5 text-xs text-muted-foreground">
                       <Sparkles className="size-3.5 shrink-0 text-primary/80" aria-hidden="true" />
-                      <span>{t(hasIdeaForm ? "ideas_form_intro" : "ideas_intro")}</span>
+                      <span>{t(isStudio ? "studio_ideas_intro" : hasIdeaForm ? "ideas_form_intro" : "ideas_intro")}</span>
                     </p>
                   ) : null}
                   {ideaBlocks.map((item, i) => (
@@ -1001,8 +1072,8 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     autoGrow
                     rows={1}
                     value={draft}
-                    placeholder={t("say")}
-                    aria-label={t("say")}
+                    placeholder={t(isStudio ? "studio_prompt" : "say")}
+                    aria-label={t(isStudio ? "studio_prompt" : "say")}
                     onChange={(e) => {
                       if (ideaUndoDraft !== null) setIdeaUndoDraft(null);
                       updateDraft(e.target.value);
@@ -1039,7 +1110,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     <div className="mb-0.5 flex shrink-0 items-center gap-2">
                       <span role="status" aria-live="polite" className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
                         <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden="true" />
-                        <span>{t("waiting")}</span>
+                        <span>{t(isStudio ? "studio_working" : "waiting")}</span>
                       </span>
                       <Button variant="destructive" size="sm" loading={stopping} onClick={handleStop} className="stop shrink-0">
                         {!stopping ? <Square aria-hidden="true" /> : null}
@@ -1083,6 +1154,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
           <SidePanel
             key={gameId}
             world={activeWorld}
+            studioKind={isStudio ? (studioMeta?.kind ?? "world") : undefined}
             encodedId={encodedId}
             seen={snap.seen}
             status={snap.views?.status ?? []}

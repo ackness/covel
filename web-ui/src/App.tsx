@@ -57,7 +57,7 @@ function PreloadErrorListener() {
 
 function AppWorkspace() {
   const {
-    info, offline, language, encodedGameId, settingsOpen, settingsTab,
+    info, offline, language, encodedGameId, isStudio, settingsOpen, settingsTab,
     gameSettingsOpen, closeSettings, setGameSettingsOpen, refreshStart, t,
   } = useApp();
   const [homeRetry, setHomeRetry] = useState(0);
@@ -120,7 +120,7 @@ function AppWorkspace() {
             onRefresh={reloadPage}
           >
             <Suspense fallback={<ViewFallback label={t("loading")} />}>
-              {encodedGameId ? <GameView encodedId={encodedGameId} /> : <HomeView />}
+              {encodedGameId ? <GameView encodedId={encodedGameId} isStudio={isStudio} /> : <HomeView />}
             </Suspense>
           </ErrorBoundary>
         </Shell>
@@ -149,7 +149,7 @@ function AppWorkspace() {
           </ErrorBoundary>
         ) : null}
 
-        {gameSettingsOpen && encodedGameId ? (
+        {gameSettingsOpen && encodedGameId && !isStudio ? (
           <ErrorBoundary
             overlay
             resetKey={`game-settings:${encodedGameId}`}

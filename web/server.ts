@@ -13,9 +13,11 @@ import {
 } from "../cli/install.ts";
 import { MAX_TRANSCRIBE_BYTES } from "#contracts/transcribe";
 import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema, transcribeAudioAsset } from "../cli/models.ts";
-import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingSpec } from "../cli/packs.ts";
+import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingSpec, type ThemeSettingValue } from "../cli/packs.ts";
 import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { createProxyScrubber, describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
+import { createStudioManager, createStudioReqSchema, type StudioManager } from "../cli/studio.ts";
+import { isEditablePluginPack, isEditableThemePack } from "../cli/studio-packs.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import {
@@ -267,9 +269,16 @@ export function createWeb(options: WebOptions) {
   const readers = new Map<ServerResponse, { id: string; game: Game }>(), openGames = new Map<string, Game>(), mediaJobs = new Map<AbortController, Promise<unknown>>();
   const canEditPermissions = !visitors && Boolean(gamesPath && gamesPath !== ":memory:" && reload);
   const canInstallPacks = !visitors && Boolean(canEditPermissions && packsDir);
-  const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
+const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
   const getPackFetch = () => packFetch ?? resolveProxyFetch(modelsPath);
   let closing = false, trustQueue: Promise<unknown> = Promise.resolve(), kernelGen = 0;
+  let studioPromise: Promise<StudioManager> | undefined;
+  const getStudio = () => {
+    requireFeature(canAuthorWorlds, "Pack Studio is not enabled here");
+    return (studioPromise ??= createStudioManager({ packsDir: packsDir!, gamesPath, modelsPath, commitWrap }));
+  };
+  const studioReaders = new Map<ServerResponse, string>();
+  const saveStudioReq = z.strictObject({ expectedSeen: z.int().min(0).optional() }).default({});
 
   const denyPublic = (msg = "Disabled on a public server") => { if (visitors) throw fail("not_allowed", msg); };
   const requireFeature = (enabled: boolean, offMsg: string) => { if (visitors || !enabled) throw fail("not_allowed", visitors ? "Disabled on a public server" : offMsg); };
@@ -339,9 +348,20 @@ export function createWeb(options: WebOptions) {
     );
   };
   const describeThemes = (language: string) =>
-    [...packs.themes.values()].map(({ id, title, modes, settings }) => {
+    [...packs.themes.values()].map(({ id, folder, title, modes, settings }) => {
       const localized = localizeThemeSettings(settings, language);
-      return { id, title: pick(title, language) ?? id, modes, ...(localized ? { settings: localized } : {}) };
+      return {
+        id,
+        title: pick(title, language) ?? id,
+        modes,
+        ...(canAuthorWorlds && isEditableThemePack(folder, packsDir) ? { editable: true } : {}),
+        ...(localized ? { settings: localized } : {}),
+      };
+    });
+  const describePermissions = (language: string) =>
+    inspectPermissions(packs, gamesPath, language).map((perm) => {
+      const entry = packs.plugins.get(perm.id);
+      return canAuthorWorlds && entry && isEditablePluginPack(entry.folder, packsDir) ? { ...perm, editable: true } : perm;
     });
   const describePluginViews = (language: string) => describePlugins(packs, language).map((p) => { const slot = pluginSlot(p.id); return slot ? { ...p, slot } : p; });
   const localizePack = (record: ReturnType<typeof listInstalledPacks>[number], language: string) => {
@@ -354,7 +374,7 @@ export function createWeb(options: WebOptions) {
   const installedViews = (language: string) => listInstalledPacks(packsDir, gamesPath, false).map((r) => localizePack(r, language));
   const packState = (language: string) => ({
     ok: true as const, installed: installedViews(language), sources: readTrustedSources(gamesPath, false),
-    permissions: inspectPermissions(packs, gamesPath, language), plugins: describePluginViews(language),
+    permissions: describePermissions(language), plugins: describePluginViews(language),
     worlds: describeWorlds(language), themes: describeThemes(language),
   });
   const trackMediaJob = async <T>(response: ServerResponse, abortOnClose: boolean, run: (signal: AbortSignal, handoff: (done: Promise<unknown>) => void) => Promise<T>): Promise<T> => {
@@ -400,10 +420,10 @@ export function createWeb(options: WebOptions) {
       texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}" })!])),
       languages: Object.keys(texts), themes: describeThemes(language), plugins: describePluginViews(language),
       gameplayPacks: describeGameplayPacks(packs, texts, language),
-      permissions: visitors ? [] : inspectPermissions(packs, gamesPath, language), canEditPermissions,
+      permissions: visitors ? [] : describePermissions(language), canEditPermissions,
       installedPacks: visitors ? [] : installedViews(language),
       trustedSources: visitors ? { defaults: defaultSources, custom: [], all: defaultSources } : readTrustedSources(gamesPath, false), canInstallPacks,
-      ...(canAuthorWorlds ? { canAuthorWorlds: true } : {}),
+      ...(canAuthorWorlds ? { canAuthorWorlds: true, studioSessions: await (await getStudio()).listSessions() } : {}),
       worlds: describeWorlds(language), games, hasModel,
       hasSpeech: !visitors && !modelConfigError && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
       hasTranscribe: !visitors && !modelConfigError && Boolean(modelConfig.text.transcribe) && Boolean(modelsPath),
@@ -450,7 +470,34 @@ export function createWeb(options: WebOptions) {
         }
         if (area === "packs" && id === undefined) { denyPublic(); return sendJson(response, { installed: installedViews(language), sources: readTrustedSources(gamesPath, false), canInstallPacks }); }
         if (area === "network" && id === undefined) { denyPublic(); return sendJson(response, modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {})); }
-        if (area === "permissions" && id === undefined) { denyPublic(); return sendJson(response, { permissions: inspectPermissions(packs, gamesPath, language), canEditPermissions }); }
+        if (area === "permissions" && id === undefined) { denyPublic(); return sendJson(response, { permissions: describePermissions(language), canEditPermissions }); }
+        if (area === "studio" && id && action === "theme-preview") {
+          const mgr = await getStudio();
+          const nonce = randomBytes(16).toString("base64url");
+          const rawMode = url.searchParams.get("mode");
+          const mode = rawMode === "dark" || rawMode === "light" ? rawMode : undefined;
+          const safeMode = url.searchParams.get("safe") === "1" || url.searchParams.get("safe") === "true";
+          const rawSettings = url.searchParams.get("s");
+          let settings: Record<string, ThemeSettingValue> | undefined;
+          if (rawSettings && rawSettings.length <= 4096) {
+            try {
+              const parsed = JSON.parse(rawSettings);
+              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                settings = Object.fromEntries(
+                  Object.entries(parsed).filter(([, v]) => typeof v === "boolean" || typeof v === "number" || typeof v === "string"),
+                ) as Record<string, ThemeSettingValue>;
+              }
+            } catch {}
+          }
+          const html = await mgr.renderThemePreview(decode(id), { nonce, mode, safeMode, settings, language });
+          response.writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "x-content-type-options": "nosniff",
+            "cache-control": "no-store",
+            "content-security-policy": `default-src 'none'; style-src 'nonce-${nonce}'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`,
+          }).end(html);
+          return;
+        }
         if (area === "worlds" && id === "editor" && action && rest.length === 0) {
           requireFeature(canAuthorWorlds, "World editor is not enabled here");
           return sendJson(response, await readWorldEditorState(packsDir!, decode(action), language, gamesPath));
@@ -800,6 +847,55 @@ export function createWeb(options: WebOptions) {
           return sendJson(response, null);
         }
       }
+      if (request.method === "POST" && area === "studio") {
+        const mgr = await getStudio();
+        if (id === undefined) {
+          const input = await body(request, createStudioReqSchema);
+          return sendJson(response, await mgr.createSession({ ...input, language: input.language ?? language }), 201);
+        }
+        const sid = decode(id);
+        if (action === "events") {
+          await body(request, z.null());
+          const game = await mgr.openSession(sid);
+          if (response.destroyed) return;
+          if (closing || !server.listening) throw fail("unavailable", "Server is shutting down", { retryable: true });
+          studioReaders.set(response, sid);
+          response.on("close", () => studioReaders.delete(response));
+          return follow(game, language, response, packs, true);
+        }
+        if (action === "call") {
+          const { name: method, input, request: requestId, seen } = await body(request, playerCall);
+          const game = await mgr.openSession(sid);
+          return sendJson(response, await runWithReasoning(game, () => game.call(method, input as Json, requestId, seen)));
+        }
+        if (action === "stop") {
+          await body(request, z.null());
+          (await mgr.openSession(sid)).stop();
+          return sendJson(response, null);
+        }
+        if (action === "save") {
+          const { expectedSeen } = await body(request, saveStudioReq);
+          const saved = await mgr.saveSession(sid, { expectedSeen, language });
+          return sendJson(response, {
+            ok: true,
+            id: saved.id,
+            kind: saved.kind,
+            title: saved.title,
+            files: saved.files,
+            ...(saved.kind === "plugin" ? { pluginId: saved.pluginId, digest: saved.digest, uses: saved.uses, needsConsent: true } : {}),
+            worlds: describeWorlds(language),
+            themes: describeThemes(language),
+            permissions: describePermissions(language),
+            plugins: describePluginViews(language),
+          });
+        }
+        if (action === "remove") {
+          await body(request, z.null());
+          await mgr.removeSession(sid);
+          for (const [reader, rid] of studioReaders) if (rid === sid) reader.end(streamEvent({ type: "removed" }));
+          return sendJson(response, null);
+        }
+      }
       throw fail("not_found", "No such address");
     } finally { session?.release(); }
   }
@@ -825,7 +921,11 @@ export function createWeb(options: WebOptions) {
     for (const job of mediaJobs.keys()) job.abort();
     for (const res of readers.keys()) res.end();
     readers.clear();
+    for (const res of studioReaders.keys()) res.end();
+    studioReaders.clear();
+    const studioClose = studioPromise ? studioPromise.then((m) => m.close()).catch(() => {}) : undefined;
     if (options.cancelBackground) bgDrain = options.cancelBackground();
+    if (studioClose) bgDrain = bgDrain ? Promise.allSettled([bgDrain, studioClose]) : studioClose;
     visitors?.disposeAll();
   };
   server.close = ((cb?: (err?: Error) => void) => {
@@ -843,7 +943,7 @@ export function createWeb(options: WebOptions) {
 }
 
 /** Everything that happens in a game, until the reader leaves. Answers POST because free tunnels buffer GET streams. */
-function follow(game: Game, language: string, response: ServerResponse, packs: Packs): void {
+function follow(game: Game, language: string, response: ServerResponse, packs: Packs, isStudio = false): void {
   const send = (event: ScreenEvent) => !response.writableEnded && response.write(streamEvent(event));
   const change = (step: Step) => {
     const { add = {}, on = [], off = [], set = {} } = step.call.input as { add?: object; on?: string[]; off?: string[]; set?: object };
@@ -875,10 +975,19 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const views = await game.views().finally(() => (asked = false));
     const at = (place: string) => views.filter((v) => v.place === place).map((v) => ({ plugin: v.plugin, block: game.render(v, language) }));
     const active = game.plugins().filter((p) => p.on), on = active.map((p) => p.id), settings = activePlayerSettings(game, on, packs);
+    let status = at("status"), panel = at("panel");
+    if (isStudio) {
+      const preview = await game.call("studio@1/preview", null);
+      if (preview.ok && preview.value && typeof preview.value === "object") {
+        const p = preview.value as { status?: typeof status; panel?: typeof panel };
+        if (Array.isArray(p.status)) status = [...status, ...p.status];
+        if (Array.isArray(p.panel)) panel = [...panel, ...p.panel];
+      }
+    }
     send({
       type: "views", main: game.canChange() ? initial(game, "main") : null, canPropose: active.some((p) => p.provides.includes("propose@1")),
       on, extensions: installed(game).extensions, ...(settings ? { settings } : {}),
-      status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), scene: at("scene"), undo: game.canUndo(),
+      status, panel, focus: at("focus"), ideas: at("ideas"), scene: at("scene"), undo: game.canUndo(),
       branches: branchesOf(game.allSteps()), seen: game.steps().at(-1)!.seq,
     });
   };

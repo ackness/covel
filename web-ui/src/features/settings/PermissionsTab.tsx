@@ -1,4 +1,4 @@
-import { ChevronDown, ShieldCheck } from "lucide-react";
+import { ChevronDown, ShieldCheck, Wand2 } from "lucide-react";
 import { useState } from "react";
 import { postApi, withLanguage, type ExternalPluginPermission, type Start } from "@/api/client.ts";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
@@ -31,13 +31,33 @@ type PermissionUpdate = {
 };
 
 export function PermissionsTab() {
-  const { info, language, refreshStart, t } = useApp();
+  const { info, language, refreshStart, closeSettings, navigateStudio, t } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notices, setNotices] = useState<Record<string, string>>({});
 
   if (!info) return null;
+
+  const canStudio = Boolean(info.canAuthorWorlds && !info.publicMode);
+  const openPluginStudio = async (sourceSlug?: string) => {
+    if (busyId) return;
+    setBusyId(sourceSlug ?? "__new__");
+    const res = await postApi<{ id: string }>("/studio", {
+      kind: "plugin",
+      mode: sourceSlug ? "edit" : "blank",
+      ...(sourceSlug ? { sourceSlug } : {}),
+      language,
+    });
+    setBusyId(null);
+    if ("id" in res) {
+      await refreshStart();
+      closeSettings();
+      navigateStudio(res.id);
+    } else {
+      toast({ title: t(res.error.code), description: res.error.message, variant: "destructive" });
+    }
+  };
 
   const mutate = async (kind: "grant" | "revoke", perm: ExternalPluginPermission) => {
     if (busyId || (kind === "grant" && !perm.digest)) return;
@@ -92,7 +112,17 @@ export function PermissionsTab() {
   };
 
   return (
-    <PanelSection title={t("permissions")}>
+    <PanelSection
+      title={t("permissions")}
+      action={
+        canStudio ? (
+          <Button variant="secondary" size="xs" loading={busyId === "__new__"} onClick={() => void openPluginStudio()}>
+            <Wand2 aria-hidden="true" />
+            {t("studio_new_plugin")}
+          </Button>
+        ) : null
+      }
+    >
       {info.permissions.length === 0 ? (
         <EmptyState icon={<ShieldCheck aria-hidden="true" />} title={t("perm_no_contracts")} />
       ) : (
@@ -163,6 +193,12 @@ export function PermissionsTab() {
 
                 {info.canEditPermissions ? (
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    {canStudio && perm.editable ? (
+                      <Button variant="secondary" size="xs" disabled={busy} onClick={() => void openPluginStudio(perm.id)}>
+                        <Wand2 aria-hidden="true" />
+                        {t("studio_edit")}
+                      </Button>
+                    ) : null}
                     {perm.status === "trusted" ? (
                       <Button variant="destructive" size="xs" loading={busy} onClick={() => void handleRevoke(perm)}>
                         {t("perm_revoke")}

@@ -6,7 +6,7 @@ import type { SchemaNode } from "../web/messages.ts";
 import { sanitizeColor } from "../web/shared/appearance.ts";
 
 export const worldsFolder = join(import.meta.dirname, "../worlds");
-const themesFolder = join(import.meta.dirname, "../themes");
+export const themesFolder = join(import.meta.dirname, "../themes");
 const pluginsFolder = join(import.meta.dirname, "../plugins");
 
 // Only names, never paths: a world must not be able to read other files of this computer.

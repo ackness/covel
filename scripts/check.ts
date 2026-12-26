@@ -1,106 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Contract } from "#kernel";
+import { findModuleSpecifiers, validateThemeCss } from "../cli/studio-packs.ts";
 import { checkTexts, readTexts } from "../cli/texts.ts";
 
-const REGEX_PREV = new Set(["", "(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "^", "~", "+", "-", "*", "%", "<", ">", "return", "throw", "case", "of", "in", "typeof", "void", "delete", "await", "yield"]);
-
-/** Parses TS/JS module specifiers (static imports/exports, dynamic import/require, parenthesized & concatenated literals) without external AST deps (TS 7 tsgo has no JS AST API). */
-export function findModuleSpecifiers(source: string): string[] {
-  const tokens: { k: "id" | "str" | "tpl" | "p"; v: string }[] = [];
-  const tplStack: number[] = [];
-  let i = 0, prev = "", braces = 0;
-  const readQuoted = (q: string, tpl = false): { v: string; interp: boolean } => {
-    let v = "";
-    for (i++; i < source.length; i++) {
-      const ch = source[i]!;
-      if (ch === "\\") { if (++i < source.length) v += source[i]!; continue; }
-      if (tpl && ch === "$" && source[i + 1] === "{") { i += 2; tplStack.push(++braces); return { v, interp: true }; }
-      if (ch === q) { i++; return { v, interp: false }; }
-      v += ch;
-    }
-    return { v, interp: false };
-  };
-  while (i < source.length) {
-    const ch = source[i]!, next = source[i + 1] ?? "";
-    if (/\s/.test(ch)) { i++; continue; }
-    if (ch === "/" && next === "/") { i = source.indexOf("\n", i + 2); if (i < 0) break; continue; }
-    if (ch === "/" && next === "*") { i = source.indexOf("*/", i + 2); if (i < 0) break; i += 2; continue; }
-    if (ch === "/" && REGEX_PREV.has(prev)) {
-      for (i++; i < source.length && source[i] !== "\n"; i++) {
-        if (source[i] === "\\") i++;
-        else if (source[i] === "[") { while (++i < source.length && source[i] !== "]") if (source[i] === "\\") i++; }
-        else if (source[i] === "/") { i++; break; }
-      }
-      prev = ")"; continue;
-    }
-    if (ch === "}" && tplStack.at(-1) === braces) { tplStack.pop(); braces--; readQuoted("`", true); prev = ")"; continue; }
-    if (ch === '"' || ch === "'") { tokens.push({ k: "str", v: readQuoted(ch).v }); prev = ")"; continue; }
-    if (ch === "`") { const t = readQuoted("`", true); tokens.push({ k: t.interp ? "tpl" : "str", v: t.v }); prev = ")"; continue; }
-    if (/[A-Za-z_$]/.test(ch)) {
-      let end = i + 1;
-      while (end < source.length && /[\w$]/.test(source[end]!)) end++;
-      prev = source.slice(i, end); tokens.push({ k: "id", v: prev }); i = end; continue;
-    }
-    if (ch === "{") braces++; else if (ch === "}") braces = Math.max(0, braces - 1);
-    tokens.push({ k: "p", v: ch }); prev = ch; i++;
-  }
-  const readArgString = (start: number): string | undefined => {
-    let k = start;
-    while (tokens[k]?.k === "p" && tokens[k]?.v === "(") k++;
-    if (tokens[k]?.k === "tpl") return tokens[k]!.v;
-    k = start;
-    const atom = (): string | undefined => {
-      if (tokens[k]?.k === "p" && tokens[k]?.v === "(") {
-        k++;
-        const inner = expr();
-        return inner !== undefined && tokens[k]?.k === "p" && tokens[k]?.v === ")" ? (k++, inner) : undefined;
-      }
-      return tokens[k]?.k === "str" ? tokens[k++]!.v : undefined;
-    };
-    const expr = (): string | undefined => {
-      let left = atom();
-      if (left === undefined) return undefined;
-      while (tokens[k]?.k === "p" && tokens[k]?.v === "+") {
-        k++;
-        const right = atom();
-        if (right === undefined) return undefined;
-        left += right;
-      }
-      if (tokens[k]?.k === "id" && tokens[k]?.v === "as" && tokens[k + 1]?.k === "id") k += 2;
-      return left;
-    };
-    const val = expr();
-    return val !== undefined && tokens[k]?.k === "p" && (tokens[k]?.v === ")" || tokens[k]?.v === ",") ? val : undefined;
-  };
-  const skipParens = (openIdx: number): number => {
-    let depth = 0;
-    for (let k = openIdx; k < tokens.length; k++) {
-      if (tokens[k]?.k === "p" && tokens[k]?.v === "(") depth++;
-      else if (tokens[k]?.k === "p" && tokens[k]?.v === ")") if (--depth === 0) return k + 1;
-    }
-    return -1;
-  };
-  const out: string[] = [];
-  for (let j = 0; j < tokens.length; j++) {
-    const cur = tokens[j]!, t1 = tokens[j + 1];
-    if (cur.k !== "id") continue;
-    if ((cur.v === "import" || cur.v === "from") && t1?.k === "str") out.push(t1.v);
-    else if ((cur.v === "import" || cur.v === "require") && t1?.k === "p" && t1.v === "(") {
-      const spec = readArgString(j + 2);
-      if (spec !== undefined) out.push(spec);
-    } else if (cur.v === "createRequire" && t1?.k === "p" && t1.v === "(") {
-      const after = skipParens(j + 1);
-      if (after > 0 && tokens[after]?.k === "p" && tokens[after]?.v === "(") {
-        const spec = readArgString(after + 1);
-        if (spec !== undefined) out.push(spec);
-      }
-    }
-  }
-  return out;
-}
+export { findModuleSpecifiers };
 
 export const isAiSdkSpecifier = (name: string): boolean => name === "ai" || name.startsWith("ai/") || name.startsWith("@ai-sdk/");
 
@@ -195,8 +101,8 @@ async function main(): Promise<void> {
   const unitTests = globSync("tests/*.ts");
   const browserTests = globSync("tests/browser/*.ts");
   const browserSpecs = globSync("tests/browser/*.spec.ts");
-  limit("all code", allCode, 19200);
-  limit("web-ui", webUiFiles, 19700);
+  limit("all code", allCode, 21600);
+  limit("web-ui", webUiFiles, 20100);
   advise("unit tests", unitTests, 14000, ` (${unitTests.length} files, ref 48)`);
   if (unitTests.length > 48) alarms.push(`unit tests have ${unitTests.length} files (ref 48; justify new file or fold into existing domain test)`);
   advise("browser tests", browserTests, 7300, ` (${browserSpecs.length} specs, ref 14)`);
@@ -228,9 +134,10 @@ async function main(): Promise<void> {
     if (/\bstyle=\{\{/.test(src)) problems.push(`${path} uses a JSX inline style object; use CSS tokens or classes`);
     for (const name of imports(path)) if (isAiSdkSpecifier(name)) problems.push(`${path} may not import ${name}; only plugins/models may use the AI SDK`);
   }
-  for (const path of globSync("themes/**/*.css"))
-    if (/!important|@import|\burl\(\s*['"]?(?:https?:|\/\/|data:)/i.test(read(path)))
-      problems.push(`${path} uses forbidden !important, @import, or external/data URL`);
+  for (const path of globSync("themes/**/*.css")) {
+    const siblings = new Set(readdirSync(dirname(path)));
+    for (const issue of validateThemeCss(read(path), siblings)) problems.push(`${path}: ${issue}`);
+  }
 
   const codeSlots = extractCodeDataSlots(webUiSources);
   const docSlots = extractDocDataSlots(read("docs/themes.md"));

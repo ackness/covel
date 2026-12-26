@@ -1,7 +1,7 @@
 import type { Json } from "#kernel";
-import { Check, Download, Moon, Plus, RotateCcw, Sun, Trash2, Upload } from "lucide-react";
+import { Check, Download, Moon, Plus, RotateCcw, Sun, Trash2, Upload, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { resolveTheme } from "@/api/client.ts";
+import { postApi, resolveTheme } from "@/api/client.ts";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { PanelSection, SettingRow, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
 import { SchemaForm } from "@/components/SchemaForm.tsx";
@@ -68,9 +68,10 @@ export function AppearanceTab({
   onThemesChanged: () => void;
 }) {
   const {
-    info, theme, mode, activeMode, activeWorld, gameId, themeTrial, appearanceRev,
+    info, language, theme, mode, activeMode, activeWorld, gameId, themeTrial, appearanceRev,
     setTheme, setMode, reapplyAppearance, startThemeTrial, updateThemeTrialOverrides,
-    updateThemeTrialSettings, clearThemeTrialSettings, cancelThemeTrial, t,
+    updateThemeTrialSettings, clearThemeTrialSettings, cancelThemeTrial, refreshStart,
+    closeSettings, navigateStudio, t,
   } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
@@ -81,6 +82,7 @@ export function AppearanceTab({
   const [localRev, setLocalRev] = useState(0);
   const [settingsResetRev, setSettingsResetRev] = useState(0);
   const [themeName, setThemeName] = useState("");
+  const [openingStudio, setOpeningStudio] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [computedColors, setComputedColors] = useState(() => readComputedColors(loadAppearance(), activeMode));
 
@@ -423,6 +425,25 @@ export function AppearanceTab({
   const lineHeight = activeOverrides.lineHeight ?? 1.9;
   const spacing = activeOverrides.spacing ?? 1;
 
+  const openThemeInStudio = async () => {
+    if (openingStudio || !info.canAuthorWorlds || info.publicMode) return;
+    setOpeningStudio(true);
+    setErrorMsg("");
+    try {
+      const modeArg = resolution.meta?.editable ? "edit" : "clone";
+      const res = await postApi<{ id: string }>("/studio", { kind: "theme", mode: modeArg, sourceSlug: activeThemeId, language });
+      if ("id" in res) {
+        await refreshStart();
+        closeSettings();
+        navigateStudio(res.id);
+      } else {
+        setErrorMsg(res.error.message || t(res.error.code));
+      }
+    } finally {
+      setOpeningStudio(false);
+    }
+  };
+
   return (
     <div className="space-y-6" data-slot="appearance-tab">
       {scopeOptions.length > 1 ? (
@@ -444,10 +465,18 @@ export function AppearanceTab({
       <PanelSection
         title={t("theme")}
         action={
-          <Button variant="outline" size="sm" onClick={handleReset}>
-            <RotateCcw aria-hidden="true" />
-            {t("reset_theme")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {info.canAuthorWorlds && !info.publicMode ? (
+              <Button variant="secondary" size="sm" loading={openingStudio} onClick={() => void openThemeInStudio()}>
+                <Wand2 aria-hidden="true" />
+                {t(resolution.meta?.editable ? "studio_edit" : "studio_clone")}
+              </Button>
+            ) : null}
+            <Button variant="outline" size="sm" onClick={handleReset}>
+              <RotateCcw aria-hidden="true" />
+              {t("reset_theme")}
+            </Button>
+          </div>
         }
       >
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">

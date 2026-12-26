@@ -12,9 +12,10 @@ import { useApp } from "@/state/app.tsx";
  * - Semantic `<main id="main-content">` landmark hosting the active feature view
  */
 export function Shell({ children }: { children: ReactNode }) {
-  const { info, activeWorld, encodedGameId, gameId, activeMode, dualMode, openOverlays, toggleMode, openSettings, setGameSettingsOpen, t } = useApp();
+  const { info, activeWorld, encodedGameId, gameId, isStudio, activeMode, dualMode, openOverlays, toggleMode, openSettings, setGameSettingsOpen, t } = useApp();
   const inGame = encodedGameId !== null;
   const sessionId = gameId ?? info?.games[0]?.id;
+  const sessionHref = isStudio && encodedGameId ? `#/studio/${encodedGameId}` : sessionId ? `#/${encodeURIComponent(sessionId)}` : undefined;
   const isDark = activeMode === "dark";
   const modeLabel = isDark ? t("light_mode") : t("dark_mode");
 
@@ -66,13 +67,13 @@ export function Shell({ children }: { children: ReactNode }) {
             <Compass className="size-4.5" aria-hidden="true" />
           </RailLink>
 
-          {sessionId ? (
-            <RailLink href={`#/${encodeURIComponent(sessionId)}`} active={inGame} label={t("session")}>
+          {sessionHref ? (
+            <RailLink href={sessionHref} active={inGame} label={t(isStudio ? "studio_title" : "session")}>
               <BookOpen className="size-4.5" aria-hidden="true" />
             </RailLink>
           ) : null}
 
-          {inGame ? (
+          {inGame && !isStudio ? (
             <button
               type="button"
               onClick={() => setGameSettingsOpen(true)}
@@ -117,13 +118,13 @@ export function Shell({ children }: { children: ReactNode }) {
           <Compass className="size-4.5" aria-hidden="true" />
         </MobileLink>
 
-        {sessionId ? (
-          <MobileLink href={`#/${encodeURIComponent(sessionId)}`} active={inGame} label={t("session")}>
+        {sessionHref ? (
+          <MobileLink href={sessionHref} active={inGame} label={t(isStudio ? "studio_title" : "session")}>
             <BookOpen className="size-4.5" aria-hidden="true" />
           </MobileLink>
         ) : null}
 
-        {inGame ? (
+        {inGame && !isStudio ? (
           <button
             type="button"
             onClick={() => setGameSettingsOpen(true)}

@@ -42,6 +42,7 @@ function ReasoningDisclosure({ text, title, streaming = false }: { text: string;
 export type StoryViewProps = {
   gameId: string;
   active?: boolean;
+  isStudio?: boolean;
   steps: readonly ShownStep[];
   screenGen: number;
   pendingSaid: string | null;
@@ -68,6 +69,7 @@ type SpeechState = { key: string; status: "loading" | "playing" };
 export function StoryView({
   gameId,
   active = true,
+  isStudio = false,
   steps,
   screenGen,
   pendingSaid,
@@ -362,8 +364,8 @@ export function StoryView({
     [gameId, language, t],
   );
 
-  const hasSpeech = Boolean(info?.hasSpeech);
-  const hasImage = Boolean(info?.hasImage);
+  const hasSpeech = !isStudio && Boolean(info?.hasSpeech);
+  const hasImage = !isStudio && Boolean(info?.hasImage);
   const loadingLabel = t("asset_loading");
   const failedLabel = t("asset_failed");
 
@@ -454,8 +456,8 @@ export function StoryView({
                           const speechState = speech?.key === entryKey ? speech.status : null;
                           const err = entryErrors[entryKey];
                           const showProseActions = (hasSpeech || hasImage) && Boolean(text.trim());
-                          const showForkAction = Boolean(onFork && sIdx === storyShows.length - 1);
-                          const showAltAction = Boolean(
+                          const showForkAction = !isStudio && Boolean(onFork && sIdx === storyShows.length - 1);
+                          const showAltAction = !isStudio && Boolean(
                             onGenerateAlternatives && isLatestStory && sIdx === storyShows.length - 1 && step.parent !== null && step.said,
                           );
                           const showTurnActions = showForkAction || showAltAction;
@@ -725,17 +727,30 @@ export function StoryView({
                   <ReasoningDisclosure text={reasoning} title={t("reasoning_streaming")} streaming />
                 ) : null}
                 {preview && prefs.streamText ? (
-                  <Prose
-                    text={preview}
-                    streaming
-                    cast={cast}
-                    loadingLabel={loadingLabel}
-                    failedLabel={failedLabel}
-                  />
+                  isStudio ? (
+                    <div className="rounded-md border border-border/75 bg-secondary/25 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
+                      <Prose
+                        text={preview}
+                        streaming
+                        cast={cast}
+                        loadingLabel={loadingLabel}
+                        failedLabel={failedLabel}
+                        className="text-xs leading-relaxed text-muted-foreground"
+                      />
+                    </div>
+                  ) : (
+                    <Prose
+                      text={preview}
+                      streaming
+                      cast={cast}
+                      loadingLabel={loadingLabel}
+                      failedLabel={failedLabel}
+                    />
+                  )
                 ) : (
                   <div className="waiting flex items-center gap-2.5 py-1 text-xs text-muted-foreground">
                     <div className="covel-working-bar h-0.5 w-16 rounded-full" aria-hidden="true" />
-                    <span>{t("waiting")}</span>
+                    <span>{t(isStudio ? "studio_working" : "waiting")}</span>
                   </div>
                 )}
               </>

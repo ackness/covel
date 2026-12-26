@@ -78,6 +78,7 @@ export type AppContextValue = {
   activeWorld: WorldInfo | undefined;
   encodedGameId: string | null;
   gameId: string | null;
+  isStudio: boolean;
   modelLost: boolean;
   settingsOpen: boolean;
   settingsTab: string;
@@ -110,6 +111,7 @@ export type AppContextValue = {
   setActiveGame: (next: ActiveGameBridge | null) => void;
   navigateHome: () => void;
   navigateGame: (gameId: string, handoff?: OpenHandoff) => void;
+  navigateStudio: (studioId: string) => void;
   consumeHandoff: () => OpenHandoff | undefined;
   clearModelLost: () => void;
 };
@@ -117,7 +119,9 @@ export type AppContextValue = {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const { encodedGameId, gameId } = useRouteHash();
+  const { encodedGameId, gameId, isStudio } = useRouteHash();
+  const encodedGameIdRef = useRef(encodedGameId);
+  encodedGameIdRef.current = encodedGameId;
   const openOverlays = useOverlayCount();
   const openOverlaysRef = useRef(openOverlays);
   const staleHomeRef = useRef(false);
@@ -174,6 +178,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     setOffline(false);
     setInfo(data);
+    if (!encodedGameIdRef.current) {
+      setLookingAtState((prev) =>
+        prev && data.worlds.some((w) => w.id === prev) ? prev : initialWorld(data)?.id,
+      );
+    }
     return data;
   }, []);
 
@@ -578,6 +587,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     location.hash = `#/${encodeURIComponent(targetId)}`;
   }, []);
 
+  const navigateStudio = useCallback((studioId: string) => {
+    setGameSettingsRequested(false);
+    handoffRef.current = undefined;
+    location.hash = `#/studio/${encodeURIComponent(studioId)}`;
+  }, []);
+
   const consumeHandoff = useCallback(() => {
     const next = handoffRef.current;
     handoffRef.current = undefined;
@@ -605,6 +620,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     activeWorld,
     encodedGameId,
     gameId,
+    isStudio,
     modelLost,
     settingsOpen,
     settingsTab,
@@ -637,16 +653,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setActiveGame,
     navigateHome,
     navigateGame,
+    navigateStudio,
     consumeHandoff,
     clearModelLost,
   }), [
     info, offline, language, theme, activeTheme, mode, activeMode, dualMode, fellBackFrom, safeMode, themeTrial,
-    appearanceRev, readingWidth, lookingAt, activeWorld, encodedGameId, gameId, modelLost, settingsOpen, settingsTab,
+    appearanceRev, readingWidth, lookingAt, activeWorld, encodedGameId, gameId, isStudio, modelLost, settingsOpen, settingsTab,
     gameSettingsOpen, openOverlays, activeGame, t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth,
     setLookingAt, reapplyAppearance, enterSafeMode, exitSafeMode, resetAppearanceSafe, startThemeTrial,
     updateThemeTrialOverrides, updateThemeTrialSettings, clearThemeTrialSettings, keepThemeTrial, cancelThemeTrial,
     revertThemeTrial, refreshStart, openSettings,
-    closeSettings, setGameSettingsOpen, navigateHome, navigateGame, consumeHandoff, clearModelLost,
+    closeSettings, setGameSettingsOpen, navigateHome, navigateGame, navigateStudio, consumeHandoff, clearModelLost,
   ]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

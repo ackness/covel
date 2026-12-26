@@ -17,19 +17,19 @@ import { findPacks, missing, parseJson, worldsFolder, type Packs } from "./packs
 import { loadPlugins } from "./plugins.ts";
 import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
-const CODE_FILE = /\.(?:[cm]?[tj]s)$/i;
-const SAFE_STATIC = /^[\w-]+(?:\.[\w-]+)*\.(?:css|webp|png|jpg|jpeg|gif|woff2|woff|ttf|otf|ogg|mp3|wav|webm|mp4)$/i;
+export const CODE_FILE = /\.(?:[cm]?[tj]s)$/i;
+export const SAFE_STATIC = /^[\w-]+(?:\.[\w-]+)*\.(?:css|webp|png|jpg|jpeg|gif|woff2|woff|ttf|otf|ogg|mp3|wav|webm|mp4)$/i;
 const stubMain = definePlugin({ id: "author.session" }).provide(mainContract, { respond: async () => null, takeOver: async () => null });
 const builtinNames = () => new Set(existsSync(worldsFolder) ? readdirSync(worldsFolder).map((n) => n.toLowerCase()) : []);
 const sanitize = (msg: string, ...roots: (string | undefined)[]) => roots.reduce<string>((s, r) => (r ? s.replaceAll(r, "<pack>") : s), msg);
 
-function ensureSlug(slug: string): string {
+export function ensureSlug(slug: string): string {
   if (!WORLD_SLUG.test(slug)) throw fail("invalid_input", "World id must use only letters, digits, hyphens and underscores");
   if (builtinNames().has(slug.toLowerCase())) throw fail("not_allowed", `Cannot modify built-in world "${slug}"`);
   return slug;
 }
 
-function assertRealPacksDir(packsDir: string, create = false): string {
+export function assertRealPacksDir(packsDir: string, create = false): string {
   const root = resolve(packsDir);
   let st = statNoFollow(root, "Packs folder", "unavailable");
   if (!st) {
@@ -94,7 +94,7 @@ export function worldPackVersion(packsDir: string, slug: string): string {
 /** Reads an editable user pure-data world pack into structured data (reusable by G3 world editor). */
 export const readWorldPackData = (packsDir: string, slug: string): WorldPackData => readEditablePack(packsDir, slug).data;
 
-function precheckPack(data: WorldPackData, packs: Packs): string[] {
+export function precheckPack(data: WorldPackData, packs: Packs): string[] {
   const { main, plugins } = data.manifest, miss = missing(packs, plugins);
   const errs = [
     ...(!plugins.includes(main) ? [`Main plugin ${main} must be listed in plugins`] : []),
@@ -111,7 +111,7 @@ type SavedPack = { id: string; folder: string; files: string[]; title: Record<st
 type StageResult = { problems: string[]; commit?: () => SavedPack; cleanup: () => void };
 type StageOpts = { mode: "create" | "update"; gamesFile?: string; expectedVersion?: string; prechecked?: boolean; hooks?: CommitHooks };
 
-async function stageAndValidate(packsDir: string, slug: string, data: WorldPackData, opts: StageOpts): Promise<StageResult> {
+export async function stageAndValidate(packsDir: string, slug: string, data: WorldPackData, opts: StageOpts & { extraStaticDir?: string }): Promise<StageResult> {
   ensureSlug(slug);
   const parsed = worldPackSchema.parse(data), root = assertRealPacksDir(packsDir, opts.mode === "create"), target = join(root, slug);
   if (opts.mode === "create" && readdirSync(root).some((n) => n.toLowerCase() === slug.toLowerCase())) throw fail("conflict", `World pack "${slug}" already exists`);
@@ -126,12 +126,16 @@ async function stageAndValidate(packsDir: string, slug: string, data: WorldPackD
   const cleanup = () => rmSync(tmpRoot, { recursive: true, force: true });
   try {
     mkdirSync(staged, { mode: 0o700 });
-    if (opts.mode === "update") {
-      for (const name of readdirSync(target)) {
+    const staticSource = opts.extraStaticDir ?? (opts.mode === "update" ? target : undefined);
+    if (staticSource && existsSync(staticSource)) {
+      for (const name of readdirSync(staticSource)) {
         if (name === "world.json" || DATA_FILE.test(name)) continue;
-        const st = lstatSync(join(target, name));
-        if (!SAFE_STATIC.test(name) || st.isSymbolicLink() || !st.isFile()) throw fail("not_allowed", `World pack "${slug}" contains unsupported entry "${name}" and cannot be updated safely`);
-        copyFileSync(join(target, name), join(staged, name));
+        const st = lstatSync(join(staticSource, name));
+        if (!SAFE_STATIC.test(name) || st.isSymbolicLink() || !st.isFile()) {
+          if (opts.extraStaticDir) continue;
+          throw fail("not_allowed", `World pack "${slug}" contains unsupported entry "${name}" and cannot be updated safely`);
+        }
+        copyFileSync(join(staticSource, name), join(staged, name));
       }
     }
     writeFileSync(join(staged, "world.json"), `${JSON.stringify(parsed.manifest, null, 2)}\n`, { flag: "wx" });
@@ -190,14 +194,14 @@ export async function saveWorldPackData(packsDir: string, slug: string, data: Wo
   return res.commit();
 }
 
-function pickFreeSlug(packsDir: string, base: string): string {
+export function pickFreeSlug(packsDir: string, base: string): string {
   const taken = new Set([...builtinNames(), ...(existsSync(packsDir) ? readdirSync(packsDir).map((n) => n.toLowerCase()) : [])]);
   if (!taken.has(base.toLowerCase())) return base;
   for (let i = 2; i < 1000; i++) if (!taken.has(`${base}-${i}`.toLowerCase())) return `${base}-${i}`;
   throw fail("conflict", "Could not choose a unique world id");
 }
 
-async function pluginSchemasFor(packsDir: string, ids: string[], gamesFile?: string): Promise<Record<string, Json>> {
+export async function pluginSchemasFor(packsDir: string, ids: string[], gamesFile?: string): Promise<Record<string, Json>> {
   const packs = findPacks({ packs: existsSync(packsDir) ? packsDir : undefined });
   const { plugins } = await loadPlugins({ ...packs, plugins: new Map([...packs.plugins].filter(([k]) => ids.includes(k))) }, gamesFile);
   return Object.fromEntries(plugins.filter((p) => p.settings).map((p) => [p.id, z.toJSONSchema(p.settings!, { io: "input", unrepresentable: "any" }) as Json]));

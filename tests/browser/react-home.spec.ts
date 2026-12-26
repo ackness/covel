@@ -139,6 +139,24 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   await page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
   await page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Continue latest" }).waitFor({ state: "visible" });
 
+  // Multi-world save delete stability: create a second save in lantern-barrow, reload Home (auto-selects lantern-barrow + lantern-chronicle),
+  // then delete that newest save WITHOUT clicking a world card — Home must stay on lantern-barrow and keep its theme (no world/theme jump!).
+  await page.locator('[data-slot="world-selector"] button[data-world-id="lantern-barrow"]').click();
+  await page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Begin" }).click();
+  await page.waitForFunction(() => location.hash.startsWith("#/lantern-barrow-"));
+  await page.goto(server.url, { waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
+  await page.locator('[data-slot="home-hero"] h1', { hasText: /Lantern Barrow/ }).waitFor({ state: "visible" });
+  const beforeTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  const newestLbSave = page.locator('[data-slot="saves-list"] [data-slot="save-row"]').first();
+  await newestLbSave.getByRole("button", { name: "Delete" }).click();
+  const lbConfirm = page.getByRole("alertdialog");
+  await lbConfirm.waitFor({ state: "visible" });
+  await lbConfirm.getByRole("button", { name: "Delete" }).click();
+  await lbConfirm.waitFor({ state: "detached" });
+  await page.locator('[data-slot="home-hero"] h1', { hasText: /Lantern Barrow/ }).waitFor({ state: "visible" });
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), beforeTheme, "deleting newest save on Home must not jump to another world or change theme");
+
   // Dark <-> Light mode toggle works cleanly with zero overflow.
   const initialMode = await page.evaluate(() => document.documentElement.dataset.mode);
   const toggleName = initialMode === "dark" ? "Light mode" : "Dark mode";
@@ -153,10 +171,49 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   const app = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
   const { page } = app;
 
-  // Built-in world hides Edit/Revise/Translate buttons.
+  // Built-in world hides Edit/Revise/Translate buttons, and offers Remix in Studio.
   await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
   assert.equal(await page.getByRole("button", { name: "Edit world" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Revise world" }).count(), 0);
+  await page.getByRole("button", { name: "Remix in Studio" }).click();
+  await page.waitForFunction(() => location.hash.startsWith("#/studio/"));
+  await page.locator(".game aside").getByRole("tab", { name: "Relations" }).waitFor({ state: "visible" });
+  await page.locator(".game aside").getByRole("tab", { name: "Relations" }).click();
+  await page.locator('[data-slot="relations-graph"] svg.rel-graph').waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Save to library" }).click();
+  await page.getByText(/World pack saved/).waitFor({ state: "visible" });
+  await page.locator(".back-link").click();
+  await page.locator('[data-slot="world-selector"] button[data-world-id="mistport-custom"]').waitFor({ state: "visible" });
+
+  // Theme Studio: sandboxed iframe preview loads cleanly with 0 CSP/console errors, toggles mode, and saves to library.
+  await page.getByRole("button", { name: "New in Studio" }).click();
+  await page.getByRole("menuitem", { name: "New theme pack" }).click();
+  await page.waitForFunction(() => location.hash.startsWith("#/studio/"));
+  const themeFrame = page.locator('iframe[data-slot="studio-theme-preview"]');
+  await themeFrame.waitFor({ state: "visible" });
+  assert.equal(await themeFrame.getAttribute("sandbox"), "", "Theme preview iframe must enforce strict empty sandbox");
+  await page.getByRole("button", { name: "Save to library" }).click();
+  await page.getByText(/Theme pack saved/).waitFor({ state: "visible" });
+  await page.locator(".back-link").click();
+  await page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
+
+  // Plugin Studio: static check + explicit QuickJS dry-run + Save -> Permissions handoff (never auto-consented).
+  await page.getByRole("button", { name: "New in Studio" }).click();
+  await page.getByRole("menuitem", { name: "New plugin pack" }).click();
+  await page.waitForFunction(() => location.hash.startsWith("#/studio/"));
+  await page.locator(".game aside").getByRole("button", { name: /Confirm & dry-run/ }).click();
+  await page.getByText(/QuickJS dry-run passed/).waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Save to library" }).click();
+  await page.getByText(/without granting execution rights/).waitFor({ state: "visible" });
+  await page.locator(".composer-dock").getByRole("button", { name: "Permissions" }).click();
+  const permDialog = page.getByRole("dialog");
+  await permDialog.waitFor({ state: "visible" });
+  await permDialog.getByText("custom.custom-plugin").waitFor({ state: "visible" });
+  await permDialog.getByText("Untrusted").first().waitFor({ state: "visible" });
+  await permDialog.getByRole("button", { name: "Close" }).click();
+  await permDialog.waitFor({ state: "detached" });
+  await page.locator(".back-link").click();
+  await page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
 
   // Create pure-data world via WorldAuthorDialog.
   await page.getByRole("button", { name: "Create world" }).click();
@@ -410,6 +467,7 @@ test("React Home: public mode hides authoring & shows no-model banner, corrupt m
   const pubServer = await startServer(t, { args: ["--public", "--allow-model", "default"] });
   const pub = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.desktop });
   assert.equal(await pub.page.getByRole("button", { name: "Create world" }).count(), 0);
+  assert.equal(await pub.page.getByRole("button", { name: "New in Studio" }).count(), 0);
   await pub.page.locator('[data-slot="no-model-banner"]').waitFor({ state: "visible" });
   await pub.page.locator('[data-slot="no-model-banner"]').getByRole("button", { name: "Set up models" }).waitFor({ state: "visible" });
   await pub.assertClean();

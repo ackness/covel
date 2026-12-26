@@ -50,6 +50,7 @@ export type GameSessionSnapshot = {
 export type SessionHost = {
   encodedId: string;
   gameId: string;
+  apiPrefix?: string;
   language: string;
   worldId: string | null;
   gameTitle?: string;
@@ -497,6 +498,7 @@ export class GameSession {
         },
       },
       signal,
+      this.host.apiPrefix ?? "/games",
     );
   }
 
@@ -563,7 +565,7 @@ export class GameSession {
   };
 
   stopRequest = async (): Promise<void> => {
-    await postApi(`/games/${this.host.encodedId}/stop`, null);
+    await postApi(`${this.host.apiPrefix ?? "/games"}/${this.host.encodedId}/stop`, null);
   };
 
   stopAuto = (abort = false): Promise<void> => {
@@ -674,7 +676,7 @@ export class GameSession {
 
     const info = this.host.getInfo();
     const hadModel = this.hadPublicModel();
-    const result = await postApi<Result>(`/games/${this.host.encodedId}/call`, { name, input: value, request: mine.request, seen: at });
+    const result = await postApi<Result>(`${this.host.apiPrefix ?? "/games"}/${this.host.encodedId}/call`, { name, input: value, request: mine.request, seen: at });
     if (this.ac.signal.aborted || this.navigating) return false;
 
     if (!result.ok && info?.publicMode && result.error.code === "not_found" && statusOf(result) === 404) {
@@ -784,7 +786,7 @@ export class GameSession {
     const hadModel = this.hadPublicModel();
     const request = crypto.randomUUID();
     const send = (targetEncoded: string) =>
-      postApi<Result>(withLanguage(`/games/${targetEncoded}/call`, this.host.language), {
+      postApi<Result>(withLanguage(`${this.host.apiPrefix ?? "/games"}/${targetEncoded}/call`, this.host.language), {
         name,
         input,
         request,

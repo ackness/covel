@@ -59,6 +59,7 @@ export type ExternalPluginPermission = {
   status: PermissionStatus;
   digest?: string;
   problem?: string;
+  editable?: boolean;
 };
 
 export type InstalledPackView = {
@@ -163,6 +164,7 @@ export type ThemeSettingMeta = (
 export type ForkedFrom = { game: string; step: number };
 
 export type GameSummary = { id: string; world: string | null; time: string; title?: string; forkedFrom?: ForkedFrom };
+export type StudioSummary = { id: string; slug: string; kind: "world" | "theme" | "plugin"; title: string; time: string; sourceSlug?: string };
 
 export type ForkGameResponse = { id: string; world: string; title: string; forkedFrom: ForkedFrom };
 
@@ -170,7 +172,7 @@ export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
   languages: string[];
-  themes: { id: string; title: string; modes: ("dark" | "light")[]; settings?: Record<string, ThemeSettingMeta> }[];
+  themes: { id: string; title: string; modes: ("dark" | "light")[]; editable?: boolean; settings?: Record<string, ThemeSettingMeta> }[];
   worlds: (Choice & { cover?: string; theme?: string; style?: string; themeSettings?: Record<string, string | number | boolean>; main?: string; plugins?: string[]; editable?: boolean; languages?: string[]; extensions: Choice[] })[];
   gameplayPacks: GameplayPackView[];
   /** Newest first. */
@@ -195,6 +197,7 @@ export type Start = {
   trustedSources: TrustedSourcesView;
   canInstallPacks: boolean;
   canAuthorWorlds?: boolean;
+  studioSessions?: StudioSummary[];
 };
 
 export type Branch = { seq: number; turn: number; time: string; preview: string; active: boolean };
