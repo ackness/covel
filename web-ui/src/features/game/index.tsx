@@ -26,6 +26,7 @@ import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 import { useGameSession } from "./session.ts";
+import { SessionNoticeAlert } from "./SessionNoticeAlert.tsx";
 
 /**
  * Complete Covel V3 Game Workspace:
@@ -713,48 +714,13 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             <div className="composer-dock shrink-0 border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
               <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3">
               {snap.notice ? (
-                <Alert
-                  variant={snap.notice.kind === "error" || snap.notice.kind === "offline" ? "destructive" : "warning"}
-                  action={
-                    snap.notice.kind === "error" && snap.notice.failure.retryable && snap.notice.retry ? (
-                      <Button variant="secondary" size="xs" onClick={snap.notice.retry}>
-                        {t("retry")}
-                      </Button>
-                    ) : snap.notice.kind === "idle" ? (
-                      <Button variant="secondary" size="xs" onClick={() => void session.resumeIdle()}>
-                        {t("continue")}
-                      </Button>
-                    ) : snap.notice.kind === "model_lost" ? (
-                      <div className="flex items-center gap-1.5">
-                        {(info?.publicModels?.allowed.length ?? 0) > 0 ? (
-                          <Button variant="secondary" size="xs" onClick={() => openSettings(true)}>
-                            {t("settings")}
-                          </Button>
-                        ) : null}
-                        {snap.notice.withContinue ? (
-                          <Button variant="outline" size="xs" onClick={() => void session.resumeIdle()}>
-                            {t("continue")}
-                          </Button>
-                        ) : null}
-                      </div>
-                    ) : undefined
-                  }
-                >
-                  {snap.notice.kind === "offline"
-                    ? t("offline")
-                    : snap.notice.kind === "idle"
-                      ? t("session_idle")
-                      : snap.notice.kind === "model_lost"
-                        ? t("session_model_lost")
-                        : (
-                          <span>
-                            {t(snap.notice.failure.code)}
-                            {snap.notice.extra && snap.notice.extra !== t(snap.notice.failure.code)
-                              ? ` \u00b7 ${snap.notice.extra}`
-                              : ""}
-                          </span>
-                        )}
-                </Alert>
+                <SessionNoticeAlert
+                  notice={snap.notice}
+                  canConfigureModels={!info?.publicMode || (info.publicModels?.allowed.length ?? 0) > 0}
+                  onOpenSettings={openSettings}
+                  onResumeIdle={() => void session.resumeIdle()}
+                  t={t}
+                />
               ) : null}
 
               {snap.saveIssue ? (

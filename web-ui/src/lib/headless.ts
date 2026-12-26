@@ -7,4 +7,5 @@ export * from "../../../web/shared/browser-saves.ts";
 export * from "../../../web/shared/dialogue.ts";
 export * from "../../../web/shared/format.ts";
 export * from "../../../web/shared/reading.ts";
+export * from "../../../web/shared/session-notice.ts";
 export * from "../../../web/shared/settings-data.ts";

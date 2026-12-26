@@ -6,12 +6,12 @@ import {
 } from "@/api/client.ts";
 import {
   castFromScene, isLiveOnServer, persistLiveSave, restoreBrowserSave,
-  subscribeBrowserSaves, type CastMember, type SaveIssue,
+  restoreStoppedDraft, subscribeBrowserSaves, type CastMember, type SaveIssue,
 } from "@/lib/headless.ts";
 import { createSoundPlayer } from "@/lib/sound.ts";
 
 export type SessionNotice =
-  | { kind: "error"; failure: Failure; retry?: () => void; extra?: string }
+  | { kind: "error"; failure: Failure; retry?: () => void; extra?: string; fromResume?: boolean }
   | { kind: "offline" }
   | { kind: "idle" }
   | { kind: "model_lost"; withContinue: boolean };
@@ -674,7 +674,7 @@ export class GameSession {
           if (this.ac.signal.aborted || this.navigating) return false;
           if (loss.lost) {
             const editHandoff = this.currentEdit(rewriteText);
-            const nextDraft = this.host.getDraft() || text || rewriteText || "";
+            const nextDraft = restoreStoppedDraft(this.host.getDraft(), text || rewriteText || "");
             if (nextDraft) this.host.setDraft(nextDraft);
             this.navigateTo(restored.id, {
               ...(loss.notify ? { modelLost: true } : {}),
@@ -694,7 +694,7 @@ export class GameSession {
         if (this.ac.signal.aborted || this.navigating) return false;
         const nextDraft = again.ok
           ? (rewriteText && this.host.getDraft().trim() === rewriteText ? "" : this.host.getDraft())
-          : (this.host.getDraft() || text || rewriteText || "");
+          : restoreStoppedDraft(this.host.getDraft(), text || rewriteText || "");
         this.host.setDraft(nextDraft);
         const rewriteParent =
           name === "kernel@1/goto" && value && typeof value === "object" && "step" in value
@@ -710,7 +710,7 @@ export class GameSession {
       }
 
       if (restored.code !== "not_found") {
-        if (text || rewriteText) this.host.setDraft(this.host.getDraft() || text || rewriteText!);
+        if (text || rewriteText) this.host.setDraft(restoreStoppedDraft(this.host.getDraft(), text || rewriteText!));
         this.emit({
           sending: false,
           pendingSaid: null,
@@ -742,7 +742,7 @@ export class GameSession {
     if (!mine.arrived) {
       this.cancelAlts();
       this.stopAuto(false);
-      if (text || rewriteText) this.host.setDraft(this.host.getDraft() || text || rewriteText!);
+      if (text || rewriteText) this.host.setDraft(restoreStoppedDraft(this.host.getDraft(), text || rewriteText!));
       this.emit({
         sending: false,
         pendingSaid: null,
@@ -1054,7 +1054,7 @@ export class GameSession {
           working: false,
           generatingAlts: false,
           pendingSaid: null,
-          notice: { kind: "error", failure: event.error, retry: () => this.reconnect() },
+          notice: { kind: "error", failure: event.error, retry: () => this.reconnect(), fromResume: true },
         });
         return;
       }

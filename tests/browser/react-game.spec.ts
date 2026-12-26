@@ -405,3 +405,52 @@ test("Play modes: spectator bounded auto-advance, Stop, cross-tab goto cancel, n
   await assertNoOverflow(phone.page, "phone zh-CN spectator");
   await phone.assertClean();
 });
+
+test("Turn failure recovery: model auth failure opens Models settings + Retry, and stopping restores prompt with newer draft", async (t) => {
+  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  await createAndOpenGame(page, "mistport", { gameplay: "story" });
+  await waitForState(page, "idle");
+
+  const composer = page.locator('[data-slot="composer"] textarea');
+  const alert = page.locator('[data-slot="alert"]');
+
+  // (a) Mocked model 401 auth failure renders scrubbed cause + Models button (opening Models tab) + Try again.
+  const authMsg = "main/story failed: authentication failed";
+  await page.route("**/games/*/call", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "unavailable", message: authMsg, retryable: false } }) }),
+  );
+  await composer.fill("Ask the harbor master");
+  await composer.press("Enter");
+  await alert.waitFor({ state: "visible" });
+  assert.ok((await alert.textContent())?.includes(authMsg));
+  await alert.getByRole("button", { name: "Try again" }).waitFor({ state: "visible" });
+  await alert.getByRole("button", { name: "Models" }).click();
+  await page.locator('[role="tab"][aria-selected="true"]', { hasText: "Models" }).waitFor({ state: "visible" });
+  await page.keyboard.press("Escape");
+  await page.unroute("**/games/*/call");
+
+  // (b) Stopping an uncommitted turn restores the unsent prompt while preserving newer text typed in the composer.
+  let releaseCall!: () => void;
+  const callDone = new Promise<void>((r) => { releaseCall = r; });
+  await page.route("**/games/*/call", async (route) => {
+    await callDone;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "cancelled", message: "Cancelled", retryable: false } }) });
+  });
+  await page.route("**/games/*/stop", async (route) => {
+    releaseCall();
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
+  });
+
+  await composer.fill("First unsent prompt");
+  await composer.press("Enter");
+  const stopBtn = page.locator("button.stop");
+  await stopBtn.waitFor({ state: "visible" });
+  await composer.fill("Newer follow-up");
+  await stopBtn.click();
+  await stopBtn.waitFor({ state: "detached" });
+  assert.equal(await composer.inputValue(), "First unsent prompt\nNewer follow-up");
+  assert.equal(await alert.getByRole("button", { name: "Try again" }).count(), 0);
+  await page.unroute("**/games/*/call");
+  await page.unroute("**/games/*/stop");
+  await assertClean();
+});

@@ -4,6 +4,7 @@ import type { ShownStep } from "../web/messages.ts";
 import { decideSaveWrite, type BrowserSaveRecord, type SavedFile, type SavedStep } from "../web/shared/browser-saves.ts";
 import { formatStoryMarkdown, markdownFilename } from "../web/shared/export-markdown.ts";
 import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/shared/reading.ts";
+import { isModelFailure, noticeDetail, restoreStoppedDraft } from "../web/shared/session-notice.ts";
 import { createSoundPlayer, getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "../web/shared/sound.ts";
 import { memStore } from "./plugin-harness.ts";
 
@@ -271,4 +272,25 @@ test("web/shared/sound ramps BGM deterministically, ducks across overlapping sou
   assert.equal(dom.env.dataset.sound, "off");
   assert.equal(dom.env.dataset.soundDucked, undefined);
   ac3.abort();
+});
+
+test("session-notice helpers preserve drafts on stop, classify model failures, and surface scrubbed details", () => {
+  assert.equal(restoreStoppedDraft("draft", "   "), "draft");
+  assert.equal(restoreStoppedDraft("", "unsent"), "unsent");
+  assert.equal(restoreStoppedDraft("  ", "unsent"), "unsent");
+  assert.equal(restoreStoppedDraft("unsent\nmore", "unsent"), "unsent\nmore");
+  assert.equal(restoreStoppedDraft("newer text", "unsent"), "unsent\nnewer text");
+
+  assert.equal(isModelFailure({ code: "rate_limited", message: "Slow down", retryable: true }), true);
+  assert.equal(isModelFailure({ code: "unavailable", message: "main/story failed: authentication failed", retryable: false }), true);
+  assert.equal(isModelFailure({ code: "unavailable", message: "No model is configured for story", retryable: false }), true);
+  assert.equal(isModelFailure({ code: "unavailable", message: "Provider does not support structured output", retryable: false }), true);
+  assert.equal(isModelFailure({ code: "unavailable", message: "storage locked", retryable: true }), false);
+  assert.equal(isModelFailure({ code: "cancelled", message: "authentication failed", retryable: false }), false);
+
+  assert.equal(noticeDetail({ code: "unavailable", message: "ignored", retryable: false }, "Service unavailable", "Explicit note"), "Explicit note");
+  assert.equal(noticeDetail({ code: "unavailable", message: "main/story failed: authentication failed", retryable: false }, "Service unavailable", "Service unavailable"), "main/story failed: authentication failed");
+  assert.equal(noticeDetail({ code: "not_allowed", message: "Public mode disabled", retryable: false }, "Not allowed"), "Public mode disabled");
+  assert.equal(noticeDetail({ code: "unavailable", message: "Service unavailable", retryable: false }, "Service unavailable"), undefined);
+  assert.equal(noticeDetail({ code: "cancelled", message: "Cancelled by user", retryable: false }, "Cancelled"), undefined);
 });

@@ -106,7 +106,7 @@ export const isAiSdkSpecifier = (name: string): boolean => name === "ai" || name
 
 const SOURCE_FILE_MAX = 600, TEST_FILE_MAX = 700;
 const LEGACY_FILE_CAPS: Record<string, number> = {
-  "web-ui/src/features/game/session.ts": 1172, "web-ui/src/features/game/index.tsx": 1010, "web-ui/src/features/settings/ModelsTab.tsx": 947,
+  "web-ui/src/features/game/session.ts": 1172, "web-ui/src/features/game/index.tsx": 976, "web-ui/src/features/settings/ModelsTab.tsx": 947,
   "web/server.ts": 944, "web-ui/src/features/story/FormBlock.tsx": 835, "web-ui/src/features/world-editor/index.tsx": 818, "kernel/kernel.ts": 816,
   "web-ui/src/features/settings/AppearanceTab.tsx": 777, "web-ui/src/features/story/StoryView.tsx": 776, "web-ui/src/components/SchemaForm.tsx": 683,
   "web-ui/src/features/game-settings/index.tsx": 670, "web-ui/src/state/app.tsx": 659, "web/shared/appearance.ts": 605, "cli/install.ts": 604,
