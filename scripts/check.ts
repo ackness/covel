@@ -107,7 +107,7 @@ export const isAiSdkSpecifier = (name: string): boolean => name === "ai" || name
 const SOURCE_FILE_ALARM = 600, TEST_FILE_ALARM = 700;
 const GARBAGE_TEST_NAME = /(?:^|[-_])(fix|fixes|regression|regressions|misc|temp|tmp)\.(?:test|spec)\.ts$/i;
 const CREATE_WEB_ALLOW = new Set(["tests/http-harness.ts", "tests/public.test.ts", "tests/health.test.ts"]);
-const CLI_PLAY_ALLOW = new Set(["tests/fork.test.ts", "tests/import-st.test.ts", "tests/models-ui.test.ts", "tests/narrators.test.ts", "tests/play.test.ts", "tests/v1-save-notice.test.ts", "tests/world.test.ts", "tests/worlds.test.ts"]);
+const CLI_PLAY_ALLOW = new Set(["tests/fork.test.ts", "tests/models-ui.test.ts", "tests/narrators.test.ts", "tests/play.test.ts", "tests/v1-save-notice.test.ts", "tests/world.test.ts", "tests/worlds.test.ts"]);
 
 export function extractCodeDataSlots(sources: string[]): Set<string> {
   const slots = new Set<string>();

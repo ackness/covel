@@ -1,14 +1,12 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { tmpdir } from "node:os";
-import { basename, extname, join, resolve } from "node:path";
+import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
 import { readBodyBuffer, safeDecode } from "../cli/host-io.ts";
-import { MAX_IMPORT_BYTES, importSillyTavern } from "../cli/import-st.ts";
 import {
   DEFAULT_TRUSTED_SOURCES, addTrustedSource, commitPreparedPack, downloadCatalogPack, downloadGitHubPack, fetchCatalog,
   listInstalledPacks, packSlugSchema, prepareUpdatePack, prepareZipPack, readTrustedSources, removeInstalledPack, removeTrustedSource,
@@ -73,12 +71,6 @@ const packUpdateSchema = z.object({ slug: packSlugSchema, ref: z.string().option
 const packRemoveSchema = z.object({ slug: packSlugSchema });
 const packSourceSchema = z.object({ action: z.enum(["add", "remove"]), source: z.string().min(1) });
 const packCatalogSchema = z.object({ url: z.string().min(1) });
-const MAX_ST_HTTP_BYTES = Math.ceil((MAX_IMPORT_BYTES * 4) / 3) * 2 + 65_536;
-const importStSchema = z.strictObject({
-  filename: z.string().trim().min(1).max(200), contentBase64: z.string().min(1),
-  lorebookFilename: z.string().trim().min(1).max(200).optional(), lorebookBase64: z.string().min(1).optional(),
-  id: z.string().trim().min(1).max(64).optional(), language: z.string().trim().min(1).max(32).optional(),
-});
 const renameGame = z.object({ title: z.string().max(120) });
 
 type ReasoningHub = { listeners: Set<(text: string) => void>; pending: string; tag?: symbol; byStep: Map<number, string> };
@@ -107,13 +99,6 @@ const runWithReasoning = <T>(game: Game, fn: () => Promise<T>): Promise<T> => {
     for (const listener of hub.listeners) listener(chunk);
   }, () => fn().finally(() => { if (hub.tag === tag) { hub.pending = ""; hub.tag = undefined; } }));
 };
-function decodeBase64Bounded(raw: string, label: string): Buffer {
-  const clean = raw.replace(/\s+/g, "");
-  if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) throw fail("invalid_input", `Invalid base64 in ${label}`);
-  if ((clean.length / 4) * 3 - (clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0) > MAX_IMPORT_BYTES) throw fail("pack_too_large", `${label} exceeds ${MAX_IMPORT_BYTES} byte limit`);
-  return Buffer.from(clean, "base64");
-}
-const safeUploadName = (raw: string, fallback: string) => { const b = basename(raw.replaceAll("\\", "/")).replace(/[^\w.-]/g, "_").replace(/^\.+/, ""); return b && b !== "." && b !== ".." ? b.slice(0, 120) : fallback; };
 const forkGameReq = z.strictObject({ step: z.int().min(0).optional(), mode: z.enum(["line", "all"]).optional() }).nullable().transform((v) => v ?? {});
 const debugClearSchema = z.strictObject({ game: z.string().trim().min(1).max(120).optional() });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
@@ -640,32 +625,6 @@ export function createWeb(options: WebOptions) {
             await refreshAfterTrust(removedPluginIds);
             return packState(language);
           }));
-        }
-        if (id === "import-sillytavern" && action === undefined) {
-          const input = await body(request, importStSchema, MAX_ST_HTTP_BYTES, "pack_too_large");
-          const primaryBuf = decodeBase64Bounded(input.contentBase64, "card");
-          const loreBuf = input.lorebookBase64 ? decodeBase64Bounded(input.lorebookBase64, "lorebook") : undefined;
-          const tmpDir = mkdtempSync(join(tmpdir(), "covel-web-st-"));
-          try {
-            const writeTmp = (sub: string, name: string, fallback: string, buf: Buffer) => {
-              const dir = join(tmpDir, sub), file = join(dir, safeUploadName(name, fallback));
-              mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(file, buf, { mode: 0o600, flag: "wx" }); return file;
-            };
-            const primaryPath = writeTmp("in", input.filename, "card.json", primaryBuf);
-            const lorePath = loreBuf ? writeTmp("lore", input.lorebookFilename ?? "lorebook.json", "lorebook.json", loreBuf) : undefined;
-            const imported = await serializeTrust(async () => {
-              let res;
-              try {
-                res = importSillyTavern({ input: primaryPath, ...(lorePath && { lorebook: lorePath }), packsDir: packsDir!, ...(input.id && { id: input.id }), ...(input.language && { language: input.language }) });
-              } catch (error) {
-                const msg = (error instanceof Error ? error.message : "Failed to import SillyTavern pack").replaceAll(tmpDir, "<upload>").replaceAll(resolve(packsDir!), "<packs>").replaceAll(packsDir!, "<packs>");
-                throw fail(/already contains|not empty|conflicts with/i.test(msg) ? "conflict" : /byte limit/i.test(msg) ? "pack_too_large" : "invalid_input", msg);
-              }
-              await refreshAfterTrust();
-              return { id: res.id, title: res.title, loreCount: res.loreCount, hasCover: res.hasCover, unsupported: res.unsupported };
-            });
-            return sendJson(response, imported, 201);
-          } finally { rmSync(tmpDir, { recursive: true, force: true }); }
         }
       }
       if (request.method === "POST" && area === "worlds" && id === "author" && action && ["create", "revise", "translate"].includes(action)) {

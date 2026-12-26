@@ -84,7 +84,7 @@ export function CommandPalette() {
       { id: "nav:appearance", group: "nav", label: t("appearance"), keywords: "appearance theme colors font", icon: <Palette className="size-3.5" aria-hidden="true" />, run: () => openSettings("appearance") },
       { id: "nav:models", group: "nav", label: t("models"), keywords: "models ai api key provider", icon: <Sparkles className="size-3.5" aria-hidden="true" />, run: () => openSettings("models") },
       { id: "nav:data", group: "nav", label: t("data_settings"), keywords: "data export import backup", icon: <HardDrive className="size-3.5" aria-hidden="true" />, run: () => openSettings("data") },
-      ...(info.canInstallPacks ? [{ id: "nav:packs", group: "nav" as const, label: t("install_packs"), keywords: "packs import sillytavern zip", icon: <Package className="size-3.5" aria-hidden="true" />, run: () => openSettings("packs") }] : []),
+      ...(info.canInstallPacks ? [{ id: "nav:packs", group: "nav" as const, label: t("install_packs"), keywords: "packs import zip", icon: <Package className="size-3.5" aria-hidden="true" />, run: () => openSettings("packs") }] : []),
       { id: "nav:onboarding", group: "nav", label: t("onboarding_open"), keywords: "onboarding setup wizard guide", icon: <Compass className="size-3.5" aria-hidden="true" />, run: () => { window.dispatchEvent(new Event("covel:open-onboarding")); } },
     );
     if (dualMode) {

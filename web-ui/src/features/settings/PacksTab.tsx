@@ -1,4 +1,4 @@
-import { ChevronDown, Download, FileUp, Package, Plus, RefreshCw, Trash2, Upload, X } from "lucide-react";
+import { ChevronDown, Download, Package, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import {
   postApi, withLanguage,
@@ -8,7 +8,7 @@ import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { EmptyState, PanelSection, SurfaceCard } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
-import { Button, IconButton } from "@/components/ui/button.tsx";
+import { Button } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
@@ -26,17 +26,6 @@ type PackMutation = {
   pack?: InstalledPackView;
 };
 
-type StImportResult = { id: string; title: string; loreCount?: number; hasCover?: boolean; unsupported?: string[] };
-const MAX_ST_BYTES = 10 * 1024 * 1024;
-
-const fileToBase64 = (file: File) =>
-  new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => { const s = typeof r.result === "string" ? r.result : ""; resolve(s.slice(s.indexOf(",") + 1)); };
-    r.onerror = () => reject(r.error ?? new Error("read_failed"));
-    r.readAsDataURL(file);
-  });
-
 export function PacksTab() {
   const { info, language, refreshStart, t } = useApp();
   const { confirm } = useConfirm();
@@ -51,16 +40,8 @@ export function PacksTab() {
   const [catalogUrl, setCatalogUrl] = useState("");
   const [catalogItems, setCatalogItems] = useState<CatalogPackView[]>([]);
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [stCardFile, setStCardFile] = useState<File | null>(null);
-  const [stLoreFile, setStLoreFile] = useState<File | null>(null);
-  const [stBusy, setStBusy] = useState(false);
-  const [stError, setStError] = useState("");
-  const [stSuccess, setStSuccess] = useState("");
-  const [stWarnings, setStWarnings] = useState<string[]>([]);
 
   const zipInputRef = useRef<HTMLInputElement | null>(null);
-  const stCardInputRef = useRef<HTMLInputElement | null>(null);
-  const stLoreInputRef = useRef<HTMLInputElement | null>(null);
   const replaceSlugRef = useRef<string | undefined>(undefined);
 
   if (!info || !info.canInstallPacks) return null;
@@ -204,44 +185,6 @@ export function PacksTab() {
     });
   };
 
-  const handleImportSt = async () => {
-    if (!stCardFile || stBusy || busy) return;
-    setStError("");
-    setStSuccess("");
-    setStWarnings([]);
-    if (stCardFile.size > MAX_ST_BYTES || (stLoreFile && stLoreFile.size > MAX_ST_BYTES)) {
-      setStError(t("pack_too_large"));
-      return;
-    }
-    setStBusy(true);
-    try {
-      const contentBase64 = await fileToBase64(stCardFile);
-      const lorebookBase64 = stLoreFile ? await fileToBase64(stLoreFile) : undefined;
-      const res = await postApi<StImportResult>("/packs/import-sillytavern", {
-        filename: stCardFile.name,
-        contentBase64,
-        ...(stLoreFile && lorebookBase64 ? { lorebookFilename: stLoreFile.name, lorebookBase64 } : {}),
-        language,
-      });
-      if ("error" in res) {
-        setStError(res.error.message || t(res.error.code));
-        return;
-      }
-      setStCardFile(null);
-      setStLoreFile(null);
-      await refreshStart();
-      const title = res.title || res.id;
-      const msg = t("st_import_success", { names: title });
-      setStSuccess(res.loreCount ? t("imported_pack", { names: title, count: res.loreCount }) : msg);
-      setStWarnings(res.unsupported ?? []);
-      toast({ title: msg, variant: "success" });
-    } catch {
-      setStError(t("unavailable"));
-    } finally {
-      setStBusy(false);
-    }
-  };
-
   const sources = info.trustedSources;
 
   return (
@@ -367,56 +310,6 @@ export function PacksTab() {
           </Collapsible>
         </SurfaceCard>
       </PanelSection>
-
-      {!info.publicMode ? (
-        <>
-          <Separator />
-          <PanelSection title={t("st_import_title")}>
-            <SurfaceCard data-slot="st-import" className="space-y-3">
-              <p className="text-xs text-muted-foreground">{t("st_import_desc")}</p>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button variant="secondary" size="sm" disabled={busy || stBusy} onClick={() => stCardInputRef.current?.click()}>
-                  <FileUp aria-hidden="true" />
-                  {t("st_import_pick")}
-                </Button>
-                <Button variant="outline" size="sm" disabled={busy || stBusy} onClick={() => stLoreInputRef.current?.click()}>
-                  <Plus aria-hidden="true" />
-                  JSON
-                </Button>
-                <Button variant="primary" size="sm" loading={stBusy} disabled={busy || !stCardFile} onClick={() => void handleImportSt()}>
-                  {t("st_import_button")}
-                </Button>
-                <input ref={stCardInputRef} type="file" accept=".png,.json,image/png,application/json" hidden aria-label={t("st_import_pick")} onChange={(e) => { setStCardFile(e.target.files?.[0] ?? null); e.target.value = ""; setStError(""); }} />
-                <input ref={stLoreInputRef} type="file" accept=".json,application/json" hidden aria-label={`${t("st_import_pick")} (JSON)`} onChange={(e) => { setStLoreFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
-              </div>
-              {stCardFile || stLoreFile ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  {([
-                    [stCardFile, () => setStCardFile(null), "secondary"],
-                    [stLoreFile, () => setStLoreFile(null), "outline"],
-                  ] as const).map(([file, clear, variant], i) =>
-                    file ? (
-                      <Badge key={i} variant={variant} className="gap-1">
-                        <span className="max-w-[14rem] truncate">{file.name}</span>
-                        <IconButton variant="ghost" size="icon-sm" className="size-4" aria-label={t("clear")} onClick={clear}>
-                          <X className="size-3" aria-hidden="true" />
-                        </IconButton>
-                      </Badge>
-                    ) : null,
-                  )}
-                </div>
-              ) : null}
-              {stError ? <Alert variant="destructive">{stError}</Alert> : null}
-              {stSuccess ? <Alert variant="success">{stSuccess}</Alert> : null}
-              {stWarnings.length > 0 ? (
-                <Alert variant="warning" data-slot="st-import-warnings" title={t("st_import_warnings")}>
-                  <ul className="list-disc space-y-0.5 ps-4 text-xs">{stWarnings.map((note, i) => <li key={`${i}-${note}`}>{note}</li>)}</ul>
-                </Alert>
-              ) : null}
-            </SurfaceCard>
-          </PanelSection>
-        </>
-      ) : null}
 
       <Separator />
 

@@ -82,7 +82,7 @@ docker run --rm -p 127.0.0.1:3300:3300 \
 
 界面、插件与主题内置英文（`en`）、简体中文（`zh`）、日语（`ja`）与俄语（`ru`）四种语言。菜单与提示可随时立即切换，故事保持开局语言；新增语言只需在对应 `texts/` 下添加翻译目录。
 
-阅读[从故事到可玩世界](docs/authors.md)，从 [`templates/world/`](templates/world/) 或 [`templates/plugin/`](templates/plugin/) 起步；也可以直接在私有网页端（**设置 → 扩展包**）或通过 `cli/pack.ts` 对话生成、编辑、校验、安装纯数据扩展包，并导入 SillyTavern 角色卡与世界书：
+阅读[从故事到可玩世界](docs/authors.md)，从 [`templates/world/`](templates/world/) 或 [`templates/plugin/`](templates/plugin/) 起步；也可以直接在私有网页端（**设置 → 扩展包**）或通过 `cli/pack.ts` 对话生成、编辑、校验、安装纯数据扩展包：
 
 ```sh
 node cli/pack.ts list
@@ -90,7 +90,6 @@ node cli/pack.ts check <目录>
 node cli/pack.ts trust <插件ID>
 node cli/pack.ts install <zip|owner/repo@ref>
 node cli/pack.ts install <目录URL> --entry <条目ID>
-node cli/pack.ts import-sillytavern card.png --out ~/.covel-v3/packs --id my-world
 node cli/pack.ts create "云海峡谷上方的黄铜天文台" --id cloud-lens --language zh
 ```
 

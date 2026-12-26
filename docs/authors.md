@@ -402,18 +402,6 @@ Worlds can declare starting character attributes and point-buy allocation in `of
 - **Check integration (`modifiers@1`)**: `official.character` provides `values@1` (attribute scores by id), `character@1/attributes` (scores and modifiers for combat and clients), and `modifiers@1/forCheck`. Under `d20`, `formula` controls the check bonus (`"score"` = `floor((v - 10) / 2)`, `"value"` = `v`, `"range"` = `0..10`); under `percentile` and `pool`, the attribute score sets the base skill target or pool dice count.
 - **Affinity penalties**: `official.sheet` also provides `modifiers@1/forCheck`. When a check names a `person` (or mentions a visible `person: true` NPC in `what`) whose affinity is below neutral, checks become harder by 1 step for Cold and 2 steps for Hostile (up to `extreme`). Hidden affinity values never penalize or leak.
 
-## Importing from SillyTavern
-
-Convert SillyTavern character cards (v1/v2/v3 JSON or PNG with `ccv3`/`chara` `tEXt` chunks) and lorebooks (embedded `character_book` or standalone World Info JSON) into a pure-data V3 world pack (never generating code) either in **Settings → Packs** (private mode upload via `POST /packs/import-sillytavern`) or from the CLI:
-
-```sh
-node cli/pack.ts import-sillytavern card.png --out ~/.covel-v3/packs --id my-world --lorebook world-info.json
-node cli/pack.ts check ~/.covel-v3/packs/my-world
-```
-
-- **Pure data only**: outputs `world.json`, `world.md`, `lore.json` (for `official.lore`), and a metadata-stripped `cover.png` when imported from a PNG card. `creator_notes` are omitted so hidden author remarks do not enter model prompts.
-- **Explicit unsupported report**: lists every SillyTavern feature that cannot be carried over (such as `extensions`, regex keys, prompt depth/position, probabilities, sticky/cooldown/recursion flags, `alternate_greetings`, `group_only_greetings`, and executable `{{...}}` macros). Secondary keys, case sensitivity, and priority map directly to `official.lore`.
-
 ## Scene and cast
 
 Include `official.scene` when a world tracks the current place, time-of-day backdrops, mood, and which characters are present on stage. Worlds without `official.scene` (or with empty settings) stay quiet, and clients without a stage (such as the command line) ignore `scene` views cleanly.

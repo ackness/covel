@@ -4,7 +4,6 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { fail, pick, translate } from "#kernel";
 import { checkPack } from "./check.ts";
-import { importSillyTavern } from "./import-st.ts";
 import { addTrustedSource, installFromCatalog, installFromGitHub, installFromZip, readTrustedSources, removeInstalledPack, removeTrustedSource, updateInstalledPack } from "./install.ts";
 import { ZIP_LIMITS } from "./zip.ts";
 import { describe, findPacks, missing, problem, required } from "./packs.ts";
@@ -14,7 +13,7 @@ import { readTexts } from "./texts.ts";
 import { grantPermission } from "./trust.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld } from "./world-author.ts";
 
-const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id> | install <source> | update <slug> | remove <slug> | sources [add|remove <source>] | import-sillytavern <file> | create <prompt> | revise <id> <request> | translate <id> <lang>
+const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id> | install <source> | update <slug> | remove <slug> | sources [add|remove <source>] | create <prompt> | revise <id> <request> | translate <id> <lang>
   list                       List packs without running their code
   check <folder>             Check a pack with fixed answers
   trust <id>                 Allow this version of a plugin to run in the sandbox
@@ -22,16 +21,13 @@ const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <i
   update <slug>              Update an installed pack (code changes require re-consent)
   remove <slug>              Remove an installed pack and revoke its plugin consent
   sources [add|remove <s>]   List or manage trusted GitHub and catalog sources
-  import-sillytavern <file>  Convert a SillyTavern card/lorebook into a pure-data world pack
   create <prompt>            Create a pure-data world pack by talking
   revise <id> <request>      Revise an existing pure-data world pack
   translate <id> <lang>      Translate an existing pure-data world pack into another language
 ${packHelp}
   --models <file>            Model configuration file for create/revise/translate
   --gameplay <pack>          Gameplay pack for create (story, tabletop-rpg, visual-novel, chronicle, minimal, ensemble, gm, spectator)
-  --out <folder>             Target folder for import-sillytavern
-  --lorebook <file>          Additional SillyTavern lorebook JSON to merge on import
-  --id <slug>                Pack folder id for install, import-sillytavern or create
+  --id <slug>                Pack folder id for install or create
   --entry <id>               Catalog entry id when installing from a catalog URL
   --subpath <dir>            Subfolder inside an archive to install
   --zip <file>               ZIP file for updating a local pack
@@ -45,8 +41,6 @@ async function run() {
       packs: programOptions.packs,
       models: { type: "string" },
       gameplay: { type: "string" },
-      out: { type: "string" },
-      lorebook: { type: "string" },
       id: { type: "string" },
       entry: { type: "string" },
       subpath: { type: "string" },
@@ -114,30 +108,6 @@ async function run() {
       slug: target, targetLanguage: more, sourceLanguage: values.language,
     });
     return console.log(`Translated ${out.id} to ${more} (${out.files.length} files): ${out.folder}`);
-  }
-  if (action === "import-sillytavern" && target && !more) {
-    const texts = readTexts(resolve(import.meta.dirname, "texts"));
-    const result = importSillyTavern({
-      input: target,
-      out: values.out,
-      packsDir: values.packs,
-      lorebook: values.lorebook,
-      id: values.id,
-      language: values.language,
-    });
-    console.log(
-      translate(texts, language, "imported_pack", {
-        names: `"${result.title}" (${result.id}) -> ${result.outDir}`,
-        count: result.loreCount,
-      })!,
-    );
-    if (result.unsupported.length > 0) {
-      console.log(translate(texts, language, "import_unsupported")!);
-      for (const item of result.unsupported) console.log(`- ${item}`);
-    } else {
-      console.log(translate(texts, language, "import_none_unsupported")!);
-    }
-    return;
   }
   const folder = action === "check" && target ? resolve(target) : undefined;
   const packs = findPacks(values, folder);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, makeTestPng, openApp, startMockAiServer } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, startMockAiServer } from "./harness.ts";
 
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
@@ -189,7 +189,7 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await assertClean();
 });
 
-test("Selective settings import preview, Web SillyTavern upload UI, and Developer trace disclosure", async (t) => {
+test("Selective settings import preview and Developer trace disclosure", async (t) => {
   const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
 
   await page.evaluate(() => {
@@ -265,30 +265,7 @@ test("Selective settings import preview, Web SillyTavern upload UI, and Develope
   });
   assert.deepEqual(afterSelective, { readingWidth: "wide", gameCount: 65, uninstalled: { flag: true } });
 
-  // 2. Web SillyTavern card + lorebook upload in PacksTab.
-  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Install packs" }).click();
-  const stCard = dialog.locator('[data-slot="st-import"]');
-  await stCard.waitFor({ state: "visible" });
-  const stPayloads: Record<string, unknown>[] = [];
-  await page.route("**/packs/import-sillytavern", async (route) => {
-    stPayloads.push(route.request().postDataJSON() as Record<string, unknown>);
-    await route.fulfill({
-      status: 201,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: "harbor-card", title: "Harbor Card", loreCount: 3, hasCover: true, unsupported: ["regex scripts"] }),
-    });
-  }, { times: 1 });
-
-  await stCard.locator('input[aria-label="Choose PNG or JSON file"]').setInputFiles({ name: "harbor.png", mimeType: "image/png", buffer: makeTestPng() });
-  await stCard.locator('input[aria-label="Choose PNG or JSON file (JSON)"]').setInputFiles({ name: "lore.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ entries: {} })) });
-  await stCard.getByRole("button", { name: "Import into Covel" }).click();
-  await stCard.locator('[data-slot="st-import-warnings"]').getByText("regex scripts").waitFor({ state: "visible" });
-  assert.equal(stPayloads[0]?.filename, "harbor.png");
-  assert.equal(stPayloads[0]?.lorebookFilename, "lore.json");
-  assert.equal(typeof stPayloads[0]?.contentBase64, "string");
-  assert.equal(typeof stPayloads[0]?.lorebookBase64, "string");
-
-  // 3. Developer trace detail expand (summary-only row omits toggle; detailed row expands redacted prompt/tools/reasoning/output).
+  // 2. Developer trace detail expand (summary-only row omits toggle; detailed row expands redacted prompt/tools/reasoning/output).
   await page.route("**/debug*", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     await route.fulfill({

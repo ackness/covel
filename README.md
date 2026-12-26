@@ -82,7 +82,7 @@ The default `CMD` enables `--trust-proxy` for deployments behind a trusted rever
 
 Four bundled languages ship across the UI, plugins, and themes: English (`en`), Simplified Chinese (`zh`), Japanese (`ja`), and Russian (`ru`). Menus and notices switch immediately while stories remain in their starting language; adding a language needs only a new `texts/<tag>/` folder.
 
-[Turn a story into a playable world](docs/authors.md), starting from [`templates/world/`](templates/world/) or [`templates/plugin/`](templates/plugin/). Author, revise, edit, or install pure-data packs and import SillyTavern character cards/lorebooks from the web UI (private mode, **Settings → Packs**) or `cli/pack.ts`:
+[Turn a story into a playable world](docs/authors.md), starting from [`templates/world/`](templates/world/) or [`templates/plugin/`](templates/plugin/). Author, revise, edit, or install pure-data packs from the web UI (private mode, **Settings → Packs**) or `cli/pack.ts`:
 
 ```sh
 node cli/pack.ts list
@@ -90,7 +90,6 @@ node cli/pack.ts check <folder>
 node cli/pack.ts trust <plugin-id>
 node cli/pack.ts install <zip|owner/repo@ref>
 node cli/pack.ts install <catalog-url> --entry <id>
-node cli/pack.ts import-sillytavern card.png --out ~/.covel-v3/packs --id my-world
 node cli/pack.ts create "A brass observatory above a canyon of clouds" --id cloud-lens
 ```
 
