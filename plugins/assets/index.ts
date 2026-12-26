@@ -33,13 +33,18 @@ export type AssetFs = {
 const defaultFs: AssetFs = { lstatSync, fstatSync, mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, renameSync, rmSync };
 export type AssetStoreOptions = { maxImageBytes?: number; maxAudioBytes?: number; maxTotalBytes?: number; maxPending?: number; lockTimeoutMs?: number; fs?: Partial<AssetFs> };
 export type AssetStore = {
-  reserve(input: { kind: AssetKind; label?: string; gameId?: string }): AssetInfo;
-  put(input: { id?: string; kind?: AssetKind; mime?: string; data: Buffer | string; label?: string; gameId?: string }): AssetInfo;
+  reserve(input: { kind: AssetKind; label?: string; tags?: string[]; gameId?: string }): AssetInfo;
+  put(input: { id?: string; kind?: AssetKind; mime?: string; data: Buffer | string; label?: string; tags?: string[]; gameId?: string }): AssetInfo;
   fail(input: { id: string; reason: string }): AssetInfo;
   info(id: string): AssetInfo | null;
   read(id: string): AssetBlob | null;
-  list(filter?: { gameId?: string; kind?: AssetKind; status?: AssetStatus } | null): { items: AssetInfo[]; totalBytes: number; maxTotalBytes: number };
+  list(filter?: { gameId?: string; kind?: AssetKind; status?: AssetStatus; tag?: string } | null): { items: AssetInfo[]; totalBytes: number; maxTotalBytes: number };
   delete(id: string): void;
+};
+const cleanTags = (tags?: readonly string[]) => {
+  if (!tags?.length) return undefined;
+  const out = [...new Set(tags.map((t) => t.trim()).filter(Boolean))].slice(0, 16);
+  return out.length ? out : undefined;
 };
 
 function decodeBase64(raw: string, maxBytes: number): Buffer {
@@ -187,19 +192,20 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
   if (!memory) reloadIndex(true);
 
   return {
-    reserve({ kind, label, gameId }) {
+    reserve({ kind, label, tags, gameId }) {
       return withLock(() => {
         let pending = 0;
         for (const item of records.values()) if (item.status === "pending") pending++;
         if (pending >= maxPending) throw fail("save_too_large", "Too many pending assets");
-        const info: AssetInfo = { id: nextId(), kind, status: "pending", ...(label ? { label } : {}), ...(gameId ? { gameId } : {}), createdAt: new Date().toISOString() };
+        const normTags = cleanTags(tags);
+        const info: AssetInfo = { id: nextId(), kind, status: "pending", ...(label ? { label } : {}), ...(normTags ? { tags: normTags } : {}), ...(gameId ? { gameId } : {}), createdAt: new Date().toISOString() };
         records.set(info.id, info);
         try { persistIndex(); }
         catch (error) { records.delete(info.id); throw error; }
         return { ...info };
       });
     },
-    put({ id, kind, mime, data, label, gameId }) {
+    put({ id, kind, mime, data, label, tags, gameId }) {
       return withLock(() => {
         if (id !== undefined) checkId(id);
         const existing = id ? records.get(id) : undefined;
@@ -222,9 +228,11 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
         if (totalBytes() + bytes.length > maxTotalBytes) throw fail("save_too_large", "Asset storage limit reached");
 
         const finalId = existing?.id ?? nextId();
+        const normTags = cleanTags(tags ?? existing?.tags);
         const info: AssetInfo = {
           id: finalId, kind: detected.kind, status: "ready", mime: detected.mime, bytes: bytes.length,
           ...(label ?? existing?.label ? { label: label ?? existing?.label } : {}),
+          ...(normTags ? { tags: normTags } : {}),
           ...(gameId ?? existing?.gameId ? { gameId: gameId ?? existing?.gameId } : {}),
           createdAt: existing?.createdAt ?? new Date().toISOString(),
         };
@@ -268,8 +276,9 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
     },
     list(filter) {
       reloadIndex();
+      const tagNeedle = filter?.tag?.trim().toLowerCase();
       const items = [...records.values()]
-        .filter((i) => (!filter?.gameId || i.gameId === filter.gameId) && (!filter?.kind || i.kind === filter.kind) && (!filter?.status || i.status === filter.status))
+        .filter((i) => (!filter?.gameId || i.gameId === filter.gameId) && (!filter?.kind || i.kind === filter.kind) && (!filter?.status || i.status === filter.status) && (!tagNeedle || Boolean(i.tags?.some((t) => t.toLowerCase() === tagNeedle))))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .map((i) => ({ ...i }));
       return { items, totalBytes: totalBytes(), maxTotalBytes };

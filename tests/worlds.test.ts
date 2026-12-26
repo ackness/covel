@@ -45,13 +45,13 @@ test("all 4 official worlds pass bilingual checkPack, have zero V1 leftovers, an
     const manifest = JSON.parse(await readFile(join(dir, "world.json"), "utf8")) as { cover?: string; main?: string };
     const diskImages = files.filter((f) => IMAGE_EXT.test(f)).sort();
     if (slug === "haruka-academy") {
-      assert.equal(diskImages.length, 27);
+      assert.equal(diskImages.length, 30);
       assert.equal(manifest.main, "official.narrator-dialogue");
     }
 
     const referenced = new Set<string>();
     if (manifest.cover) referenced.add(manifest.cover);
-    const pattern = new RegExp(`"image":"${slug}/([^"]+)"`, "g");
+    const pattern = new RegExp(`"(?:image|foreground)":"${slug}/([^"]+)"`, "g");
     for (const lang of ["en", "zh"] as const) {
       const { start } = await loadWorld(dir, lang);
       for (const [, name] of JSON.stringify(start.settings).matchAll(pattern)) referenced.add(name!);
@@ -108,7 +108,8 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   assert.equal(seawall.backdrop, "haruka-academy/sakurazaka-seawall-night.webp");
   assert.deepEqual(seawall.present.map((p) => p.id), ["kamishiro-mio", "shiraishi-yuma"]);
   assert.ok((await game.call("scene@1/move", { place: "literature-clubroom", present: ["kamishiro-mio"] })).ok);
-  assert.equal((await readScene(game)).backdrop, "haruka-academy/literature-clubroom.webp");
+  assert.equal((await readScene(game)).backdrop, "haruka-academy/literature-clubroom-night.webp");
+  assert.equal((await readScene(game)).foreground, "haruka-academy/fg-twilight-glow.webp");
 
   assert.ok((await game.call("sheet@1/set", { id: "kamishiro-mio", value: 15 })).ok);
   assert.ok(JSON.stringify(game.steps().at(-1)!.shows.map((s) => game.render(s, "en"))).includes("Familiar"));

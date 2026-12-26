@@ -1,9 +1,9 @@
 [
-  { "id": "su-yao", "name": "Su Yao", "aliases": ["Tide-Reader Su", "Examiner"], "about": "Full Tide-Reader and Old Qi's methodical assistant", "image": { "image": "su-yao.webp" } },
-  { "id": "lin-yuanzhou", "name": "Lin Yuanzhou", "aliases": ["Yuanzhou", "Apprentice Lin"], "about": "Newly admitted Tide-Reader apprentice", "image": { "image": "lin-yuanzhou.webp" } },
-  { "id": "iron-meg", "name": "Iron Meg", "aliases": ["Meg", "Salt Fangs"], "about": "Second-in-command of the Salt Fangs", "image": { "image": "iron-meg.webp" } },
-  { "id": "chen-yuanshan", "name": "Chen Yuanshan", "aliases": ["Speaker Chen", "Chair Chen"], "about": "Upper City Council Chair", "image": { "image": "chen-yuanshan.webp" } },
-  { "id": "guildmaster-qi", "name": "Old Qi", "aliases": ["Guildmaster Qi", "Master Qi"], "about": "Missing Guildmaster of the Tide-Readers", "image": { "image": "guildmaster-qi.webp" } },
-  { "id": "xiao-shuang", "name": "Frost", "aliases": ["Mist-Speaker Frost", "Mist-Speaker"], "about": "Youngest Mist-Speaker of the Congregation", "image": { "image": "xiao-shuang.webp" } },
-  { "id": "grey-falcon", "name": "Grey Falcon", "aliases": ["Captain Grey", "Falcon"], "about": "Captain of the Tide-Seal private unit", "image": { "image": "grey-falcon.webp" } }
+  { "id": "su-yao", "name": "Su Yao", "aliases": ["Tide-Reader Su", "Examiner"], "about": "Full Tide-Reader and Old Qi's methodical assistant", "image": { "image": "su-yao-sprite.webp" } },
+  { "id": "lin-yuanzhou", "name": "Lin Yuanzhou", "aliases": ["Yuanzhou", "Apprentice Lin"], "about": "Newly admitted Tide-Reader apprentice", "image": { "image": "lin-yuanzhou-sprite.webp" } },
+  { "id": "iron-meg", "name": "Iron Meg", "aliases": ["Meg", "Salt Fangs"], "about": "Second-in-command of the Salt Fangs", "image": { "image": "iron-meg-sprite.webp" } },
+  { "id": "chen-yuanshan", "name": "Chen Yuanshan", "aliases": ["Speaker Chen", "Chair Chen"], "about": "Upper City Council Chair", "image": { "image": "chen-yuanshan-sprite.webp" } },
+  { "id": "guildmaster-qi", "name": "Old Qi", "aliases": ["Guildmaster Qi", "Master Qi"], "about": "Missing Guildmaster of the Tide-Readers", "image": { "image": "guildmaster-qi-sprite.webp" } },
+  { "id": "xiao-shuang", "name": "Frost", "aliases": ["Mist-Speaker Frost", "Mist-Speaker"], "about": "Youngest Mist-Speaker of the Congregation", "image": { "image": "xiao-shuang-sprite.webp" } },
+  { "id": "grey-falcon", "name": "Grey Falcon", "aliases": ["Captain Grey", "Falcon"], "about": "Captain of the Tide-Seal private unit", "image": { "image": "grey-falcon-sprite.webp" } }
 ]

@@ -3,6 +3,7 @@
   "settings.places.aliases": "别名",
   "settings.places.about": "简介",
   "settings.places.image": "背景图",
+  "settings.places.foreground": "前景透明图层",
   "settings.places.images": "分时段背景图",
   "settings.places.mood": "默认氛围",
   "settings.cast.name": "姓名",

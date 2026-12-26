@@ -21,12 +21,26 @@ const settings = z.strictObject({
   tracks: z.array(trackSchema).default([]).meta({ description: "Background music tracks matched by scene place, mood, time of day, or tags", grows: true }),
 });
 type Track = z.infer<typeof trackSchema>;
-const state = { mode: z.enum(["auto", "manual", "muted"]).default("auto"), override: z.string().nullable().default(null) };
+const state = {
+  mode: z.enum(["auto", "manual", "muted"]).default("auto"),
+  override: z.string().nullable().default(null),
+  runtimeTracks: z.array(trackSchema).default([]),
+};
 const uses = { scenes: every(scene), values: every(values) };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 const same = (a: string | null | undefined, b: string) => Boolean(a && a.trim().toLowerCase() === b.trim().toLowerCase());
 const trackId = (track: Track, idx: number) => track.id ?? `track-${idx + 1}`;
+async function allTracks(ctx: C): Promise<Track[]> {
+  const extra = await ctx.state.get("runtimeTracks");
+  if (!extra.length) return ctx.settings.tracks;
+  const out = [...ctx.settings.tracks];
+  for (const t of extra) {
+    const idx = t.id ? out.findIndex((o) => same(o.id, t.id!)) : -1;
+    if (idx >= 0) out[idx] = t; else out.push(t);
+  }
+  return out;
+}
 
 function pickTrack(tracks: readonly Track[], now: { place?: string | null; placeName?: string; mood?: string | null; time?: string | null }) {
   let best: { id: string; track: Track } | undefined;
@@ -51,12 +65,11 @@ function findTrack(tracks: readonly Track[], query: { track?: string; tag?: stri
 }
 
 async function resolveMusic(ctx: C): Promise<MusicState> {
-  const tracks = ctx.settings.tracks;
+  const [tracks, mode, override] = await Promise.all([allTracks(ctx), ctx.state.get("mode"), ctx.state.get("override")]);
   const catalog = tracks.map((t, i) => ({
     id: trackId(t, i), ...(t.title ? { title: t.title } : {}), ...(t.place ? { place: t.place } : {}),
     ...(t.mood ? { mood: t.mood } : {}), ...(t.time ? { time: t.time } : {}), tags: t.tags, loop: t.loop,
   }));
-  const [mode, override] = await Promise.all([ctx.state.get("mode"), ctx.state.get("override")]);
   if (tracks.length === 0 || mode === "muted") return { mode, track: null, asset: null, loop: false, tracks: catalog };
   if (mode === "manual" && override) {
     const manual = findTrack(tracks, { track: override }, false);
@@ -78,7 +91,7 @@ export default definePlugin({ id: "official.music", uses, state, settings })
   .provide(music, {
     current: (_, ctx: C) => resolveMusic(ctx),
     async play(input, ctx: C) {
-      const hit = findTrack(ctx.settings.tracks, input, input.once);
+      const hit = findTrack(await allTracks(ctx), input, input.once);
       if (!hit) throw fail("invalid_input", "No configured music track matches that id or tag");
       if (input.once || !hit.track.loop) return (await ctx.show({ type: "sound", asset: hit.track.asset, loop: false }), null);
       await ctx.state.set("mode", "manual");
@@ -87,12 +100,23 @@ export default definePlugin({ id: "official.music", uses, state, settings })
     },
     async auto(_, ctx: C) { await ctx.state.set("mode", "auto"); await ctx.state.set("override", null); return null; },
     async silence(_, ctx: C) { await ctx.state.set("mode", "muted"); await ctx.state.set("override", null); return null; },
+    async register(input, ctx: C) {
+      const parsed = trackSchema.safeParse({ id: input.id, asset: input.asset, ...(input.title ? { title: input.title } : {}), ...(input.place ? { place: input.place } : {}), ...(input.mood ? { mood: input.mood } : {}), ...(input.time ? { time: input.time } : {}), tags: input.tags, loop: input.loop });
+      if (!parsed.success) throw fail("invalid_input", parsed.error.issues[0]?.message ?? "Invalid track");
+      const cur = await ctx.state.get("runtimeTracks");
+      await ctx.state.set("runtimeTracks", [...cur.filter((t) => !same(t.id, input.id)), parsed.data]);
+      if (input.play) {
+        if (!parsed.data.loop) await ctx.show({ type: "sound", asset: parsed.data.asset, loop: false });
+        else { await ctx.state.set("mode", "manual"); await ctx.state.set("override", input.id); }
+      }
+      return null;
+    },
   })
   .provide(facts, {
     tell: async () => ({}),
     async check(_, ctx: C) {
-      if (ctx.settings.tracks.length === 0) return "";
       const st = await resolveMusic(ctx);
+      if (st.tracks.length === 0) return "";
       const list = st.tracks.map((t) => {
         const meta = [t.title, t.place && `place=${t.place}`, t.mood && `mood=${t.mood}`, t.time && `time=${t.time}`, t.tags.length && `tags=${t.tags.join(",")}`, !t.loop && "once"].filter(Boolean);
         return `- ${t.id}${meta.length ? ` (${meta.join("; ")})` : ""}`;

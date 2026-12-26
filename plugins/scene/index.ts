@@ -8,6 +8,8 @@ import { readValues, values } from "#contracts/values";
 const uniqueIds = (items: { id: string }[]) => new Set(items.map((i) => i.id.toLowerCase())).size === items.length;
 const nonEmpty = z.string().trim().min(1);
 const img = z.string().min(1);
+const SAFE_IMAGE = /^(?:asset-[a-z0-9]{4,32}|[\w-]+\/[\w-]+(?:\.[\w-]+)*\.(?:webp|png|jpg|jpeg))$/;
+const checkImg = (ref: string) => { if (!SAFE_IMAGE.test(ref)) throw fail("invalid_input", "expected 'world/file.{webp,png,jpg}' or 'asset-...'"); return ref; };
 
 const placeSchema = z.strictObject({
   id: nonEmpty.describe("Stable place id"),
@@ -15,7 +17,8 @@ const placeSchema = z.strictObject({
   aliases: z.array(nonEmpty).default([]).describe("Other names for this place"),
   about: nonEmpty.optional().describe("Short description of the place"),
   image: img.optional().describe("Default backdrop image"),
-  images: z.array(z.strictObject({ id: nonEmpty, image: img })).default([]).describe("Backdrop images by time of day"),
+  foreground: img.optional().describe("Optional transparent foreground layer rendered in front of cast"),
+  images: z.array(z.strictObject({ id: nonEmpty, image: img, foreground: img.optional() })).default([]).describe("Backdrop images by time of day"),
   mood: nonEmpty.optional().describe("Default mood when entering this place"),
 }).refine(({ images }) => uniqueIds(images), "place images must have unique ids");
 
@@ -48,6 +51,8 @@ const settings = z.strictObject({
 type PlaceDef = z.infer<typeof placeSchema>;
 type Stored = { place: string | null; present: string[]; expressions: Record<string, string>; mood: string | null; timeOfDay: string | null };
 const uses = { providers: every(values), listeners: every(changes) };
+const placeMediaSchema = z.object({ backdrop: z.string().optional(), foreground: z.string().nullable().optional() });
+const castMediaSchema = z.object({ image: z.string().optional(), expressions: z.record(z.string(), z.string()).default({}) });
 const state = {
   initialized: z.boolean().default(false),
   place: z.string().nullable().default(null),
@@ -55,6 +60,8 @@ const state = {
   expressions: z.record(z.string(), z.string()).default({}),
   mood: z.string().nullable().default(null),
   timeOfDay: z.string().nullable().default(null),
+  placeMedia: z.record(z.string(), placeMediaSchema).default({}),
+  castMedia: z.record(z.string(), castMediaSchema).default({}),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
@@ -81,39 +88,45 @@ async function readStored(ctx: C): Promise<Stored> {
   return { place, present: [...new Set(start.present)], expressions: {}, mood: start.mood ?? first?.mood ?? null, timeOfDay: start.timeOfDay ?? null };
 }
 
-function resolveBackdrop(ctx: C, place: PlaceDef | undefined, timeOfDay: string | null): string | undefined {
-  if (!place) return undefined;
-  const pick = (key: string) => place.images.find((i) => i.id.toLowerCase() === key.toLowerCase())?.image;
+function resolvePlaceMedia(ctx: C, place: PlaceDef | undefined, timeOfDay: string | null): { backdrop?: string; foreground?: string } {
+  if (!place) return {};
+  const pick = (key: string) => place.images.find((i) => i.id.toLowerCase() === key.toLowerCase());
+  const finish = (v?: { image: string; foreground?: string }) => ({ backdrop: v?.image ?? place.image, foreground: v?.foreground ?? place.foreground });
   if (timeOfDay) {
     const direct = pick(timeOfDay);
-    if (direct) return direct;
+    if (direct) return finish(direct);
     const lower = timeOfDay.toLowerCase();
     const rule = ctx.settings.times.find((r) => r.match.some((m) => m.toLowerCase() === lower));
     const canon = rule?.id.toLowerCase()
       ?? (["morning", "afternoon", "evening", "night"] as const).find((k) => lower === k || lower === ctx.t(`part_${k}`).toLowerCase());
     if (canon) {
       const exact = pick(canon);
-      if (exact) return exact;
+      if (exact) return finish(exact);
       const group = canon === "morning" || canon === "afternoon" ? "day" : canon === "evening" ? "night" : undefined;
-      if (group) return pick(group) ?? place.image;
+      if (group) return finish(pick(group));
     }
   }
-  return place.image;
+  return finish();
 }
 
 async function resolveScene(ctx: C): Promise<{ state: SceneState; placeDef?: PlaceDef; fromClock: boolean }> {
-  const stored = await readStored(ctx);
+  const [stored, placeMedia, castMedia] = await Promise.all([readStored(ctx), ctx.state.get("placeMedia"), ctx.state.get("castMedia")]);
   const rawPart = (await readValues(ctx.use.providers)).get("part");
   const part = typeof rawPart === "string" ? rawPart : null;
   const timeOfDay = part ?? stored.timeOfDay;
   const placeDef = stored.place ? ctx.settings.places.find((p) => p.id === stored.place) : undefined;
   const present: PresentPerson[] = stored.present.map((id) => {
     const person = ctx.settings.cast.find((p) => p.id === id);
+    const over = castMedia[id];
     const expression = stored.expressions[id];
-    const image = (person && expression ? person.expressions.find((e) => e.id === expression)?.image : undefined) || person?.image;
+    const exprImg = expression ? (over?.expressions[expression.toLowerCase()] ?? person?.expressions.find((e) => e.id === expression)?.image) : undefined;
+    const image = exprImg || over?.image || person?.image;
     return { id, name: person?.name ?? id, aliases: person?.aliases ?? [], ...(image ? { image } : {}), ...(expression ? { expression } : {}) };
   });
-  const backdrop = resolveBackdrop(ctx, placeDef, timeOfDay);
+  const baseMedia = resolvePlaceMedia(ctx, placeDef, timeOfDay);
+  const pOver = stored.place ? placeMedia[stored.place] : undefined;
+  const backdrop = pOver?.backdrop ?? baseMedia.backdrop;
+  const foreground = pOver?.foreground === null ? undefined : (pOver?.foreground ?? baseMedia.foreground);
   return {
     placeDef,
     fromClock: part !== null,
@@ -123,6 +136,7 @@ async function resolveScene(ctx: C): Promise<{ state: SceneState; placeDef?: Pla
       timeOfDay,
       mood: stored.mood,
       ...(backdrop ? { backdrop } : {}),
+      ...(foreground ? { foreground } : {}),
       present,
     },
   };
@@ -161,9 +175,9 @@ function summarize(ctx: C, curr: SceneState, forJudge: boolean, showTime: boolea
   ].filter(Boolean).join(" | ");
 }
 
-const sceneCard = (title: string, image: string | undefined, text: string | undefined, rows: { name: Text; value: Text }[]) => ({
+const sceneCard = (title: string, image: string | undefined, text: string | undefined, rows: { name: Text; value: Text }[], foreground?: string) => ({
   place: "scene" as const,
-  block: { type: "card" as const, title, ...(image ? { image } : {}), ...(text ? { text } : {}), rows },
+  block: { type: "card" as const, title, ...(image ? { image } : {}), ...(foreground ? { media: { kind: "image" as const, src: foreground } } : {}), ...(text ? { text } : {}), rows },
 });
 
 /** Tracks the current scene, time-of-day backdrop, mood and characters present for stage-capable clients. */
@@ -210,6 +224,25 @@ export default definePlugin({ id: "official.scene", uses, state, settings })
       }
       return commitState(ctx, before, { ...before, present: nextPresent, expressions: nextExpressions, mood: mood !== undefined ? (mood || null) : before.mood });
     },
+    async setMedia({ place, backdrop, foreground, person, expression, portrait }, ctx) {
+      if (place && (backdrop || foreground !== undefined)) {
+        const found = ctx.settings.places.length ? matchEntry(ctx.settings.places, place) : undefined;
+        if (ctx.settings.places.length && !found) throw fail("invalid_input", `Unknown place "${place}"`);
+        const pid = found?.id ?? place;
+        const cur = await ctx.state.get("placeMedia");
+        const prev = cur[pid] ?? {};
+        await ctx.state.set("placeMedia", { ...cur, [pid]: { ...prev, ...(backdrop ? { backdrop: checkImg(backdrop) } : {}), ...(foreground !== undefined ? { foreground: foreground ? checkImg(foreground) : null } : {}) } });
+      }
+      if (person && portrait) {
+        const cid = resolvePersonId(ctx, person);
+        const ref = checkImg(portrait);
+        const cur = await ctx.state.get("castMedia");
+        const prev = cur[cid] ?? { expressions: {} };
+        const next = expression ? { ...prev, expressions: { ...prev.expressions, [expression.toLowerCase()]: ref } } : { ...prev, image: ref };
+        await ctx.state.set("castMedia", { ...cur, [cid]: next });
+      }
+      return null;
+    },
   })
   .provide(facts, {
     async tell(_, ctx): Promise<Record<string, string>> {
@@ -239,7 +272,7 @@ export default definePlugin({ id: "official.scene", uses, state, settings })
         ...(curr.mood ? [{ name: { key: "mood" }, value: curr.mood }] : []),
       ];
       return [
-        sceneCard(curr.placeName ?? curr.place ?? "", curr.backdrop, placeDef?.about, rows),
+        sceneCard(curr.placeName ?? curr.place ?? "", curr.backdrop, placeDef?.about, rows, curr.foreground),
         ...curr.present.map((person) => {
           const def = ctx.settings.cast.find((p) => p.id === person.id);
           const label = exprLabel(ctx, person.id, person.expression);

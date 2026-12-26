@@ -21,6 +21,7 @@
     "aliases": ["bronze doors", "tomb doors", "barrow entrance"],
     "about": "Heavy bronze doors halfway up the marsh hill, their wax seals cracked from within.",
     "image": { "image": "bronze-tomb-doors.webp" },
+    "foreground": { "image": "fg-crypt-mist.webp" },
     "mood": "ominous"
   },
   {
@@ -29,6 +30,7 @@
     "aliases": ["lamp hall", "sconce gallery"],
     "about": "First subterranean gallery lined with thirty-six pairs of cold bronze wall sconces and trimmed wick markers.",
     "image": { "image": "hall-of-lamps.webp" },
+    "foreground": { "image": "fg-crypt-mist.webp" },
     "mood": "tense"
   },
   {
@@ -37,6 +39,7 @@
     "aliases": ["choir", "vaulted crypt"],
     "about": "Vaulted limestone crypt lined with hooded stone effigies and drifting blue-tinted mist.",
     "image": { "image": "choir-gallery.webp" },
+    "foreground": { "image": "fg-crypt-mist.webp" },
     "mood": "dread"
   },
   {
@@ -45,6 +48,7 @@
     "aliases": ["throne", "inner chamber", "Marsh King's hall"],
     "about": "Pillared stone sanctum centered on a smoking bronze oil brazier before the Marsh King's ancient throne.",
     "image": { "image": "throne-room.webp" },
+    "foreground": { "image": "fg-crypt-mist.webp" },
     "mood": "grim"
   }
 ]

@@ -2,25 +2,54 @@
   {
     "id": "mid-harbor",
     "name": "中港栈桥",
-    "aliases": ["栈桥", "主码头", "中港", "无声栈", "盐市"],
+    "aliases": ["栈桥", "主码头", "中港", "盐市"],
     "about": "湿滑青石码头与木栈桥隐没在浓雾里，冷光与琥珀栈灯在海风中微微摇曳。",
     "image": { "image": "harbor-piers-fog.webp" },
+    "foreground": { "image": "fg-harbor-mist.webp" },
     "mood": "浓雾"
+  },
+  {
+    "id": "soundless-inn",
+    "name": "无声酒馆",
+    "aliases": ["无声栈", "酒馆", "暗巷酒馆"],
+    "about": "墙缝塞满吸音雾菌的中港低矮酒馆，门一合上便将外头海雾与耳目彻底隔绝。",
+    "image": { "image": "soundless-inn.webp" },
+    "mood": "低沉"
   },
   {
     "id": "clocktower",
     "name": "上城潮汐钟塔",
-    "aliases": ["钟塔", "公会塔", "上城", "议会厅", "封档库"],
+    "aliases": ["钟塔", "公会塔", "上城", "议会厅"],
     "about": "矗立在海雾悬崖上的石砌钟塔，黄铜潮汐钟盘记录着每一次退潮与警钟。",
     "image": { "image": "tide-clocktower.webp" },
+    "foreground": { "image": "fg-harbor-mist.webp" },
     "mood": "肃穆"
+  },
+  {
+    "id": "guild-archive",
+    "name": "验潮公会密档库",
+    "aliases": ["封档库", "密档库", "档案室", "公会档案库"],
+    "about": "公会塔底潮湿的石拱密档库，橡木书架间塞满海图、黄铜潮仪与锁闭铁栅。",
+    "image": { "image": "guild-archive.webp" },
+    "foreground": { "image": "fg-harbor-mist.webp" },
+    "mood": "幽静"
+  },
+  {
+    "id": "tide-seal-gate",
+    "name": "封潮闸门与褪水阶",
+    "aliases": ["封潮闸门", "褪水阶", "崖口关卡", "铁闸"],
+    "about": "扼守下潮区通道的锈蚀铁闸与刻满撤离水位的青石阶，石阶尽头直坠翻涌海雾。",
+    "image": { "image": "tide-seal-gate.webp" },
+    "foreground": { "image": "fg-harbor-mist.webp" },
+    "mood": "紧绷"
   },
   {
     "id": "undertow",
     "name": "下潮区沉没遗迹",
-    "aliases": ["下潮区", "褪水阶", "回声廊", "骨拱门", "沉钟堂", "隐潮窟"],
+    "aliases": ["下潮区", "回声廊", "骨拱门", "沉钟堂", "隐潮窟"],
     "about": "海水退过第九十级石阶才显露的半沉巨石拱廊与幽冷潮池。",
     "image": { "image": "undertow-ruins.webp" },
+    "foreground": { "image": "fg-harbor-mist.webp" },
     "mood": "诡谲"
   }
 ]

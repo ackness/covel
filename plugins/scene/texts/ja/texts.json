@@ -3,6 +3,7 @@
   "settings.places.aliases": "別名",
   "settings.places.about": "説明",
   "settings.places.image": "背景画像",
+  "settings.places.foreground": "前景レイヤー",
   "settings.places.images": "時間帯別の背景画像",
   "settings.places.mood": "既定の雰囲気",
   "settings.cast.name": "名前",

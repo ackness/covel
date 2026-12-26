@@ -3,6 +3,7 @@
   "settings.places.aliases": "Другие названия",
   "settings.places.about": "Описание",
   "settings.places.image": "Фон",
+  "settings.places.foreground": "Передний слой",
   "settings.places.images": "Фоны по времени суток",
   "settings.places.mood": "Настроение по умолчанию",
   "settings.cast.name": "Имя",

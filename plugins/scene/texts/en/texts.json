@@ -3,6 +3,7 @@
   "settings.places.aliases": "Aliases",
   "settings.places.about": "Description",
   "settings.places.image": "Backdrop",
+  "settings.places.foreground": "Foreground layer",
   "settings.places.images": "Time-of-day backdrops",
   "settings.places.mood": "Default mood",
   "settings.cast.name": "Name",

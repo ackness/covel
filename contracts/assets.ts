@@ -10,6 +10,9 @@ export type AssetKind = z.infer<typeof assetKindSchema>;
 export const assetStatusSchema = z.enum(["pending", "ready", "failed"]);
 export type AssetStatus = z.infer<typeof assetStatusSchema>;
 
+export const assetTagSchema = z.string().trim().min(1).max(40);
+export const assetTagsSchema = z.array(assetTagSchema).max(16);
+
 export const assetInfoSchema = z.object({
   id: assetIdSchema,
   kind: assetKindSchema,
@@ -17,6 +20,7 @@ export const assetInfoSchema = z.object({
   mime: z.string().optional(),
   bytes: z.int().min(0).optional(),
   label: z.string().optional(),
+  tags: assetTagsSchema.optional(),
   gameId: z.string().optional(),
   reason: z.string().optional(),
   createdAt: z.string(),
@@ -30,6 +34,7 @@ export const assets = defineContract("assets@1", {
       input: z.object({
         kind: assetKindSchema,
         label: z.string().trim().min(1).max(120).optional(),
+        tags: assetTagsSchema.optional(),
         gameId: z.string().trim().min(1).max(120).optional(),
       }),
       output: assetInfoSchema,
@@ -44,6 +49,7 @@ export const assets = defineContract("assets@1", {
         mime: z.string().trim().min(1).max(80).optional(),
         data: z.string().min(1),
         label: z.string().trim().min(1).max(120).optional(),
+        tags: assetTagsSchema.optional(),
         gameId: z.string().trim().min(1).max(120).optional(),
       }),
       output: assetInfoSchema,
@@ -74,6 +80,7 @@ export const assets = defineContract("assets@1", {
           gameId: z.string().optional(),
           kind: assetKindSchema.optional(),
           status: assetStatusSchema.optional(),
+          tag: assetTagSchema.optional(),
         })
         .nullable()
         .default(null),

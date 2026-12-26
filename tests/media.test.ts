@@ -187,8 +187,11 @@ test("detectAssetMime and AssetStore enforce MIME allowlist, quotas, path/symlin
       lstatSync(p) { if (triggerStat && p === psIndex) { triggerStat = false; throw Object.assign(new Error("EIO post"), { code: "EIO" }); } return lstatSync(p); },
     },
   });
-  const committed = psStore.put({ kind: "image", data: TINY_PNG, label: "ok" });
+  const committed = psStore.put({ kind: "image", data: TINY_PNG, label: "ok", tags: ["Sprite", "Dara", "sprite"] });
   assert.deepEqual(createAssetStore(psDir).read(committed.id)?.bytes, TINY_PNG);
+  assert.deepEqual(createAssetStore(psDir).info(committed.id)?.tags, ["Sprite", "Dara", "sprite"]);
+  assert.equal(createAssetStore(psDir).list({ tag: "dara" }).items.length, 1);
+  assert.equal(createAssetStore(psDir).list({ tag: "missing" }).items.length, 0);
 });
 
 test("late-arriving assets across branches/restore and sandboxed assets@1 contract boundaries", async (t) => {

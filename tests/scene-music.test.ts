@@ -290,4 +290,23 @@ test("music@1 supports agent/player manual switch, semantic tags, one-shot cues,
   assert.ok((await h.game.call("kernel@1/undo", null)).ok);
   assert.equal((await curMusic()).mode, "muted");
   assert.equal(await soundOf(), undefined);
+
+  // Runtime plugin registration (e.g. live audio generator with pending/ready asset-...) + undo survival.
+  assert.ok((await h.game.call("music@1/register", { id: "live-theme", title: "Live Storm", asset: "asset-deadbeef", tags: ["live", "storm"], loop: true, play: true })).ok);
+  assert.equal((await curMusic()).track, "live-theme");
+  assert.deepEqual(await soundOf(), { type: "sound", asset: "asset-deadbeef", loop: true });
+  assert.equal((await h.game.call("music@1/register", { id: "bad", asset: "https://evil.example/x.mp3" })).ok, false);
+  assert.ok((await h.game.call("kernel@1/undo", null)).ok);
+  assert.equal((await curMusic()).mode, "muted");
+
+  // Scene foreground layer + runtime scene@1/setMedia (backdrop, foreground, cast portrait/expression).
+  assert.ok((await h.game.call("scene@1/setMedia", { place: "harbor", backdrop: "asset-bg112233", foreground: "asset-fg112233" })).ok);
+  const s1 = await currentScene(h.game);
+  assert.equal(s1.backdrop, "asset-bg112233");
+  assert.equal(s1.foreground, "asset-fg112233");
+  const placeBlock = (await h.viewsOf(h.game, "en", "scene"))[0]!.block;
+  assert.ok(placeBlock.type === "card" && placeBlock.media?.kind === "image" && placeBlock.media.src === "asset-fg112233");
+  assert.ok((await h.game.call("scene@1/setMedia", { place: "harbor", foreground: "" })).ok);
+  assert.equal((await currentScene(h.game)).foreground, undefined);
+  assert.equal((await h.game.call("scene@1/setMedia", { place: "harbor", backdrop: "https://evil.example/a.png" })).ok, false);
 });

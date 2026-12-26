@@ -6,8 +6,8 @@
     "about": "Second-floor homeroom facing the harbor; chalk dust floats across the window desks in the morning sea breeze.",
     "image": "haruka-academy/classroom-2b-day.webp",
     "images": [
-      { "id": "day", "image": "haruka-academy/classroom-2b-day.webp" },
-      { "id": "night", "image": "haruka-academy/classroom-2b-night.webp" }
+      { "id": "day", "image": "haruka-academy/classroom-2b-day.webp", "foreground": "haruka-academy/fg-spring-breeze.webp" },
+      { "id": "night", "image": "haruka-academy/classroom-2b-night.webp", "foreground": "haruka-academy/fg-twilight-glow.webp" }
     ],
     "mood": "Sea-breeze morning"
   },
@@ -17,6 +17,10 @@
     "aliases": ["Clubroom", "Lit Club"],
     "about": "A sunlit corner room with worn wooden desks, stacks of Spring Mint back issues, and open windows over the sakura slope and harbor.",
     "image": "haruka-academy/literature-clubroom.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/literature-clubroom.webp", "foreground": "haruka-academy/fg-spring-breeze.webp" },
+      { "id": "night", "image": "haruka-academy/literature-clubroom-night.webp", "foreground": "haruka-academy/fg-twilight-glow.webp" }
+    ],
     "mood": "Quiet and sunlit"
   },
   {
@@ -50,8 +54,8 @@
     "about": "The concrete breakwater below the cherry-lined slope where students sit after club hours to watch ferries cross Seireki Bay.",
     "image": "haruka-academy/sakurazaka-seawall-day.webp",
     "images": [
-      { "id": "day", "image": "haruka-academy/sakurazaka-seawall-day.webp" },
-      { "id": "night", "image": "haruka-academy/sakurazaka-seawall-night.webp" }
+      { "id": "day", "image": "haruka-academy/sakurazaka-seawall-day.webp", "foreground": "haruka-academy/fg-spring-breeze.webp" },
+      { "id": "night", "image": "haruka-academy/sakurazaka-seawall-night.webp", "foreground": "haruka-academy/fg-twilight-glow.webp" }
     ],
     "mood": "Salt wind and waves"
   },

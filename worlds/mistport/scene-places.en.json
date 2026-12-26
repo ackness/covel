@@ -2,25 +2,54 @@
   {
     "id": "mid-harbor",
     "name": "Mid-Harbor Piers",
-    "aliases": ["pier", "Main Pier", "harbor", "Soundless Inn", "Salt Market"],
+    "aliases": ["pier", "Main Pier", "harbor", "Salt Market"],
     "about": "Wet cobblestone wharves and timber jetties shrouded in rolling fog under warm pier lamps.",
     "image": { "image": "harbor-piers-fog.webp" },
+    "foreground": { "image": "fg-harbor-mist.webp" },
     "mood": "foggy"
+  },
+  {
+    "id": "soundless-inn",
+    "name": "The Soundless Inn",
+    "aliases": ["Soundless Inn", "tavern", "inn"],
+    "about": "Low Mid-Harbor dockside tavern lined with sound-absorbing fog fungus and warm frosted oil lamps.",
+    "image": { "image": "soundless-inn.webp" },
+    "mood": "hushed"
   },
   {
     "id": "clocktower",
     "name": "Upper City Tide Clocktower",
-    "aliases": ["Clocktower", "Guild Tower", "Upper City", "Council Hall", "Sealed Archive"],
+    "aliases": ["Clocktower", "Guild Tower", "Upper City", "Council Hall"],
     "about": "Stone Gothic spire overlooking the sea-mist cliff, its brass tide-dial marking every ebb and warning bell.",
     "image": { "image": "tide-clocktower.webp" },
+    "foreground": { "image": "fg-harbor-mist.webp" },
     "mood": "solemn"
+  },
+  {
+    "id": "guild-archive",
+    "name": "Tide-Reader Sealed Archive",
+    "aliases": ["Sealed Archive", "Guild Archive", "archive", "library"],
+    "about": "Vaulted damp stone archive beneath Guild Tower packed with sea-charts, brass astrolabes, and locked iron grilles.",
+    "image": { "image": "guild-archive.webp" },
+    "foreground": { "image": "fg-harbor-mist.webp" },
+    "mood": "quiet"
+  },
+  {
+    "id": "tide-seal-gate",
+    "name": "Tide-Seal Gate & Drawdown Steps",
+    "aliases": ["Tide-Seal Gate", "Drawdown Steps", "checkpoint", "gate"],
+    "about": "Rusted cliffside portcullis guarding the wet carved stone steps that descend into the sunken Undertow.",
+    "image": { "image": "tide-seal-gate.webp" },
+    "foreground": { "image": "fg-harbor-mist.webp" },
+    "mood": "tense"
   },
   {
     "id": "undertow",
     "name": "The Undertow Ruins",
-    "aliases": ["Undertow", "Drawdown Steps", "Echo Gallery", "Bone Arch", "Sunken Bell Hall", "Hidden Grotto"],
+    "aliases": ["Undertow", "Echo Gallery", "Bone Arch", "Sunken Bell Hall", "Hidden Grotto"],
     "about": "Half-submerged megalithic arches and tidal pools exposed only when the sea withdraws past step ninety.",
     "image": { "image": "undertow-ruins.webp" },
+    "foreground": { "image": "fg-harbor-mist.webp" },
     "mood": "eerie"
   }
 ]

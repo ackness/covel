@@ -215,6 +215,7 @@ export function StageView({ world, scene, steps, preview, screenGen, busy = fals
   const activeSpeaker = current?.speaker ? norm(current.speaker) : "";
   const hasMatch = activeSpeaker !== "" && castCards.some((c) => norm(c.title) === activeSpeaker);
   const bgRef = placeCard?.image ?? world?.cover;
+  const fgRef = placeCard?.media?.kind === "image" ? placeCard.media.src : undefined;
   const [bgStack, setBgStack] = useState<{ prev?: string; current?: string }>({ current: bgRef });
   useEffect(() => {
     setBgStack((prev) => (prev.current === bgRef ? prev : { prev: prev.current, current: bgRef }));
@@ -256,31 +257,12 @@ export function StageView({ world, scene, steps, preview, screenGen, busy = fals
       )}
     >
       {/* Full-Canvas Crossfading Stage Viewport & Backdrop (keeps prior backdrop underneath to avoid flash) */}
-      <div
-        data-slot="stage-viewport"
-        className="stage-backdrop pointer-events-none absolute inset-0 z-0 overflow-hidden"
-        aria-hidden="true"
-      >
+      <div data-slot="stage-viewport" className="stage-backdrop pointer-events-none absolute inset-0 z-0 overflow-hidden" aria-hidden="true">
         {bgStack.prev && bgStack.prev !== bgStack.current ? (
-          <AssetImage
-            key={`prev:${bgStack.prev}`}
-            assetRef={bgStack.prev}
-            alt=""
-            loadingLabel={loadingLabel}
-            failedLabel={failedLabel}
-            className="stage-bg absolute inset-0 size-full object-cover"
-          />
+          <AssetImage key={`prev:${bgStack.prev}`} assetRef={bgStack.prev} alt="" loadingLabel={loadingLabel} failedLabel={failedLabel} className="stage-bg absolute inset-0 size-full object-cover" />
         ) : null}
         {bgStack.current ? (
-          <AssetImage
-            key={`cur:${bgStack.current}`}
-            assetRef={bgStack.current}
-            alt=""
-            data-slot="stage-backdrop"
-            loadingLabel={loadingLabel}
-            failedLabel={failedLabel}
-            className="stage-bg anim-backdrop absolute inset-0 size-full object-cover"
-          />
+          <AssetImage key={`cur:${bgStack.current}`} assetRef={bgStack.current} alt="" data-slot="stage-backdrop" loadingLabel={loadingLabel} failedLabel={failedLabel} className="stage-bg anim-backdrop absolute inset-0 size-full object-cover" />
         ) : null}
         <div className="stage-scrim absolute inset-0 [background:var(--stage-scrim)]" />
       </div>
@@ -401,6 +383,13 @@ export function StageView({ world, scene, steps, preview, screenGen, busy = fals
           );
         })}
       </div>
+
+      {/* Optional transparent foreground depth layer rendered in front of cast and behind HUD/dialogue */}
+      {fgRef ? (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[15] overflow-hidden">
+          <AssetImage key={`fg:${fgRef}`} assetRef={fgRef} alt="" loadingLabel="" failedLabel="" className="anim-backdrop size-full object-cover" />
+        </div>
+      ) : null}
 
       {/* Theme-Driven Visual-Novel Dialogue Box & Controls */}
       <div className="stage-reader relative z-20 px-3 pb-3 pt-2 sm:px-5 sm:pb-4">
