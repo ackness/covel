@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ShownStep } from "../web/messages.ts";
 import { decideSaveWrite, type BrowserSaveRecord, type SavedFile, type SavedStep } from "../web/shared/browser-saves.ts";
 import { formatStoryMarkdown, markdownFilename } from "../web/shared/export-markdown.ts";
+import { defaultTranslateTarget, worldHasLanguage } from "../web/shared/format.ts";
 import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/shared/reading.ts";
 import { isModelFailure, noticeDetail, restoreStoppedDraft } from "../web/shared/session-notice.ts";
 import { createSoundPlayer, getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "../web/shared/sound.ts";
@@ -293,4 +294,25 @@ test("session-notice helpers preserve drafts on stop, classify model failures, a
   assert.equal(noticeDetail({ code: "not_allowed", message: "Public mode disabled", retryable: false }, "Not allowed"), "Public mode disabled");
   assert.equal(noticeDetail({ code: "unavailable", message: "Service unavailable", retryable: false }, "Service unavailable"), undefined);
   assert.equal(noticeDetail({ code: "cancelled", message: "Cancelled by user", retryable: false }, "Cancelled"), undefined);
+});
+
+test("worldHasLanguage & defaultTranslateTarget handle exact/prefix matches and smart translate defaults", () => {
+  assert.equal(worldHasLanguage(undefined, "zh"), true);
+  assert.equal(worldHasLanguage([], "zh"), true);
+  assert.equal(worldHasLanguage(["en"], "en"), true);
+  assert.equal(worldHasLanguage(["en"], "en-US"), true);
+  assert.equal(worldHasLanguage(["ZH-cn"], "zh"), true);
+  assert.equal(worldHasLanguage(["zh"], "zh-CN"), true);
+  assert.equal(worldHasLanguage(["en"], "zh"), false);
+  assert.equal(worldHasLanguage(["en"], "zh-CN"), false);
+
+  const langs = ["en", "zh", "ja", "ru"];
+  assert.equal(defaultTranslateTarget(["en"], "zh", langs), "zh");
+  assert.equal(defaultTranslateTarget(["en"], "zh-CN", langs), "zh");
+  assert.equal(defaultTranslateTarget(["en"], "en", langs), "zh");
+  assert.equal(defaultTranslateTarget(["en", "zh"], "zh", langs), "ja");
+  assert.equal(defaultTranslateTarget(["en", "zh", "ja", "ru"], "zh", langs), "en");
+  assert.equal(defaultTranslateTarget(["en"], "fr", langs), "zh");
+  assert.equal(defaultTranslateTarget(undefined, "en", langs), "zh");
+  assert.equal(defaultTranslateTarget([], "zh", ["zh"]), "zh");
 });

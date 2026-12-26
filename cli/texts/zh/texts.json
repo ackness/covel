@@ -241,6 +241,7 @@
   "author_create": "创作新世界",
   "author_revise": "修改世界",
   "author_translate": "翻译世界",
+  "world_lang_mismatch": "这个世界还没有当前界面语言的翻译。",
   "author_prompt": "描述你想游玩的世界设定",
   "author_request": "你想修改或补充什么？",
   "author_slug": "世界 ID（可选）",

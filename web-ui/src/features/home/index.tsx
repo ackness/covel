@@ -6,6 +6,7 @@ import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
+import { worldHasLanguage } from "@/lib/headless.ts";
 import type { AuthorMode } from "@/features/world-author/index.tsx";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -267,6 +268,20 @@ export default function HomeView() {
 
               {world.problem ? <Alert variant="destructive" data-slot="world-problem">{world.problem}</Alert> : null}
               {startError ? <Alert variant="destructive" data-slot="start-error">{startError}</Alert> : null}
+              {canEditWorld && !worldHasLanguage(world.languages, language) ? (
+                <Alert
+                  variant="info"
+                  className="items-center"
+                  action={
+                    <Button variant="secondary" size="xs" onClick={() => setAuthorMode("translate")}>
+                      <Languages aria-hidden="true" />
+                      {t("author_translate")}
+                    </Button>
+                  }
+                >
+                  {t("world_lang_mismatch")}
+                </Alert>
+              ) : null}
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 {latestForWorld ? (

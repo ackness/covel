@@ -171,6 +171,20 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   await page.locator('[data-slot="home-hero"] h1', { hasText: "A brass observatory" }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Edit world" }).waitFor({ state: "visible" });
 
+  // Editable English-only world viewed in zh shows mismatch alert + Translate button that pre-selects zh.
+  const zhApp = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "zh-CN" });
+  await zhApp.page.locator('[data-slot="world-selector"] button[data-world-id="cloud-lens"]').click();
+  const mismatchAlert = zhApp.page.locator('[data-slot="home-hero-body"] [data-slot="alert"]');
+  await mismatchAlert.waitFor({ state: "visible" });
+  await mismatchAlert.getByRole("button", { name: "\u7ffb\u8bd1\u4e16\u754c" }).click();
+  const zhAuthorDlg = zhApp.page.locator('[data-slot="world-author"]');
+  await zhAuthorDlg.waitFor({ state: "visible" });
+  assert.match((await zhAuthorDlg.locator("#author-language").textContent()) ?? "", /\(zh\)/);
+  await zhAuthorDlg.getByRole("button", { name: "\u53d6\u6d88" }).click();
+  await zhAuthorDlg.waitFor({ state: "detached" });
+  await zhApp.assertClean();
+  await zhApp.page.close();
+
   // Open World Editor, edit title/summary and a plugin SchemaForm field, verify edits survive tab toggles, run Check (0 problems).
   await page.getByRole("button", { name: "Edit world" }).click();
   const editorDlg = page.locator('[data-slot="world-editor-dialog"]');

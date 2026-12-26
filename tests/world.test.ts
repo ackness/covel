@@ -344,6 +344,8 @@ test("theme.json declarative settings, gameplay packs, and 100% Russian i18n cov
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts });
   const web = await startWeb(clean, { kernel, hasModel: false, packs });
   const zhStart = (await web.get<Start>("/start?language=zh")).body;
+  const mistportLangs = zhStart.worlds.find((w) => w.id === "mistport")?.languages ?? [];
+  assert.equal(mistportLangs.includes("en") && mistportLangs.includes("zh"), true);
   assert.deepEqual(zhStart.worlds.find((w) => w.id === "lantern-pack")?.themeSettings, { vignette: false, columnWidth: 72, ornament: "minimal", glowColor: "#336699" });
   assert.equal(zhStart.themes.find((th) => th.id === "lantern-pack")?.settings?.glowColor?.default, "#ffaa00");
   assert.equal("settings" in zhStart.themes.find((th) => th.id === "plain-theme")!, false);

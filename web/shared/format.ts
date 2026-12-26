@@ -54,3 +54,32 @@ export function initialWorld(info: Pick<Start, "worlds" | "games">, selected?: s
   const byId = (id?: string | null) => info.worlds.find((w) => w.id === id);
   return byId(selected) ?? info.games.map((g) => byId(g.world)).find(Boolean) ?? info.worlds[0];
 }
+
+function baseLanguage(code: string): string {
+  return code.trim().toLowerCase().split(/[-_]/)[0] ?? "";
+}
+
+/** True when a world already has a title in `uiLanguage` (exact or base-language match), or when languages are unknown. */
+export function worldHasLanguage(worldLanguages: readonly string[] | undefined, uiLanguage: string): boolean {
+  if (!worldLanguages?.length) return true;
+  const target = uiLanguage.trim().toLowerCase();
+  const targetBase = baseLanguage(target);
+  if (!targetBase) return true;
+  return worldLanguages.some((code) => {
+    const norm = code.trim().toLowerCase();
+    return norm === target || baseLanguage(norm) === targetBase;
+  });
+}
+
+/** Picks the default translation target: UI language if missing from the world, else first missing available language. */
+export function defaultTranslateTarget(
+  worldLanguages: readonly string[] | undefined,
+  uiLanguage: string,
+  available: readonly string[],
+): string {
+  const baseLang = available.includes(uiLanguage) ? uiLanguage : baseLanguage(uiLanguage);
+  if (!worldHasLanguage(worldLanguages, baseLang) && available.includes(baseLang)) return baseLang;
+  return available.find((code) => !worldHasLanguage(worldLanguages, code))
+    ?? available.find((code) => code !== baseLang)
+    ?? "zh";
+}

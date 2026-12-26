@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
+import { defaultTranslateTarget } from "@/lib/headless.ts";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
@@ -49,7 +50,7 @@ export default function WorldAuthorDialog({
   const baseLang = availableLangs.includes(language) ? language : language.split("-")[0]!.toLowerCase();
   const initialLang =
     mode === "translate"
-      ? (availableLangs.find((code) => code !== baseLang) ?? "zh")
+      ? defaultTranslateTarget(world?.languages, language, availableLangs)
       : (availableLangs.includes(baseLang) ? baseLang : "en");
 
   const [prompt, setPrompt] = useState("");

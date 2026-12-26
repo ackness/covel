@@ -312,7 +312,7 @@ export function createWeb(options: WebOptions) {
       return {
         ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
         ...(themeSettings && Object.keys(themeSettings).length > 0 ? { themeSettings } : {}),
-        main: w.main!, plugins: w.plugins,
+        main: w.main!, plugins: w.plugins, languages: Object.keys(w.title),
         ...(canAuthorWorlds && isEditableWorldPack(w.folder, packsDir) ? { editable: true } : {}),
         extensions: all.filter((extension) => extension.extends === w.id).map(choice),
       };

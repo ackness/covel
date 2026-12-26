@@ -241,6 +241,7 @@
   "author_create": "Create world",
   "author_revise": "Revise world",
   "author_translate": "Translate world",
+  "world_lang_mismatch": "This world is not yet translated into your current interface language.",
   "author_prompt": "Describe the world you want to play",
   "author_request": "What would you like to change?",
   "author_slug": "World ID (optional)",

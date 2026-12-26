@@ -241,6 +241,7 @@
   "author_create": "新しい世界を作る",
   "author_revise": "世界を修正",
   "author_translate": "世界を翻訳",
+  "world_lang_mismatch": "この世界には現在の表示言語の翻訳がまだありません。",
   "author_prompt": "遊びたい世界のアイデアを入力",
   "author_request": "何を変更・追加しますか？",
   "author_slug": "世界 ID（任意）",
