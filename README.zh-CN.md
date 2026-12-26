@@ -38,7 +38,7 @@ node web/serve.ts        # 打开 http://localhost:3300
 - **`last-train`**（《十一月的末班车》，`midnight-dossier` 主题）：密闭灾变求生，包含世界时间、失败时钟、递增检定难度、人物/势力关系图、任务时限、隧道场景与地铁环境音。
 - **`haruka-academy`**（《遥风学园：海风文化祭》，`breeze-stage` 主题）：视觉小说风校园故事，包含对话叙述（`official.narrator-dialogue`）、昼夜背景立绘、好感度等级、隐藏选项、纪念小物背包与海风黄昏环境音。
 
-任何世界都可以按默认配置两步开局，也可以在首页展开**自定义玩法与插件**（或在命令行使用 `--gameplay`、`--plugins`、`--without`），在四套纯数据玩法包（`story`、`tabletop-rpg`、`visual-novel`、`chronicle`）以及五种官方叙述插件（`official.narrator`、`official.narrator-dialogue`、`official.narrator-cast`、`official.narrator-gm`、`official.narrator-spectator`）之间自由组合。游玩时可在**阅读**（支持安全 GFM Markdown、思考过程折叠、备选回复、图片灯箱及 BGM 平滑淡入淡出/避让）与**舞台**（含沉浸全屏）视图间无缝切换，按 `Ctrl/Cmd+K` 打开命令面板，拖拽调节或浮动停靠**侧栏面板**（含可缩放拖拽的关系图），导出 Markdown 故事记录，并通过插件驱动的一次性交互表单完成各类操作。
+任何世界都可以按默认配置两步开局，也可以在首页展开**自定义玩法与插件**（或在命令行使用 `--gameplay`、`--plugins`、`--without`），在八套纯数据玩法包（`story`、`tabletop-rpg`、`visual-novel`、`chronicle`、`minimal`、`ensemble`、`gm`、`spectator`）以及五种官方叙述插件（`official.narrator`、`official.narrator-dialogue`、`official.narrator-cast`、`official.narrator-gm`、`official.narrator-spectator`）之间自由组合。游玩时可在**阅读**（支持安全 GFM Markdown、思考过程折叠、备选回复、图片灯箱及 BGM 平滑淡入淡出/避让）与**舞台**（含沉浸全屏）视图间无缝切换，按 `Ctrl/Cmd+K` 打开命令面板，拖拽调节或浮动停靠**侧栏面板**（含可缩放拖拽的关系图），导出 Markdown 故事记录，并通过插件驱动的一次性交互表单完成各类操作。
 
 ## 存档树、分支、派生新档与边玩边改
 

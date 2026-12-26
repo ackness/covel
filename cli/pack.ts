@@ -28,7 +28,7 @@ const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <i
   translate <id> <lang>      Translate an existing pure-data world pack into another language
 ${packHelp}
   --models <file>            Model configuration file for create/revise/translate
-  --gameplay <pack>          Gameplay pack for create (story, tabletop-rpg, visual-novel, chronicle)
+  --gameplay <pack>          Gameplay pack for create (story, tabletop-rpg, visual-novel, chronicle, minimal, ensemble, gm, spectator)
   --out <folder>             Target folder for import-sillytavern
   --lorebook <file>          Additional SillyTavern lorebook JSON to merge on import
   --id <slug>                Pack folder id for install, import-sillytavern or create

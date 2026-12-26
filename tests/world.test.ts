@@ -282,8 +282,8 @@ test("theme.json declarative settings, gameplay packs, and 100% Russian i18n cov
 
   // 2. Gameplay packs localization, applyGameplaySelection slot/exclusion/override rules, undo/save/restore, and CLI --gameplay.
   const gpList = loadGameplayPacks(packs);
-  assert.deepEqual(gpList.map((p) => p.id), ["story", "tabletop-rpg", "visual-novel", "chronicle"]);
-  for (const lang of ["en", "zh", "ja", "ru"]) assert.ok(describeGameplayPacks(packs, cliTexts, lang).every((i) => i.title && !i.title.startsWith("gameplay_")));
+  assert.deepEqual(gpList.map((p) => p.id), ["story", "tabletop-rpg", "visual-novel", "chronicle", "minimal", "ensemble", "gm", "spectator"]);
+  for (const lang of ["en", "zh", "ja", "ru"]) assert.ok(describeGameplayPacks(packs, cliTexts, lang).every((i) => i.title && !i.title.startsWith("gameplay_") && i.summary && !i.summary.startsWith("gameplay_")));
 
   const prog = await createProgram({ games: join(root, "gp.db"), packs: root, models: join(root, "none.json") });
   clean.add(() => prog.close());
@@ -301,6 +301,18 @@ test("theme.json declarative settings, gameplay packs, and 100% Russian i18n cov
   assert.ok((await rpgGame.call("main@1/respond", { text: "Check pack" })).ok && (await rpgGame.call("kernel@1/undo", null)).ok);
   const restored = await restore(prog.kernel, prog.packs, await save(prog.kernel, "rpg-game"));
   assert.ok(restored.plugins().some((p) => p.id === "official.combat-dnd" && p.on));
+  const minSel = applyGameplaySelection(mistport, prog.packs, { gameplay: "minimal" });
+  assert.deepEqual([minSel.main, minSel.plugins], ["official.narrator", ["official.narrator"]]);
+  const minGame = await prog.kernel.create({ id: "minimal-game", ...minSel });
+  await minGame.resume();
+  assert.deepEqual(minGame.plugins().filter((p) => p.on).map((p) => p.id), ["official.narrator"]);
+  assert.ok((await minGame.call("main@1/respond", { text: "Check minimal" })).ok);
+  const gmSel = applyGameplaySelection(mistport, prog.packs, { gameplay: "gm" });
+  assert.equal(gmSel.main, "official.narrator-gm");
+  const gmGame = await prog.kernel.create({ id: "gm-game", ...gmSel });
+  await gmGame.resume();
+  assert.ok(gmGame.plugins().some((p) => p.id === "official.narrator-gm" && p.on) && gmGame.plugins().some((p) => p.id === "official.plot" && p.on));
+  assert.ok((await gmGame.call("main@1/respond", { text: "Check gm" })).ok);
   assert.equal(applyGameplaySelection(mistport, prog.packs, { main: "official.narrator-dialogue" }).main, "official.narrator-dialogue");
   assert.throws(() => applyGameplaySelection(mistport, prog.packs, { plugins: [] }), { code: "invalid_input" });
   assert.throws(() => applyGameplaySelection(mistport, prog.packs, { plugins: ["official.narrator", "official.combat", "official.combat-dnd"] }), /one combat/);

@@ -31,7 +31,7 @@ if (args.help) {
   console.log(`Usage: node cli/play.ts [options]
   --world <id|folder>  Start in this world (default mistport)
   --with <id|folder>   Add an extension at the start (repeatable)
-  --gameplay <pack>    Start with a named gameplay pack (story, tabletop-rpg, visual-novel, chronicle)
+  --gameplay <pack>    Start with a named gameplay pack (story, tabletop-rpg, visual-novel, chronicle, minimal, ensemble, gm, spectator)
   --plugins <ids>      Override enabled plugins (comma-separated or repeatable)
   --without <ids>      Remove plugins from the starting set (comma-separated or repeatable)
   --game <name>        Open or create a named game (default "default")

@@ -52,5 +52,47 @@
       "official.journal",
       "official.guide"
     ]
+  },
+  {
+    "id": "minimal",
+    "main": "official.narrator",
+    "plugins": ["official.narrator"]
+  },
+  {
+    "id": "ensemble",
+    "main": "official.narrator-cast",
+    "plugins": [
+      "official.narrator-cast",
+      "official.bookkeeper",
+      "official.scene",
+      "official.relations",
+      "official.lore",
+      "official.journal"
+    ]
+  },
+  {
+    "id": "gm",
+    "main": "official.narrator-gm",
+    "plugins": [
+      "official.narrator-gm",
+      "official.bookkeeper",
+      "official.scene",
+      "official.relations",
+      "official.plot",
+      "official.lore",
+      "official.journal"
+    ]
+  },
+  {
+    "id": "spectator",
+    "main": "official.narrator-spectator",
+    "plugins": [
+      "official.narrator-spectator",
+      "official.bookkeeper",
+      "official.scene",
+      "official.relations",
+      "official.lore",
+      "official.journal"
+    ]
   }
 ]
