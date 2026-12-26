@@ -1,13 +1,17 @@
 {
   "gone": "Больше не актуально: {list}",
   "fallback_rules": "Ты ведёшь интерактивную историю на языке {language}. Напиши один лаконичный отрывок прозой или диалогом (Имя: \"...\") и остановись там, где игрок может действовать.",
+  "private_secrets": "Личные тайны, известные ТОЛЬКО {name} (не раскрывай напрямую, пока {name} сам не решит): {list}",
   "settings.cast.name": "Имя",
   "settings.cast.aliases": "Прозвища",
   "settings.cast.voice": "Голос",
+  "settings.cast.rules": "Правила",
+  "settings.cast.secrets": "Личные тайны",
   "settings.maxSpeakers": "Говорящих за ход",
   "settings.maxSpeakers.description": "Максимум персонажей, озвучиваемых отдельным вызовом за ход.",
   "settings.strategy": "Кто говорит следующим",
   "settings.strategy.description": "Отвечать сначала упомянутым персонажам или чередовать по очереди.",
   "settings.strategy.mention": "Сначала упомянутые",
-  "settings.strategy.round-robin": "По очереди"
+  "settings.strategy.round-robin": "По очереди",
+  "settings.strategy.smart": "Умный выбор (модель решений)"
 }

@@ -14,6 +14,17 @@ export const loreEntryViewSchema = z.object({
 });
 export type LoreEntryView = z.infer<typeof loreEntryViewSchema>;
 
+export const loreProfileSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  keys: z.array(z.string()),
+  text: z.string(),
+  voice: z.string().optional(),
+  rules: z.array(z.string()).default([]),
+  secrets: z.array(z.string()).default([]),
+});
+export type LoreProfile = z.infer<typeof loreProfileSchema>;
+
 const countsSchema = z.object({
   person: z.int().min(0),
   place: z.int().min(0),
@@ -63,6 +74,13 @@ export const lore = defineContract("lore@1", {
       output: z.null(),
       effect: "write",
       callers: ["player"],
+    },
+    profiles: {
+      description: "Read character profiles (including private secrets) for other plugins. Never callable by players or models.",
+      input: z.object({ ids: z.array(z.string()).optional() }).default({}),
+      output: z.array(loreProfileSchema),
+      effect: "read",
+      callers: ["plugin"],
     },
   },
 });

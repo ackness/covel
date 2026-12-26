@@ -13,6 +13,7 @@
   "settings.entries.text": "For the narrator",
   "settings.entries.about": "For the player",
   "settings.entries.image": "Picture",
+  "settings.entries.secrets": "Private secrets",
   "title": "Almanac",
   "filter_all": "All ({count})",
   "search_title": "Search: {query}",

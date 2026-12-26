@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, main, type Ctx } from "#kernel";
 import { after } from "#contracts/after";
+import { decision } from "#contracts/decision";
 import { diffFacts, facts } from "#contracts/facts";
+import { lore, type LoreProfile } from "#contracts/lore";
 import { messageSchema, model, type Message } from "#contracts/model";
 import { plot } from "#contracts/plot";
 import { review } from "#contracts/review";
@@ -12,14 +14,40 @@ const actorSchema = z.strictObject({
   name: z.string().trim().min(1),
   aliases: z.array(z.string().trim().min(1)).default([]),
   voice: z.string().trim().min(1).describe("Character personality, voice, and motivation"),
+  rules: z.array(z.string().trim().min(1)).default([]).describe("Roleplay rules for this character"),
+  secrets: z.array(z.string().trim().min(1)).default([]).describe("Private knowledge or hidden agenda known only to this character"),
 });
-type Actor = z.infer<typeof actorSchema>;
+type ResolvedActor = {
+  id: string;
+  name: string;
+  aliases: string[];
+  voice: string;
+  background?: string;
+  rules: string[];
+  secrets: string[];
+};
 
-const uses = { model, facts: every(facts), reviewers: every(review), after: every(after), scenes: every(scene), plots: every(plot) };
+const uses = {
+  model,
+  facts: every(facts),
+  reviewers: every(review),
+  after: every(after),
+  scenes: every(scene),
+  plots: every(plot),
+  lores: every(lore),
+  decisions: every(decision),
+};
 const state = {
   // Per-character append-only histories preserve provider prompt prefixes; `kind` isolates internal markers from character ids.
   talk: appendOnly(z.object({ kind: z.enum(["actor", "narrator"]).optional(), speaker: z.string(), message: messageSchema })),
-  log: appendOnly(z.object({ kind: z.enum(["news", "actor", "narrator"]).optional(), speaker: z.string(), text: z.string() })),
+  log: appendOnly(
+    z.object({
+      kind: z.enum(["news", "actor", "narrator"]).optional(),
+      speaker: z.string(),
+      text: z.string(),
+      present: z.array(z.string()).optional(),
+    }),
+  ),
   told: appendOnly(z.object({ kind: z.enum(["actor", "narrator"]).optional(), speaker: z.string(), changes: z.record(z.string(), z.string().nullable()) })),
   heard: z.record(z.string(), z.int().min(0)).default({}),
   lastSpeaker: z.string().nullable().default(null),
@@ -30,12 +58,14 @@ const settings = z
     world: z.string().optional().describe("Background and rules of the world"),
     cast: z.array(actorSchema).default([]).meta({ description: "Characters voiced individually", grows: true }),
     maxSpeakers: z.int().min(1).max(4).default(2).describe("Maximum characters who speak in a single turn").meta({ player: true }),
-    strategy: z.enum(["mention", "round-robin"]).default("mention").describe("How to pick who speaks next").meta({ player: true }),
+    strategy: z.enum(["mention", "round-robin", "smart"]).default("mention").describe("How to pick who speaks next").meta({ player: true }),
   })
   .refine(({ cast }) => new Set(cast.map((c) => c.id)).size === cast.length, "cast entries must have distinct ids");
 
 type C = Ctx<typeof uses, typeof state, typeof settings>;
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const uniq = (xs: readonly string[]) => xs.filter((x, i) => x.trim() && xs.findIndex((y) => same(x, y)) === i);
+const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 3)}...`);
 const isNews = (e: { kind?: string; speaker: string }) => (e.kind ? e.kind === "news" : e.speaker === "_news");
 const isNarrator = (e: { kind?: string; speaker: string }) => (e.kind ? e.kind === "narrator" : e.speaker === "_narrator");
 const isActor = (e: { kind?: string; speaker: string }, id: string) => (e.kind ? e.kind === "actor" && e.speaker === id : e.speaker === id);
@@ -46,31 +76,71 @@ export default definePlugin({ id: "official.narrator-cast", uses, state, setting
   takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
 });
 
-async function eligibleCast(ctx: C): Promise<Actor[]> {
+function matchLore(profiles: LoreProfile[], ids: readonly string[], names: readonly string[]): LoreProfile | undefined {
+  return (
+    profiles.find((l) => ids.includes(l.id)) ??
+    profiles.find((l) => names.some((n) => same(l.name, n) || l.keys.some((k) => same(k, n))))
+  );
+}
+
+async function eligibleCast(ctx: C): Promise<{ eligible: ResolvedActor[]; scoped: boolean }> {
+  const profiles: LoreProfile[] = [];
+  for (const lorePlugin of ctx.use.lores) profiles.push(...(await lorePlugin.profiles({})));
+
   const scenePlugin = ctx.use.scenes[0];
-  if (!scenePlugin) return ctx.settings.cast;
+  if (!scenePlugin) {
+    return {
+      scoped: false,
+      eligible: ctx.settings.cast.map((c) => {
+        const profile = matchLore(profiles, [c.id], [c.name, ...c.aliases]);
+        const voice = c.voice || profile?.voice || profile?.text || "";
+        const background = profile?.text && profile.text !== voice ? profile.text : undefined;
+        return {
+          id: c.id,
+          name: c.name,
+          aliases: uniq([...c.aliases, ...(profile?.keys ?? [])]),
+          voice,
+          ...(background ? { background } : {}),
+          rules: uniq([...c.rules, ...(profile?.rules ?? [])]),
+          secrets: uniq([...c.secrets, ...(profile?.secrets ?? [])]),
+        };
+      }),
+    };
+  }
+
   const { present } = await scenePlugin.current(null);
-  if (present.length === 0) return [];
+  if (present.length === 0) return { scoped: true, eligible: [] };
   const seen = new Set<string>();
-  const out: Actor[] = [];
+  const out: ResolvedActor[] = [];
   for (const p of present) {
     // Prefer exact id matches over name/alias collisions, and deduplicate by resolved actor id.
     const found =
       ctx.settings.cast.find((c) => c.id === p.id) ??
       ctx.settings.cast.find((c) => same(c.name, p.name) || c.aliases.some((a) => same(a, p.name)));
-    const actor: Actor = found
-      ? { ...found, aliases: [...new Set([...found.aliases, ...p.aliases])] }
-      : { id: p.id, name: p.name, aliases: p.aliases, voice: p.expression ?? "" };
-    if (seen.has(actor.id)) continue;
-    seen.add(actor.id);
-    out.push(actor);
+    const resolvedId = found?.id ?? p.id;
+    if (seen.has(resolvedId)) continue;
+    seen.add(resolvedId);
+    const resolvedName = found?.name ?? p.name;
+    const baseAliases = uniq([...(found?.aliases ?? []), ...p.aliases]);
+    const profile = matchLore(profiles, [resolvedId, p.id], [resolvedName, p.name, ...baseAliases]);
+    const voice = found?.voice || profile?.voice || profile?.text || p.expression || "";
+    const background = profile?.text && profile.text !== voice ? profile.text : undefined;
+    out.push({
+      id: resolvedId,
+      name: resolvedName,
+      aliases: uniq([...baseAliases, ...(profile?.keys ?? [])]),
+      voice,
+      ...(background ? { background } : {}),
+      rules: uniq([...(found?.rules ?? []), ...(profile?.rules ?? [])]),
+      secrets: uniq([...(found?.secrets ?? []), ...(profile?.secrets ?? [])]),
+    });
   }
-  return out;
+  return { scoped: true, eligible: out };
 }
 
-function pickSpeakers(eligible: Actor[], news: string, maxSpeakers: number, strategy: "mention" | "round-robin", lastSpeaker: string | null, cursor: number) {
+function pickSpeakers(eligible: ResolvedActor[], news: string, maxSpeakers: number, strategy: "mention" | "round-robin", lastSpeaker: string | null, cursor: number) {
   const limit = Math.min(maxSpeakers, eligible.length);
-  const picked: Actor[] = [];
+  const picked: ResolvedActor[] = [];
   const chosen = new Set<string>();
   if (strategy === "mention") {
     const lower = news.toLowerCase();
@@ -93,6 +163,70 @@ function pickSpeakers(eligible: Actor[], news: string, maxSpeakers: number, stra
   }
   const tailIdx = picked.length > 0 ? eligible.findIndex((a) => a.id === picked.at(-1)!.id) : -1;
   return { picked, nextCursor: tailIdx >= 0 ? (tailIdx + 1) % eligible.length : 0 };
+}
+
+async function pickSmartSpeakers(
+  ctx: C,
+  eligible: ResolvedActor[],
+  news: string,
+  before: string,
+  maxSpeakers: number,
+  lastSpeaker: string | null,
+  cursor: number,
+) {
+  const decider = ctx.use.decisions[0];
+  if (eligible.length > 1 && decider) {
+    try {
+      const questions = Object.fromEntries(
+        eligible.map((a, i) => [
+          `a${i}`,
+          {
+            type: "boolean" as const,
+            instructions: `Should ${a.name} speak right now in response to the latest turn?`,
+            criteria: {
+              true: `${a.name} was addressed, directly affected, or has an immediate reaction to voice.`,
+              false: `${a.name} can stay quiet this turn.`,
+            },
+          },
+        ]),
+      );
+      const { answers } = await decider.decide({
+        purpose: "decision",
+        state: {
+          latest: news,
+          recent: before,
+          lastSpeaker,
+          present: eligible.map((a) => ({ name: a.name, voice: a.voice.slice(0, 120) })),
+        },
+        questions,
+      });
+      const ranked = eligible
+        .map((actor, idx) => {
+          const ans = answers[`a${idx}`];
+          return { actor, idx, probability: ans?.type === "boolean" ? ans.probability : 0 };
+        })
+        .sort((a, b) => b.probability - a.probability || a.idx - b.idx);
+      const limit = Math.min(maxSpeakers, eligible.length);
+      const above = ranked.filter((r) => r.probability >= 0.5).slice(0, limit);
+      const picked = (above.length > 0 ? above : ranked.slice(0, 1)).map((r) => r.actor);
+      const tailIdx = picked.length > 0 ? eligible.findIndex((a) => a.id === picked.at(-1)!.id) : -1;
+      return { picked, nextCursor: tailIdx >= 0 ? (tailIdx + 1) % eligible.length : 0 };
+    } catch (error) {
+      if (ctx.signal.aborted) throw error;
+    }
+  }
+  return pickSpeakers(eligible, news, maxSpeakers, "mention", lastSpeaker, cursor);
+}
+
+function buildActorSystem(ctx: C, language: string, actor: ResolvedActor): string {
+  const parts = [ctx.t("rules", { language, name: actor.name, voice: actor.voice || actor.name })];
+  if (actor.background && actor.background !== actor.voice) parts.push(`Background: ${clip(actor.background, 500)}`);
+  if (actor.rules.length > 0) parts.push(`Rules: ${clip(actor.rules.join("; "), 500)}`);
+  if (actor.secrets.length > 0) {
+    parts.push(ctx.t("private_secrets", { name: actor.name, list: clip(actor.secrets.join("; "), 600) }));
+  }
+  if (ctx.settings.world) parts.push(ctx.settings.world);
+  return parts.join("\n\n");
 }
 
 function formatLine(name: string, raw: string): string {
@@ -119,16 +253,20 @@ async function tell(ctx: C, news: string): Promise<null> {
   const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
   const appendTalk = (kind: "actor" | "narrator", speaker: string, message: Message) =>
     (allTalk.push({ kind, speaker, message }), ctx.state.append("talk", { kind, speaker, message }));
-  const appendLog = (kind: "news" | "actor" | "narrator", speaker: string, text: string) =>
-    (log.push({ kind, speaker, text }), ctx.state.append("log", { kind, speaker, text }));
+  const appendLog = (kind: "news" | "actor" | "narrator", speaker: string, text: string, present?: string[]) => {
+    const entry = present ? { kind, speaker, text, present } : { kind, speaker, text };
+    log.push(entry);
+    return ctx.state.append("log", entry);
+  };
   const recordTold = async (kind: "actor" | "narrator", speaker: string, changes: Record<string, string | null>) => {
     if (Object.keys(changes).length === 0) return;
     allTold.push({ kind, speaker, changes });
     await ctx.state.append("told", { kind, speaker, changes });
   };
 
-  await appendLog("news", "", news);
-  const eligible = await eligibleCast(ctx);
+  const { eligible, scoped } = await eligibleCast(ctx);
+  const presentIds = scoped ? eligible.map((a) => a.id) : undefined;
+  await appendLog("news", "", news, presentIds);
   if (eligible.length === 0) {
     const msgs = allTalk.filter(isNarrator).map((t) => t.message);
     const freshSys: Message | undefined =
@@ -143,26 +281,31 @@ async function tell(ctx: C, news: string): Promise<null> {
     await appendTalk("narrator", "", user);
     await appendTalk("narrator", "", { role: "assistant", text });
     await recordTold("narrator", "", changes);
-    await appendLog("narrator", "", text);
+    await appendLog("narrator", "", text, presentIds);
     await ctx.show({ type: "text", text });
     return finishTurn(ctx, before, news, text);
   }
 
-  const { picked, nextCursor } = pickSpeakers(
-    eligible, news, ctx.settings.maxSpeakers, ctx.settings.strategy,
-    await ctx.state.get("lastSpeaker"), await ctx.state.get("cursor"),
-  );
+  const lastSpeaker = await ctx.state.get("lastSpeaker");
+  const cursor = await ctx.state.get("cursor");
+  const { picked, nextCursor } =
+    ctx.settings.strategy === "smart"
+      ? await pickSmartSpeakers(ctx, eligible, news, before, ctx.settings.maxSpeakers, lastSpeaker, cursor)
+      : pickSpeakers(eligible, news, ctx.settings.maxSpeakers, ctx.settings.strategy, lastSpeaker, cursor);
   const lines: string[] = [];
   let lastSpoke: string | null = null;
   for (const actor of picked) {
     if (ctx.signal.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
     const matchActor = (e: { kind?: string; speaker: string }) => isActor(e, actor.id);
     const msgs = allTalk.filter(matchActor).map((t) => t.message);
-    const rules = ctx.t("rules", { language, name: actor.name, voice: actor.voice || actor.name });
-    const freshSys: Message | undefined = msgs.length === 0 ? { role: "system", text: [rules, ctx.settings.world].filter(Boolean).join("\n\n") } : undefined;
+    const freshSys: Message | undefined = msgs.length === 0 ? { role: "system", text: buildActorSystem(ctx, language, actor) } : undefined;
     if (freshSys) msgs.push(freshSys);
     const { text: updates, changes } = speakerFacts(ctx, allTold, matchActor, factGroups);
-    const missed = log.slice(heard[actor.id] ?? 0).filter((e) => !matchActor(e)).map((e) => e.text).join("\n\n");
+    const missed = log
+      .slice(heard[actor.id] ?? 0)
+      .filter((e) => !matchActor(e) && (!e.present || e.present.includes(actor.id)))
+      .map((e) => e.text)
+      .join("\n\n");
     const user: Message = { role: "user", text: updates ? `${missed || news}\n\n[facts]\n${updates}` : (missed || news) };
     msgs.push(user);
     try {
@@ -174,7 +317,7 @@ async function tell(ctx: C, news: string): Promise<null> {
       await appendTalk("actor", actor.id, user);
       await appendTalk("actor", actor.id, { role: "assistant", text: formatted });
       await recordTold("actor", actor.id, changes);
-      await appendLog("actor", actor.id, formatted);
+      await appendLog("actor", actor.id, formatted, presentIds);
       heard[actor.id] = log.length;
       lines.push(formatted);
       lastSpoke = actor.id;

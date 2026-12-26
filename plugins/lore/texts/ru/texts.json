@@ -13,6 +13,7 @@
   "settings.entries.text": "Для рассказчика",
   "settings.entries.about": "Для игрока",
   "settings.entries.image": "Изображение",
+  "settings.entries.secrets": "Личные тайны",
   "title": "Кодекс",
   "filter_all": "Все ({count})",
   "search_title": "Поиск: {query}",

@@ -13,6 +13,7 @@
   "settings.entries.text": "語り手向けの設定",
   "settings.entries.about": "プレイヤー向けの説明",
   "settings.entries.image": "画像",
+  "settings.entries.secrets": "個人の秘密",
   "title": "辞典",
   "filter_all": "すべて ({count})",
   "search_title": "検索：{query}",

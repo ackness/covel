@@ -13,6 +13,7 @@
   "settings.entries.text": "给叙述者的设定",
   "settings.entries.about": "给玩家的介绍",
   "settings.entries.image": "图片",
+  "settings.entries.secrets": "角色私密设定",
   "title": "图鉴",
   "filter_all": "全部（{count}）",
   "search_title": "搜索：{query}",

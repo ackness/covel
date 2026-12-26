@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
+import { decision, type DecisionAnswer } from "#contracts/decision";
 import { facts } from "#contracts/facts";
 import { model, type Message } from "#contracts/model";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
@@ -159,6 +160,139 @@ test("official.narrator-cast voices present cast with cache-safe prefixes, stop 
   assert.match(actorCalls[0]!.messages.at(-1)!.text, /ZINNIA_LORE_FACT/);
   assert.match(judgeInputs[0]!, /Zinnia left a lantern/);
   assert.match(judgeInputs[0]!, /Ben: "Hi\."/);
+});
+
+test("official.narrator-cast unifies lore profiles, isolates private secrets and scene presence history, and supports smart decision@1 speaker selection", async () => {
+  const actorCalls: { speaker: string; sys: string; messages: Message[] }[] = [];
+  const decisionStates: unknown[] = [];
+  let decisionMode: "normal" | "low" | "throw" = "normal";
+  let turnTag = "T0";
+
+  const castModel = definePlugin({ id: "test.cast-unified-model", scope: "host" })
+    .provide(model, {
+      async text({ purpose, messages }) {
+        if (purpose === "actor") {
+          const sys = messages[0]!.text;
+          const speaker = /ONLY as (.+?) in/.exec(sys)?.[1] ?? "unknown";
+          actorCalls.push({ speaker, sys, messages: structuredClone(messages) });
+          return { model: "test", text: `"${speaker} says ${turnTag}."`, toolCalls: [], usage };
+        }
+        return { model: "test", text: `Narrator ${turnTag}.`, toolCalls: [], usage };
+      },
+    })
+    .provide(decision, {
+      async decide({ state, questions }) {
+        decisionStates.push(state);
+        if (decisionMode === "throw") throw new Error("decision unavailable");
+        const answers: Record<string, DecisionAnswer> = {};
+        for (const k of Object.keys(questions)) {
+          if (decisionMode === "low") {
+            answers[k] = { type: "boolean", probability: k === "a1" ? 0.4 : 0.1 };
+          } else {
+            answers[k] = { type: "boolean", probability: k === "a2" ? 0.9 : k === "a0" ? 0.7 : 0.2 };
+          }
+        }
+        return { model: "test-dec", answers, usage };
+      },
+    });
+
+  const k = createKernel({ plugins: [storageMemory(), castModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
+
+  // (a)-(c): Empty narrator-cast.cast inherits voice/rules/secrets from official.lore, isolates secrets per actor, and isolates log by scene presence.
+  const game = await k.create({
+    id: "cast-unified",
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "official.scene", "official.lore"],
+    settings: {
+      "official.narrator-cast": { world: "Mist pier.", maxSpeakers: 2, strategy: "mention", cast: [] },
+      "official.scene": {
+        places: [{ id: "pier", name: "Pier" }],
+        cast: [
+          { id: "su", name: "Su Yao" },
+          { id: "lin", name: "Captain Lin" },
+          { id: "ge", name: "Old Ge" },
+        ],
+        start: { place: "pier", present: ["su"] },
+      },
+      "official.lore": {
+        entries: [
+          { id: "su", name: "Su Yao", category: "person", text: "Harbor clerk.", voice: "SU_LORE_VOICE", rules: ["SU_LORE_RULE"], secrets: ["SU_SECRET_ONLY"] },
+          { id: "lin", name: "Captain Lin", category: "person", text: "Smuggler captain.", voice: "LIN_LORE_VOICE", rules: ["LIN_LORE_RULE"], secrets: ["LIN_SECRET_ONLY"] },
+          { id: "ge", name: "Old Ge", category: "person", text: "Watchman.", voice: "GE_LORE_VOICE", rules: ["GE_LORE_RULE"], secrets: ["GE_SECRET_ONLY"] },
+        ],
+      },
+    },
+  });
+
+  // Turn 0 (opening): only Su Yao is present; gets voice, rules, and secrets from official.lore.
+  turnTag = "OPEN_ONLY_SU";
+  await game.resume();
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Su Yao"]);
+  assert.match(actorCalls[0]!.sys, /SU_LORE_VOICE[\s\S]*SU_LORE_RULE[\s\S]*SU_SECRET_ONLY/);
+  assert.doesNotMatch(actorCalls[0]!.sys, /LIN_SECRET_ONLY|GE_SECRET_ONLY/);
+
+  // Turn 1: still only Su Yao present.
+  actorCalls.length = 0;
+  turnTag = "T1_ONLY_SU";
+  assert.ok((await game.call("main@1/respond", { text: "T1_WHISPER_TO_SU" })).ok);
+  const suAfterT1 = structuredClone(actorCalls[0]!.messages);
+
+  // Turn 2: Captain Lin and Old Ge enter; Su Yao and Captain Lin speak (Old Ge is present but silent).
+  assert.ok((await game.call("scene@1/move", { place: "pier", present: ["su", "lin", "ge"] })).ok);
+  actorCalls.length = 0;
+  turnTag = "T2_ALL_THREE";
+  assert.ok((await game.call("main@1/respond", { text: "Su Yao and Captain Lin, check the lock." })).ok);
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Su Yao", "Captain Lin"]);
+  // Su Yao preserves prompt-cache prefix across turns.
+  assert.deepEqual(actorCalls[0]!.messages.slice(0, suAfterT1.length), suAfterT1);
+  // Captain Lin inherits lore voice/rules/secrets, NEVER sees Su's secret, and NEVER sees Turn 1 lines spoken while absent.
+  const linCall = actorCalls[1]!;
+  assert.match(linCall.sys, /LIN_LORE_VOICE[\s\S]*LIN_LORE_RULE[\s\S]*LIN_SECRET_ONLY/);
+  assert.doesNotMatch(JSON.stringify(linCall.messages), /SU_SECRET_ONLY|GE_SECRET_ONLY|OPEN_ONLY_SU|T1_ONLY_SU|T1_WHISPER_TO_SU/);
+  assert.match(linCall.messages.at(-1)!.text, /Su Yao says T2_ALL_THREE/);
+  const suAfterT2 = structuredClone(actorCalls[0]!.messages);
+
+  // Turn 3: Su Yao leaves; Old Ge speaks -> Old Ge DOES see Turn 2 lines (was present), still NEVER sees Turn 1 lines or others' secrets.
+  assert.ok((await game.call("scene@1/move", { place: "pier", present: ["lin", "ge"] })).ok);
+  actorCalls.length = 0;
+  turnTag = "T3_WITHOUT_SU";
+  assert.ok((await game.call("main@1/respond", { text: "Old Ge, what did you hear? T3_PLAYER_LINE" })).ok);
+  const geCall = actorCalls.find((c) => c.speaker === "Old Ge")!;
+  assert.ok(geCall);
+  assert.match(geCall.sys, /GE_LORE_VOICE[\s\S]*GE_LORE_RULE[\s\S]*GE_SECRET_ONLY/);
+  assert.doesNotMatch(JSON.stringify(geCall.messages), /SU_SECRET_ONLY|LIN_SECRET_ONLY|OPEN_ONLY_SU|T1_ONLY_SU|T1_WHISPER_TO_SU/);
+  assert.match(geCall.messages.at(-1)!.text, /Su Yao says T2_ALL_THREE/);
+  assert.match(geCall.messages.at(-1)!.text, /Captain Lin says T2_ALL_THREE/);
+
+  // Turn 4: Su Yao returns -> Su Yao misses Turn 3 lines spoken while absent, while keeping prompt-cache prefix.
+  assert.ok((await game.call("scene@1/move", { place: "pier", present: ["su", "lin", "ge"] })).ok);
+  actorCalls.length = 0;
+  turnTag = "T4_SU_RETURNS";
+  assert.ok((await game.call("main@1/respond", { text: "Su Yao, welcome back." })).ok);
+  const suT4 = actorCalls.find((c) => c.speaker === "Su Yao")!;
+  assert.ok(suT4);
+  assert.deepEqual(suT4.messages.slice(0, suAfterT2.length), suAfterT2);
+  assert.doesNotMatch(suT4.messages.at(-1)!.text, /T3_WITHOUT_SU|T3_PLAYER_LINE/);
+
+  // (d): strategy: "smart" picks speakers by decision@1 probability, falls back to top 1 when all < 0.5, and falls back to "mention" on error.
+  assert.ok((await game.call("kernel@1/change", { set: { "official.narrator-cast": { strategy: "smart", maxSpeakers: 2 } } })).ok);
+  actorCalls.length = 0;
+  decisionStates.length = 0;
+  decisionMode = "normal";
+  turnTag = "T5_SMART";
+  assert.ok((await game.call("main@1/respond", { text: "The fog thickens." })).ok);
+  assert.equal(decisionStates.length, 1);
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Old Ge", "Su Yao"]);
+
+  actorCalls.length = 0;
+  decisionMode = "low";
+  assert.ok((await game.call("main@1/respond", { text: "Silence falls." })).ok);
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Captain Lin"]);
+
+  actorCalls.length = 0;
+  decisionMode = "throw";
+  assert.ok((await game.call("main@1/respond", { text: "Captain Lin, answer me." })).ok);
+  assert.equal(actorCalls[0]!.speaker, "Captain Lin");
 });
 
 test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/shared/dialogue parser work cleanly", async () => {

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Json } from "#kernel";
-import type { LoreEntryView } from "#contracts/lore";
-import { createPluginHarness } from "./plugin-harness.ts";
+import { z } from "zod";
+import { createKernel, defineContract, definePlugin, every, main, type Json } from "#kernel";
+import { lore, loreProfileSchema, type LoreEntryView, type LoreProfile } from "#contracts/lore";
+import { storageMemory } from "../plugins/storage-memory/index.ts";
+import { createPluginHarness, official } from "./plugin-harness.ts";
 
 type SearchResult = { total: number; counts: Record<"person" | "place" | "item" | "legend", number>; entries: LoreEntryView[] };
 
@@ -164,9 +166,9 @@ test("in-scene person entries auto-trigger and sort first, narrator-only voice/r
       "official.lore": {
         entries: [
           { id: "far", name: "High Relic", always: true, priority: 100, category: "item", about: "Distant.", text: "FAR_LORE" },
-          { id: "su", name: "Su Yao", category: "person", priority: 1, about: "Appraiser.", text: "SU_LORE", voice: longVoice, rules: longRules },
-          { id: "keeper", name: "Old Ge", keys: ["lantern keeper"], person: true, priority: 0, about: "Watchman.", text: "GE_LORE", voice: "Gravelly whisper.", rules: ["Never names the buyer."] },
-          { id: "mole", name: "Hidden Mole", category: "person", hidden: true, priority: 99, about: "Mole.", text: "MOLE_SECRET", voice: "MOLE_VOICE", rules: ["MOLE_RULE"] },
+          { id: "su", name: "Su Yao", category: "person", priority: 1, about: "Appraiser.", text: "SU_LORE", voice: longVoice, rules: longRules, secrets: ["SU_PRIVATE_SECRET"] },
+          { id: "keeper", name: "Old Ge", keys: ["lantern keeper"], person: true, priority: 0, about: "Watchman.", text: "GE_LORE", voice: "Gravelly whisper.", rules: ["Never names the buyer."], secrets: ["GE_PRIVATE_SECRET"] },
+          { id: "mole", name: "Hidden Mole", category: "person", hidden: true, priority: 99, about: "Mole.", text: "MOLE_SECRET", voice: "MOLE_VOICE", rules: ["MOLE_RULE"], secrets: ["MOLE_PRIVATE_SECRET"] },
         ],
       },
     },
@@ -181,25 +183,72 @@ test("in-scene person entries auto-trigger and sort first, narrator-only voice/r
   assert.ok(opening.indexOf("Old Ge: GE_LORE") < opening.indexOf("High Relic: FAR_LORE"));
   // Voice and combined voice+rules are length-bounded.
   assert.doesNotMatch(opening, /_VOICE_TAIL|_RULE_TAIL/);
-  // Hidden person in scene NEVER triggers or leaks.
-  assert.doesNotMatch(opening, /MOLE_SECRET|MOLE_VOICE|MOLE_RULE/);
+  // Hidden person in scene NEVER triggers or leaks; secrets NEVER appear in facts@1/tell.
+  assert.doesNotMatch(opening, /MOLE_SECRET|MOLE_VOICE|MOLE_RULE|SU_PRIVATE_SECRET|GE_PRIVATE_SECRET|MOLE_PRIVATE_SECRET/);
 
-  // voice and rules NEVER leak into view@1/show, lore@1/search, or facts@1/check (judge prompt).
+  // voice, rules, and secrets NEVER leak into view@1/show, lore@1/search, or facts@1/check (judge prompt); secrets never enter facts@1/tell.
   const t1 = await h.turn("Look around.", "Fog rolls in.");
-  assert.doesNotMatch(t1.narrator, /MOLE_SECRET|MOLE_VOICE|MOLE_RULE/);
+  assert.doesNotMatch(t1.narrator, /MOLE_SECRET|MOLE_VOICE|MOLE_RULE|SU_PRIVATE_SECRET|GE_PRIVATE_SECRET|MOLE_PRIVATE_SECRET/);
   const panelJson = JSON.stringify((await h.viewsOf(h.game, "en", "panel")).filter((v) => v.plugin === "official.lore"));
   const searchRes = await h.game.call("lore@1/search", {});
   assert.ok(searchRes.ok, JSON.stringify(searchRes));
   const leakedSurface = panelJson + JSON.stringify(searchRes.value) + t1.judge;
-  assert.doesNotMatch(leakedSurface, /VOICE_PREFIX_|Gravelly whisper|RULE_ONE|Never names the buyer|MOLE_SECRET|MOLE_VOICE|MOLE_RULE/);
+  assert.doesNotMatch(leakedSurface, /VOICE_PREFIX_|Gravelly whisper|RULE_ONE|Never names the buyer|MOLE_SECRET|MOLE_VOICE|MOLE_RULE|SU_PRIVATE_SECRET|GE_PRIVATE_SECRET|MOLE_PRIVATE_SECRET/);
 
-  // Unlocking hidden person via lore@1/learn reveals text/voice/rules to narrator only, while keeping voice/rules off player & bookkeeper surfaces.
+  // Unlocking hidden person via lore@1/learn reveals text/voice/rules to narrator only, while keeping voice/rules/secrets off player & bookkeeper surfaces and secrets off narrator too.
   await h.turn("Expose the mole.", "Caught red-handed.", { name: "lore@1/learn", input: { id: "mole", name: "Hidden Mole", category: "person" } });
   const t2 = await h.turn("Confront them.", "They confess.");
   assert.match(t2.narrator, /Hidden Mole: MOLE_SECRET \[Voice: MOLE_VOICE \| Rules: MOLE_RULE\]/);
+  assert.doesNotMatch(t2.narrator, /MOLE_PRIVATE_SECRET|SU_PRIVATE_SECRET|GE_PRIVATE_SECRET/);
   const searchAfter = await h.game.call("lore@1/search", {});
   assert.ok(searchAfter.ok, JSON.stringify(searchAfter));
-  assert.doesNotMatch(JSON.stringify(searchAfter.value) + t2.judge, /MOLE_VOICE|MOLE_RULE/);
+  assert.doesNotMatch(JSON.stringify(searchAfter.value) + t2.judge, /MOLE_VOICE|MOLE_RULE|MOLE_PRIVATE_SECRET/);
+
+  // lore@1/profiles refuses player callers and exposes person voice/rules/secrets only to other plugins.
+  const playerProfiles = await h.game.call("lore@1/profiles", {});
+  assert.equal(!playerProfiles.ok && playerProfiles.error.code, "not_allowed");
+
+  const probe = defineContract("test-lore-probe@1", {
+    methods: {
+      read: {
+        input: z.object({ ids: z.array(z.string()).optional() }).default({}),
+        output: z.array(loreProfileSchema),
+        effect: "read",
+        callers: ["player"],
+      },
+    },
+  });
+  const probePlugin = definePlugin({ id: "test.lore-probe", uses: { lores: every(lore) } })
+    .provide(main, { respond: async () => null, takeOver: async () => null })
+    .provide(probe, {
+      async read({ ids }, ctx) {
+        return await ctx.use.lores[0]!.profiles(ids ? { ids } : {});
+      },
+    });
+  const pk = createKernel({ plugins: [storageMemory(), probePlugin, ...official.plugins], texts: official.texts });
+  const pg = await pk.create({
+    id: "lore-prof",
+    main: "test.lore-probe",
+    plugins: ["test.lore-probe", "official.lore"],
+    settings: {
+      "official.lore": {
+        entries: [
+          { id: "far", name: "High Relic", category: "item", text: "ITEM_TEXT" },
+          { id: "su", name: "Su Yao", category: "person", text: "SU_TEXT", voice: "Measured.", rules: ["Stays calm."], secrets: ["SU_SECRET"] },
+          { id: "ge", name: "Old Ge", keys: ["Lantern Keeper"], person: true, text: "GE_TEXT", voice: "Gravelly.", secrets: ["GE_SECRET"] },
+        ],
+      },
+    },
+  });
+  const allProf = await pg.call("test-lore-probe@1/read", {});
+  assert.ok(allProf.ok, JSON.stringify(allProf));
+  assert.deepEqual((allProf.value as LoreProfile[]).map((p) => p.id), ["su", "ge"]);
+  assert.deepEqual((allProf.value as LoreProfile[])[0], {
+    id: "su", name: "Su Yao", keys: [], text: "SU_TEXT", voice: "Measured.", rules: ["Stays calm."], secrets: ["SU_SECRET"],
+  });
+  const filteredProf = await pg.call("test-lore-probe@1/read", { ids: ["lantern keeper"] });
+  assert.ok(filteredProf.ok, JSON.stringify(filteredProf));
+  assert.deepEqual((filteredProf.value as LoreProfile[]).map((p) => p.id), ["ge"]);
 
   // Works cleanly without official.scene enabled.
   const noScene = await loreHarness([{ id: "ada", name: "Ada", category: "person", about: "Clerk.", text: "ADA_LORE", voice: "Brisk.", rules: ["Speaks in threes."] }]);

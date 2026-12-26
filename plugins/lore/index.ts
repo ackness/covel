@@ -24,6 +24,7 @@ const entrySchema = z.strictObject({
   image: z.string().optional().describe("Picture for the card"),
   voice: z.string().trim().min(1).optional().describe("How this character speaks, acts, or thinks for the narrator"),
   rules: z.array(z.string().trim().min(1)).default([]).describe("Roleplay notes or rules for the narrator"),
+  secrets: z.array(z.string().trim().min(1)).default([]).describe("Private knowledge or hidden agenda known only to this character"),
 });
 const settings = z.strictObject({
   entries: z.array(entrySchema).meta({ description: "People, places, items and legends introduced when mentioned or discovered", grows: true }),
@@ -177,6 +178,21 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
       if (nextCategory === current.category && nextQuery === current.query) return null;
       await ctx.state.set("filter", nextCategory === null && nextQuery === null ? null : { category: nextCategory, query: nextQuery });
       return null;
+    },
+    async profiles({ ids }, ctx) {
+      const wanted = ids?.map((s) => s.trim().toLowerCase()).filter(Boolean);
+      return ctx.settings.entries
+        .filter((e) => entryCategory(e) === "person")
+        .filter((e) => !wanted?.length || [e.id, e.name, ...e.keys].some((k) => wanted.includes(k.trim().toLowerCase())))
+        .map((e) => ({
+          id: e.id,
+          name: e.name,
+          keys: [...e.keys],
+          text: e.text,
+          ...(e.voice ? { voice: e.voice } : {}),
+          rules: [...e.rules],
+          secrets: [...e.secrets],
+        }));
     },
   })
   .provide(facts, {
