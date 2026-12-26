@@ -11,7 +11,7 @@ import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import { estimateCost, models } from "../plugins/models/index.ts";
 import narrator from "../plugins/narrator/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
-import { checkFileLineCaps, checkTestHygiene, extractCodeDataSlots, extractDocDataSlots, findModuleSpecifiers, isAiSdkSpecifier } from "../scripts/check.ts";
+import { checkTestHygiene, extractCodeDataSlots, extractDocDataSlots, findModuleSpecifiers, isAiSdkSpecifier } from "../scripts/check.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 import { cleanup } from "./cleanup.ts";
 import { startWeb, tempDir } from "./http-harness.ts";
@@ -131,11 +131,9 @@ test("debug store records model & decision calls, sanitizes paths/purposes, enfo
   assert.deepEqual([...extractCodeDataSlots(['<div data-slot="shell" /><span data-slot={ok ? "a-1" : \'b-2\'} />'])].sort(), ["a-1", "b-2", "shell"]);
   assert.deepEqual([...(extractDocDataSlots('| Area | `data-slot` Hooks |\n| --- | --- |\n| **X** | `shell`, `a-1` |\n## Next\n`ignored`') ?? [])].sort(), ["a-1", "shell"]);
   assert.equal(extractDocDataSlots("# No table"), null);
-  const caps = checkFileLineCaps([{ path: "a.ts", lines: 601, max: 600 }, { path: "legacy.ts", lines: 700, max: 600 }, { path: "shrunk.ts", lines: 610, max: 600 }], { "legacy.ts": 650, "shrunk.ts": 640, "gone.ts": 620 });
-  assert.equal(caps.problems.length, 3);
-  assert.equal(caps.hints.length, 1);
   const rawWeb = ["create", "Web({})"].join(""), rawPlay = ["cli", "play.ts"].join("/");
-  assert.equal(checkTestHygiene([{ path: "tests/foo-fixes.test.ts", src: "" }, { path: "tests/new.test.ts", src: `${rawWeb}; "${rawPlay}"` }, { path: "tests/http-harness.ts", src: rawWeb }]).length, 3);
+  const hygiene = checkTestHygiene([{ path: "tests/foo-fixes.test.ts", src: "" }, { path: "tests/new.test.ts", src: `${rawWeb}; "${rawPlay}"` }, { path: "tests/http-harness.ts", src: rawWeb }]);
+  assert.deepEqual([hygiene.problems.length, hygiene.alarms.length], [2, 1]);
 });
 
 test("in-memory debug store leaves undo/restart unaffected and web /debug enforces auth, CSRF, publicMode 403, pricing, and clear", async (t) => {

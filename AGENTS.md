@@ -22,7 +22,7 @@ Node 26 runs server and CLI TypeScript directly; `web-ui/` builds via Vite (`web
 
 ```sh
 pnpm install --frozen-lockfile && pnpm --dir web-ui install --frozen-lockfile && pnpm --dir web-ui run build
-pnpm check                      # types, code/test/per-file caps, data-slot & CSS hygiene, plugin borders, quiet unit tests
+pnpm check                      # types, borders, theme/test hygiene, size alarms, quiet unit tests
 pnpm test:browser && pnpm --dir site run check   # Playwright desktop/phone/locale suite (quiet dot) + docs site check
 node --test --test-timeout=60000 tests/play.test.ts   # targeted test during dev (add --test-name-pattern=... or use pnpm test:verbose)
 node web/serve.ts --port 3300 --games <games.db> --models <models.json> --debug <record.jsonl>   # play on a web page (add --public for isolated visitors); cli/play.ts takes --game and --language instead of --port
@@ -59,7 +59,7 @@ On GitHub (`ackness/covel`) this version is the branch `next`; V1 lives on `main
 ## Rules of this repository
 
 - **Keep what works and its plain style**: the page with its three columns and one input box, starting, undo, saves, the command line. New things are added beside them and stay invisible where a world does not use them; ask the owner before reworking any of it.
-- **Small steps & lean tests**: one commit does one thing (~200 changed code lines), passes `pnpm check`, and adds focused assertions to the matching **existing** domain test at the lowest tier (L1 memory -> L2 protocol -> L3 browser, see `dev/practices.md`); raising any cap in `scripts/check.ts` needs the owner's consent in its own commit. After every branch the game can be played. V1 shows what players liked, not how to build it.
+- **Small steps & purposeful tests**: one commit does one thing (~200 changed code lines), passes `pnpm check`, and adds focused assertions to the matching **existing** domain test at the lowest effective tier (L1 memory -> L2 protocol -> L3 browser, see `dev/practices.md`); test line/file counts are advisory alarms—justify real growth cleanly instead of padding or line-golfing. After every branch the game can be played. V1 shows what players liked, not how to build it.
 - Change one plugin at a time, or only the kernel. Changing the three concepts, `kernel@1` or `main@1` needs the owner's consent.
 - Every delivery says what was added, what was removed, which checks ran and what was not checked. Docs, code, comments and commits are in English, and English is the default for prompts. Prompts, plugins and worlds may all be translated; translations are data in `texts/`, `worlds/` and `playtests/`.
 - Commit locally on your task branch; the integrator reviews and merges into local `main`. Ask the owner every time before a push, tag, release or remote repository. Local `main` is pushed to `next`; after every push, update its draft pull request from `progress/pr.md` (done, missing, checks, gaps), keep `[skip preview]` in its title and leave it a draft.

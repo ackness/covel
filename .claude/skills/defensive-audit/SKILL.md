@@ -16,7 +16,7 @@ Audit code read-only to separate **earned trust-boundary defenses** (must keep) 
 ## Workflow
 
 1. **Define diff-scoped baseline.**
-   - Record `git rev-parse HEAD`, files in scope, and read [`dev/practices.md`](../../../dev/practices.md) §3 and §5. Use targeted line-range reads instead of loading unrelated modules; skip mechanical checks already enforced by `scripts/check.ts` (`data-slot`, inline styles, theme CSS, file caps).
+   - Record `git rev-parse HEAD`, files in scope, and read [`dev/practices.md`](../../../dev/practices.md) §3 and §5. Use targeted line-range reads instead of loading unrelated modules; skip mechanical checks already enforced by `scripts/check.ts` (`data-slot`, inline styles, theme CSS, core borders).
    - *Done when*: every target file and its covering test files are mapped.
 2. **Inventory real trust boundaries (Must Keep).**
    - Map every untrusted entry or recovery boundary in scope against the normative table in [`dev/practices.md`](../../../dev/practices.md) §3 (HTTP/auth/CSRF/CSP, SSRF/proxy/key scrubbing, ZIP/PNG/ST/V1/`form`/`card.media`/Markdown/theme/QuickJS/consent imports, atomic storage/fork/locks, and client theme/Safe Mode/storage rollbacks).
@@ -29,7 +29,7 @@ Audit code read-only to separate **earned trust-boundary defenses** (must keep) 
      - **Duplicated UI & headless abstractions**: copy-pasted state machines outside `web/shared/`, per-plugin frontend special-casing duplicating generic `Block` rendering, or bespoke controls duplicating the UI Kit (`NumberStepper`, `SegmentedControl`, `ActionBar`, `SecretInput`, `SearchField`, `SchemaForm`).
      - **Double-stat races**: `existsSync` followed by `lstatSync` (replace with a single `lstatSync` + `ENOENT` guard so broken symlinks cannot slip past).
      - **Frontend (`web-ui/`) defensive bloat**: hand-rolled IndexedDB/storage or blob-download wrappers duplicating shared headless modules, copy-pasted Portal/Focus/URL-decode helpers across components, repeated error-notice builders, unused UI primitive files or zero-consumer root Context providers, and redundant SSR `typeof window`/`document` guards in a client-only SPA.
-     - **Test bloat & ratchet opportunities**: copied `setup()`/mock-server helpers duplicating `tests/{plugin,http}-harness.ts` or `tests/browser/harness.ts`, plugin/headless assertions placed in L3 Playwright instead of L1 memory tests, redundant `cli/play.ts` spawns, and `LEGACY_FILE_CAPS` files ready to ratchet downward.
+     - **Test bloat & copy-paste shortcuts**: copied `setup()`/mock-server helpers duplicating `tests/{plugin,http}-harness.ts` or `tests/browser/harness.ts`, plugin/headless assertions placed in L3 Playwright instead of L1 memory tests, and redundant `cli/play.ts` spawns.
    - *Done when*: each candidate has exact `file:line`, mechanism, and minimal replacement.
 4. **Apply Chesterton's Fence.**
    - For every candidate simplification, inspect `git log -S`, matching `tests/` assertions, and (for `web-ui/`) `web-ui/DESIGN_SYSTEM.md`, React 19 StrictMode double-effect behavior, Radix Portal/FocusScope timing, and ErrorBoundary crash-isolation fallbacks (such as opening a sheet while the main feature view is suspended or errored).

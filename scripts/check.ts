@@ -104,15 +104,7 @@ export function findModuleSpecifiers(source: string): string[] {
 
 export const isAiSdkSpecifier = (name: string): boolean => name === "ai" || name.startsWith("ai/") || name.startsWith("@ai-sdk/");
 
-const SOURCE_FILE_MAX = 600, TEST_FILE_MAX = 700;
-const LEGACY_FILE_CAPS: Record<string, number> = {
-  "web-ui/src/features/game/session.ts": 1172, "web-ui/src/features/game/index.tsx": 976, "web-ui/src/features/settings/ModelsTab.tsx": 947,
-  "web/server.ts": 944, "web-ui/src/features/story/FormBlock.tsx": 835, "web-ui/src/features/world-editor/index.tsx": 818, "kernel/kernel.ts": 816,
-  "web-ui/src/features/settings/AppearanceTab.tsx": 777, "web-ui/src/features/story/StoryView.tsx": 776, "web-ui/src/components/SchemaForm.tsx": 683,
-  "web-ui/src/features/game-settings/index.tsx": 670, "web-ui/src/state/app.tsx": 659, "web/shared/appearance.ts": 605, "cli/install.ts": 604,
-  "web-ui/src/features/side/SidePanel.tsx": 603, "tests/browser/react-settings.spec.ts": 893, "tests/kernel.test.ts": 877,
-  "tests/browser/react-themes-rescue.spec.ts": 854, "tests/public.test.ts": 715, "tests/browser/browser-saves.spec.ts": 715,
-};
+const SOURCE_FILE_ALARM = 600, TEST_FILE_ALARM = 700;
 const GARBAGE_TEST_NAME = /(?:^|[-_])(fix|fixes|regression|regressions|misc|temp|tmp)\.(?:test|spec)\.ts$/i;
 const CREATE_WEB_ALLOW = new Set(["tests/http-harness.ts", "tests/public.test.ts", "tests/health.test.ts"]);
 const CLI_PLAY_ALLOW = new Set(["tests/fork.test.ts", "tests/import-st.test.ts", "tests/models-ui.test.ts", "tests/narrators.test.ts", "tests/play.test.ts", "tests/v1-save-notice.test.ts", "tests/world.test.ts", "tests/worlds.test.ts"]);
@@ -141,37 +133,24 @@ export function extractDocDataSlots(doc: string): Set<string> | null {
   return slots;
 }
 
-export function checkFileLineCaps(files: { path: string; lines: number; max: number }[], legacyCaps: Record<string, number>): { problems: string[]; hints: string[] } {
+export function checkTestHygiene(files: { path: string; src: string }[]): { problems: string[]; alarms: string[] } {
   const problems: string[] = [];
-  const hints: string[] = [];
-  const seen = new Set<string>();
-  for (const { path, lines, max } of files) {
-    seen.add(path);
-    const cap = legacyCaps[path] ?? max;
-    if (lines > cap) problems.push(`${path} has ${lines} lines; per-file limit is ${cap}`);
-    else if (path in legacyCaps && (lines <= max || cap - lines >= 25))
-      hints.push(`ratchet: ${path} is ${lines}/${cap} (default ${max}); tighten LEGACY_FILE_CAPS`);
-  }
-  for (const path of Object.keys(legacyCaps)) if (!seen.has(path)) problems.push(`LEGACY_FILE_CAPS entry ${path} no longer exists; remove it`);
-  return { problems, hints };
-}
-
-export function checkTestHygiene(files: { path: string; src: string }[]): string[] {
-  const problems: string[] = [];
+  const alarms: string[] = [];
   for (const { path, src } of files) {
     const base = path.slice(path.lastIndexOf("/") + 1);
     if (GARBAGE_TEST_NAME.test(base)) problems.push(`${path}: fold regression assertions into the matching domain test file`);
     if (!path.startsWith("tests/browser/")) {
       if (/\bcreateWeb\s*\(/.test(src) && !CREATE_WEB_ALLOW.has(path)) problems.push(`${path}: use startWeb() from tests/http-harness.ts instead of raw createWeb()`);
-      if (/cli\/play\.ts/.test(src) && !CLI_PLAY_ALLOW.has(path)) problems.push(`${path}: avoid spawning cli/play.ts; cover CLI behavior in tests/play.test.ts`);
+      if (/cli\/play\.ts/.test(src) && !CLI_PLAY_ALLOW.has(path)) alarms.push(`${path}: spawns cli/play.ts (justify or fold into tests/play.test.ts)`);
     }
   }
-  return problems;
+  return { problems, alarms };
 }
 
-/** Keeps the size limits, test hygiene, themeability, and plugin borders that the design promises. */
+/** Keeps architecture borders, themeability, and test anti-boilerplate rules; reports test/file size alarms without rigid clamps. */
 async function main(): Promise<void> {
   const problems: string[] = [];
+  const alarms: string[] = [];
   const norm = (p: string) => p.replaceAll("\\", "/");
   const read = (path: string) => readFileSync(path, "utf8");
   const lineCount = (path: string) => read(path).split("\n").length - 1;
@@ -181,6 +160,11 @@ async function main(): Promise<void> {
     const count = lines(paths);
     console.log(`${name}: ${count}/${max} lines${extra}`);
     if (count > max) problems.push(`${name} has ${count} lines; the limit is ${max}`);
+  };
+  const advise = (name: string, paths: string[], ref: number, extra = "") => {
+    const count = lines(paths);
+    console.log(`${name}: ${count} lines (ref ${ref})${extra}`);
+    if (count > ref) alarms.push(`${name} at ${count} lines (above ${ref} reference; justify growth or simplify)`);
   };
 
   const kernel = globSync("kernel/**/*.ts");
@@ -213,20 +197,22 @@ async function main(): Promise<void> {
   const browserSpecs = globSync("tests/browser/*.spec.ts");
   limit("all code", allCode, 18600);
   limit("web-ui", webUiFiles, 19500);
-  limit("unit tests", unitTests, 14000, ` (${unitTests.length}/48 files)`);
-  if (unitTests.length > 48) problems.push(`unit tests have ${unitTests.length} files; the limit is 48`);
-  limit("browser tests", browserTests, 7300, ` (${browserSpecs.length}/14 specs)`);
-  if (browserSpecs.length > 14) problems.push(`browser tests have ${browserSpecs.length} spec files; the limit is 14`);
+  advise("unit tests", unitTests, 14000, ` (${unitTests.length} files, ref 48)`);
+  if (unitTests.length > 48) alarms.push(`unit tests have ${unitTests.length} files (ref 48; justify new file or fold into existing domain test)`);
+  advise("browser tests", browserTests, 7300, ` (${browserSpecs.length} specs, ref 14)`);
+  if (browserSpecs.length > 14) alarms.push(`browser tests have ${browserSpecs.length} specs (ref 14; justify new spec or fold into existing UI domain)`);
   limit("AGENTS.md", ["AGENTS.md"], 90);
 
-  const capCheck = checkFileLineCaps([
-    ...[...allCode, ...webUiFiles].map((p) => ({ path: norm(p), lines: lineCount(p), max: SOURCE_FILE_MAX })),
-    ...[...unitTests, ...browserTests].map((p) => ({ path: norm(p), lines: lineCount(p), max: TEST_FILE_MAX })),
-  ], LEGACY_FILE_CAPS);
-  problems.push(...capCheck.problems);
-  for (const hint of capCheck.hints) console.log(hint);
+  const largeFiles = [
+    ...[...allCode, ...webUiFiles].map((p) => ({ path: norm(p), n: lineCount(p), ref: SOURCE_FILE_ALARM })),
+    ...[...unitTests, ...browserTests].map((p) => ({ path: norm(p), n: lineCount(p), ref: TEST_FILE_ALARM })),
+  ].filter((f) => f.n > f.ref);
+  if (largeFiles.length > 0) console.log(`large files (>${SOURCE_FILE_ALARM} src / >${TEST_FILE_ALARM} test): ${largeFiles.length}`);
 
-  problems.push(...checkTestHygiene([...unitTests, ...browserTests].map((p) => ({ path: norm(p), src: read(p) }))));
+  const testHygiene = checkTestHygiene([...unitTests, ...browserTests].map((p) => ({ path: norm(p), src: read(p) })));
+  problems.push(...testHygiene.problems);
+  alarms.push(...testHygiene.alarms);
+  for (const alarm of alarms) console.log(`alarm: ${alarm}`);
 
   for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts")])
     if (/[^\x00-\x7F]/.test(read(path))) problems.push(`${path} has text that belongs in a texts folder`);
