@@ -775,17 +775,17 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                   </div>
                   {musicMenu && musicMenu.tracks.length > 0 ? (
                     <>
-                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/auto", null)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/control", { mode: "auto" })} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
                         <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" />
                         <span>{t("music_auto")}</span>
                       </button>
-                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/silence", null)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/control", { mode: "muted" })} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
                         <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" />
                         <span>{t("music_silence")}</span>
                       </button>
                       <div className="my-1 h-px bg-border" />
                       {musicMenu.tracks.map((tr) => (
-                        <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/play", { track: tr.id }, true)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                        <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/control", { mode: "manual", track: tr.id }, true)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
                           <Check className={cn("size-3.5 shrink-0", !(musicMenu.mode !== "muted" && musicMenu.track === tr.id) && "opacity-0")} aria-hidden="true" />
                           <span className="truncate">{tr.title || tr.id}</span>
                         </button>

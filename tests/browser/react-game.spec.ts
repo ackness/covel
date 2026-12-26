@@ -124,10 +124,12 @@ test("Story, Undo, Edit-Rewrite, Version Compare (desktop dark/light + phone zh-
   assert.equal(await page.locator(".story article:has(.version-compare) > div > div > .prose").count(), 0);
 
   await cards.nth(0).getByRole("button", { name: "Use this version" }).click();
+  await bar.locator(".version-count", { hasText: "1 / 2" }).waitFor({ state: "visible" });
   await waitForState(page, "idle");
   assert.equal(await bar.locator(".version-count").textContent(), "1 / 2");
   assert.equal(await bar.getByRole("button", { name: "Previous version" }).isDisabled(), true);
   await bar.getByRole("button", { name: "Next version" }).click();
+  await bar.locator(".version-count", { hasText: "2 / 2" }).waitFor({ state: "visible" });
   await waitForState(page, "idle");
   assert.equal(await bar.locator(".version-count").textContent(), "2 / 2");
 

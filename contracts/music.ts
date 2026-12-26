@@ -8,7 +8,7 @@ export const musicTrackInfoSchema = z.object({
 
 export const musicStateSchema = z.object({
   mode: z.enum(["auto", "manual", "muted"]), track: z.string().nullable(), asset: z.string().nullable(),
-  loop: z.boolean(), tracks: z.array(musicTrackInfoSchema),
+  loop: z.boolean(), pinned: z.boolean().default(false), tracks: z.array(musicTrackInfoSchema),
 });
 export type MusicState = z.infer<typeof musicStateSchema>;
 
@@ -17,6 +17,15 @@ export const music = defineContract("music@1", {
     current: {
       description: "Current music playback mode, active track, and configured world tracks.",
       input: z.null(), output: musicStateSchema, effect: "read", callers: ["plugin", "player"],
+    },
+    control: {
+      description: "Player music control: pin a track, silence background music, or return to automatic and agent control.",
+      input: z.discriminatedUnion("mode", [
+        z.object({ mode: z.literal("auto") }),
+        z.object({ mode: z.literal("muted") }),
+        z.object({ mode: z.literal("manual"), track: z.string().trim().min(1) }),
+      ]),
+      output: z.null(), effect: "write", callers: ["player"],
     },
     play: {
       description:

@@ -145,7 +145,9 @@ test("Music MIME/controls/stinger/pending auto-start/cancel + F2 sound-only sile
 
   await page.waitForFunction(() => document.documentElement.dataset.musicTrack === "/worlds/musicdemo/calm.wav");
   assert.equal(await page.evaluate(() => localStorage.getItem("soundVolume")), "0.35");
+  const chimeReq = page.waitForRequest((req) => new URL(req.url()).pathname === "/worlds/musicdemo/chime.wav");
   await sendAnswer(page, "Listen to the fog bell");
+  await chimeReq;
   assert.ok(wavReqs.includes("/worlds/musicdemo/chime.wav"));
 
   await callMethod(page, "scene@1/move", { place: "shrine", mood: "solemn" });
@@ -390,6 +392,13 @@ test("Assets: pending reserve -> assets@1/put swap, failed fallback, portrait up
   await callMethod(page, "assets@1/put", { id: assetId, mime: "image/png", data: png.toString("base64") });
   const readySlot = page.locator(`img[data-asset-id="${assetId}"][data-state="ready"]`);
   await readySlot.waitFor({ state: "visible" });
+  await page.waitForFunction(
+    (id) => {
+      const img = document.querySelector<HTMLImageElement>(`img[data-asset-id="${id}"][data-state="ready"]`);
+      return Boolean(img && img.complete && img.naturalWidth > 0);
+    },
+    assetId,
+  );
   assert.ok(await readySlot.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0));
 
   await sendAnswer(page, "Try a broken sketch");
@@ -402,6 +411,10 @@ test("Assets: pending reserve -> assets@1/put swap, failed fallback, portrait up
   await portraits.locator('input[type="file"]').setInputFiles({ name: "mio.png", mimeType: "image/png", buffer: png });
   const thumb = portraits.locator('[data-slot="surface-card"] img[data-state="ready"]').first();
   await thumb.waitFor({ state: "visible" });
+  await page.waitForFunction(() => {
+    const img = document.querySelector<HTMLImageElement>('[data-slot="surface-card"] img[data-state="ready"]');
+    return Boolean(img && img.complete && img.naturalWidth > 0);
+  });
   assert.ok(await thumb.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0));
   const addCall = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/call") && r.status() === 200);
   await portraits.getByRole("button", { name: "Add to cast" }).click();

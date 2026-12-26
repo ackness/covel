@@ -31,6 +31,7 @@ type Track = z.infer<typeof trackSchema>;
 const state = {
   mode: z.enum(["auto", "manual", "muted"]).default("auto"),
   override: z.string().nullable().default(null),
+  pinned: z.boolean().default(false),
   runtimeTracks: z.array(trackSchema).default([]),
 };
 const uses = { scenes: every(scene), values: every(values) };
@@ -72,15 +73,15 @@ function findTrack(tracks: readonly Track[], query: { track?: string; tag?: stri
 }
 
 async function resolveMusic(ctx: C): Promise<MusicState> {
-  const [tracks, mode, override] = await Promise.all([allTracks(ctx), ctx.state.get("mode"), ctx.state.get("override")]);
+  const [tracks, mode, override, pinned] = await Promise.all([allTracks(ctx), ctx.state.get("mode"), ctx.state.get("override"), ctx.state.get("pinned")]);
   const catalog = tracks.map((t, i) => ({
     id: trackId(t, i), ...(t.title ? { title: t.title } : {}), ...(t.place ? { place: t.place } : {}),
     ...(t.mood ? { mood: t.mood } : {}), ...(t.time ? { time: t.time } : {}), tags: t.tags, loop: t.loop,
   }));
-  if (tracks.length === 0 || mode === "muted") return { mode, track: null, asset: null, loop: false, tracks: catalog };
+  if (tracks.length === 0 || mode === "muted") return { mode, track: null, asset: null, loop: false, pinned, tracks: catalog };
   if (mode === "manual" && override) {
     const manual = findTrack(tracks, { track: override }, false);
-    if (manual) return { mode, track: manual.id, asset: manual.track.asset, loop: manual.track.loop, tracks: catalog };
+    if (manual) return { mode, track: manual.id, asset: manual.track.asset, loop: manual.track.loop, pinned, tracks: catalog };
   }
   const current = await ctx.use.scenes[0]?.current(null);
   let place = current?.place ?? null, mood = current?.mood ?? null, time = current?.timeOfDay ?? null;
@@ -90,29 +91,45 @@ async function resolveMusic(ctx: C): Promise<MusicState> {
     place ??= str("scene.place"); mood ??= str("scene.mood"); time ??= str("part") ?? str("timeOfDay") ?? str("scene.time");
   }
   const picked = pickTrack(tracks, { place, placeName: current?.placeName, mood, time });
-  return { mode: mode === "manual" ? "auto" : mode, track: picked?.id ?? null, asset: picked?.track.asset ?? null, loop: picked?.track.loop ?? false, tracks: catalog };
+  return { mode: mode === "manual" ? "auto" : mode, track: picked?.id ?? null, asset: picked?.track.asset ?? null, loop: picked?.track.loop ?? false, pinned, tracks: catalog };
 }
 
 /** Plays world audio tracks automatically by scene/mood/time or via player/agent music@1 controls (never volume). */
 export default definePlugin({ id: "official.music", uses, state, settings })
   .provide(music, {
     current: (_, ctx: C) => resolveMusic(ctx),
+    async control(input, ctx: C) {
+      if (input.mode === "auto") return (await ctx.state.set("mode", "auto"), await ctx.state.set("override", null), await ctx.state.set("pinned", false), null);
+      if (input.mode === "muted") return (await ctx.state.set("mode", "muted"), await ctx.state.set("override", null), await ctx.state.set("pinned", true), null);
+      const hit = findTrack(await allTracks(ctx), { track: input.track }, false);
+      if (!hit) throw fail("invalid_input", "No configured music track matches that id or tag");
+      if (!hit.track.loop) return (await ctx.show({ type: "sound", asset: hit.track.asset, loop: false }), null);
+      await ctx.state.set("mode", "manual");
+      await ctx.state.set("override", hit.id);
+      await ctx.state.set("pinned", true);
+      return null;
+    },
     async play(input, ctx: C) {
       const hit = findTrack(await allTracks(ctx), input, input.once);
       if (!hit) throw fail("invalid_input", "No configured music track matches that id or tag");
-      if (input.once || !hit.track.loop) return (await ctx.show({ type: "sound", asset: hit.track.asset, loop: false }), null);
+      const [pinned, mode] = await Promise.all([ctx.state.get("pinned"), ctx.state.get("mode")]);
+      if (input.once || !hit.track.loop) {
+        if (pinned && mode === "muted") return null;
+        return (await ctx.show({ type: "sound", asset: hit.track.asset, loop: false }), null);
+      }
+      if (pinned) return null;
       await ctx.state.set("mode", "manual");
       await ctx.state.set("override", hit.id);
       return null;
     },
-    async auto(_, ctx: C) { await ctx.state.set("mode", "auto"); await ctx.state.set("override", null); return null; },
-    async silence(_, ctx: C) { await ctx.state.set("mode", "muted"); await ctx.state.set("override", null); return null; },
+    async auto(_, ctx: C) { if (await ctx.state.get("pinned")) return null; await ctx.state.set("mode", "auto"); await ctx.state.set("override", null); return null; },
+    async silence(_, ctx: C) { if (await ctx.state.get("pinned")) return null; await ctx.state.set("mode", "muted"); await ctx.state.set("override", null); return null; },
     async register(input, ctx: C) {
       const parsed = trackSchema.safeParse({ id: input.id, asset: input.asset, ...(input.title ? { title: input.title } : {}), ...(input.place ? { place: input.place } : {}), ...(input.mood ? { mood: input.mood } : {}), ...(input.time ? { time: input.time } : {}), tags: input.tags, loop: input.loop });
       if (!parsed.success) throw fail("invalid_input", parsed.error.issues[0]?.message ?? "Invalid track");
       const cur = await ctx.state.get("runtimeTracks");
       await ctx.state.set("runtimeTracks", [...cur.filter((t) => !same(t.id, input.id)), parsed.data]);
-      if (input.play) {
+      if (input.play && !(await ctx.state.get("pinned"))) {
         if (!parsed.data.loop) await ctx.show({ type: "sound", asset: parsed.data.asset, loop: false });
         else { await ctx.state.set("mode", "manual"); await ctx.state.set("override", input.id); }
       }
@@ -123,7 +140,7 @@ export default definePlugin({ id: "official.music", uses, state, settings })
     tell: async () => ({}),
     async check(_, ctx: C) {
       const st = await resolveMusic(ctx);
-      if (st.tracks.length === 0) return "";
+      if (st.tracks.length === 0 || st.pinned) return "";
       const list = st.tracks.map((t) => {
         const meta = [t.title, t.place && `place=${t.place}`, t.mood && `mood=${t.mood}`, t.time && `time=${t.time}`, t.tags.length && `tags=${t.tags.join(",")}`, !t.loop && "once"].filter(Boolean);
         return `- ${t.id}${meta.length ? ` (${meta.join("; ")})` : ""}`;
