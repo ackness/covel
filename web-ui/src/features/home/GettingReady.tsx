@@ -175,8 +175,11 @@ export function GettingReady({
 
   const handleExtraToggle = (pluginId: string, checked: boolean) => {
     const next = new Set(chosenPlugins);
-    if (checked) next.add(pluginId);
-    else next.delete(pluginId);
+    if (checked) {
+      next.add(pluginId);
+      if (pluginId === "official.persona") next.delete("official.character");
+      else if (pluginId === "official.character") next.delete("official.persona");
+    } else next.delete(pluginId);
     const plugins = [...next];
     onChange({ pack: resolvePackId(world, info.gameplayPacks, value.main, plugins), main: value.main, plugins, extensions: value.extensions });
   };

@@ -26,9 +26,18 @@ const entrySchema = z.strictObject({
   rules: z.array(z.string().trim().min(1)).default([]).describe("Roleplay notes or rules for the narrator"),
   secrets: z.array(z.string().trim().min(1)).default([]).describe("Private knowledge or hidden agenda known only to this character"),
 });
-const settings = z.strictObject({
-  entries: z.array(entrySchema).meta({ description: "People, places, items and legends introduced when mentioned or discovered", grows: true }),
-});
+const settings = z
+  .strictObject({
+    entries: z.array(entrySchema).meta({ description: "People, places, items and legends introduced when mentioned or discovered", grows: true }),
+  })
+  .superRefine(({ entries }, issue) => {
+    const seen = new Set<string>();
+    for (const e of entries) {
+      const key = e.id.trim().toLowerCase();
+      if (seen.has(key)) issue.addIssue({ code: "custom", message: `duplicate id ${e.id}` });
+      seen.add(key);
+    }
+  });
 const foundRecord = z.strictObject({
   id: z.string(),
   name: z.string(),
@@ -181,8 +190,9 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
     },
     async profiles({ ids }, ctx) {
       const wanted = ids?.map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const unlocked = new Set((await ctx.state.get("found")).filter((r) => !r.dynamic).map((r) => r.id));
       return ctx.settings.entries
-        .filter((e) => entryCategory(e) === "person")
+        .filter((e) => entryCategory(e) === "person" && (!e.hidden || unlocked.has(e.id)))
         .filter((e) => !wanted?.length || [e.id, e.name, ...e.keys].some((k) => wanted.includes(k.trim().toLowerCase())))
         .map((e) => ({
           id: e.id,
@@ -230,7 +240,7 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
       }
       const out: [string, string][] = entries
         .map((e, idx) => ({ e, idx }))
-        .filter(({ e: { id, always, hidden } }) => (!hidden && always) || met.includes(id) || unlocked.has(id))
+        .filter(({ e: { id, always, hidden } }) => (!hidden && (always || met.includes(id))) || unlocked.has(id))
         .sort(byOrder)
         .map(({ e }) => [`lore/${e.id}`, formatFact(e)]);
       for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/dyn/${e.id}`, `${e.name}: ${e.about}`]);

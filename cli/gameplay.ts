@@ -43,6 +43,8 @@ function validatePluginSet(plugins: string[], mainId: string, worldMain: string,
   if (mains.length > 1) throw fail("invalid_input", `Choose only one narrator plugin (${mains.join(", ")})`);
   const combats = plugins.filter((id) => EXCLUSIVE_SLOTS.combat.includes(id));
   if (combats.length > 1) throw fail("invalid_input", `Choose only one combat plugin (${combats.join(", ")})`);
+  if (plugins.includes("official.character") && plugins.includes("official.persona"))
+    throw fail("invalid_input", "Choose only one player character plugin (official.character, official.persona)");
   const problem = missing(packs, plugins);
   if (problem) throw fail("not_allowed", problem);
 }
@@ -112,6 +114,10 @@ export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Pa
     const origOn = extra.on ?? [];
     const on = origOn.filter((id) => {
       if (dropped.has(id)) { excluded.add(id); return false; }
+      if ((id === "official.persona" && active.has("official.character")) || (id === "official.character" && active.has("official.persona"))) {
+        excluded.add(id);
+        return false;
+      }
       const slot = pluginSlot(id);
       if (slot && occupiedSlots.has(slot) && !active.has(id)) { excluded.add(id); return false; }
       active.add(id);

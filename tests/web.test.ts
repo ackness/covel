@@ -647,4 +647,19 @@ test("POST /games auto-enables official.persona only on worlds without official.
   // (d) Unknown/non-player field on official.persona is still rejected with not_allowed.
   const bad = await postRaw("/games", { world: "haruka-academy", language: "en", settings: { "official.persona": { name: "Lin", secret: "nope" } } });
   assert.equal(bad.error?.code, "not_allowed");
+
+  // (e) Explicitly enabling both official.character and official.persona is refused at creation and mid-game.
+  const both = await postRaw("/games", {
+    world: "mistport",
+    language: "en",
+    plugins: ["official.narrator", "official.character", "official.persona"],
+    settings: { "official.persona": persona },
+  });
+  assert.equal(both.error?.code, "invalid_input");
+  const toggleOn = await postRaw(`/games/${withChar.id}/call`, {
+    name: "kernel@1/change",
+    input: { on: ["official.persona"] },
+    request: "toggle-persona-conflict",
+  });
+  assert.equal(toggleOn.error?.code, "invalid_input");
 });

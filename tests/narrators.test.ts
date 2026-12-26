@@ -165,7 +165,7 @@ test("official.narrator-cast voices present cast with cache-safe prefixes, stop 
 test("official.narrator-cast unifies lore profiles, isolates private secrets and scene presence history, and supports smart decision@1 speaker selection", async () => {
   const actorCalls: { speaker: string; sys: string; messages: Message[] }[] = [];
   const decisionStates: unknown[] = [];
-  let decisionMode: "normal" | "low" | "throw" = "normal";
+  let decisionMode: "normal" | "low" | "empty" | "throw" = "normal";
   let turnTag = "T0";
 
   const castModel = definePlugin({ id: "test.cast-unified-model", scope: "host" })
@@ -184,6 +184,7 @@ test("official.narrator-cast unifies lore profiles, isolates private secrets and
       async decide({ state, questions }) {
         decisionStates.push(state);
         if (decisionMode === "throw") throw new Error("decision unavailable");
+        if (decisionMode === "empty") return { model: "test-dec", answers: {}, usage };
         const answers: Record<string, DecisionAnswer> = {};
         for (const k of Object.keys(questions)) {
           if (decisionMode === "low") {
@@ -290,9 +291,55 @@ test("official.narrator-cast unifies lore profiles, isolates private secrets and
   assert.deepEqual(actorCalls.map((c) => c.speaker), ["Captain Lin"]);
 
   actorCalls.length = 0;
+  decisionMode = "empty";
+  assert.ok((await game.call("main@1/respond", { text: "Captain Lin, answer me now." })).ok);
+  assert.equal(actorCalls[0]!.speaker, "Captain Lin");
+
+  actorCalls.length = 0;
   decisionMode = "throw";
   assert.ok((await game.call("main@1/respond", { text: "Captain Lin, answer me." })).ok);
   assert.equal(actorCalls[0]!.speaker, "Captain Lin");
+
+  // (e): Shared aliases never leak secrets across actors, hidden lore stays out of actor prompts, and alias fallback never merges distinct scene histories.
+  const isoGame = await k.create({
+    id: "cast-iso-guards",
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "official.scene", "official.lore"],
+    settings: {
+      "official.narrator-cast": {
+        world: "Deck.", maxSpeakers: 2, strategy: "mention",
+        cast: [{ id: "ada", name: "Ada", aliases: ["Bob"], voice: "ADA_VOICE" }],
+      },
+      "official.scene": {
+        places: [{ id: "deck", name: "Deck" }],
+        cast: [
+          { id: "ada", name: "Ada", aliases: ["Captain"] },
+          { id: "bob", name: "Bob", aliases: ["Captain"] },
+          { id: "mole", name: "Mole" },
+        ],
+        start: { place: "deck", present: ["ada", "mole"] },
+      },
+      "official.lore": {
+        entries: [
+          { id: "ada", name: "Ada", keys: ["Captain"], category: "person", text: "Ada bg.", secrets: ["A_SECRET"] },
+          { id: "mole", name: "Mole", category: "person", hidden: true, text: "MOLE_BG", secrets: ["MOLE_SECRET"] },
+        ],
+      },
+    },
+  });
+  actorCalls.length = 0;
+  turnTag = "PRIVATE_TO_A";
+  await isoGame.resume();
+  const moleCall = actorCalls.find((c) => c.speaker === "Mole")!;
+  assert.ok(moleCall);
+  assert.doesNotMatch(moleCall.sys, /MOLE_BG|MOLE_SECRET|A_SECRET/);
+
+  assert.ok((await isoGame.call("scene@1/move", { place: "deck", present: ["bob"] })).ok);
+  actorCalls.length = 0;
+  turnTag = "BOB_TURN";
+  assert.ok((await isoGame.call("main@1/respond", { text: "Hello Bob." })).ok);
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Bob"]);
+  assert.doesNotMatch(JSON.stringify(actorCalls[0]!.messages), /A_SECRET|ADA_VOICE|PRIVATE_TO_A/);
 });
 
 test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/shared/dialogue parser work cleanly", async () => {

@@ -5,7 +5,7 @@ import { decideSaveWrite, type BrowserSaveRecord, type SavedFile, type SavedStep
 import { formatStoryMarkdown, markdownFilename } from "../web/shared/export-markdown.ts";
 import { defaultTranslateTarget, worldHasLanguage } from "../web/shared/format.ts";
 import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/shared/reading.ts";
-import { isModelFailure, noticeDetail, restoreStoppedDraft } from "../web/shared/session-notice.ts";
+import { isModelFailure, noticeDetail, restoreStoppedDraft, stripRestoredDraft } from "../web/shared/session-notice.ts";
 import { createSoundPlayer, getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "../web/shared/sound.ts";
 import { memStore } from "./plugin-harness.ts";
 
@@ -281,6 +281,11 @@ test("session-notice helpers preserve drafts on stop, classify model failures, a
   assert.equal(restoreStoppedDraft("  ", "unsent"), "unsent");
   assert.equal(restoreStoppedDraft("unsent\nmore", "unsent"), "unsent\nmore");
   assert.equal(restoreStoppedDraft("newer text", "unsent"), "unsent\nnewer text");
+  assert.equal(stripRestoredDraft("unsent", "unsent", { text: "unsent", snapshot: "unsent" }), "");
+  assert.equal(stripRestoredDraft("unsent\nnewer text", "unsent", { text: "unsent", snapshot: "unsent\nnewer text" }), "newer text");
+  assert.equal(stripRestoredDraft("unsent\nnewer text + more", "unsent", { text: "unsent", snapshot: "unsent\nnewer text" }), "newer text + more");
+  assert.equal(stripRestoredDraft("edited\nnewer text", "unsent", { text: "unsent", snapshot: "unsent\nnewer text" }), "edited\nnewer text");
+  assert.equal(stripRestoredDraft("unsent\nnewer text", "unsent"), "unsent\nnewer text");
 
   assert.equal(isModelFailure({ code: "rate_limited", message: "Slow down", retryable: true }), true);
   assert.equal(isModelFailure({ code: "unavailable", message: "main/story failed: authentication failed", retryable: false }), true);

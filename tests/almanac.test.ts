@@ -236,12 +236,14 @@ test("in-scene person entries auto-trigger and sort first, narrator-only voice/r
           { id: "far", name: "High Relic", category: "item", text: "ITEM_TEXT" },
           { id: "su", name: "Su Yao", category: "person", text: "SU_TEXT", voice: "Measured.", rules: ["Stays calm."], secrets: ["SU_SECRET"] },
           { id: "ge", name: "Old Ge", keys: ["Lantern Keeper"], person: true, text: "GE_TEXT", voice: "Gravelly.", secrets: ["GE_SECRET"] },
+          { id: "mole", name: "Mole", category: "person", hidden: true, about: "Undercover.", text: "MOLE_BG", secrets: ["MOLE_SECRET"] },
         ],
       },
     },
   });
   const allProf = await pg.call("test-lore-probe@1/read", {});
   assert.ok(allProf.ok, JSON.stringify(allProf));
+  // Unrevealed hidden:true entries must never appear in lore@1/profiles until learned.
   assert.deepEqual((allProf.value as LoreProfile[]).map((p) => p.id), ["su", "ge"]);
   assert.deepEqual((allProf.value as LoreProfile[])[0], {
     id: "su", name: "Su Yao", keys: [], text: "SU_TEXT", voice: "Measured.", rules: ["Stays calm."], secrets: ["SU_SECRET"],
@@ -249,6 +251,33 @@ test("in-scene person entries auto-trigger and sort first, narrator-only voice/r
   const filteredProf = await pg.call("test-lore-probe@1/read", { ids: ["lantern keeper"] });
   assert.ok(filteredProf.ok, JSON.stringify(filteredProf));
   assert.deepEqual((filteredProf.value as LoreProfile[]).map((p) => p.id), ["ge"]);
+
+  // Duplicate entry ids are rejected at create and on mid-game kernel@1/change additions.
+  await assert.rejects(
+    () =>
+      pk.create({
+        id: "lore-dup",
+        main: "test.lore-probe",
+        plugins: ["test.lore-probe", "official.lore"],
+        settings: {
+          "official.lore": {
+            entries: [
+              { id: "su", name: "Su", category: "person", text: "PUB" },
+              { id: "SU", name: "Su Hidden", category: "person", hidden: true, text: "HIDDEN_DUP" },
+            ],
+          },
+        },
+      }),
+    /duplicate id/i,
+  );
+  const dupAdd = await pg.call("kernel@1/change", {
+    add: { "official.lore": { entries: [{ id: "su", name: "Dup", category: "person", hidden: true, text: "HIDDEN_DUP" }] } },
+  });
+  assert.equal(!dupAdd.ok && dupAdd.error.code, "conflict");
+  const dupCaseAdd = await pg.call("kernel@1/change", {
+    add: { "official.lore": { entries: [{ id: "SU", name: "DupCase", category: "person", hidden: true, text: "HIDDEN_DUP" }] } },
+  });
+  assert.equal(!dupCaseAdd.ok && dupCaseAdd.error.code, "invalid_input");
 
   // Works cleanly without official.scene enabled.
   const noScene = await loreHarness([{ id: "ada", name: "Ada", category: "person", about: "Clerk.", text: "ADA_LORE", voice: "Brisk.", rules: ["Speaks in threes."] }]);

@@ -100,6 +100,7 @@ function precheckPack(data: WorldPackData, packs: Packs): string[] {
     ...(!plugins.includes(main) ? [`Main plugin ${main} must be listed in plugins`] : []),
     ...(plugins.filter((id) => EXCLUSIVE_SLOTS.main.includes(id)).length > 1 ? ["Choose only one narrator plugin"] : []),
     ...(plugins.filter((id) => EXCLUSIVE_SLOTS.combat.includes(id)).length > 1 ? ["Choose only one combat plugin"] : []),
+    ...(plugins.includes("official.character") && plugins.includes("official.persona") ? ["Choose only one player character plugin (official.character, official.persona)"] : []),
     ...(miss ? [miss] : []),
   ];
   for (const [name, text] of Object.entries(data.files)) if (name.endsWith(".json")) try { JSON.parse(text); } catch { errs.push(`${name}: invalid JSON`); }

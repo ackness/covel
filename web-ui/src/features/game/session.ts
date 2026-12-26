@@ -6,7 +6,7 @@ import {
 } from "@/api/client.ts";
 import {
   castFromScene, isLiveOnServer, persistLiveSave, restoreBrowserSave,
-  restoreStoppedDraft, subscribeBrowserSaves, type CastMember, type SaveIssue,
+  restoreStoppedDraft, stripRestoredDraft, subscribeBrowserSaves, type CastMember, type RestoredDraft, type SaveIssue,
 } from "@/lib/headless.ts";
 import { createSoundPlayer } from "@/lib/sound.ts";
 
@@ -125,6 +125,7 @@ export class GameSession {
   private altNextPending = false;
   private screenHead: ShownStep | undefined;
   private lastCall: { what: string; request: string; text?: string; arrived: boolean } | undefined;
+  private restoredDraft: RestoredDraft | undefined;
   private afterAuto: (() => void) | undefined;
   private pendingError: Failure | undefined;
   private pendingRewrite: (OpenHandoff["rewrite"] & { altRunId?: number }) | undefined;
@@ -630,10 +631,24 @@ export class GameSession {
     this.stopAuto(false);
     const editing: EditState | null =
       step && step.parent !== null ? { seq: step.seq, parent: step.parent, said: step.said, request: step.request } : null;
-    if (editing && step?.said) this.host.setDraft(step.said);
-    else if (clearDraft) this.host.setDraft("");
+    if (editing && step?.said) { this.restoredDraft = undefined; this.host.setDraft(step.said); }
+    else if (clearDraft) { this.restoredDraft = undefined; this.host.setDraft(""); }
     this.emit({ editing });
   };
+
+  private restoreDraft(pending: string): string {
+    const next = restoreStoppedDraft(this.host.getDraft(), pending);
+    this.restoredDraft = pending.trim() ? { text: pending, snapshot: next } : undefined;
+    if (next) this.host.setDraft(next);
+    return next;
+  }
+
+  private clearSubmittedDraft(pending: string): void {
+    const cur = this.host.getDraft();
+    const next = stripRestoredDraft(cur, pending, this.restoredDraft);
+    if (next !== cur) this.host.setDraft(next);
+    if (this.restoredDraft?.text === pending) this.restoredDraft = undefined;
+  }
 
   call = async (
     name: string,
@@ -649,7 +664,7 @@ export class GameSession {
       this.lastCall = { what, request: `${Date.now()}-${Math.random()}`, text, arrived: false };
     }
     const mine = this.lastCall;
-    if (text && this.host.getDraft().trim() === text) this.host.setDraft("");
+    if (text) this.clearSubmittedDraft(text);
     this.emit({
       pendingSaid: text ?? null,
       notice: null,
@@ -674,8 +689,7 @@ export class GameSession {
           if (this.ac.signal.aborted || this.navigating) return false;
           if (loss.lost) {
             const editHandoff = this.currentEdit(rewriteText);
-            const nextDraft = restoreStoppedDraft(this.host.getDraft(), text || rewriteText || "");
-            if (nextDraft) this.host.setDraft(nextDraft);
+            this.restoreDraft(text || rewriteText || "");
             this.navigateTo(restored.id, {
               ...(loss.notify ? { modelLost: true } : {}),
               ...(editHandoff ? { edit: editHandoff } : {}),
@@ -692,10 +706,11 @@ export class GameSession {
           await persistLiveSave(restored.id, this.host.worldId, this.host.gameTitle);
         }
         if (this.ac.signal.aborted || this.navigating) return false;
-        const nextDraft = again.ok
-          ? (rewriteText && this.host.getDraft().trim() === rewriteText ? "" : this.host.getDraft())
-          : restoreStoppedDraft(this.host.getDraft(), text || rewriteText || "");
-        this.host.setDraft(nextDraft);
+        if (again.ok) {
+          if (rewriteText || text) this.clearSubmittedDraft(rewriteText || text!);
+        } else {
+          this.restoreDraft(text || rewriteText || "");
+        }
         const rewriteParent =
           name === "kernel@1/goto" && value && typeof value === "object" && "step" in value
             ? Number((value as { step: number }).step)
@@ -710,7 +725,7 @@ export class GameSession {
       }
 
       if (restored.code !== "not_found") {
-        if (text || rewriteText) this.host.setDraft(restoreStoppedDraft(this.host.getDraft(), text || rewriteText!));
+        if (text || rewriteText) this.restoreDraft(text || rewriteText!);
         this.emit({
           sending: false,
           pendingSaid: null,
@@ -742,7 +757,7 @@ export class GameSession {
     if (!mine.arrived) {
       this.cancelAlts();
       this.stopAuto(false);
-      if (text || rewriteText) this.host.setDraft(restoreStoppedDraft(this.host.getDraft(), text || rewriteText!));
+      if (text || rewriteText) this.restoreDraft(text || rewriteText!);
       this.emit({
         sending: false,
         pendingSaid: null,
@@ -886,7 +901,7 @@ export class GameSession {
   private markStepArrived(step: ShownStep): void {
     if (this.lastCall && !this.lastCall.arrived && step.request === this.lastCall.request) {
       this.lastCall.arrived = true;
-      if (!this.snap.sending && this.host.getDraft() === this.lastCall.text) this.host.setDraft("");
+      if (!this.snap.sending && this.lastCall.text) this.clearSubmittedDraft(this.lastCall.text);
     }
   }
 

@@ -764,6 +764,13 @@ export function createWeb(options: WebOptions) {
             payload = { extension, ...(await loadExtension(pack.folder, initial(game, "language"), world)) };
             targetSeen = seen ?? head.seq;
           }
+          if (method === "kernel@1/change" && payload && typeof payload === "object" && !Array.isArray(payload)) {
+            const nextOn = new Set(game.plugins().filter((p) => p.on).map((p) => p.id));
+            if (Array.isArray(payload.off)) for (const id of payload.off) if (typeof id === "string") nextOn.delete(id);
+            if (Array.isArray(payload.on)) for (const id of payload.on) if (typeof id === "string") nextOn.add(id);
+            if (nextOn.has("official.character") && nextOn.has("official.persona"))
+              throw fail("invalid_input", "Choose only one player character plugin (official.character, official.persona)");
+          }
           if (!visitors) { await trustQueue; if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again"); }
           return sendJson(response, await runWithReasoning(game, () => game.call(method, payload, requestId, targetSeen)));
         }
