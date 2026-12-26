@@ -146,3 +146,63 @@ test("hidden lore requires exact id+category, dynamic ids stay isolated, >100 en
   assert.ok(burst.narrator.indexOf("Crown: TOP_LORE") < burst.narrator.indexOf("P3: P3_LORE"));
   assert.ok(burst.narrator.indexOf("P3: P3_LORE") < burst.narrator.indexOf("P4: P4_LORE"));
 });
+
+test("in-scene person entries auto-trigger and sort first, narrator-only voice/rules stay bounded and never leak, hidden stays isolated, and scene is optional", async () => {
+  const longVoice = `VOICE_PREFIX_${"v".repeat(340)}_VOICE_TAIL`;
+  const longRules = ["RULE_ONE", `RULE_TWO_${"r".repeat(300)}_RULE_TAIL`];
+  const h = await createPluginHarness(
+    {
+      "official.scene": {
+        places: [{ id: "pier", name: "Pier" }],
+        cast: [
+          { id: "su", name: "Su Yao" },
+          { id: "alias-only", name: "Stranger", aliases: ["Lantern Keeper"] },
+          { id: "mole", name: "Hidden Mole" },
+        ],
+        start: { place: "pier", present: ["su", "alias-only", "mole"] },
+      },
+      "official.lore": {
+        entries: [
+          { id: "far", name: "High Relic", always: true, priority: 100, category: "item", about: "Distant.", text: "FAR_LORE" },
+          { id: "su", name: "Su Yao", category: "person", priority: 1, about: "Appraiser.", text: "SU_LORE", voice: longVoice, rules: longRules },
+          { id: "keeper", name: "Old Ge", keys: ["lantern keeper"], person: true, priority: 0, about: "Watchman.", text: "GE_LORE", voice: "Gravelly whisper.", rules: ["Never names the buyer."] },
+          { id: "mole", name: "Hidden Mole", category: "person", hidden: true, priority: 99, about: "Mole.", text: "MOLE_SECRET", voice: "MOLE_VOICE", rules: ["MOLE_RULE"] },
+        ],
+      },
+    },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.scene", "official.lore"] },
+  );
+
+  // In-scene person entries (matched by id and by alias/key) auto-trigger and sort ahead of higher-priority off-scene entries.
+  const opening = h.asked.find((r) => r.purpose === "narrate")?.last ?? "";
+  assert.match(opening, /Su Yao: SU_LORE \[Voice: VOICE_PREFIX_/);
+  assert.match(opening, /Old Ge: GE_LORE \[Voice: Gravelly whisper\. \| Rules: Never names the buyer\.\]/);
+  assert.ok(opening.indexOf("Su Yao: SU_LORE") < opening.indexOf("High Relic: FAR_LORE"));
+  assert.ok(opening.indexOf("Old Ge: GE_LORE") < opening.indexOf("High Relic: FAR_LORE"));
+  // Voice and combined voice+rules are length-bounded.
+  assert.doesNotMatch(opening, /_VOICE_TAIL|_RULE_TAIL/);
+  // Hidden person in scene NEVER triggers or leaks.
+  assert.doesNotMatch(opening, /MOLE_SECRET|MOLE_VOICE|MOLE_RULE/);
+
+  // voice and rules NEVER leak into view@1/show, lore@1/search, or facts@1/check (judge prompt).
+  const t1 = await h.turn("Look around.", "Fog rolls in.");
+  assert.doesNotMatch(t1.narrator, /MOLE_SECRET|MOLE_VOICE|MOLE_RULE/);
+  const panelJson = JSON.stringify((await h.viewsOf(h.game, "en", "panel")).filter((v) => v.plugin === "official.lore"));
+  const searchRes = await h.game.call("lore@1/search", {});
+  assert.ok(searchRes.ok, JSON.stringify(searchRes));
+  const leakedSurface = panelJson + JSON.stringify(searchRes.value) + t1.judge;
+  assert.doesNotMatch(leakedSurface, /VOICE_PREFIX_|Gravelly whisper|RULE_ONE|Never names the buyer|MOLE_SECRET|MOLE_VOICE|MOLE_RULE/);
+
+  // Unlocking hidden person via lore@1/learn reveals text/voice/rules to narrator only, while keeping voice/rules off player & bookkeeper surfaces.
+  await h.turn("Expose the mole.", "Caught red-handed.", { name: "lore@1/learn", input: { id: "mole", name: "Hidden Mole", category: "person" } });
+  const t2 = await h.turn("Confront them.", "They confess.");
+  assert.match(t2.narrator, /Hidden Mole: MOLE_SECRET \[Voice: MOLE_VOICE \| Rules: MOLE_RULE\]/);
+  const searchAfter = await h.game.call("lore@1/search", {});
+  assert.ok(searchAfter.ok, JSON.stringify(searchAfter));
+  assert.doesNotMatch(JSON.stringify(searchAfter.value) + t2.judge, /MOLE_VOICE|MOLE_RULE/);
+
+  // Works cleanly without official.scene enabled.
+  const noScene = await loreHarness([{ id: "ada", name: "Ada", category: "person", about: "Clerk.", text: "ADA_LORE", voice: "Brisk.", rules: ["Speaks in threes."] }]);
+  const t3 = await noScene.turn("Greet Ada", "She nods.");
+  assert.match(t3.narrator, /Ada: ADA_LORE \[Voice: Brisk\. \| Rules: Speaks in threes\.\]/);
+});

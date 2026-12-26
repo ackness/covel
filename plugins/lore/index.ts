@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, fail, view, type BlockInput, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, every, fail, view, type BlockInput, type Ctx } from "#kernel";
 import { facts } from "#contracts/facts";
 import { lore, loreCategorySchema, type LoreCategory, type LoreEntryView } from "#contracts/lore";
+import { scene } from "#contracts/scene";
 
 const CATEGORIES: readonly LoreCategory[] = ["person", "place", "item", "legend"];
 
@@ -21,6 +22,8 @@ const entrySchema = z.strictObject({
   category: loreCategorySchema.optional().describe("Almanac category: person, place, item or legend"),
   hidden: z.boolean().default(false).describe("Keep hidden from the player until explicitly learned"),
   image: z.string().optional().describe("Picture for the card"),
+  voice: z.string().trim().min(1).optional().describe("How this character speaks, acts, or thinks for the narrator"),
+  rules: z.array(z.string().trim().min(1)).default([]).describe("Roleplay notes or rules for the narrator"),
 });
 const settings = z.strictObject({
   entries: z.array(entrySchema).meta({ description: "People, places, items and legends introduced when mentioned or discovered", grows: true }),
@@ -42,7 +45,8 @@ const state = {
   found: appendOnly(foundRecord),
   filter: filterSchema.nullable().default(null),
 };
-type C = Ctx<{}, typeof state, typeof settings>;
+const uses = { scenes: every(scene) };
+type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 /** More at once would drown what the player just said; the rest comes when it is mentioned again. */
 const AT_ONCE = 4;
@@ -51,6 +55,14 @@ const entryCategory = (e: { category?: LoreCategory; person?: boolean }): LoreCa
 const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
 const mergeKeys = (base: readonly string[], extra: readonly string[]) =>
   extra.reduce((out, k) => (out.some((e) => same(e, k)) ? out : [...out, k]), [...base]);
+const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 3)}...`);
+
+function formatFact(e: z.output<typeof entrySchema>): string {
+  const notes: string[] = [];
+  if (e.voice) notes.push(`Voice: ${clip(e.voice, 300)}`);
+  if (e.rules.length) notes.push(`Rules: ${e.rules.join("; ")}`);
+  return notes.length ? `${e.name}: ${e.text} [${clip(notes.join(" | "), 500)}]` : `${e.name}: ${e.text}`;
+}
 
 function appendNote(current: string, addition: string): string {
   const clean = addition.trim();
@@ -105,7 +117,7 @@ const matchesQuery = (e: Merged, query: string) =>
   !query.trim() || [e.name, e.about, ...e.keys, ...e.tags, ...(e.rarity ? [e.rarity] : [])].some((f) => f.toLowerCase().includes(query.trim().toLowerCase()));
 
 /** Introduces lore as it comes up and keeps a player-safe almanac of discovered people, places, items and legends. */
-export default definePlugin({ id: "official.lore", state, settings })
+export default definePlugin({ id: "official.lore", uses, state, settings })
   .provide(lore, {
     async learn({ id, name, category, about, keys }, ctx) {
       const { all } = await collect(ctx);
@@ -172,15 +184,28 @@ export default definePlugin({ id: "official.lore", state, settings })
       const { entries } = ctx.settings;
       const met = await ctx.state.get("told");
       const unlocked = new Set((await ctx.state.get("found")).filter((r) => !r.dynamic).map((r) => r.id));
+      const present = new Set<string>();
+      for (const s of ctx.use.scenes) {
+        for (const p of (await s.current(null)).present) {
+          for (const k of [p.id, p.name, ...p.aliases]) {
+            const norm = k.trim().toLowerCase();
+            if (norm) present.add(norm);
+          }
+        }
+      }
+      const inScene = (e: z.output<typeof entrySchema>) =>
+        present.size > 0 && entryCategory(e) === "person" && [e.id, e.name, ...e.keys].some((k) => present.has(k.trim().toLowerCase()));
       const rawPassage = `${before}\n${news}`, lowerPassage = rawPassage.toLowerCase();
       const hasWord = (w: string, cs: boolean) => { const s = w.trim(); return Boolean(s) && (cs ? rawPassage.includes(s) : lowerPassage.includes(s.toLowerCase())); };
       const triggers = (e: z.output<typeof entrySchema>) =>
         [e.name, ...e.keys].some((w) => hasWord(w, e.caseSensitive)) &&
         (e.secondaryKeys.length === 0 || e.secondaryKeys.some((w) => hasWord(w, e.caseSensitive)));
+      const byOrder = (a: { e: z.output<typeof entrySchema>; idx: number }, b: { e: z.output<typeof entrySchema>; idx: number }) =>
+        Number(inScene(b.e)) - Number(inScene(a.e)) || b.e.priority - a.e.priority || a.idx - b.idx;
       const newlyMet = entries
         .map((e, idx) => ({ e, idx }))
-        .filter(({ e }) => !e.hidden && !met.includes(e.id) && triggers(e))
-        .sort((a, b) => b.e.priority - a.e.priority || a.idx - b.idx)
+        .filter(({ e }) => !e.hidden && !met.includes(e.id) && (triggers(e) || inScene(e)))
+        .sort(byOrder)
         .slice(0, AT_ONCE)
         .map(({ e }) => e);
       for (const { id } of newlyMet) {
@@ -190,8 +215,8 @@ export default definePlugin({ id: "official.lore", state, settings })
       const out: [string, string][] = entries
         .map((e, idx) => ({ e, idx }))
         .filter(({ e: { id, always, hidden } }) => (!hidden && always) || met.includes(id) || unlocked.has(id))
-        .sort((a, b) => b.e.priority - a.e.priority || a.idx - b.idx)
-        .map(({ e: { id, name, text } }) => [`lore/${id}`, `${name}: ${text}`]);
+        .sort(byOrder)
+        .map(({ e }) => [`lore/${e.id}`, formatFact(e)]);
       for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/dyn/${e.id}`, `${e.name}: ${e.about}`]);
       return Object.fromEntries(out);
     },
