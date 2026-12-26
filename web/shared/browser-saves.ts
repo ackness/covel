@@ -319,5 +319,5 @@ export async function downloadBrowserSave(id: string): Promise<void> {
   const record = await readBrowserSave(id);
   if (!record) return;
   const url = URL.createObjectURL(new Blob([JSON.stringify(record.save)], { type: "application/json" }));
-  Object.assign(document.createElement("a"), { href: url, download: `${id}.json` }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  Object.assign(document.createElement("a"), { href: url, download: `${id}.json` }).click(); setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }

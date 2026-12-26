@@ -506,7 +506,10 @@ test("Hardening: no-Web-Locks IDB lease & rev/rename/delete races, quota live/of
   await qPage.route("**/games/*/save", (r) => r.fulfill({ status: 503, body: "offline" }));
   const [fbDl] = await Promise.all([qPage.waitForEvent("download"), quotaAlert.getByRole("button", { name: "Download" }).click()]);
   const fbJson = await readFile((await fbDl.path())!, "utf8");
-  assert.ok(fbJson.includes("Turn saved in IDB") && !fbJson.includes("Latest turn after quota"));
+  assert.ok(
+    fbJson.includes("Turn saved in IDB") && !fbJson.includes("Latest turn after quota"),
+    `fallback save mismatch: len=${fbJson.length} hasTurn=${fbJson.includes("Turn saved in IDB")} hasQuota=${fbJson.includes("Latest turn after quota")}`,
+  );
   await qPage.getByText("Last backup", { exact: true }).waitFor({ state: "visible" });
   await qPage.unroute("**/games/*/save");
 
