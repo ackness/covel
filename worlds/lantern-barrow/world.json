@@ -70,10 +70,10 @@
     },
     "official.music": {
       "tracks": [
-        { "id": "barrow-vigil", "asset": "lantern-barrow/barrow-vigil.ogg", "loop": true },
-        { "id": "barrow-hall", "place": "hall-of-lamps", "asset": "lantern-barrow/barrow-tension.ogg", "loop": true },
-        { "id": "barrow-choir", "place": "choir-gallery", "asset": "lantern-barrow/barrow-tension.ogg", "loop": true },
-        { "id": "barrow-throne", "place": "throne-room", "asset": "lantern-barrow/barrow-tension.ogg", "loop": true }
+        { "id": "barrow-vigil", "tags": ["ambient", "solemn", "calm", "vigil"], "asset": "lantern-barrow/barrow-vigil.ogg", "loop": true },
+        { "id": "barrow-hall", "place": "hall-of-lamps", "tags": ["tense", "mystery", "danger", "crypt"], "asset": "lantern-barrow/barrow-tension.ogg", "loop": true },
+        { "id": "barrow-choir", "place": "choir-gallery", "tags": ["tense", "eerie", "danger", "crypt"], "asset": "lantern-barrow/barrow-tension.ogg", "loop": true },
+        { "id": "barrow-throne", "place": "throne-room", "tags": ["climax", "tense", "danger", "boss"], "asset": "lantern-barrow/barrow-tension.ogg", "loop": true }
       ]
     },
     "official.checks": {

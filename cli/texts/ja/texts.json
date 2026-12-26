@@ -466,5 +466,9 @@
   "provider_vercel": "Vercel AI Gateway",
   "task_decision": "判定モデル（decision）",
   "media_open_link": "リンクを開く",
-  "media_video": "動画"
+  "media_video": "動画",
+  "music_tracks": "トラック切替",
+  "music_auto": "自動（場面に連動）",
+  "music_silence": "BGMを無音にする",
+  "music_none": "トラックがありません"
 }

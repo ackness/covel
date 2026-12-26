@@ -1,6 +1,6 @@
 import type { Json } from "#kernel";
 import {
-  ArrowLeft, BookOpen, Download, GitBranch, MoreVertical, PanelRight, Play, RotateCcw,
+  ArrowLeft, BookOpen, Check, Download, GitBranch, Loader2, MoreVertical, Music2, PanelRight, Play, RotateCcw,
   Send, Sparkles, Square, Trash2, Volume2, VolumeX, X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -53,6 +53,9 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   const [pendingChoiceKey, setPendingChoiceKey] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [forkingSeq, setForkingSeq] = useState<number | null>(null);
+  const [musicOpen, setMusicOpen] = useState(false);
+  const [musicMenu, setMusicMenu] = useState<{ mode: "auto" | "manual" | "muted"; track: string | null; tracks: { id: string; title?: string; loop: boolean }[] } | null>(null);
+  const musicMenuRef = useRef<HTMLDivElement | null>(null);
   const draftRef = useRef("");
   const preEditDraftRef = useRef<string | null>(null);
   const stoppingRef = useRef(false);
@@ -292,11 +295,31 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     if (stoppingRef.current) return;
     stoppingRef.current = true;
     setStopping(true);
-    void session.stopAuto(true).finally(() => {
-      stoppingRef.current = false;
-      setStopping(false);
+    void session.stopAuto(true).finally(() => (stoppingRef.current = false, setStopping(false)));
+  }, [session]);
+  const onVolumeChange = useCallback((pct: number) => {
+    if (pct === 0) sound.setSoundEnabled(false);
+    else { if (!sound.enabled) sound.setSoundEnabled(true); sound.setSoundVolume(pct / 100); }
+  }, [sound]);
+  const loadMusicMenu = useCallback(() => {
+    void session.callDirect("music@1/current", null).then((res) => {
+      if (mountedRef.current) setMusicMenu(res.ok ? (res.value as typeof musicMenu) : { mode: "auto", track: null, tracks: [] });
     });
   }, [session]);
+  const runMusic = useCallback((method: string, input: Json, unmute = false) => {
+    if (unmute && !sound.enabled) sound.setSoundEnabled(true);
+    setMusicOpen(false);
+    void session.callDirect(method, input).then((res) => { if (res.ok) loadMusicMenu(); });
+  }, [loadMusicMenu, session, sound]);
+  useEffect(() => {
+    if (!musicOpen) return;
+    loadMusicMenu();
+    const onDown = (e: MouseEvent) => { if (!musicMenuRef.current?.contains(e.target as Node)) setMusicOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMusicOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => (document.removeEventListener("mousedown", onDown), document.removeEventListener("keydown", onKey));
+  }, [musicOpen, loadMusicMenu]);
 
   const handleFork = useCallback(
     async (step?: number) => {
@@ -571,9 +594,53 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             </div>
           ) : null}
 
-          <IconButton variant={sound.enabled ? "ghost" : "secondary"} size="icon-sm" data-slot="sound-toggle" aria-label={t(sound.enabled ? "sound_mute" : "sound_unmute")} aria-pressed={!sound.enabled} onClick={() => sound.setSoundEnabled(!sound.enabled)}>
-            {sound.enabled ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}
-          </IconButton>
+          <div className="inline-flex items-center gap-1 rounded-md px-0.5">
+            <IconButton variant={sound.enabled ? "ghost" : "secondary"} size="icon-sm" data-slot="sound-toggle" aria-label={t(sound.enabled ? "sound_mute" : "sound_unmute")} aria-pressed={!sound.enabled} onClick={() => sound.setSoundEnabled(!sound.enabled)}>
+              {sound.enabled ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}
+            </IconButton>
+            <input
+              type="range" min={0} max={100} step={5}
+              value={sound.enabled ? Math.round(sound.volume * 100) : 0}
+              aria-label={t("sound_volume")}
+              title={`${t("sound_volume")}: ${sound.enabled ? Math.round(sound.volume * 100) : 0}%`}
+              onChange={(e) => onVolumeChange(Number(e.target.value))}
+              className="hidden h-1 w-16 cursor-pointer accent-primary sm:block"
+            />
+            <div ref={musicMenuRef} className="relative">
+              <IconButton variant={musicOpen ? "secondary" : "ghost"} size="icon-sm" aria-label={t("music_tracks")} aria-haspopup="menu" aria-expanded={musicOpen} onClick={() => setMusicOpen((v) => !v)}>
+                <Music2 aria-hidden="true" />
+              </IconButton>
+              {musicOpen ? (
+                <div role="menu" aria-label={t("music_tracks")} className="absolute end-0 top-full z-[var(--z-popover)] mt-1 w-56 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-[var(--shadow-lg)]">
+                  <div className="flex items-center gap-2 px-2 py-1.5 sm:hidden">
+                    <span className="text-xs text-muted-foreground">{t("sound_volume")}</span>
+                    <input type="range" min={0} max={100} step={5} value={sound.enabled ? Math.round(sound.volume * 100) : 0} aria-label={t("sound_volume")} onChange={(e) => onVolumeChange(Number(e.target.value))} className="h-1 flex-1 cursor-pointer accent-primary" />
+                  </div>
+                  {musicMenu && musicMenu.tracks.length > 0 ? (
+                    <>
+                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/auto", null)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                        <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" />
+                        <span>{t("music_auto")}</span>
+                      </button>
+                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/silence", null)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                        <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" />
+                        <span>{t("music_silence")}</span>
+                      </button>
+                      <div className="my-1 h-px bg-border" />
+                      {musicMenu.tracks.map((tr) => (
+                        <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/play", { track: tr.id }, true)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                          <Check className={cn("size-3.5 shrink-0", !(musicMenu.mode !== "muted" && musicMenu.track === tr.id) && "opacity-0")} aria-hidden="true" />
+                          <span className="truncate">{tr.title || tr.id}</span>
+                        </button>
+                      ))}
+                    </>
+                  ) : (
+                    <div className="px-2 py-1.5 text-xs text-muted-foreground">{t("music_none")}</div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </div>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -662,6 +729,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     steps={snap.steps}
                     preview={snap.preview}
                     screenGen={snap.screenGen}
+                    busy={busy}
                     immersive={stageImmersive}
                     onToggleImmersive={() => {
                       setImmersive((v) => !v);
@@ -833,44 +901,22 @@ export default function GameView({ encodedId }: { encodedId: string }) {
 
               {showAutoBar ? (
                 <div className="auto-bar flex flex-wrap items-center gap-2 rounded-md border border-border bg-secondary/50 px-3 py-2">
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    disabled={busy || snap.autoRunning}
-                    onClick={() => void session.call("main@1/respond", { text: t("auto_prompt") })}
-                  >
+                  <Button variant="secondary" size="xs" disabled={busy || snap.autoRunning} onClick={() => void session.call("main@1/respond", { text: t("auto_prompt") })}>
                     <Play aria-hidden="true" />
                     {t("continue")}
                   </Button>
                   <Input
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={autoTurns}
-                    disabled={busy || snap.autoRunning}
-                    aria-label={t("auto_limit")}
+                    type="number" min={1} max={20} value={autoTurns} disabled={busy || snap.autoRunning} aria-label={t("auto_limit")}
                     onChange={(e) => setAutoTurns(Math.min(20, Math.max(1, Math.trunc(Number(e.target.value) || 1))))}
                     className="covel-tabular h-7 w-16 px-2 text-center text-xs"
                   />
                   {!snap.autoRunning ? (
-                    <Button
-                      variant="primary"
-                      size="xs"
-                      disabled={busy}
-                      onClick={() => session.startAuto(autoTurns)}
-                    >
-                      {t("auto_start")}
-                    </Button>
+                    <Button variant="primary" size="xs" disabled={busy} onClick={() => session.startAuto(autoTurns)}>{t("auto_start")}</Button>
                   ) : (
-                    <StatusBadge tone="active" className="auto-status covel-tabular">
-                      {t("auto_progress", { count: snap.autoLeft })}
-                    </StatusBadge>
+                    <StatusBadge tone="active" className="auto-status covel-tabular">{t("auto_progress", { count: snap.autoLeft })}</StatusBadge>
                   )}
                   {snap.autoRunning || busy ? (
-                    <Button variant="destructive" size="xs" loading={stopping} onClick={handleStop}>
-                      {!stopping ? <Square aria-hidden="true" /> : null}
-                      {t("stop")}
-                    </Button>
+                    <Button variant="destructive" size="xs" loading={stopping} onClick={handleStop}>{!stopping ? <Square aria-hidden="true" /> : null}{t("stop")}</Button>
                   ) : null}
                 </div>
               ) : null}
@@ -908,16 +954,16 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     className="min-h-8 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 shadow-none focus-visible:outline-none focus-visible:ring-0"
                   />
                   {busy && !showAutoBar ? (
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      loading={stopping}
-                      onClick={handleStop}
-                      className="stop mb-0.5 shrink-0"
-                    >
-                      {!stopping ? <Square aria-hidden="true" /> : null}
-                      {t("stop")}
-                    </Button>
+                    <div className="mb-0.5 flex shrink-0 items-center gap-2">
+                      <span role="status" aria-live="polite" className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
+                        <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden="true" />
+                        <span>{t("waiting")}</span>
+                      </span>
+                      <Button variant="destructive" size="sm" loading={stopping} onClick={handleStop} className="stop shrink-0">
+                        {!stopping ? <Square aria-hidden="true" /> : null}
+                        {t("stop")}
+                      </Button>
+                    </div>
                   ) : (
                     <Button
                       type="submit"

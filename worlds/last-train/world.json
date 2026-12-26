@@ -67,9 +67,9 @@
     },
     "official.music": {
       "tracks": [
-        { "id": "tunnel-hum", "asset": "last-train/tunnel-hum.ogg", "loop": true },
-        { "id": "rising-water-pump", "place": "pump-room", "asset": "last-train/rising-water.ogg", "loop": true },
-        { "id": "rising-water-crossover", "place": "crossover", "asset": "last-train/rising-water.ogg", "loop": true }
+        { "id": "tunnel-hum", "tags": ["ambient", "calm", "tunnel", "carriage"], "asset": "last-train/tunnel-hum.ogg", "loop": true },
+        { "id": "rising-water-pump", "place": "pump-room", "tags": ["danger", "tense", "water", "urgent"], "asset": "last-train/rising-water.ogg", "loop": true },
+        { "id": "rising-water-crossover", "place": "crossover", "tags": ["danger", "tense", "water", "urgent"], "asset": "last-train/rising-water.ogg", "loop": true }
       ]
     },
     "official.checks": {

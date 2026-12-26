@@ -466,5 +466,9 @@
   "provider_vercel": "Vercel AI Gateway",
   "task_decision": "Принятие решений (decision)",
   "media_open_link": "Открыть ссылку",
-  "media_video": "Видео"
+  "media_video": "Видео",
+  "music_tracks": "Выбор трека",
+  "music_auto": "Авто (по сцене)",
+  "music_silence": "Тишина (без фоновой)",
+  "music_none": "Треки не настроены"
 }

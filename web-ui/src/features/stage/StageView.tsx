@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, FastForward, History, Maximize2, Minimize2, Play, Square } from "lucide-react";
+import { ChevronLeft, ChevronRight, FastForward, History, Loader2, Maximize2, Minimize2, Play, Square } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ShownStep, ViewBlock, WorldInfo } from "@/api/client.ts";
 import { AssetImage } from "@/components/AssetImage.tsx";
@@ -27,6 +27,7 @@ export type StageViewProps = {
   steps: readonly ShownStep[];
   preview: string;
   screenGen: number;
+  busy?: boolean;
   immersive?: boolean;
   onToggleImmersive?: () => void;
 };
@@ -35,7 +36,7 @@ export type StageViewProps = {
  * Full-canvas visual-novel stage driven 100% by theme `--stage-*` CSS tokens and stable `data-slot` hooks:
  * widescreen backdrop, tall cast portraits anchored to the dialogue frame, line-by-line reader, auto-play, and history dialog.
  */
-export function StageView({ world, scene, steps, preview, screenGen, immersive = false, onToggleImmersive }: StageViewProps) {
+export function StageView({ world, scene, steps, preview, screenGen, busy = false, immersive = false, onToggleImmersive }: StageViewProps) {
   const { openOverlays, t } = useApp();
   const { prefs } = useReadingPrefs();
 
@@ -431,16 +432,24 @@ export function StageView({ world, scene, steps, preview, screenGen, immersive =
             }}
             className={cn("min-w-0", !atEnd && "cursor-pointer")}
           >
-            {current?.speaker ? (
-              <div
-                data-slot="stage-speaker"
-                className="stage-speaker mb-2 inline-block rounded-[var(--radius-sm)] [background:var(--stage-speaker-bg)] px-2.5 py-0.5 text-xs font-semibold tracking-tight text-[var(--stage-speaker-text)] shadow-[var(--shadow-sm)]"
-              >
-                {current.speaker}
-              </div>
-            ) : null}
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 empty:hidden">
+              {current?.speaker ? (
+                <div
+                  data-slot="stage-speaker"
+                  className="stage-speaker inline-block rounded-[var(--radius-sm)] [background:var(--stage-speaker-bg)] px-2.5 py-0.5 text-xs font-semibold tracking-tight text-[var(--stage-speaker-text)] shadow-[var(--shadow-sm)]"
+                >
+                  {current.speaker}
+                </div>
+              ) : null}
+              {busy ? (
+                <span role="status" aria-live="polite" className="ms-auto inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] px-2 py-0.5 text-xs font-medium text-[var(--stage-hud-text)]">
+                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                  <span>{t("waiting")}</span>
+                </span>
+              ) : null}
+            </div>
             <p className="stage-line-text min-h-[3.5rem] font-[family-name:var(--story-font,var(--serif))] text-[length:var(--story-size,1.0625rem)] leading-[var(--story-leading,1.76)] text-[var(--stage-box-text)] [&_em]:text-[var(--em-color)]">
-              {current ? renderInline(parseInline(current.text, showPreview && atEnd)) : t("stage_empty")}
+              {current ? renderInline(parseInline(current.text, showPreview && atEnd)) : (busy ? t("waiting") : t("stage_empty"))}
               {showPreview && atEnd ? <span className="covel-caret" aria-hidden="true" /> : null}
             </p>
           </div>

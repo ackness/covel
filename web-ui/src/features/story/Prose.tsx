@@ -161,7 +161,7 @@ export function Prose({
                   alt={speaker ?? ""}
                   loadingLabel={loadingLabel}
                   failedLabel={failedLabel}
-                  className="dialogue-avatar size-10 rounded-full border border-border object-cover"
+                  className="dialogue-avatar size-10 rounded-full border border-border object-cover object-[50%_18%]"
                   fallback={<div aria-hidden="true" className="flex size-10 items-center justify-center rounded-full border border-border bg-secondary text-xs font-semibold text-muted-foreground">{(speaker ?? "?").slice(0, 1).toUpperCase()}</div>}
                 />
               </button>

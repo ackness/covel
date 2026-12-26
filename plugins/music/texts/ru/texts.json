@@ -1,8 +1,11 @@
 {
   "settings.tracks": "Музыкальные треки",
+  "settings.tracks.title": "Название",
   "settings.tracks.place": "Место",
   "settings.tracks.mood": "Настроение",
   "settings.tracks.time": "Время суток",
+  "settings.tracks.tags": "Теги",
   "settings.tracks.asset": "Аудиофайл",
-  "settings.tracks.loop": "Повтор"
+  "settings.tracks.loop": "Повтор",
+  "rules": "Музыка переключается автоматически по месту, настроению и времени суток. Вызывайте music@1/play только при явном смене тона на трек из списка или для разового сигнала (once: true), music@1/silence для внезапной тишины и music@1/auto для возврата к автоподбору. Не выдумывайте ID треков."
 }

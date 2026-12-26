@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type SyntheticEvent } from "react";
 import { imageSrc, isAssetId, isAssetReady, waitForAsset, type AssetMeta } from "@/lib/assets.ts";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +13,7 @@ export function AssetImage({
   loadingLabel,
   failedLabel,
   fallback,
+  onLoad,
   "data-slot": dataSlot,
 }: {
   assetRef: string;
@@ -21,6 +22,7 @@ export function AssetImage({
   loadingLabel: string;
   failedLabel: string;
   fallback?: ReactNode;
+  onLoad?: (event: SyntheticEvent<HTMLImageElement>) => void;
   "data-slot"?: string;
 }) {
   const isAsset = isAssetId(assetRef);
@@ -42,7 +44,7 @@ export function AssetImage({
 
   if (!isAsset) {
     const src = imageSrc(assetRef);
-    return src ? <img src={src} alt={alt} data-slot={dataSlot} className={className} /> : null;
+    return src ? <img src={src} alt={alt} data-slot={dataSlot} onLoad={onLoad} className={className} /> : null;
   }
 
   const meta: AssetMeta = readyNow
@@ -59,6 +61,7 @@ export function AssetImage({
         data-slot={dataSlot}
         data-asset-id={assetRef}
         data-state="ready"
+        onLoad={onLoad}
         className={cn("anim-backdrop", className)}
       />
     );

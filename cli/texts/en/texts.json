@@ -466,5 +466,9 @@
   "provider_vercel": "Vercel AI Gateway",
   "task_decision": "Decision (decision)",
   "media_open_link": "Open link",
-  "media_video": "Video"
+  "media_video": "Video",
+  "music_tracks": "Soundtrack",
+  "music_auto": "Auto (by scene)",
+  "music_silence": "Silence BGM",
+  "music_none": "No tracks configured"
 }

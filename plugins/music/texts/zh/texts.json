@@ -1,8 +1,11 @@
 {
   "settings.tracks": "背景音乐曲目",
+  "settings.tracks.title": "曲目名称",
   "settings.tracks.place": "地点",
   "settings.tracks.mood": "氛围",
   "settings.tracks.time": "时段",
+  "settings.tracks.tags": "标签",
   "settings.tracks.asset": "音频文件",
-  "settings.tracks.loop": "循环播放"
+  "settings.tracks.loop": "循环播放",
+  "rules": "背景音乐默认随场景地点、氛围与时段自动切换。仅当本段剧情情绪明显转向某首已配置曲目或触发一次性音效（once: true）时调用 music@1/play；骤然安静时可调用 music@1/silence；需恢复随场景自动切换时调用 music@1/auto。严禁编造未配置的曲目 ID。"
 }

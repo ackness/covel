@@ -1,8 +1,11 @@
 {
   "settings.tracks": "BGMトラック",
+  "settings.tracks.title": "タイトル",
   "settings.tracks.place": "場所",
   "settings.tracks.mood": "雰囲気",
   "settings.tracks.time": "時間帯",
+  "settings.tracks.tags": "タグ",
   "settings.tracks.asset": "音声ファイル",
-  "settings.tracks.loop": "ループ再生"
+  "settings.tracks.loop": "ループ再生",
+  "rules": "BGMは通常、場面の場所・雰囲気・時間帯に応じて自動切替されます。物語の空気が明確に変わった場合や単発キュー（once: true）が必要な場合のみ music@1/play を、急な静寂には music@1/silence を、自動切替に戻すときは music@1/auto を呼び出してください。一覧にないトラックIDは使わないでください。"
 }

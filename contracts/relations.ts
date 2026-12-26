@@ -31,7 +31,7 @@ export const relations = defineContract("relations@1", {
         label: z.string().trim().min(1).max(60).describe("Short relationship label in the language of the passage, such as mentor, rival, or debtor"),
         attitude: attitudeSchema.default("neutral").describe("Overall tone of the relation: ally, friendly, neutral, tense, or hostile"),
         mutual: z.boolean().default(true).describe("True when both sides share this relation; false when it is one-way from first to second"),
-        note: z.string().trim().max(200).optional().describe("Optional short sentence explaining why"),
+        note: z.string().trim().max(200).optional().describe("Short sentence recording the story event or reason behind this relationship"),
         fromKind: entityKindSchema.optional().describe("Kind of the first side when newly introduced: person or faction"),
         toKind: entityKindSchema.optional().describe("Kind of the second side when newly introduced: person or faction"),
       }),

@@ -252,6 +252,9 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
   .stage-portrait {
     filter: drop-shadow(0 14px 28px rgb(0 0 0 / 0.42));
   }
+  .covel-lightbox-img {
+    transform: translate3d(var(--lb-tx, 0px), var(--lb-ty, 0px), 0) scale(var(--lb-scale, 1));
+  }
   .covel-home-backdrop {
     position: absolute;
     inset: 0 0 auto 0;

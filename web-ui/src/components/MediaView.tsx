@@ -52,6 +52,7 @@ export function MediaView({
   const { t } = useApp();
   const duckId = `media-${useId()}`;
   const [playing, setPlaying] = useState(false);
+  const [portraitSrc, setPortraitSrc] = useState<string | null>(null);
   const duckedRef = useRef(false);
   const assetStatus = useAssetMedia(media.src, media.kind === "audio" || media.kind === "video");
 
@@ -65,10 +66,19 @@ export function MediaView({
 
   if (media.kind === "image") {
     const label = media.alt || media.title || fallbackAlt;
+    const isPortrait = portraitSrc === media.src;
     return (
       <div data-slot="media-view" data-kind="image" className={className}>
         <button type="button" data-slot="lightbox-trigger" aria-label={label || undefined} onClick={(e) => openLightboxFromElement(e.currentTarget, label)} className="block w-full cursor-zoom-in overflow-hidden rounded-sm border border-border/60 bg-secondary/40 p-0 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <AssetImage assetRef={media.src} alt={label} data-slot="media-image" loadingLabel={loadingLabel} failedLabel={failedLabel} className="aspect-[16/10] w-full object-cover object-[center_20%]" />
+          <AssetImage
+            assetRef={media.src}
+            alt={label}
+            data-slot="media-image"
+            loadingLabel={loadingLabel}
+            failedLabel={failedLabel}
+            onLoad={(e) => { if (e.currentTarget.naturalHeight > e.currentTarget.naturalWidth) setPortraitSrc(media.src); }}
+            className={cn("w-full object-cover", isPortrait ? "aspect-[4/3] object-[50%_15%]" : "aspect-[16/10] object-center")}
+          />
         </button>
       </div>
     );

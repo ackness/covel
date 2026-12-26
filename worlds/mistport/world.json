@@ -127,8 +127,8 @@
     },
     "official.music": {
       "tracks": [
-        { "id": "harbor-fog", "asset": "mistport/harbor-fog.ogg", "loop": true },
-        { "id": "undertow-mystery", "place": "undertow", "asset": "mistport/undertow-mystery.ogg", "loop": true }
+        { "id": "harbor-fog", "tags": ["ambient", "calm", "fog", "harbor"], "asset": "mistport/harbor-fog.ogg", "loop": true },
+        { "id": "undertow-mystery", "place": "undertow", "tags": ["mystery", "tense", "ruins", "underground"], "asset": "mistport/undertow-mystery.ogg", "loop": true }
       ]
     },
     "official.checks": {

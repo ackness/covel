@@ -104,6 +104,15 @@ test("MediaLightbox, Topbar sound toggle, Relations shapes/curves/pan/zoom/fit, 
   assert.equal(await lightbox.locator('[data-slot="lightbox-zoom-level"]').textContent(), "150%");
   await lightbox.locator('[data-slot="lightbox-reset"]').click();
   assert.equal(await lightbox.locator('[data-slot="lightbox-zoom-level"]').textContent(), "100%");
+  const lbWheel = await lightbox.locator('[data-slot="lightbox-image"]').evaluate((img) => {
+    const ev = new WheelEvent("wheel", { deltaY: -120, cancelable: true, bubbles: true });
+    img.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  assert.equal(lbWheel, true, "lightbox wheel zoom must be non-passive");
+  await lightbox.locator('[data-slot="lightbox-zoom-level"]', { hasText: "125%" }).waitFor({ state: "visible" });
+  await lightbox.locator('[data-slot="lightbox-image"]').click();
+  await lightbox.locator('[data-slot="lightbox-zoom-level"]', { hasText: "100%" }).waitFor({ state: "visible" });
   await page.keyboard.press("Escape");
   await lightbox.waitFor({ state: "hidden" });
 
@@ -129,6 +138,12 @@ test("MediaLightbox, Topbar sound toggle, Relations shapes/curves/pan/zoom/fit, 
   assert.equal(await soundToggle.getAttribute("aria-pressed"), "true");
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("covel:game-command", { detail: { action: "mute" } })));
   assert.equal(await soundToggle.getAttribute("aria-pressed"), "false");
+  await page.getByRole("button", { name: "Soundtrack" }).click();
+  await page.getByRole("menuitem", { name: "Silence BGM" }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.musicTrack === undefined);
+  await page.getByRole("button", { name: "Soundtrack" }).click();
+  await page.getByRole("menuitem", { name: "Auto (by scene)" }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.musicTrack === "/worlds/mediastage/calm.wav");
 
   // 3. RelationsGraph: shapes, curved Q opposite edges, hidden secrets, a11y roles, focus/dim, and expanded zoom/wheel/pan/fit.
   await page.getByRole("tab", { name: "Relations" }).click();
@@ -144,9 +159,11 @@ test("MediaLightbox, Topbar sound toggle, Relations shapes/curves/pan/zoom/fit, 
   const suToLin = await sideSvg.locator('g.rel-edge[data-from="su"][data-to="lin"] path').getAttribute("d");
   assert.ok(linToSu?.includes(" Q ") && suToLin?.includes(" Q "));
   assert.equal(await page.locator(".side-body").getByText(/Hidden Mole|Secret pact/).count(), 0);
+  await graphRegion.getByText("Pier arson", { exact: true }).waitFor({ state: "visible" });
   await sideSvg.locator('g.rel-node[data-node="lin"]').click();
   assert.equal(await sideSvg.locator('g.rel-node[data-node="lin"].is-focus').count(), 1);
   assert.equal(await sideSvg.locator('g.rel-node[data-node="fangs"].is-dim').count(), 1);
+  await graphRegion.getByText("Skipper", { exact: true }).waitFor({ state: "visible" });
   await sideSvg.locator('g.rel-node[data-node="lin"]').click();
   assert.equal(await sideSvg.locator("g.is-dim").count(), 0);
 

@@ -30,7 +30,7 @@
   "relations@1/set.label": "用本段语言写的简短关系标签，如导师、对手或债主",
   "relations@1/set.attitude": "关系基调：ally、friendly、neutral、tense 或 hostile",
   "relations@1/set.mutual": "双方共有此关系时填 true；仅第一方指向第二方时填 false",
-  "relations@1/set.note": "可选的简短原因说明",
+  "relations@1/set.note": "记录促成或改变该关系的简短剧情事件或原因（建议填写）",
   "relations@1/set.fromKind": "新出场第一方的类型：person 或 faction",
   "relations@1/set.toKind": "新出场第二方的类型：person 或 faction",
   "relations@1/remove": "当本段明确终结或打破两个人物或派系之间已有的关系时移除它。",

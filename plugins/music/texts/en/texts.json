@@ -1,8 +1,11 @@
 {
   "settings.tracks": "Music tracks",
+  "settings.tracks.title": "Title",
   "settings.tracks.place": "Place",
   "settings.tracks.mood": "Mood",
   "settings.tracks.time": "Time of day",
+  "settings.tracks.tags": "Tags",
   "settings.tracks.asset": "Audio file",
-  "settings.tracks.loop": "Loop"
+  "settings.tracks.loop": "Loop",
+  "rules": "Music switches automatically with scene place, mood, and time of day. Call music@1/play only when the passage clearly shifts tone toward a listed track or triggers a one-shot cue (once: true), music@1/silence for an abrupt quiet beat, and music@1/auto to hand control back to automatic scene matching. Never invent track ids."
 }

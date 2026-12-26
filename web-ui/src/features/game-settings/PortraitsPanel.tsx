@@ -150,7 +150,7 @@ export function PortraitsPanel({
                     alt={label}
                     loadingLabel={t("asset_loading")}
                     failedLabel={t("asset_failed")}
-                    className="size-9 shrink-0 rounded-sm border border-border object-cover"
+                    className="size-9 shrink-0 rounded-sm border border-border object-cover object-[50%_18%]"
                   />
                   <span className="truncate text-sm font-medium text-foreground">{label}</span>
                 </div>

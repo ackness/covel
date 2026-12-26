@@ -30,7 +30,7 @@
   "relations@1/set.label": "短い関係ラベル（師匠、好敵手など）",
   "relations@1/set.attitude": "関係の傾向：ally、friendly、neutral、tense、hostile",
   "relations@1/set.mutual": "双方共通の関係なら true、一方向なら false",
-  "relations@1/set.note": "理由の短い補足（任意）",
+  "relations@1/set.note": "この関係が生まれたり変化したきっかけとなる出来事や理由の短い補足",
   "relations@1/set.fromKind": "新規登場時の種別：person または faction",
   "relations@1/set.toKind": "新規登場時の種別：person または faction",
   "relations@1/remove": "既存の関係が物語で明確に解消・決裂したときに削除します。",

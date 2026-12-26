@@ -1,4 +1,4 @@
-import { Maximize, Maximize2, ZoomIn, ZoomOut } from "lucide-react";
+import { Maximize, Maximize2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge.tsx";
 import { IconButton } from "@/components/ui/button.tsx";
@@ -240,36 +240,23 @@ function GraphSvg({
             >
               <title>{tip}</title>
               <path
-                d={d}
-                fill="none"
-                stroke={ATTITUDE_STROKE[edge.attitude]}
-                strokeWidth={hit ? 2.2 : 1.4}
-                strokeOpacity={hit ? 1 : 0.78}
+                d={d} fill="none" stroke={ATTITUDE_STROKE[edge.attitude]}
+                strokeWidth={hit ? 2.2 : 1.4} strokeOpacity={hit ? 1 : 0.78}
                 markerEnd={edge.mutual ? undefined : `url(#rel-arrow-${edge.attitude}-${uid})`}
                 className={`rel-edge-line rel-edge--${edge.attitude}`}
               />
               {showPill ? (
                 <>
                   <rect
-                    x={Number((mx - pillW / 2).toFixed(1))}
-                    y={Number((my - 8).toFixed(1))}
-                    width={Number(pillW.toFixed(1))}
-                    height={16}
-                    rx={4}
-                    fill="var(--dialog-bg)"
-                    fillOpacity={0.92}
-                    stroke={ATTITUDE_STROKE[edge.attitude]}
-                    strokeOpacity={0.55}
-                    strokeWidth={0.9}
+                    x={Number((mx - pillW / 2).toFixed(1))} y={Number((my - 8).toFixed(1))}
+                    width={Number(pillW.toFixed(1))} height={16} rx={4}
+                    fill="var(--dialog-bg)" fillOpacity={0.92}
+                    stroke={ATTITUDE_STROKE[edge.attitude]} strokeOpacity={0.55} strokeWidth={0.9}
                     className="rel-edge-pill"
                   />
                   <text
-                    x={Number(mx.toFixed(1))}
-                    y={Number((my + 3).toFixed(1))}
-                    textAnchor="middle"
-                    fill="var(--text)"
-                    fontSize={edgeFontSize}
-                    className="rel-edge-label"
+                    x={Number(mx.toFixed(1))} y={Number((my + 3).toFixed(1))}
+                    textAnchor="middle" fill="var(--text)" fontSize={edgeFontSize} className="rel-edge-label"
                   >
                     {shortLabel}
                   </text>
@@ -333,58 +320,31 @@ function GraphSvg({
               <title>{tip}</title>
               {node.kind === "faction" ? (
                 <rect
-                  x={-(personR + 4)}
-                  y={-(personR - 1)}
-                  width={(personR + 4) * 2}
-                  height={(personR - 1) * 2}
-                  rx={6}
-                  fill="var(--raised)"
-                  stroke={isFocused ? "var(--accent)" : "var(--line-strong)"}
-                  strokeWidth={isFocused ? 2.2 : 1.3}
-                  className="rel-shape rel-shape--faction"
+                  x={-(personR + 4)} y={-(personR - 1)} width={(personR + 4) * 2} height={(personR - 1) * 2} rx={6}
+                  fill="var(--raised)" stroke={isFocused ? "var(--accent)" : "var(--line-strong)"}
+                  strokeWidth={isFocused ? 2.2 : 1.3} className="rel-shape rel-shape--faction"
                 />
               ) : (
                 <circle
-                  r={personR}
-                  fill="var(--raised)"
-                  stroke={isFocused ? "var(--accent)" : "var(--line-strong)"}
-                  strokeWidth={isFocused ? 2.2 : 1.3}
-                  className="rel-shape rel-shape--person"
+                  r={personR} fill="var(--raised)" stroke={isFocused ? "var(--accent)" : "var(--line-strong)"}
+                  strokeWidth={isFocused ? 2.2 : 1.3} className="rel-shape rel-shape--person"
                 />
               )}
               {node.kind === "faction" ? (
-                <path
-                  d="M -5 -5 H 5 V 0 C 5 3.5 0 6 0 6 C 0 6 -5 3.5 -5 0 Z"
-                  fill="none"
-                  stroke="var(--text)"
-                  strokeWidth={1.3}
-                  className="rel-glyph"
-                />
+                <path d="M -5 -5 H 5 V 0 C 5 3.5 0 6 0 6 C 0 6 -5 3.5 -5 0 Z" fill="none" stroke="var(--text)" strokeWidth={1.3} className="rel-glyph" />
               ) : (
-                <g fill="none" stroke="var(--text)" strokeWidth={1.3} className="rel-glyph">
-                  <circle cy={-3.5} r={3} />
-                  <path d="M -6 6 C -6 2 6 2 6 6" />
-                </g>
+                <g fill="none" stroke="var(--text)" strokeWidth={1.3} className="rel-glyph"><circle cy={-3.5} r={3} /><path d="M -6 6 C -6 2 6 2 6 6" /></g>
               )}
               <rect
-                x={Number(rectX.toFixed(1))}
-                y={Number(rectY.toFixed(1))}
-                width={Number(pillW.toFixed(1))}
-                height={Number(pillH.toFixed(1))}
-                rx={4}
-                fill="var(--dialog-bg)"
-                fillOpacity={0.88}
-                stroke={isFocused ? "var(--accent)" : "var(--line)"}
-                strokeWidth={isFocused ? 1.1 : 0.7}
+                x={Number(rectX.toFixed(1))} y={Number(rectY.toFixed(1))}
+                width={Number(pillW.toFixed(1))} height={Number(pillH.toFixed(1))} rx={4}
+                fill="var(--dialog-bg)" fillOpacity={0.88}
+                stroke={isFocused ? "var(--accent)" : "var(--line)"} strokeWidth={isFocused ? 1.1 : 0.7}
               />
               <text
-                x={Number(lx.toFixed(1))}
-                y={Number(ly.toFixed(1))}
-                textAnchor={labelAnchor}
-                fill="var(--text)"
-                fontSize={labelFontSize}
-                fontWeight={isFocused ? 600 : 500}
-                className="rel-node-label"
+                x={Number(lx.toFixed(1))} y={Number(ly.toFixed(1))}
+                textAnchor={labelAnchor} fill="var(--text)" fontSize={labelFontSize}
+                fontWeight={isFocused ? 600 : 500} className="rel-node-label"
               >
                 {shortName}
               </text>
@@ -447,40 +407,43 @@ export function RelationsGraph({ data, title }: { data: RelationsGraphData; titl
     [focused, deferredData.edges],
   );
 
-  const edgeList = visibleEdges.length > 0 ? (
-    <ul className="min-w-0 space-y-1.5 border-t border-border pt-2.5 text-xs">
-      {visibleEdges.map((edge, idx) => {
-        const fromNode = byId.get(edge.from);
-        const toNode = byId.get(edge.to);
-        if (!fromNode || !toNode) return null;
-        return (
-          <li key={`${edge.from}-${edge.to}-${idx}`} className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-            <span className="min-w-0 break-words text-foreground">
-              <button
-                type="button"
-                onClick={() => toggleFocus(edge.from)}
-                className="cursor-pointer font-medium hover:text-primary"
-              >
-                {fromNode.name}
-              </button>
-              <span className="mx-1 text-muted-foreground" aria-hidden="true">
-                {edge.mutual ? "\u2194" : "\u2192"}
-              </span>
-              <button
-                type="button"
-                onClick={() => toggleFocus(edge.to)}
-                className="cursor-pointer font-medium hover:text-primary"
-              >
-                {toNode.name}
-              </button>
-            </span>
-            <Badge variant={ATTITUDE_BADGE[edge.attitude]} className="max-w-full truncate">
-              {edge.label}
-            </Badge>
-          </li>
-        );
-      })}
-    </ul>
+  const focusedNode = focused ? byId.get(focused) : undefined;
+  const edgeList = focusedNode || visibleEdges.length > 0 ? (
+    <div className="min-w-0 space-y-2 border-t border-border pt-2.5 text-xs">
+      {focusedNode ? (
+        <div className="flex items-start justify-between gap-2 rounded-sm bg-secondary/45 px-2.5 py-1.5">
+          <div className="min-w-0 space-y-0.5">
+            <div className="font-semibold text-foreground">{focusedNode.name}</div>
+            {focusedNode.about ? <p className="leading-relaxed text-muted-foreground">{focusedNode.about}</p> : null}
+          </div>
+          <button type="button" onClick={() => setFocused(undefined)} aria-label={t("clear")} className="shrink-0 cursor-pointer text-muted-foreground hover:text-foreground">
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+      {visibleEdges.length > 0 ? (
+        <ul className="min-w-0 space-y-2">
+          {visibleEdges.map((edge, idx) => {
+            const fromNode = byId.get(edge.from);
+            const toNode = byId.get(edge.to);
+            if (!fromNode || !toNode) return null;
+            return (
+              <li key={`${edge.from}-${edge.to}-${idx}`} className="min-w-0 space-y-0.5">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                  <span className="min-w-0 break-words text-foreground">
+                    <button type="button" onClick={() => toggleFocus(edge.from)} className="cursor-pointer font-medium hover:text-primary">{fromNode.name}</button>
+                    <span className="mx-1 text-muted-foreground" aria-hidden="true">{edge.mutual ? "\u2194" : "\u2192"}</span>
+                    <button type="button" onClick={() => toggleFocus(edge.to)} className="cursor-pointer font-medium hover:text-primary">{toNode.name}</button>
+                  </span>
+                  <Badge variant={ATTITUDE_BADGE[edge.attitude]} className="max-w-full truncate">{edge.label}</Badge>
+                </div>
+                {edge.note ? <p className="break-words text-[11px] leading-relaxed text-muted-foreground">{edge.note}</p> : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </div>
   ) : null;
 
   return (

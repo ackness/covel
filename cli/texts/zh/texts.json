@@ -466,5 +466,9 @@
   "provider_vercel": "Vercel AI Gateway",
   "task_decision": "决策判断（decision）",
   "media_open_link": "打开链接",
-  "media_video": "视频"
+  "media_video": "视频",
+  "music_tracks": "曲目切换",
+  "music_auto": "自动（随场景）",
+  "music_silence": "静默背景音",
+  "music_none": "当前世界未配置曲目"
 }

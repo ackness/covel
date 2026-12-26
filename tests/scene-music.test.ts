@@ -240,3 +240,54 @@ test("music selects most specific track across scene and time, validates assets,
     );
   }
 });
+
+test("music@1 supports agent/player manual switch, semantic tags, one-shot cues, silence, auto return, and exposes no volume tool", async () => {
+  const h = await createPluginHarness(
+    {
+      "official.scene": { places: [{ id: "harbor", name: "Mist Harbor", mood: "calm" }], start: { place: "harbor" } },
+      "official.music": {
+        tracks: [
+          { id: "harbor-calm", title: "Harbor Fog", place: "harbor", tags: ["ambient", "calm"], asset: "port/harbor.ogg", loop: true },
+          { id: "storm-surge", title: "Storm Surge", tags: ["danger", "tense"], asset: "port/storm.ogg", loop: true },
+          { id: "fog-bell", title: "Fog Bell", tags: ["alert", "bell"], asset: "port/bell.wav", loop: false },
+        ],
+      },
+    },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.scene", "official.music"] },
+  );
+  const soundOf = async () => (await h.game.views()).find((v) => v.plugin === "official.music" && v.block.type === "sound")?.block;
+  const curMusic = async () => {
+    const res = await h.game.call("music@1/current", null);
+    assert.ok(res.ok, JSON.stringify(res));
+    return res.value as { mode: string; track: string | null; asset: string | null; tracks: { id: string; tags: string[] }[] };
+  };
+
+  // Bookkeeper sees track list/tags in check facts, gets play/auto/silence tools, and NEVER any volume tool.
+  const t1 = await h.turn("A distant bell tolls.", "Fog rolls in.", { name: "music@1/play", input: { tag: "danger" } });
+  assert.match(t1.judge, /\[Music\] mode=auto playing=harbor-calm/);
+  assert.match(t1.judge, /storm-surge \(Storm Surge; tags=danger,tense\)/);
+  assert.equal((await curMusic()).mode, "manual");
+  assert.equal((await curMusic()).track, "storm-surge");
+  assert.deepEqual(await soundOf(), { type: "sound", asset: "port/storm.ogg", loop: true });
+
+  // One-shot cue plays via step show without overwriting the looping BGM override.
+  assert.ok((await h.game.call("music@1/play", { tag: "bell" })).ok);
+  const cueStep = h.game.steps().at(-1)!;
+  assert.ok(cueStep.shows.some((s) => s.block.type === "sound" && s.block.asset === "port/bell.wav" && s.block.loop === false));
+  assert.equal((await curMusic()).track, "storm-surge");
+
+  // Silence stops looping BGM cleanly; auto restores scene matching; unknown track/tag fails cleanly.
+  assert.ok((await h.game.call("music@1/silence", null)).ok);
+  assert.equal((await curMusic()).mode, "muted");
+  assert.equal(await soundOf(), undefined);
+  assert.ok((await h.game.call("music@1/auto", null)).ok);
+  assert.equal((await curMusic()).mode, "auto");
+  assert.deepEqual(await soundOf(), { type: "sound", asset: "port/harbor.ogg", loop: true });
+  assert.equal((await h.game.call("music@1/play", { track: "missing-track" })).ok, false);
+  assert.equal((await h.game.call("music@1/play", { tag: "nonexistent-tag" })).ok, false);
+
+  // Undo restores previous music mode.
+  assert.ok((await h.game.call("kernel@1/undo", null)).ok);
+  assert.equal((await curMusic()).mode, "muted");
+  assert.equal(await soundOf(), undefined);
+});

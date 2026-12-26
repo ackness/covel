@@ -1,6 +1,6 @@
 [
-  { "id": "seabreeze-day", "asset": "haruka-academy/seabreeze-day.ogg", "loop": true },
-  { "id": "seawall-place", "place": "sakurazaka-seawall", "asset": "haruka-academy/seawall-twilight.ogg", "loop": true },
-  { "id": "seawall-dusk", "time": "黄昏", "asset": "haruka-academy/seawall-twilight.ogg", "loop": true },
-  { "id": "seawall-night", "time": "闭校后", "asset": "haruka-academy/seawall-twilight.ogg", "loop": true }
+  { "id": "seabreeze-day", "title": "遥风海风", "tags": ["daily", "calm", "bright", "campus"], "asset": "haruka-academy/seabreeze-day.ogg", "loop": true },
+  { "id": "seawall-place", "title": "樱坂防波堤", "place": "sakurazaka-seawall", "tags": ["twilight", "quiet", "emotional", "seawall"], "asset": "haruka-academy/seawall-twilight.ogg", "loop": true },
+  { "id": "seawall-dusk", "title": "海风黄昏", "time": "黄昏", "tags": ["twilight", "melancholy", "emotional"], "asset": "haruka-academy/seawall-twilight.ogg", "loop": true },
+  { "id": "seawall-night", "title": "闭校之后", "time": "闭校后", "tags": ["night", "quiet", "melancholy"], "asset": "haruka-academy/seawall-twilight.ogg", "loop": true }
 ]
