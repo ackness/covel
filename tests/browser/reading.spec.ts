@@ -223,7 +223,7 @@ test("Reading preferences (streamText, updatesOpen, visibleMessages, reset), spe
   await sendAnswer(page, "Two lines");
   await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Line A.");
   await page.evaluate(() => { localStorage.setItem("streamText", "0"); dispatchEvent(new Event("covel:reading")); });
-  await page.locator('.stage-head button[data-action="auto"]').click();
+  await page.locator('.stage-controls button[data-action="auto"]').click();
   mode = "slowhidden";
   await form.getByRole("textbox").fill("Hidden stream");
   await form.locator('button[type="submit"]').click();

@@ -1,10 +1,10 @@
 import type { Json } from "#kernel";
 import {
-  ArrowLeft, BookOpen, Check, Download, GitBranch, Loader2, MoreVertical, Music2, PanelRight, Play, RotateCcw,
+  ArrowLeft, BookOpen, Check, Download, GitBranch, Loader2, Mic, MoreVertical, Music2, PanelRight, Play, RotateCcw,
   Send, Sparkles, Square, Trash2, Volume2, VolumeX, X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { postApi, statusOf, type OpenHandoff, type ShownStep } from "@/api/client.ts";
+import { postApi, statusOf, withLanguage, type OpenHandoff, type ShownStep } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { MediaLightboxHost } from "@/components/MediaLightbox.tsx";
 import { StatusBadge } from "@/components/patterns.tsx";
@@ -55,7 +55,12 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   const [forkingSeq, setForkingSeq] = useState<number | null>(null);
   const [musicOpen, setMusicOpen] = useState(false);
   const [musicMenu, setMusicMenu] = useState<{ mode: "auto" | "manual" | "muted"; track: string | null; tracks: { id: string; title?: string; loop: boolean }[] } | null>(null);
+  const [voiceState, setVoiceState] = useState<"idle" | "requesting" | "recording" | "transcribing">("idle");
   const musicMenuRef = useRef<HTMLDivElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceAbortRef = useRef<AbortController | null>(null);
+  const voiceSessionRef = useRef(0);
   const draftRef = useRef("");
   const preEditDraftRef = useRef<string | null>(null);
   const stoppingRef = useRef(false);
@@ -69,12 +74,28 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   const activeEncodedRef = useRef(encodedId);
   activeEncodedRef.current = encodedId;
 
+  const cancelVoiceInput = useCallback(() => {
+    voiceSessionRef.current += 1;
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    if (rec) {
+      rec.onstop = rec.ondataavailable = null;
+      if (rec.state === "recording") try { rec.stop(); } catch {}
+    }
+    voiceStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+    voiceStreamRef.current = null;
+    voiceAbortRef.current?.abort();
+    voiceAbortRef.current = null;
+    if (mountedRef.current) setVoiceState("idle");
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      cancelVoiceInput();
     };
-  }, []);
+  }, [cancelVoiceInput]);
 
   const updateDraft = useCallback((next: string) => {
     draftRef.current = next;
@@ -93,17 +114,18 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     void refreshStart();
   }, [info, gameMeta, gameId, refreshStart]);
 
-  /* Reset draft when navigating to a different game unless carried over by a public-mode save remap. */
+  /* Reset draft & active voice recording when navigating to a different game unless carried over by a public-mode save remap. */
   const prevEncodedRef = useRef(encodedId);
   useEffect(() => {
     if (prevEncodedRef.current === encodedId) return;
     prevEncodedRef.current = encodedId;
+    cancelVoiceInput();
     if (preserveDraftForRef.current === encodedId) {
       preserveDraftForRef.current = null;
       return;
     }
     updateDraft("");
-  }, [encodedId, updateDraft]);
+  }, [encodedId, updateDraft, cancelVoiceInput]);
 
   const remapNavigate = useCallback(
     (nextGameId: string, handoff?: OpenHandoff) => {
@@ -291,6 +313,90 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     updateDraft(restore ?? "");
   }, [session, updateDraft]);
 
+  const rewindTo = useCallback((parent: number) => {
+    if (busy) return;
+    const wasEditing = Boolean(snap.editing);
+    void session.stopAuto(false);
+    void session.call("kernel@1/goto", { step: parent }).then((ok) => {
+      if (!ok || !mountedRef.current) return;
+      preEditDraftRef.current = null;
+      setIdeaUndoDraft(null);
+      if (wasEditing) session.setEditing(undefined, true);
+    });
+  }, [busy, session, snap.editing]);
+
+  const toggleVoiceInput = useCallback(async () => {
+    if (voiceState === "transcribing" || voiceState === "requesting") return;
+    if (voiceState === "recording") { recorderRef.current?.stop(); return; }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast({ title: t("voice_mic_denied"), variant: "warning" });
+      return;
+    }
+    const mySession = ++voiceSessionRef.current;
+    const originEncoded = activeEncodedRef.current;
+    setVoiceState("requesting");
+    let stream: MediaStream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch {
+      if (mountedRef.current && voiceSessionRef.current === mySession) setVoiceState("idle");
+      if (mountedRef.current) toast({ title: t("voice_mic_denied"), variant: "warning" });
+      return;
+    }
+    if (!mountedRef.current || voiceSessionRef.current !== mySession || activeEncodedRef.current !== originEncoded) {
+      stream.getTracks().forEach((tr) => tr.stop());
+      return;
+    }
+    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/ogg", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
+    const chunks: Blob[] = [];
+    let rec: MediaRecorder;
+    try {
+      rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      voiceStreamRef.current = stream;
+      recorderRef.current = rec;
+      rec.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
+      rec.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        if (voiceStreamRef.current === stream) voiceStreamRef.current = null;
+        if (recorderRef.current === rec) recorderRef.current = null;
+        if (!mountedRef.current || voiceSessionRef.current !== mySession || activeEncodedRef.current !== originEncoded) return;
+        const blob = new Blob(chunks, { type: rec.mimeType || mime || "application/octet-stream" });
+        if (blob.size === 0) { setVoiceState("idle"); return; }
+        const ac = new AbortController();
+        voiceAbortRef.current = ac;
+        setVoiceState("transcribing");
+        void fetch(withLanguage("/transcribe", language), { method: "POST", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob, signal: ac.signal })
+          .then(async (res) => {
+            const data = (await res.json()) as { ok?: boolean; text?: string; error?: { message?: string } };
+            if (!mountedRef.current || ac.signal.aborted || voiceSessionRef.current !== mySession || activeEncodedRef.current !== originEncoded) return;
+            if (!res.ok || !data.ok) { toast({ title: t("voice_failed"), description: data.error?.message, variant: "destructive" }); return; }
+            const text = data.text?.trim();
+            if (text) {
+              const cur = draftRef.current.trim();
+              updateDraft(cur ? `${cur} ${text}` : text);
+              inputRef.current?.focus();
+            }
+          })
+          .catch(() => {
+            if (mountedRef.current && !ac.signal.aborted && voiceSessionRef.current === mySession) toast({ title: t("voice_failed"), variant: "destructive" });
+          })
+          .finally(() => {
+            if (voiceAbortRef.current === ac) voiceAbortRef.current = null;
+            if (mountedRef.current && voiceSessionRef.current === mySession) setVoiceState("idle");
+          });
+      };
+      setVoiceState("recording");
+      rec.start();
+    } catch {
+      stream.getTracks().forEach((tr) => tr.stop());
+      if (voiceStreamRef.current === stream) voiceStreamRef.current = null;
+      recorderRef.current = null;
+      if (mountedRef.current && voiceSessionRef.current === mySession) {
+        setVoiceState("idle");
+        toast({ title: t("voice_failed"), variant: "destructive" });
+      }
+    }
+  }, [language, t, toast, updateDraft, voiceState]);
+
   const handleStop = useCallback(() => {
     if (stoppingRef.current) return;
     stoppingRef.current = true;
@@ -298,8 +404,9 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     void session.stopAuto(true).finally(() => (stoppingRef.current = false, setStopping(false)));
   }, [session]);
   const onVolumeChange = useCallback((pct: number) => {
+    sound.setSoundVolume(pct / 100);
     if (pct === 0) sound.setSoundEnabled(false);
-    else { if (!sound.enabled) sound.setSoundEnabled(true); sound.setSoundVolume(pct / 100); }
+    else if (!sound.enabled) sound.setSoundEnabled(true);
   }, [sound]);
   const loadMusicMenu = useCallback(() => {
     void session.callDirect("music@1/current", null).then((res) => {
@@ -595,7 +702,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
           ) : null}
 
           <div className="inline-flex items-center gap-1 rounded-md px-0.5">
-            <IconButton variant={sound.enabled ? "ghost" : "secondary"} size="icon-sm" data-slot="sound-toggle" aria-label={t(sound.enabled ? "sound_mute" : "sound_unmute")} aria-pressed={!sound.enabled} onClick={() => sound.setSoundEnabled(!sound.enabled)}>
+            <IconButton variant={sound.enabled ? "ghost" : "secondary"} size="icon-sm" data-slot="sound-toggle" aria-label={t(sound.enabled ? "sound_mute" : "sound_unmute")} aria-pressed={!sound.enabled} onClick={() => { if (!sound.enabled && sound.volume <= 0) sound.setSoundVolume(0.6); sound.setSoundEnabled(!sound.enabled); }}>
               {sound.enabled ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}
             </IconButton>
             <input
@@ -724,6 +831,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 >
                   <StageView
                     key={gameId}
+                    gameId={gameId}
                     world={activeWorld}
                     scene={snap.views?.scene ?? []}
                     steps={snap.steps}
@@ -731,10 +839,9 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     screenGen={snap.screenGen}
                     busy={busy}
                     immersive={stageImmersive}
-                    onToggleImmersive={() => {
-                      setImmersive((v) => !v);
-                      setMobileSideOpen(false);
-                    }}
+                    onRewind={rewindTo}
+                    onSpeechActive={session.setSpeechActive}
+                    onToggleImmersive={() => { setImmersive((v) => !v); setMobileSideOpen(false); }}
                   />
                 </ErrorBoundary>
               </div>
@@ -766,6 +873,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   forkingSeq={forkingSeq}
                   cast={snap.cast}
                   onEdit={enterEdit}
+                  onRewind={rewindTo}
                   onFork={(step) => void handleFork(step)}
                   onGenerateAlternatives={session.generateAlternatives}
                   onSpeechActive={session.setSpeechActive}
@@ -796,18 +904,9 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   variant="warning"
                   action={
                     snap.saveIssue === "conflict" ? (
-                      <Button variant="secondary" size="xs" onClick={() => void session.retrySaveConflict()}>
-                        {t("retry")}
-                      </Button>
+                      <Button variant="secondary" size="xs" onClick={() => void session.retrySaveConflict()}>{t("retry")}</Button>
                     ) : (
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        onClick={() => void handleDownloadSave()}
-                      >
-                        <Download aria-hidden="true" />
-                        {t("download")}
-                      </Button>
+                      <Button variant="secondary" size="xs" onClick={() => void handleDownloadSave()}><Download aria-hidden="true" />{t("download")}</Button>
                     )
                   }
                 >
@@ -815,71 +914,37 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 </Alert>
               ) : null}
 
-              {focusBlocks.length > 0 || ideaBlocks.length > 0 ? (() => {
+              {!snap.editing && (focusBlocks.length > 0 || ideaBlocks.length > 0) ? (() => {
                 const focusKeys = viewBlockKeys(focusBlocks, "focus:");
                 const ideaKeys = viewBlockKeys(ideaBlocks, "idea:");
+                const hasIdeaForm = ideaBlocks.some((b) => b.block.type === "form");
                 return (
-                <div
-                  ref={focusRef}
-                  data-slot={focusBlocks.length === 0 ? "ideas-bar" : "focus-area"}
-                  className={cn("focus space-y-2.5", focusBlocks.length === 0 && "ideas")}
-                >
+                <div ref={focusRef} data-slot={focusBlocks.length === 0 ? "ideas-bar" : "focus-area"} className={cn("focus space-y-2.5", focusBlocks.length === 0 && "ideas")}>
                   {focusBlocks.map((item, i) => (
-                    <BlockView
-                      key={focusKeys[i]!}
-                      block={item.block}
-                      plugin={item.plugin}
-                      trends={snap.trends}
-                      disabled={busy}
-                      showKeyCaps
-                      pendingChoiceKey={pendingChoiceKey}
-                      onChoose={handleFocusChoose}
-                      loadingLabel={loadingLabel}
-                      failedLabel={failedLabel}
-                    />
+                    <BlockView key={focusKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={busy} showKeyCaps pendingChoiceKey={pendingChoiceKey} onChoose={handleFocusChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
                   ))}
+                  {focusBlocks.length === 0 && ideaBlocks.length > 0 ? (
+                    <p className="ideas-intro flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Sparkles className="size-3.5 shrink-0 text-primary/80" aria-hidden="true" />
+                      <span>{t(hasIdeaForm ? "ideas_form_intro" : "ideas_intro")}</span>
+                    </p>
+                  ) : null}
                   {ideaBlocks.map((item, i) => (
-                    <BlockView
-                      key={ideaKeys[i]!}
-                      block={item.block}
-                      plugin={item.plugin}
-                      trends={snap.trends}
-                      disabled={busy}
-                      pendingChoiceKey={pendingChoiceKey}
-                      onChoose={handleChoose}
-                      loadingLabel={loadingLabel}
-                      failedLabel={failedLabel}
-                    />
+                    <BlockView key={ideaKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={busy} pendingChoiceKey={pendingChoiceKey} onChoose={handleChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
                   ))}
                 </div>
                 );
               })() : null}
 
               {ideaUndoDraft !== null && !snap.editing ? (
-                <div
-                  data-slot="draft-undo-bar"
-                  className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/60 px-3 py-1 text-xs text-muted-foreground"
-                >
+                <div data-slot="draft-undo-bar" className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/60 px-3 py-1 text-xs text-muted-foreground">
                   <span className="truncate">{ideaUndoDraft}</span>
                   <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => {
-                        updateDraft(ideaUndoDraft);
-                        setIdeaUndoDraft(null);
-                        inputRef.current?.focus();
-                      }}
-                    >
+                    <Button variant="ghost" size="xs" onClick={() => { updateDraft(ideaUndoDraft); setIdeaUndoDraft(null); inputRef.current?.focus(); }}>
                       <RotateCcw aria-hidden="true" />
                       {t("undo")}
                     </Button>
-                    <IconButton
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("close")}
-                      onClick={() => setIdeaUndoDraft(null)}
-                    >
+                    <IconButton variant="ghost" size="icon-sm" aria-label={t("close")} onClick={() => setIdeaUndoDraft(null)}>
                       <X aria-hidden="true" />
                     </IconButton>
                   </div>
@@ -887,15 +952,18 @@ export default function GameView({ encodedId }: { encodedId: string }) {
               ) : null}
 
               {snap.editing ? (
-                <div
-                  data-slot="editing-banner"
-                  className="editing flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs text-foreground"
-                >
+                <div data-slot="editing-banner" className="editing flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs text-foreground">
                   <span>{t("editing")}</span>
-                  <Button variant="ghost" size="xs" onClick={cancelEdit}>
-                    <X aria-hidden="true" />
-                    {t("cancel")}
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button variant="secondary" size="xs" disabled={busy} onClick={() => rewindTo(snap.editing!.parent)} className="editing-rewind">
+                      <RotateCcw aria-hidden="true" />
+                      {t("rewind_here")}
+                    </Button>
+                    <Button variant="ghost" size="xs" onClick={cancelEdit}>
+                      <X aria-hidden="true" />
+                      {t("cancel")}
+                    </Button>
+                  </div>
                 </div>
               ) : null}
 
@@ -953,6 +1021,20 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     }}
                     className="min-h-8 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 shadow-none focus-visible:outline-none focus-visible:ring-0"
                   />
+                  {info?.hasTranscribe && typeof MediaRecorder !== "undefined" && !busy ? (
+                    <IconButton
+                      type="button"
+                      variant={voiceState === "recording" ? "destructive" : "ghost"}
+                      size="icon-sm"
+                      disabled={voiceState === "transcribing" || voiceState === "requesting"}
+                      aria-pressed={voiceState === "recording"}
+                      aria-label={t(voiceState === "recording" ? "voice_input_stop" : voiceState === "transcribing" || voiceState === "requesting" ? "voice_transcribing" : "voice_input")}
+                      onClick={() => void toggleVoiceInput()}
+                      className={cn("voice-input-btn mb-0.5 shrink-0", voiceState === "recording" && "animate-pulse")}
+                    >
+                      {voiceState === "transcribing" || voiceState === "requesting" ? <Loader2 className="animate-spin" aria-hidden="true" /> : voiceState === "recording" ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
+                    </IconButton>
+                  ) : null}
                   {busy && !showAutoBar ? (
                     <div className="mb-0.5 flex shrink-0 items-center gap-2">
                       <span role="status" aria-live="polite" className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">

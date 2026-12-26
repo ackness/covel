@@ -195,6 +195,17 @@ test("MediaLightbox, Topbar sound toggle, Relations shapes/curves/pan/zoom/fit, 
   assert.notEqual(await relSvg.getAttribute("viewBox"), zoomedViewBox);
   await relDialog.locator('[data-slot="graph-fit"]').click();
   assert.equal(await relSvg.getAttribute("viewBox"), initViewBox);
+  const linNode = relSvg.locator('g.rel-node[data-node="lin"]');
+  const linBefore = await linNode.getAttribute("transform");
+  const linBox = (await linNode.locator(".rel-shape").boundingBox())!;
+  await page.mouse.move(linBox.x + linBox.width / 2, linBox.y + linBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(linBox.x + linBox.width / 2 + 45, linBox.y + linBox.height / 2 - 25, { steps: 4 });
+  await page.mouse.up();
+  assert.notEqual(await linNode.getAttribute("transform"), linBefore, "dragging a relation node must move it");
+  assert.equal(await linNode.evaluate((el) => el.classList.contains("is-focus")), false, "dragging must not toggle focus");
+  await relDialog.locator('[data-slot="graph-fit"]').click();
+  assert.equal(await linNode.getAttribute("transform"), linBefore, "Fit/Reset must restore dragged node positions");
   await page.keyboard.press("Escape");
   await relDialog.waitFor({ state: "hidden" });
 
@@ -410,10 +421,12 @@ test("Alt-replies (stop before/after goto, 3/3 compare, combat takeover auto-com
 
 test("TTS BGM ducking, illustration Lightbox, ModelsTab Vercel/Decision, GFM Markdown safety, and MediaView pending/failed/ref-counted ducking", async (t) => {
   const packsDir = await makeMediaStagePack(t);
+  let lastSpeechBody: Record<string, unknown> | null = null;
   const mock = await startMockAiServer(t, {
-    reply: 'Su Yao: "The harbor bell rings through the fog."',
-    onRequest(req, _body, res) {
+    reply: 'Su Yao: "[whisper] The harbor bell rings through the fog."',
+    onRequest(req, body, res) {
       if (!(req.url ?? "").endsWith("/audio/speech")) return false;
+      lastSpeechBody = body;
       const wav = makeTestWav(2.2);
       res.writeHead(200, { "content-type": "audio/wav", "content-length": String(wav.length) }).end(wav);
       return true;
@@ -449,21 +462,34 @@ test("TTS BGM ducking, illustration Lightbox, ModelsTab Vercel/Decision, GFM Mar
   await dialog.getByRole("textbox", { name: "Default model" }).fill("main/mock-chat");
   await dialog.getByRole("textbox", { name: "Decision" }).fill("");
   await dialog.getByRole("textbox", { name: "Read aloud (speech)" }).fill("main/mock-tts");
+  await dialog.getByRole("textbox", { name: "Voice input (transcribe)" }).fill("main/mock-asr");
   await dialog.getByRole("textbox", { name: "Illustration (image)" }).fill("main/mock-img");
   await dialog.getByRole("button", { name: "Save" }).click();
   await page.locator('[data-slot="toast"]', { hasText: "Saved" }).waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Close" }).click();
   await dialog.waitFor({ state: "hidden" });
 
-  // 2. TTS ducks active BGM + story illustration opens MediaLightbox.
+  // 2. TTS ducks active BGM (with parsed tone instructions), Voice input mic renders, Stage live TTS strips [whisper], and illustration opens MediaLightbox.
   await startDemoGame(page, { world: "Media Stage" });
+  await page.locator(".voice-input-btn").waitFor({ state: "visible" });
   await page.locator('[data-slot="sound-toggle"]').click();
   await page.waitForFunction(() => document.documentElement.dataset.sound === "playing");
   const listenBtn = page.locator(".prose-listen").first();
   await listenBtn.click();
   await page.waitForFunction(() => document.documentElement.dataset.soundDucked === "1");
+  assert.match(String(lastSpeechBody?.["instructions"] ?? ""), /whisper/i);
   await listenBtn.click();
   await page.waitForFunction(() => document.documentElement.dataset.soundDucked === undefined);
+
+  await page.locator(".view-toggle").getByRole("button", { name: "Stage" }).click();
+  await page.locator(".stage-tone", { hasText: "whisper" }).waitFor({ state: "visible" });
+  assert.doesNotMatch((await page.locator(".stage-line-text").textContent()) ?? "", /\[whisper\]/);
+  const stageVoiceBtn = page.locator('.stage-head button[data-action="voice"]');
+  await stageVoiceBtn.click();
+  await page.waitForFunction(() => document.documentElement.dataset.soundDucked === "1");
+  await stageVoiceBtn.click();
+  await page.waitForFunction(() => document.documentElement.dataset.soundDucked === undefined);
+  await page.locator(".view-toggle").getByRole("button", { name: "Read" }).click();
 
   await page.locator(".prose-illustrate").first().click();
   const picImg = page.locator('.prose-picture img[data-state="ready"]').first();
@@ -615,7 +641,7 @@ test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Co
   await page.waitForFunction(() => document.querySelector(".stage-progress")?.textContent === "1 / 2");
   await sendAnswer(page, "Preview 1.\nPreview 2.");
   await page.waitForFunction(() => document.querySelector(".stage-progress")?.textContent === "1 / 2");
-  const autoBtn = page.locator('.stage-head button[data-action="auto"]');
+  const autoBtn = page.locator('.stage-controls button[data-action="auto"]');
   await autoBtn.click();
   await callGameMethod(page, "kernel@1/undo", null);
   await waitForState(page, "idle");
@@ -630,6 +656,8 @@ test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Co
   const form = page.locator('form[data-slot="composer"]');
   await form.getByRole("textbox").fill('Fog shifts.\nSu Yao: "Second version."\nOld Ge: "Still here."');
   await form.locator('button[type="submit"]').click();
+  await page.locator(".story .said-text", { hasText: "Second version." }).waitFor({ state: "visible" });
+  await waitForState(page, "idle");
   await page.locator(".reply-versions .version-compare-toggle").last().click();
   await page.locator(".version-compare .dialogue-name", { hasText: "Su Yao" }).first().waitFor({ state: "visible" });
   await callGameMethod(page, "scene@1/move", { place: "pier", present: ["ge"] });

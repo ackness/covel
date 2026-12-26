@@ -69,7 +69,16 @@ test("Story, Undo, Edit-Rewrite, Version Compare (desktop dark/light + phone zh-
   await createAndOpenGame(page, "mistport");
   await finishSetupChoices(page, { useKeyboardFirst: true });
   assert.equal(await page.locator(".view-toggle").count(), 1);
-  await sendAnswer(page, "I am Ash");
+  const charForm = page.locator('[data-slot="ideas-bar"] [data-slot="form-block"]');
+  await charForm.waitFor({ state: "visible" });
+  assert.ok((await page.locator('[data-slot="ideas-bar"] .choices button').count()) >= 3, "expected Mistport presets + skip button");
+  await charForm.locator('[data-field="name"] input').fill("Xu Yan");
+  await charForm.locator('[data-field="look"] input').fill("Salt-stained coat");
+  await charForm.locator('[data-slot="form-submit"]').click();
+  await page.locator(".story .prose").first().waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+  assert.match((await page.locator(".game aside").textContent()) ?? "", /Xu Yan/);
+  assert.doesNotMatch((await page.locator(".game aside").textContent()) ?? "", /Nothing special/i);
   await sendAnswer(page, "Inspect the foggy pier");
   assert.equal(await page.locator(".reply-versions").count(), 0);
   await assertNoOverflow(page, "desktop mistport game");
@@ -151,6 +160,26 @@ test("Story, Undo, Edit-Rewrite, Version Compare (desktop dark/light + phone zh-
   assert.equal(await phone.page.locator(".version-compare .version-card").count(), 2);
   await assertNoOverflow(phone.page, "phone zh-CN compare & sheet");
   await phone.assertClean();
+
+  // Edit mode hides current-turn choices and offers 1-click Rewind; bubble Rewind also returns cleanly to step.parent.
+  const proseBase = await page.locator(".story .prose").count();
+  await sendAnswer(page, "Study the tide bell");
+  const proseBell = await page.locator(".story .prose").count();
+  await form.getByRole("textbox").fill("fight");
+  await form.locator('button[type="submit"]').click();
+  await waitForState(page, "choice");
+  await page.locator('[data-slot="focus-area"]').waitFor({ state: "visible" });
+  await page.locator(".story .said-edit").last().click();
+  await page.locator('[data-slot="editing-banner"]').waitFor({ state: "visible" });
+  assert.equal(await page.locator('[data-slot="focus-area"]').count(), 0, "edit mode must hide current-turn choices");
+  await page.locator('[data-slot="editing-banner"] .editing-rewind').click();
+  await waitForState(page, "idle");
+  assert.equal(await page.locator('[data-slot="editing-banner"]').count(), 0);
+  assert.equal(await page.locator(".story .prose").count(), proseBell);
+  await page.locator(".story .said-rewind").last().click();
+  await waitForState(page, "idle");
+  assert.equal(await page.locator(".story .prose").count(), proseBase);
+  await assertClean();
 });
 
 test("Concurrent ordinary rewrite stale-head conflict, same-game language switch edit preservation, and public Adjust callDirect 404 edit preservation", async (t) => {

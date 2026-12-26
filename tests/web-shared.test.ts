@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ShownStep } from "../web/messages.ts";
+import { computeRelationLayout, countGraphCrossings } from "../web-ui/src/features/side/relations-layout.ts";
 import { decideSaveWrite, type BrowserSaveRecord, type SavedFile, type SavedStep } from "../web/shared/browser-saves.ts";
+import { matchDialogueLine, parseSpeechLine, stageAutoDelayMs } from "../web/shared/dialogue.ts";
 import { formatStoryMarkdown, markdownFilename } from "../web/shared/export-markdown.ts";
 import { defaultTranslateTarget, worldHasLanguage } from "../web/shared/format.ts";
 import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/shared/reading.ts";
 import { isModelFailure, noticeDetail, restoreStoppedDraft, stripRestoredDraft } from "../web/shared/session-notice.ts";
-import { createSoundPlayer, getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "../web/shared/sound.ts";
+import { createSoundPlayer, effectiveSoundVolume, getSoundVolume, isSoundEnabled, playExclusiveSpeech, setSoundEnabled, setSoundVolume, stopExclusiveSpeech } from "../web/shared/sound.ts";
 import { memStore } from "./plugin-harness.ts";
 
 const flushMicrotasks = async () => {
@@ -268,11 +271,34 @@ test("web/shared/sound ramps BGM deterministically, ducks across overlapping sou
   assert.ok(Math.abs(bgm3.volume - 0.15) < 0.005);
   dom.env.reducedMotion = false;
   setSoundEnabled(false);
+  assert.equal(effectiveSoundVolume(), 0);
   assert.equal(bgm3.paused, true);
   assert.equal(bgm3.src, "");
   assert.equal(dom.env.dataset.sound, "off");
   assert.equal(dom.env.dataset.soundDucked, undefined);
   ac3.abort();
+
+  // 4. Exclusive TTS respects master mute/volume live and preempts any prior speech without overlapping.
+  setSoundEnabled(true);
+  setSoundVolume(0.5);
+  let firstStopped = false;
+  const sp1 = playExclusiveSpeech("/assets/a.mp3", { onStop: () => (firstStopped = true) });
+  await sp1.ready;
+  const a1 = dom.env.audios.at(-1)!;
+  assert.equal(a1.volume, 0.5);
+  setSoundEnabled(false);
+  assert.equal(a1.volume, 0);
+  setSoundEnabled(true);
+  setSoundVolume(0.75);
+  assert.equal(a1.volume, 0.75);
+  const sp2 = playExclusiveSpeech("/assets/b.mp3");
+  await sp2.ready;
+  assert.equal(firstStopped, true);
+  assert.equal(a1.paused, true);
+  stopExclusiveSpeech(sp1.token); // stale token must not stop sp2
+  assert.equal(dom.env.audios.at(-1)!.paused, false);
+  stopExclusiveSpeech(sp2.token);
+  assert.equal(dom.env.audios.at(-1)!.paused, true);
 });
 
 test("session-notice helpers preserve drafts on stop, classify model failures, and surface scrubbed details", () => {
@@ -320,4 +346,41 @@ test("worldHasLanguage & defaultTranslateTarget handle exact/prefix matches and 
   assert.equal(defaultTranslateTarget(["en"], "fr", langs), "zh");
   assert.equal(defaultTranslateTarget(undefined, "en", langs), "zh");
   assert.equal(defaultTranslateTarget([], "zh", ["zh"]), "zh");
+
+  // Stage auto-play delay scales naturally for CJK vs Latin and clamps within [1500, 10000]ms.
+  assert.equal(stageAutoDelayMs({ text: "Hi." }), 1500);
+  assert.equal(stageAutoDelayMs({ text: "Line A." }), 1585);
+  assert.ok(stageAutoDelayMs({ text: "\u8fd9\u65f6\u57fa\u7279\u4ece\u540e\u9762\u6324\u8fc7\u6765\uff0c\u626f\u4e86\u626f\u4f60\u7684\u8896\u5b50\uff0c\u58f0\u97f3\u538b\u5f97\u5f88\u4f4e\u3002" }) >= 4000);
+  assert.equal(stageAutoDelayMs({ text: "\u4e00".repeat(120) }), 10_000);
+
+  // Expressive tone/emotion tag parsing strips known markers for clean subtitles and keeps links/numbers intact.
+  const enTone = parseSpeechLine("[whisper] Stay behind the pillar.");
+  assert.deepEqual(enTone, { displayText: "Stay behind the pillar.", speechText: "Stay behind the pillar.", emotion: "whisper", instructions: "Speak softly in a quiet, hushed whisper." });
+  const zhTone = parseSpeechLine("\u3010\u4f4e\u58f0\u3011\u522b\u51fa\u58f0\uff0c\u6c34\u6da8\u4e0a\u6765\u4e86\u3002");
+  assert.equal(zhTone.emotion, "whisper");
+  assert.equal(zhTone.displayText, "\u522b\u51fa\u58f0\uff0c\u6c34\u6da8\u4e0a\u6765\u4e86\u3002");
+  const customTone = parseSpeechLine("[tone: weary and breathless] We barely made it.");
+  assert.deepEqual([customTone.emotion, customTone.instructions, customTone.displayText], ["custom", "weary and breathless", "We barely made it."]);
+  const preserved = parseSpeechLine("Check [1] and [harbor](https://example.com) now.");
+  assert.equal(preserved.emotion, undefined);
+  assert.equal(preserved.displayText, "Check [1] and [harbor](https://example.com) now.");
+  assert.deepEqual(parseSpeechLine("[whisper]"), { displayText: "", speechText: "", emotion: "whisper", instructions: "Speak softly in a quiet, hushed whisper." });
+  assert.equal(parseSpeechLine("[whisper][1]").displayText, "[whisper][1]");
+  assert.equal(parseSpeechLine("[tone: [sad]] Hi").displayText, "[tone: [sad]] Hi");
+  assert.deepEqual(matchDialogueLine("[whisper] Su: Hello", [{ name: "Su" }]), { speaker: "Su", text: "[whisper] Hello" });
+
+  // RelationsGraph auto layout achieves 0 crossings on all 4 official worlds and outerplanar cyclic graphs.
+  for (const world of ["haruka-academy", "mistport", "last-train", "lantern-barrow"]) {
+    const nodes = JSON.parse(readFileSync(`worlds/${world}/relations-entities.zh.json`, "utf8")) as { id: string }[];
+    const edges = JSON.parse(readFileSync(`worlds/${world}/relations-edges.zh.json`, "utf8")) as { from: string; to: string }[];
+    const compact = computeRelationLayout(nodes, edges, false);
+    assert.equal(compact.pos.size, nodes.length);
+    assert.equal(countGraphCrossings(compact.pos, edges), 0, `${world} must lay out with 0 crossings`);
+  }
+  const cycNodes = ["a", "b", "c", "d", "e", "f"].map((id) => ({ id }));
+  const cycEdges = [{ from: "a", to: "b" }, { from: "b", to: "c" }, { from: "c", to: "d" }, { from: "d", to: "e" }, { from: "e", to: "f" }, { from: "f", to: "a" }, { from: "a", to: "c" }, { from: "c", to: "e" }];
+  assert.equal(countGraphCrossings(computeRelationLayout(cycNodes, cycEdges, false).pos, cycEdges), 0);
+  assert.equal(computeRelationLayout([], [], false).pos.size, 0);
+  assert.equal(computeRelationLayout([{ id: "solo" }], [], false).pos.size, 1);
+  assert.equal(computeRelationLayout([{ id: "a" }, { id: "b" }, { id: "c" }], [], false).pos.size, 3);
 });

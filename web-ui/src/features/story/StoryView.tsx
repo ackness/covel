@@ -1,5 +1,5 @@
 import {
-  ArrowDown, Brain, ChevronDown, ChevronLeft, ChevronRight, Columns2, GitBranch, ImagePlus, Loader2, Pencil, Sparkles, Square, Volume2,
+  ArrowDown, Brain, ChevronDown, ChevronLeft, ChevronRight, Columns2, GitBranch, ImagePlus, Loader2, Pencil, RotateCcw, Sparkles, Square, Volume2,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ShownStep } from "@/api/client.ts";
@@ -9,8 +9,8 @@ import { openLightboxFromElement } from "@/components/MediaLightbox.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
-import { visibleWindow, type CastMember } from "@/lib/headless.ts";
-import { getSoundVolume } from "@/lib/sound.ts";
+import { parseSpeechLine, visibleWindow, type CastMember } from "@/lib/headless.ts";
+import { playExclusiveSpeech, stopExclusiveSpeech } from "@/lib/sound.ts";
 import { cn } from "@/lib/utils";
 import { useReadingPrefs } from "@/hooks/use-reading-prefs.ts";
 import { useApp } from "@/state/app.tsx";
@@ -55,6 +55,7 @@ export type StoryViewProps = {
   forkingSeq?: number | null;
   cast: readonly CastMember[];
   onEdit: (step: ShownStep) => void;
+  onRewind?: (parent: number) => void;
   onFork?: (step: number) => void;
   onGenerateAlternatives?: (step: ShownStep) => void;
   onSpeechActive?: (active: boolean) => void;
@@ -80,6 +81,7 @@ export function StoryView({
   forkingSeq = null,
   cast,
   onEdit,
+  onRewind,
   onFork,
   onGenerateAlternatives,
   onSpeechActive,
@@ -107,29 +109,24 @@ export function StoryView({
   const [speech, setSpeech] = useState<SpeechState | null>(null);
 
   const speechCacheRef = useRef(new Map<string, string>());
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const speechTokenRef = useRef<symbol | undefined>(undefined);
   const speechAbortRef = useRef<AbortController | null>(null);
   const speechKeyRef = useRef<string | null>(null);
   const imageAbortRef = useRef<AbortController | null>(null);
   const drawingRef = useRef(new Set<string>());
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const lastAnnouncedSeqRef = useRef<number>(-1);
-  const onSpeechActiveRef = useRef(onSpeechActive);
-  onSpeechActiveRef.current = onSpeechActive;
+  void onSpeechActive;
 
   const stopSpeech = useCallback(() => {
     speechKeyRef.current = null;
     speechAbortRef.current?.abort();
     speechAbortRef.current = null;
-    if (audioRef.current) {
-      audioRef.current.onended = null;
-      audioRef.current.onerror = null;
-      audioRef.current.pause();
-      audioRef.current.removeAttribute("src");
-      audioRef.current.load();
-      audioRef.current = null;
+    if (speechTokenRef.current) {
+      const tok = speechTokenRef.current;
+      speechTokenRef.current = undefined;
+      stopExclusiveSpeech(tok);
     }
-    onSpeechActiveRef.current?.(false);
     setSpeech(null);
   }, []);
 
@@ -277,19 +274,16 @@ export function StoryView({
       });
       let asset = speechCacheRef.current.get(entryKey);
       if (!asset) {
-        const clean = text.trim().slice(0, 4000);
+        const parsed = parseSpeechLine(text);
+        const clean = parsed.speechText.trim().slice(0, 4000);
         if (!clean) return;
         const ac = new AbortController();
         speechAbortRef.current = ac;
         speechKeyRef.current = entryKey;
         setSpeech({ key: entryKey, status: "loading" });
         try {
-          const response = await fetch(withLanguage("/speech", language), {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ text: clean, ...(gameId ? { gameId } : {}) }),
-            signal: ac.signal,
-          });
+          const body = JSON.stringify({ text: clean, ...(parsed.emotion && { emotion: parsed.emotion }), ...(parsed.instructions && { instructions: parsed.instructions }), ...(gameId && { gameId }) });
+          const response = await fetch(withLanguage("/speech", language), { method: "POST", headers: { "content-type": "application/json" }, body, signal: ac.signal });
           const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
           if (speechKeyRef.current !== entryKey || ac.signal.aborted) return;
           if (!response.ok || !data.ok || !data.asset) {
@@ -300,35 +294,24 @@ export function StoryView({
           asset = data.asset;
           speechCacheRef.current.set(entryKey, asset);
         } catch {
-          if (speechKeyRef.current === entryKey && !ac.signal.aborted) {
-            stopSpeech();
-            setEntryErrors((prev) => ({ ...prev, [entryKey]: t("speech_failed") }));
-          }
+          if (speechKeyRef.current === entryKey && !ac.signal.aborted) (stopSpeech(), setEntryErrors((prev) => ({ ...prev, [entryKey]: t("speech_failed") })));
           return;
         }
       }
-      const audio = Object.assign(new Audio(`/assets/${encodeURIComponent(asset)}`), { volume: getSoundVolume() });
-      audioRef.current = audio;
       speechKeyRef.current = entryKey;
       setSpeech({ key: entryKey, status: "playing" });
-      audio.onended = () => {
-        if (audioRef.current === audio) stopSpeech();
+      const clear = (err = false) => {
+        if (speechTokenRef.current !== token) return;
+        speechTokenRef.current = undefined; speechKeyRef.current = null; setSpeech(null);
+        if (err) setEntryErrors((prev) => ({ ...prev, [entryKey]: t("speech_failed") }));
       };
-      audio.onerror = () => {
-        if (audioRef.current !== audio) return;
-        speechCacheRef.current.delete(entryKey);
-        stopSpeech();
-        setEntryErrors((prev) => ({ ...prev, [entryKey]: t("speech_failed") }));
-      };
-      try {
-        onSpeechActiveRef.current?.(true);
-        await audio.play();
-      } catch {
-        if (audioRef.current === audio) {
-          stopSpeech();
-          setEntryErrors((prev) => ({ ...prev, [entryKey]: t("speech_failed") }));
-        }
-      }
+      const { token, ready } = playExclusiveSpeech(`/assets/${encodeURIComponent(asset)}`, {
+        onEnded: () => clear(),
+        onError: () => { speechCacheRef.current.delete(entryKey); clear(true); },
+        onStop: () => clear(),
+      });
+      speechTokenRef.current = token;
+      try { await ready; } catch { clear(true); }
     },
     [gameId, language, stopSpeech, t],
   );
@@ -438,19 +421,20 @@ export function StoryView({
                           : "border-[var(--said-line)] text-foreground",
                       )}
                     >
-                      <span className="said-text whitespace-pre-wrap break-words">{step.said}</span>
+                      <span className="said-text min-w-0 whitespace-pre-wrap break-words">{step.said}</span>
                       {step.parent !== null ? (
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          disabled={busy}
-                          onClick={() => onEdit(step)}
-                          aria-label={t("edit")}
-                          className="said-edit -me-1 -mt-0.5 h-6 shrink-0 px-1.5 text-[11px] text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover/said:opacity-100"
-                        >
-                          <Pencil className="size-3" aria-hidden="true" />
-                          <span>{t("edit")}</span>
-                        </Button>
+                        <div className="-me-1 -mt-0.5 flex shrink-0 items-center gap-0.5">
+                          {onRewind ? (
+                            <Button variant="ghost" size="xs" disabled={busy} onClick={() => onRewind(step.parent!)} aria-label={t("rewind_here")} className="said-rewind h-6 shrink-0 px-1.5 text-[11px] text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover/said:opacity-100">
+                              <RotateCcw className="size-3" aria-hidden="true" />
+                              <span>{t("rewind_here")}</span>
+                            </Button>
+                          ) : null}
+                          <Button variant="ghost" size="xs" disabled={busy} onClick={() => onEdit(step)} aria-label={t("edit")} className="said-edit h-6 shrink-0 px-1.5 text-[11px] text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover/said:opacity-100">
+                            <Pencil className="size-3" aria-hidden="true" />
+                            <span>{t("edit")}</span>
+                          </Button>
+                        </div>
                       ) : null}
                     </div>
                   </div>

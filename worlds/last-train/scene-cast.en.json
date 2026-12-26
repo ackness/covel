@@ -3,7 +3,7 @@
     "id": "dara-quinn", "name": "Dara Quinn", "aliases": ["Dara", "operator"],
     "about": "Line 4 train operator",
     "image": { "image": "dara-quinn-sprite.webp" },
-    "expressions": [{ "id": "urgent", "name": "Urgent", "image": { "image": "dara-quinn-urgent-sprite.webp" } }]
+    "expressions": [{ "id": "urgent", "name": "Urgent", "image": { "image": "dara-quinn-urgent.webp" } }]
   },
   { "id": "theo-marsh", "name": "Theo Marsh", "aliases": ["Theo"], "about": "Off-duty signal maintainer", "image": { "image": "theo-marsh-sprite.webp" } },
   { "id": "nadia-haddad", "name": "Nadia Haddad", "aliases": ["Nadia"], "about": "Night-shift nurse", "image": { "image": "nadia-haddad-sprite.webp" } },

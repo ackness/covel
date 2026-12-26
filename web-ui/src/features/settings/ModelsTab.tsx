@@ -32,6 +32,7 @@ const BUILTIN_TASKS: readonly [string, string, boolean][] = [
   ["suggest", "role_suggest", false],
   ["author", "role_author", false],
   ["speech", "role_speech", false],
+  ["transcribe", "role_transcribe", false],
   ["image", "role_image", false],
   ["decision", "task_decision", false],
 ];
@@ -799,11 +800,13 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
             const placeholder =
               task.key === "speech"
                 ? t("role_speech_optional")
-                : task.key === "image"
-                  ? t("role_image_optional")
-                  : task.required
-                    ? t("role_placeholder")
-                    : t("role_optional");
+                : task.key === "transcribe"
+                  ? t("role_transcribe_optional")
+                  : task.key === "image"
+                    ? t("role_image_optional")
+                    : task.required
+                      ? t("role_placeholder")
+                      : t("role_optional");
             const updateTask = (updater: (prev: DraftTask) => DraftTask) =>
               setTasks((prev) => prev.map((item) => (item.uid === task.uid ? updater(item) : item)));
 
@@ -840,7 +843,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                   </div>
                 )}
 
-                {task.key !== "speech" && task.key !== "image" ? (
+                {task.key !== "speech" && task.key !== "transcribe" && task.key !== "image" ? (
                   <TaskParamsSection task={task} onChange={updateTask} />
                 ) : null}
               </SurfaceCard>

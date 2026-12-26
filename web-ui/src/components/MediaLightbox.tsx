@@ -33,6 +33,7 @@ export function MediaLightbox({ media, onClose }: { media: LightboxMedia | null;
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
   const dragRef = useRef<{ x: number; y: number; px: number; py: number; moved: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
 
   const reset = useCallback(() => (setZoom(100), setPan({ x: 0, y: 0 })), []);
   const stepZoom = useCallback((delta: number) => setZoom((prev) => {
@@ -90,6 +91,7 @@ export function MediaLightbox({ media, onClose }: { media: LightboxMedia | null;
           ref={setStageEl}
           onPointerDown={(e) => {
             if (e.button !== 0 || zoom <= 100) return;
+            suppressClickRef.current = false;
             dragRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y, moved: false };
           }}
           onPointerMove={(e) => {
@@ -105,10 +107,11 @@ export function MediaLightbox({ media, onClose }: { media: LightboxMedia | null;
           }}
           onPointerUp={(e) => {
             if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-            if (!dragRef.current?.moved) dragRef.current = null;
+            suppressClickRef.current = Boolean(dragRef.current?.moved);
+            dragRef.current = null;
             setDragging(false);
           }}
-          onPointerCancel={() => (dragRef.current = null, setDragging(false))}
+          onPointerCancel={() => (dragRef.current = null, suppressClickRef.current = false, setDragging(false))}
           className={cn("flex h-[min(78dvh,44rem)] min-h-48 select-none items-center justify-center overflow-hidden bg-background/60 p-4 touch-none", zoom > 100 && (dragging ? "cursor-grabbing" : "cursor-grab"))}
         >
           {media ? (
@@ -120,8 +123,7 @@ export function MediaLightbox({ media, onClose }: { media: LightboxMedia | null;
               data-slot="lightbox-image"
               data-zoom={zoom}
               onClick={() => {
-                if (dragRef.current?.moved) { dragRef.current = null; return; }
-                dragRef.current = null;
+                if (suppressClickRef.current) { suppressClickRef.current = false; return; }
                 if (zoom === 100) setZoom(200);
                 else reset();
               }}
