@@ -1,4 +1,4 @@
-import { ChevronDown, Download, Package, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { ChevronDown, Download, ExternalLink, Package, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import {
   postApi, withLanguage,
@@ -225,6 +225,17 @@ export function PacksTab() {
               <Upload aria-hidden="true" />
               {t("install_zip")}
             </Button>
+            {([
+              ["https://worlds.covel.cc", "browse_worlds_dir"],
+              ["https://plugins.covel.cc", "browse_plugins_dir"],
+            ] as const).map(([href, labelKey]) => (
+              <Button key={href} asChild variant="ghost" size="xs" className="text-muted-foreground hover:text-foreground">
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink aria-hidden="true" />
+                  {t(labelKey)}
+                </a>
+              </Button>
+            ))}
             <input
               ref={zipInputRef}
               type="file"

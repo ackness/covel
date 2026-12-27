@@ -527,5 +527,11 @@
   "debug_max_records": "保持件数上限",
   "ideas_form_prompt": "またはここでキャラクターを自由に紹介……",
   "delete_world_confirm": "この作成したワールドを削除しますか？既存のセーブデータは自動では削除されません。",
-  "world_deleted": "{names} を削除しました"
+  "world_deleted": "{names} を削除しました",
+  "fetch_models": "モデル取得",
+  "models_found": "{count} 件のモデル",
+  "browse_plugins_dir": "プラグイン一覧",
+  "browse_worlds_dir": "ワールド一覧",
+  "search_worlds": "ワールドを検索...",
+  "no_matching_worlds": "一致するワールドがありません"
 }

@@ -527,5 +527,11 @@
   "debug_max_records": "Record limit",
   "ideas_form_prompt": "Or introduce your character here...",
   "delete_world_confirm": "Remove this authored world? Existing saves from it will remain until deleted.",
-  "world_deleted": "Removed {names}"
+  "world_deleted": "Removed {names}",
+  "fetch_models": "Fetch models",
+  "models_found": "{count} models",
+  "browse_plugins_dir": "Plugins directory",
+  "browse_worlds_dir": "Worlds directory",
+  "search_worlds": "Search worlds...",
+  "no_matching_worlds": "No matching worlds"
 }

@@ -53,6 +53,8 @@ export function HistoryDialog({
       const reqId = ++reqRef.current;
       setLoading(true);
       setError(null);
+      setExpandingKey(null);
+      if (!append) setExpanded({});
       const res = await callDirect("history@1/search", { query: q, limit: 20, cursor }, seen);
       if (reqRef.current !== reqId) return;
       setLoading(false);

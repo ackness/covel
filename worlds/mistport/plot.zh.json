@@ -208,5 +208,101 @@
       ]
     },
     "tell": "把玩家固定下来的证据与已知钥匙碎片引向最终抉择，让显露的真相正面回应先前埋下的矛盾，并由玩家自行决定公开、封存还是打开门后之物。"
+  },
+  {
+    "id": "ev-lin-tide-chart",
+    "hidden": true,
+    "if": {
+      "lin-yuanzhou-trust": {
+        "min": 5
+      }
+    },
+    "tell": "林远舟确认你守口如瓶后，打开绘图桌下的油布铁盒，摊开一幅未入公会公账的实测潮图——上面标出褪水阶第九十级下侧一条少有人知的旧排水暗渠。",
+    "choices": [
+      {
+        "id": "copy-lin-culvert-marks",
+        "label": "抄录林远舟潮图上的第九十级暗渠方位",
+        "tell": "林远舟替你留意门外动静，你用油粉笔迅速记下暗渠转折与水尺标记；一旦正阶遭封锁，这条偏道能保住一条退路。",
+        "rewards": [
+          {
+            "item": "暗渠粉笔草图",
+            "about": "林远舟私绘的褪水阶第九十级下侧排水暗渠方位图",
+            "count": 1
+          },
+          {
+            "value": "lin-yuanzhou-trust",
+            "by": 1
+          },
+          {
+            "value": "stress",
+            "by": -2
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-meg-brass-whistle",
+    "hidden": true,
+    "if": {
+      "iron-meg-trust": {
+        "min": 4
+      }
+    },
+    "tell": "雨声敲打中港码头的木棚，铁姑把一枚磨得发暗的黄铜暗哨推过盐箱——这是盐牙会望风人在议会清街前彼此示警的低音双哨。",
+    "choices": [
+      {
+        "id": "accept-meg-whistle",
+        "label": "收下铁姑的黄铜暗哨并守住巷口规矩",
+        "tell": "铁姑微微颔首，看你把暗哨收入衣袋；中港各巷口盯梢的盐牙会人手从此会认这声哨音放行，不再将你当成外客。",
+        "rewards": [
+          {
+            "item": "盐牙哨笛",
+            "about": "中港盐牙会望风人认账的旧黄铜暗哨",
+            "count": 1
+          },
+          {
+            "value": "iron-meg-trust",
+            "by": 1
+          },
+          {
+            "value": "salt-fangs-attitude",
+            "by": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-frost-salt-locket",
+    "hidden": true,
+    "if": {
+      "xiao-shuang-trust": {
+        "min": 5
+      }
+    },
+    "tell": "避开教会长老后，小霜在滴水的屋檐下解开一枚结满白盐的锡盒，取出三年前在回声廊偷拓的铜牌旧拓片——那时童谣末尾两行尚未被人敲平。",
+    "choices": [
+      {
+        "id": "keep-frost-rubbing",
+        "label": "接过小霜珍藏的三年前铜牌旧拓片并妥善收好",
+        "tell": "小霜轻按住你合拢的手背，仿佛终于卸下独自背负三年的重担；旧拓片上的字迹清楚照出回声廊铜牌后来被篡改的痕迹。",
+        "rewards": [
+          {
+            "item": "旧童谣拓片",
+            "about": "保留了回声廊铜牌后来被抹去两行旧句的炭笔拓片",
+            "count": 1
+          },
+          {
+            "value": "xiao-shuang-trust",
+            "by": 1
+          },
+          {
+            "value": "stress",
+            "by": -2
+          }
+        ]
+      }
+    ]
   }
 ]

@@ -31,7 +31,6 @@ export type StageViewProps = {
   busy?: boolean;
   immersive?: boolean;
   onRewind?: (parent: number) => void;
-  onSpeechActive?: (active: boolean) => void;
   onToggleImmersive?: () => void;
 };
 
@@ -39,7 +38,7 @@ export type StageViewProps = {
  * Full-canvas visual-novel stage driven 100% by theme `--stage-*` CSS tokens and stable `data-slot` hooks:
  * widescreen backdrop, tall cast portraits anchored to the dialogue frame, line-by-line reader, auto-play, and history dialog.
  */
-export function StageView({ gameId, world, scene, steps, preview, screenGen, busy = false, immersive = false, onRewind, onSpeechActive, onToggleImmersive }: StageViewProps) {
+export function StageView({ gameId, world, scene, steps, preview, screenGen, busy = false, immersive = false, onRewind, onToggleImmersive }: StageViewProps) {
   const { info, language, openOverlays, t } = useApp();
   const { prefs } = useReadingPrefs();
 
@@ -62,7 +61,6 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
   const spokenSigRef = useRef<string | null>(null);
   const autoRef = useRef(auto);
   autoRef.current = auto;
-  void onSpeechActive;
 
   const sceneCards = useMemo(
     () => scene.filter((v): v is ViewBlock & { block: CardBlock } => v.block.type === "card").map((v) => v.block),
@@ -326,10 +324,35 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
   const hasMatch = activeSpeaker !== "" && castCards.some((c) => norm(c.title) === activeSpeaker);
   const bgRef = placeCard?.image ?? world?.cover;
   const fgRef = placeCard?.media?.kind === "image" ? placeCard.media.src : undefined;
-  const [bgStack, setBgStack] = useState<{ prev?: string; current?: string }>({ current: bgRef });
+  const bgGenRef = useRef(screenGen);
+  const bgSceneRef = useRef(scene);
+  const bgResetPendingRef = useRef(false);
+  const [bgStack, setBgStack] = useState<{ prev?: string; current?: string; curReady: boolean }>({ current: bgRef, curReady: true });
   useEffect(() => {
-    setBgStack((prev) => (prev.current === bgRef ? prev : { prev: prev.current, current: bgRef }));
-  }, [bgRef]);
+    const genChanged = bgGenRef.current !== screenGen;
+    const sceneChanged = bgSceneRef.current !== scene;
+    if (genChanged) {
+      bgGenRef.current = screenGen;
+      bgResetPendingRef.current = true;
+    }
+    if (sceneChanged) bgSceneRef.current = scene;
+    const fromReset = genChanged || (sceneChanged && bgResetPendingRef.current);
+    if (sceneChanged && bgResetPendingRef.current) bgResetPendingRef.current = false;
+    const immediate = fromReset || !bgRef || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setBgStack((prev) => {
+      if (prev.current === bgRef) return immediate && prev.prev ? { current: bgRef, curReady: true } : prev;
+      const keepPrev = !immediate && Boolean(prev.current);
+      return { prev: keepPrev ? prev.current : undefined, current: bgRef, curReady: !keepPrev };
+    });
+  }, [bgRef, scene, screenGen]);
+  const clearPrevBg = useCallback(() => setBgStack((s) => (s.prev ? { current: s.current, curReady: true } : s)), []);
+  const clearPrevBgIfReady = useCallback(() => setBgStack((s) => (s.prev && s.curReady ? { current: s.current, curReady: true } : s)), []);
+  const markCurBgReady = useCallback(() => setBgStack((s) => (s.prev && !s.curReady ? { ...s, curReady: true } : s)), []);
+  useEffect(() => {
+    if (!bgStack.prev || !bgStack.curReady) return;
+    const timer = setTimeout(clearPrevBg, 550);
+    return () => clearTimeout(timer);
+  }, [bgStack.prev, bgStack.current, bgStack.curReady, clearPrevBg]);
   const meta = placeCard
     ? [placeCard.title, ...placeCard.rows.map((r) => r.value)].filter(Boolean).join(" \u00b7 ")
     : world?.title ?? "";
@@ -366,7 +389,18 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
           <AssetImage key={`prev:${bgStack.prev}`} assetRef={bgStack.prev} alt="" loadingLabel={loadingLabel} failedLabel={failedLabel} className="stage-bg absolute inset-0 size-full object-cover" />
         ) : null}
         {bgStack.current ? (
-          <AssetImage key={`cur:${bgStack.current}`} assetRef={bgStack.current} alt="" data-slot="stage-backdrop" loadingLabel={loadingLabel} failedLabel={failedLabel} className="stage-bg anim-backdrop absolute inset-0 size-full object-cover" />
+          <AssetImage
+            key={`cur:${bgStack.current}`}
+            assetRef={bgStack.current}
+            alt=""
+            data-slot="stage-backdrop"
+            loadingLabel={loadingLabel}
+            failedLabel={failedLabel}
+            onLoad={markCurBgReady}
+            onError={clearPrevBg}
+            onAnimationEnd={clearPrevBgIfReady}
+            className="stage-bg anim-backdrop absolute inset-0 size-full object-cover"
+          />
         ) : null}
         <div className="stage-scrim absolute inset-0 [background:var(--stage-scrim)]" />
       </div>

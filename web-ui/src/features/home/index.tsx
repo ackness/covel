@@ -222,7 +222,7 @@ export default function HomeView() {
 
         {/* L1: Whisper status pill & quiet top utility actions */}
         <header data-slot="home-status" className="covel-home-status">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <div className="flex min-w-[min(100%,18rem)] flex-1 flex-wrap items-center gap-2">
             {info.modelConfigError ? (
               <Alert
                 variant="destructive"
@@ -336,7 +336,21 @@ export default function HomeView() {
                 ) : null}
               </div>
 
-              {world.problem ? <Alert variant="destructive" data-slot="world-problem">{world.problem}</Alert> : null}
+              {world.problem ? (
+                <Alert
+                  variant="destructive"
+                  data-slot="world-problem"
+                  action={
+                    info.canEditPermissions && world.plugins?.some((pid) => info.permissions.some((p) => p.id === pid && p.status !== "trusted")) ? (
+                      <Button variant="secondary" size="xs" onClick={() => openSettings("permissions")}>
+                        {t("permissions")}
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  {world.problem}
+                </Alert>
+              ) : null}
               {startError ? <Alert variant="destructive" data-slot="start-error">{startError}</Alert> : null}
               {canEditWorld && !worldHasLanguage(world.languages, language) ? (
                 <Alert

@@ -79,27 +79,21 @@ export function applyTrialOverlay(
       ...(globalThemeSettings !== undefined ? { globalThemeSettings } : {}),
     };
   }
+  const overlayScoped = (base: ScopedAppearance | undefined): ScopedAppearance => {
+    const nextOv = resolveTrialOverrides(base?.overrides ?? {}, trial);
+    const nextTs = resolveTrialThemeSettings(base?.themeSettings, trial);
+    const scoped: ScopedAppearance = { ...base, theme: trial.theme };
+    if (Object.keys(nextOv).length > 0) scoped.overrides = nextOv;
+    else delete scoped.overrides;
+    if (Object.keys(nextTs).length > 0) scoped.themeSettings = nextTs;
+    else delete scoped.themeSettings;
+    return scoped;
+  };
   if (trial.scope === "world" && input.worldId && trial.scopeId === input.worldId) {
-    const base = input.worldScope ?? {};
-    const nextOv = resolveTrialOverrides(base.overrides ?? {}, trial);
-    const nextTs = resolveTrialThemeSettings(base.themeSettings, trial);
-    const worldScope: ScopedAppearance = { ...base, theme: trial.theme };
-    if (Object.keys(nextOv).length > 0) worldScope.overrides = nextOv;
-    else delete worldScope.overrides;
-    if (Object.keys(nextTs).length > 0) worldScope.themeSettings = nextTs;
-    else delete worldScope.themeSettings;
-    return { ...input, worldScope };
+    return { ...input, worldScope: overlayScoped(input.worldScope) };
   }
   if (trial.scope === "game" && input.gameId && trial.scopeId === input.gameId) {
-    const base = input.gameScope ?? {};
-    const nextOv = resolveTrialOverrides(base.overrides ?? {}, trial);
-    const nextTs = resolveTrialThemeSettings(base.themeSettings, trial);
-    const gameScope: ScopedAppearance = { ...base, theme: trial.theme };
-    if (Object.keys(nextOv).length > 0) gameScope.overrides = nextOv;
-    else delete gameScope.overrides;
-    if (Object.keys(nextTs).length > 0) gameScope.themeSettings = nextTs;
-    else delete gameScope.themeSettings;
-    return { ...input, gameScope };
+    return { ...input, gameScope: overlayScoped(input.gameScope) };
   }
   return input;
 }

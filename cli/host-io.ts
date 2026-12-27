@@ -40,7 +40,7 @@ export async function readBodyBuffer(
   const makeAbort = (cancel: () => void) =>
     signal
       ? new Promise<never>((_, reject) => {
-          onAbort = () => { cancel(); reject(abortErr()); };
+          onAbort = () => { reject(abortErr()); cancel(); };
           if (signal.aborted) onAbort(); else signal.addEventListener("abort", onAbort, { once: true });
         })
       : undefined;
@@ -70,36 +70,34 @@ export async function readBodyBuffer(
           : Buffer.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)),
     );
   };
-  if (typeof (raw as ReadableStream<Uint8Array>).getReader === "function") {
-    const reader = (raw as ReadableStream<Uint8Array>).getReader();
-    const stop = (reason?: unknown) => { void reader.cancel(reason).catch(() => {}); };
+  const readStream = async (
+    nextChunk: () => Promise<{ done?: boolean; value?: unknown }>,
+    stop: (reason?: unknown) => void,
+    cleanup?: () => void,
+  ): Promise<Buffer> => {
     const aborted = makeAbort(() => stop(signal?.reason));
     try {
       for (;;) {
-        const step = aborted ? await Promise.race([reader.read(), aborted]) : await reader.read();
+        if (signal?.aborted) throw abortErr();
+        const step = aborted ? await Promise.race([nextChunk(), aborted]) : await nextChunk();
+        if (signal?.aborted) throw abortErr();
         if (step.done) break;
         pushChunk(step.value, stop);
       }
+      if (signal?.aborted) throw abortErr();
       return Buffer.concat(chunks, total);
     } finally {
       if (onAbort) signal?.removeEventListener("abort", onAbort);
-      try { reader.releaseLock(); } catch {}
+      cleanup?.();
     }
+  };
+  if (typeof (raw as ReadableStream<Uint8Array>).getReader === "function") {
+    const reader = (raw as ReadableStream<Uint8Array>).getReader();
+    return readStream(() => reader.read(), (r) => void reader.cancel(r).catch(() => {}), () => { try { reader.releaseLock(); } catch {} });
   }
   if (Symbol.asyncIterator in Object(raw)) {
     const iter = (raw as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
-    const stop = () => { void Promise.resolve().then(() => iter.return?.()).catch(() => {}); };
-    const aborted = makeAbort(stop);
-    try {
-      for (;;) {
-        const step = aborted ? await Promise.race([iter.next(), aborted]) : await iter.next();
-        if (step.done) break;
-        pushChunk(step.value, stop);
-      }
-      return Buffer.concat(chunks, total);
-    } finally {
-      if (onAbort) signal?.removeEventListener("abort", onAbort);
-    }
+    return readStream(() => iter.next(), () => void Promise.resolve().then(() => iter.return?.()).catch(() => {}));
   }
   throw options.onUnsupported ? options.onUnsupported() : fail("invalid_input", "Unsupported request body");
 }
@@ -109,6 +107,23 @@ export function statNoFollow(path: string, label: string, code: Failure["code"] 
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw fail(code, `${label} cannot be accessed`);
   }
+}
+
+/** Reads and validates an optional regular (non-symlink) JSON file without following symlinks. */
+export function readRegularJson<T>(
+  path: string,
+  parse: (raw: unknown) => T,
+  label: string,
+  opts?: { statCode?: Failure["code"]; nonFileCode?: Failure["code"]; invalidCode?: Failure["code"]; readMsg?: string },
+): T | undefined {
+  const st = statNoFollow(path, label, opts?.statCode ?? "internal");
+  if (!st) return undefined;
+  if (!st.isFile()) throw fail(opts?.nonFileCode ?? "internal", `${label} must be a regular file`);
+  let raw: string;
+  try { raw = readFileSync(path, "utf8"); }
+  catch { throw fail(opts?.statCode ?? "internal", opts?.readMsg ?? `Could not access ${label}`); }
+  try { return parse(JSON.parse(raw)); }
+  catch { throw fail(opts?.invalidCode ?? "internal", `${label} is invalid`); }
 }
 
 function restrictOwnerOnly(path: string, mode: number): void {

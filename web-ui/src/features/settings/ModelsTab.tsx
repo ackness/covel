@@ -1,5 +1,6 @@
-import { ChevronDown, Plus, PlugZap, Trash2 } from "lucide-react";
-import { useActionState, useEffect, useMemo, useState } from "react";
+import type { Json } from "#kernel";
+import { ChevronDown, Plus, PlugZap, RefreshCw, Trash2 } from "lucide-react";
+import { useActionState, useEffect, useMemo, useRef, useState } from "react";
 import { postApi, syncPublicModelFlag, type Start } from "@/api/client.ts";
 import { ActionBar } from "@/components/ActionBar.tsx";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
@@ -9,21 +10,13 @@ import { Alert } from "@/components/ui/alert.tsx";
 import { Button, IconButton } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
 import { Input } from "@/components/ui/input.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { SelectField } from "@/components/ui/select.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import type { ModelParamsView, ModelPriceView, ProviderType, PublicModelsView, ReasoningEffort } from "../../../../web/messages.ts";
+import { emitModelsUpdated, PROVIDER_PRESETS } from "@/lib/model-presets.ts";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 import type { DirtyGuard } from "./index.tsx";
-
-const PROVIDER_PRESETS: readonly { label: string; name: string; type: ProviderType; url: string }[] = [
-  { label: "OpenAI", name: "openai", type: "openai", url: "" },
-  { label: "Anthropic", name: "anthropic", type: "anthropic", url: "" },
-  { label: "Google", name: "google", type: "google", url: "" },
-  { label: "Vercel AI Gateway", name: "vercel", type: "vercel", url: "" },
-  { label: "OpenRouter", name: "openrouter", type: "openai-compatible", url: "https://openrouter.ai/api/v1" },
-  { label: "Ollama", name: "ollama", type: "openai-compatible", url: "http://127.0.0.1:11434/v1" },
-];
 
 const BUILTIN_TASKS: readonly [string, string, boolean][] = [
   ["default", "role_default", true],
@@ -212,55 +205,31 @@ function PublicModelsPanel({
     return () => registerDirtyGuard(null);
   }, [registerDirtyGuard, isDirty, busy, testing]);
 
-  const handleApply = async () => {
-    if (!model.trim() || (!apiKey.trim() && !sameActive)) {
-      setStatusError(t("invalid_input"));
-      return;
-    }
+  const submitPublic = async (payload: Record<string, Json>, toastKey: string, cleared: boolean) => {
     setBusy(true);
     setStatusError("");
-    const res = await postApi<{ ok: true; publicModels: PublicModelsView; hasModel: boolean }>("/models", {
-      type,
-      url,
-      model: model.trim(),
-      ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-    });
+    const res = await postApi<{ ok: true; publicModels: PublicModelsView; hasModel: boolean }>("/models", payload);
     if ("ok" in res && res.ok) {
       setApiKey("");
       setBaseline({ url, type, model: model.trim() });
-      syncPublicModelFlag(res.hasModel, !res.hasModel);
+      syncPublicModelFlag(cleared ? false : res.hasModel, cleared ? true : !res.hasModel);
+      if (cleared) clearModelLost();
       const refreshed = await refreshStart();
-      if (refreshed?.hasModel) clearModelLost();
+      if (!cleared && refreshed?.hasModel) clearModelLost();
       setBusy(false);
-      // Yield a macrotask so React commits refreshed `info` before `covel:models` listeners inspect `getInfo()`.
-      await new Promise<void>((r) => setTimeout(r, 0));
-      dispatchEvent(new CustomEvent("covel:models", { detail: { hasModel: Boolean(refreshed?.hasModel ?? res.hasModel) } }));
-      toast({ title: t("public_model_active"), variant: "success" });
+      await emitModelsUpdated(Boolean(refreshed?.hasModel ?? (cleared ? false : res.hasModel)));
+      toast({ title: t(toastKey), variant: "success" });
     } else {
       setBusy(false);
       setStatusError(res.error.message || t(res.error.code));
     }
   };
 
-  const handleClear = async () => {
-    setBusy(true);
-    setStatusError("");
-    const res = await postApi<{ ok: true; publicModels: PublicModelsView; hasModel: boolean }>("/models", { clear: true });
-    if ("ok" in res && res.ok) {
-      setApiKey("");
-      setBaseline({ url, type, model: model.trim() });
-      syncPublicModelFlag(false, true);
-      clearModelLost();
-      const refreshed = await refreshStart();
-      setBusy(false);
-      await new Promise<void>((r) => setTimeout(r, 0));
-      dispatchEvent(new CustomEvent("covel:models", { detail: { hasModel: Boolean(refreshed?.hasModel) } }));
-      toast({ title: t("public_model_cleared"), variant: "success" });
-    } else {
-      setBusy(false);
-      setStatusError(res.error.message || t(res.error.code));
-    }
+  const handleApply = () => {
+    if (!model.trim() || (!apiKey.trim() && !sameActive)) return setStatusError(t("invalid_input"));
+    return submitPublic({ type, url, model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }, "public_model_active", false);
   };
+  const handleClear = () => submitPublic({ clear: true }, "public_model_cleared", true);
 
   return (
     <PanelSection
@@ -271,47 +240,30 @@ function PublicModelsPanel({
 
       <SurfaceCard className="space-y-3">
         <div className="space-y-1.5">
-          <label htmlFor="pub-model-url" className="text-xs font-medium text-foreground">
-            {t("provider_url")}
-          </label>
-          <Select
+          <label htmlFor="pub-model-url" className="text-xs font-medium text-foreground">{t("provider_url")}</label>
+          <SelectField
+            id="pub-model-url"
+            aria-label={t("provider_url")}
             value={url}
+            options={choices.map((entry) => ({ value: entry.url, label: entry.url }))}
             onValueChange={(next) => {
               setUrl(next);
               const match = choices.find((c) => c.url === next);
               if (match) setType(match.type);
             }}
-          >
-            <SelectTrigger id="pub-model-url" aria-label={t("provider_url")}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {choices.map((entry) => (
-                <SelectItem key={entry.url} value={entry.url}>
-                  {entry.url}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <label htmlFor="pub-model-type" className="text-xs font-medium text-foreground">
-              {t("provider_type")}
-            </label>
-            <Select value={type} onValueChange={(next) => setType(next as ProviderType)}>
-              <SelectTrigger id="pub-model-type" aria-label={t("provider_type")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PROVIDER_TYPES.map(([val, labelKey]) => (
-                  <SelectItem key={val} value={val}>
-                    {t(labelKey)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <label htmlFor="pub-model-type" className="text-xs font-medium text-foreground">{t("provider_type")}</label>
+            <SelectField
+              id="pub-model-type"
+              aria-label={t("provider_type")}
+              value={type}
+              options={PROVIDER_TYPES.map(([val, labelKey]) => ({ value: val, label: t(labelKey) }))}
+              onValueChange={(next) => setType(next as ProviderType)}
+            />
           </div>
 
           <div className="space-y-1.5">
@@ -406,26 +358,13 @@ function TaskParamsSection({
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div className="space-y-1">
             <span className="text-xs text-muted-foreground">{t("reasoning_effort")}</span>
-            <Select
+            <SelectField
+              aria-label={t("reasoning_effort")}
+              className="h-8 text-xs"
               value={currentEffort}
-              onValueChange={(val) =>
-                onChange((prev) => ({
-                  ...prev,
-                  params: { ...prev.params, reasoningEffort: val === EFFORT_EMPTY ? "" : val },
-                }))
-              }
-            >
-              <SelectTrigger aria-label={t("reasoning_effort")} className="h-8 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {effortChoices.map(([val, label]) => (
-                  <SelectItem key={val} value={val}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              options={effortChoices.map(([val, label]) => ({ value: val, label }))}
+              onValueChange={(val) => onChange((prev) => ({ ...prev, params: { ...prev.params, reasoningEffort: val === EFFORT_EMPTY ? "" : val } }))}
+            />
           </div>
 
           {NUM_PARAMS.map(([paramKey, labelKey, meta]) => (
@@ -515,6 +454,8 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
   const [pricesOpen, setPricesOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [discovered, setDiscovered] = useState<Record<number, { status: "loading" | "ok" | "error"; models: string[]; truncated?: boolean; error?: string }>>({});
+  const discoverSeqRef = useRef<Record<number, number>>({});
 
   const [testState, runTest, testing] = useActionState<TestState, FormData>(async (_prev, formData) => {
     const taskKey = String(formData.get("task") || "default");
@@ -665,14 +606,15 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
       const nextT = buildTasks(res.modelConfig);
       const nextC = buildPrices(res.modelConfig);
       setRemovedTasks([]);
+      discoverSeqRef.current = {};
+      setDiscovered({});
       setProviders(nextP);
       setTasks(nextT);
       setPrices(nextC);
       setBaselineSnap(snapshotModels(nextP, nextT, [], nextC));
       const refreshed = await refreshStart();
       setSaving(false);
-      await new Promise<void>((r) => setTimeout(r, 0));
-      dispatchEvent(new CustomEvent("covel:models", { detail: { hasModel: Boolean(refreshed?.hasModel) } }));
+      await emitModelsUpdated(Boolean(refreshed?.hasModel));
       toast({ title: t("saved"), variant: "success" });
     } else {
       setSaving(false);
@@ -680,11 +622,18 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
     }
   };
 
+  const clearDiscovered = (uid: number) => {
+    discoverSeqRef.current[uid] = (discoverSeqRef.current[uid] ?? 0) + 1;
+    setDiscovered((prev) => { if (!(uid in prev)) return prev; const next = { ...prev }; delete next[uid]; return next; });
+  };
+
   const applyProviderPreset = (preset: (typeof PROVIDER_PRESETS)[number]) => {
+    if (providers.length === 1 && !providers[0]!.url.trim() && !providers[0]!.hasKey && !providers[0]!.apiKey.trim()) {
+      clearDiscovered(providers[0]!.uid);
+      setProviders([{ ...providers[0]!, uid: nextUid(), name: preset.name, type: preset.type, url: preset.url }]);
+      return;
+    }
     setProviders((prev) => {
-      if (prev.length === 1 && !prev[0]!.url.trim() && !prev[0]!.hasKey && !prev[0]!.apiKey.trim()) {
-        return [{ ...prev[0]!, name: preset.name, type: preset.type, url: preset.url }];
-      }
       const existingNames = new Set(prev.map((item) => item.name.trim()));
       let name = preset.name;
       for (let i = 2; existingNames.has(name); i++) name = `${preset.name}-${i}`;
@@ -704,7 +653,43 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
       if (!ok) return;
     }
     setProviders((prev) => prev.filter((item) => item.uid !== p.uid));
+    clearDiscovered(p.uid);
   };
+
+  const patchProvider = (uid: number, patch: Partial<DraftProvider>) => {
+    setProviders((prev) => prev.map((item) => (item.uid === uid ? { ...item, ...patch } : item)));
+    clearDiscovered(uid);
+  };
+  const patchPrice = (uid: number, patch: Partial<DraftPrice>) =>
+    setPrices((prev) => prev.map((item) => (item.uid === uid ? { ...item, ...patch } : item)));
+
+  const fetchProviderModels = async (p: DraftProvider) => {
+    const provName = p.name.trim();
+    if (!provName || p.type === "vercel" || (p.type === "openai-compatible" && !p.url.trim())) return;
+    const seq = (discoverSeqRef.current[p.uid] ?? 0) + 1;
+    discoverSeqRef.current[p.uid] = seq;
+    setDiscovered((prev) => ({ ...prev, [p.uid]: { status: "loading", models: [] } }));
+    const res = await postApi<{ ok: true; models: string[]; truncated?: true } | { ok: false; error: string }>("/models/discover", {
+      provider: provName,
+      type: p.type,
+      url: p.url.trim(),
+      ...(p.apiKey.trim() ? { apiKey: p.apiKey.trim() } : {}),
+    });
+    if (discoverSeqRef.current[p.uid] !== seq) return;
+    setDiscovered((prev) => {
+      if (discoverSeqRef.current[p.uid] !== seq) return prev;
+      if ("ok" in res && res.ok) return { ...prev, [p.uid]: { status: "ok", models: res.models, truncated: Boolean(res.truncated) } };
+      const msg = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable");
+      return { ...prev, [p.uid]: { status: "error", models: [], error: msg } };
+    });
+  };
+
+  const discoveredSuggestions = providers.flatMap((p) => {
+    const provName = p.name.trim();
+    const rec = discovered[p.uid];
+    if (!provName || rec?.status !== "ok") return [];
+    return rec.models.map((id) => `${provName}/${id}`);
+  });
 
   return (
     <div className="space-y-6">
@@ -748,10 +733,18 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
         <div className="space-y-3">
           {providers.map((p) => {
             const keyHint = p.keySource === "env" ? t("key_env_hint") : p.hasKey ? t("key_saved_hint") : t("key_none_hint");
+            const rec = discovered[p.uid];
+            const canDiscover = Boolean(p.name.trim() && p.type !== "vercel" && (p.type !== "openai-compatible" || p.url.trim()));
             return (
               <SurfaceCard key={p.uid} className="space-y-2.5">
                 <div className="flex items-center gap-2">
-                  <Input value={p.name} placeholder={t("provider_name")} aria-label={t("provider_name")} onChange={(e) => { const val = e.target.value; setProviders((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, name: val } : item))); }} />
+                  <Input value={p.name} placeholder={t("provider_name")} aria-label={t("provider_name")} onChange={(e) => patchProvider(p.uid, { name: e.target.value })} />
+                  {p.type !== "vercel" ? (
+                    <Button variant="outline" size="xs" disabled={!canDiscover || saving} loading={rec?.status === "loading"} onClick={() => void fetchProviderModels(p)}>
+                      <RefreshCw aria-hidden="true" />
+                      {t("fetch_models")}
+                    </Button>
+                  ) : null}
                   <IconButton variant="ghost" size="icon-sm" aria-label={t("delete")} onClick={() => void removeProvider(p)}>
                     <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
                   </IconButton>
@@ -759,23 +752,30 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div className="space-y-1">
                     <span className="text-xs text-muted-foreground">{t("provider_type")}</span>
-                    <Select value={p.type} onValueChange={(next) => setProviders((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, type: next as ProviderType } : item)))}>
-                      <SelectTrigger aria-label={t("provider_type")}><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {PROVIDER_TYPES.map(([val, labelKey]) => <SelectItem key={val} value={val}>{t(labelKey)}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
+                    <SelectField
+                      aria-label={t("provider_type")}
+                      value={p.type}
+                      options={PROVIDER_TYPES.map(([val, labelKey]) => ({ value: val, label: t(labelKey) }))}
+                      onValueChange={(next) => patchProvider(p.uid, { type: next as ProviderType })}
+                    />
                   </div>
                   <div className="space-y-1">
                     <span className="text-xs text-muted-foreground">{t("provider_url")}</span>
-                    <Input type="url" value={p.url} placeholder={urlHint(p.type)} aria-label={t("provider_url")} onChange={(e) => { const val = e.target.value; setProviders((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, url: val } : item))); }} />
+                    <Input type="url" value={p.url} placeholder={urlHint(p.type)} aria-label={t("provider_url")} onChange={(e) => patchProvider(p.uid, { url: e.target.value })} />
                   </div>
                 </div>
-                <SecretInput value={p.apiKey} placeholder={keyHint} aria-label={t("api_key")} showLabel={t("show_secret")} hideLabel={t("hide_secret")} clearLabel={t("clear")} onClear={() => setProviders((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, apiKey: "" } : item)))} onChange={(e) => { const val = e.target.value; setProviders((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, apiKey: val } : item))); }} />
+                <SecretInput value={p.apiKey} placeholder={keyHint} aria-label={t("api_key")} showLabel={t("show_secret")} hideLabel={t("hide_secret")} clearLabel={t("clear")} onClear={() => patchProvider(p.uid, { apiKey: "" })} onChange={(e) => patchProvider(p.uid, { apiKey: e.target.value })} />
+                {rec?.status === "ok" ? <p className="text-xs text-muted-foreground">{t("models_found", { count: rec.truncated ? `${rec.models.length}+` : rec.models.length })}</p> : null}
+                {rec?.status === "error" && rec.error ? <p className="text-xs text-destructive">{rec.error}</p> : null}
               </SurfaceCard>
             );
           })}
         </div>
+        {discoveredSuggestions.length > 0 ? (
+          <datalist id="covel-discovered-models">
+            {discoveredSuggestions.map((ref) => <option key={ref} value={ref} />)}
+          </datalist>
+        ) : null}
       </PanelSection>
 
       <Separator />
@@ -818,7 +818,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                     className="py-0.5"
                     control={
                       <div className="flex w-full items-center gap-1.5 sm:w-auto">
-                        <Input className="w-full sm:w-56" value={task.model} placeholder={placeholder} aria-label={t(task.labelKey!)} onChange={(e) => { const val = e.target.value; updateTask((prev) => ({ ...prev, model: val })); }} />
+                        <Input list={discoveredSuggestions.length > 0 ? "covel-discovered-models" : undefined} className="w-full sm:w-56" value={task.model} placeholder={placeholder} aria-label={t(task.labelKey!)} onChange={(e) => { const val = e.target.value; updateTask((prev) => ({ ...prev, model: val })); }} />
                         {task.key === "decision" ? (
                           <form action={runTest}>
                             <input type="hidden" name="task" value="decision" />
@@ -839,7 +839,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                         <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
                       </IconButton>
                     </div>
-                    <Input value={task.model} placeholder={t("role_placeholder")} aria-label={t("price_model")} onChange={(e) => { const val = e.target.value; updateTask((prev) => ({ ...prev, model: val })); }} />
+                    <Input list={discoveredSuggestions.length > 0 ? "covel-discovered-models" : undefined} value={task.model} placeholder={t("role_placeholder")} aria-label={t("price_model")} onChange={(e) => { const val = e.target.value; updateTask((prev) => ({ ...prev, model: val })); }} />
                   </div>
                 )}
 
@@ -880,21 +880,8 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
           {prices.map((p) => (
             <SurfaceCard key={p.uid} className="space-y-2.5">
               <div className="flex items-center gap-2">
-                <Input
-                  value={p.model}
-                  placeholder={t("role_placeholder")}
-                  aria-label={t("price_model")}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setPrices((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, model: val } : item)));
-                  }}
-                />
-                <IconButton
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("delete")}
-                  onClick={() => setPrices((prev) => prev.filter((item) => item.uid !== p.uid))}
-                >
+                <Input value={p.model} placeholder={t("role_placeholder")} aria-label={t("price_model")} onChange={(e) => patchPrice(p.uid, { model: e.target.value })} />
+                <IconButton variant="ghost" size="icon-sm" aria-label={t("delete")} onClick={() => setPrices((prev) => prev.filter((item) => item.uid !== p.uid))}>
                   <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
                 </IconButton>
               </div>
@@ -902,19 +889,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                 {(["input", "cached", "output"] as const).map((fieldKey) => (
                   <div key={fieldKey} className="space-y-1">
                     <span className="text-xs text-muted-foreground">{t(`price_${fieldKey}`)}</span>
-                    <Input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      className="covel-tabular h-8 text-xs"
-                      value={p[fieldKey]}
-                      placeholder={fieldKey === "cached" ? "-" : "0"}
-                      aria-label={t(`price_${fieldKey}`)}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setPrices((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, [fieldKey]: val } : item)));
-                      }}
-                    />
+                    <Input type="number" min={0} step="0.01" className="covel-tabular h-8 text-xs" value={p[fieldKey]} placeholder={fieldKey === "cached" ? "-" : "0"} aria-label={t(`price_${fieldKey}`)} onChange={(e) => patchPrice(p.uid, { [fieldKey]: e.target.value })} />
                   </div>
                 ))}
               </div>

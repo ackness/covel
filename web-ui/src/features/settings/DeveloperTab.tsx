@@ -7,7 +7,7 @@ import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { SelectField } from "@/components/ui/select.tsx";
 import type { DebugRetentionView } from "../../../../web/messages.ts";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -146,62 +146,32 @@ export function DeveloperTab() {
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <div className="space-y-1">
             <span className="text-xs text-muted-foreground">{t("debug_game")}</span>
-            <Select
+            <SelectField
+              aria-label={t("debug_game")}
               value={activeGame || ALL_GAMES}
+              options={[{ value: ALL_GAMES, label: t("debug_all_games") }, ...gameIds.map((id) => ({ value: id, label: info.games.find((g) => g.id === id)?.title || id }))]}
               onValueChange={(val) => setActiveGame(val === ALL_GAMES ? "" : val)}
-            >
-              <SelectTrigger aria-label={t("debug_game")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_GAMES}>{t("debug_all_games")}</SelectItem>
-                {gameIds.map((id) => (
-                  <SelectItem key={id} value={id}>
-                    {info.games.find((g) => g.id === id)?.title || id}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            />
           </div>
-
           <div className="space-y-1">
             <span className="text-xs text-muted-foreground">{t("debug_retention")}</span>
-            <Select
+            <SelectField
+              aria-label={`${t("debug_retention")} (${t("debug_days", { count: daysVal })})`}
               value={String(daysVal)}
               disabled={savingRetention}
+              options={dayOptions.map((d) => ({ value: String(d), label: t("debug_days", { count: d }) }))}
               onValueChange={(val) => void saveRetention(Number(val), maxVal)}
-            >
-              <SelectTrigger aria-label={`${t("debug_retention")} (${t("debug_days", { count: daysVal })})`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {dayOptions.map((d) => (
-                  <SelectItem key={d} value={String(d)}>
-                    {t("debug_days", { count: d })}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            />
           </div>
-
           <div className="space-y-1">
             <span className="text-xs text-muted-foreground">{t("debug_max_records")}</span>
-            <Select
+            <SelectField
+              aria-label={t("debug_max_records")}
               value={String(maxVal)}
               disabled={savingRetention}
+              options={maxOptions.map((n) => ({ value: String(n), label: t("debug_calls_count", { count: n }) }))}
               onValueChange={(val) => void saveRetention(daysVal, Number(val))}
-            >
-              <SelectTrigger aria-label={t("debug_max_records")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {maxOptions.map((n) => (
-                  <SelectItem key={n} value={String(n)}>
-                    {t("debug_calls_count", { count: n })}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            />
           </div>
         </div>
 

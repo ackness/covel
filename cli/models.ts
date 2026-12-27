@@ -1,14 +1,16 @@
-import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
-import { assetTagsSchema } from "#contracts/assets";
-import { MAX_IMAGE_PROMPT, aspectRatioSchema, imageSizeSchema } from "#contracts/image";
-import { MAX_SPEECH_INSTRUCTIONS, MAX_SPEECH_TEXT, speechFormats } from "#contracts/speech";
+import { image } from "#contracts/image";
+import { speech } from "#contracts/speech";
+import type { ModelProviderView, ModelsView } from "../web/messages.ts";
+export type { ModelProviderView, ModelsView };
 import { generatePicture, synthesizeSpeech, transcribeAudio, type MediaAssetSink } from "../plugins/media-models/index.ts";
 import { testConnection } from "../plugins/models/index.ts";
 import {
   cleanParams,
+  cleanWith,
+  describeUpstreamError,
   effectiveProviderUrl,
   modelParamsSchema,
   modelPriceSchema,
@@ -23,28 +25,13 @@ import {
   type ProviderType,
   type SavedKey,
 } from "./model-shared.ts";
-import { statNoFollow } from "./host-io.ts";
+import { readBodyBuffer, readRegularJson } from "./host-io.ts";
 import { commitFilePair, createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
 const savedKeysSchema = z.record(z.string(), z.strictObject({ url: providerUrlSchema, key: z.string().min(1), type: z.enum(providerTypes).optional() }));
 const safeKey = (schema: z.ZodString) => schema.refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
 const purposeKey = safeKey(z.string().trim().min(1).max(64).regex(/^[\w.-]+$/));
 const priceKey = safeKey(z.string().trim().min(1).max(200));
-
-export type ModelProviderView = {
-  name: string;
-  type: ProviderType;
-  url: string;
-  hasKey: boolean;
-  keySource: "env" | "file" | "none";
-};
-
-export type ModelsView = {
-  providers: ModelProviderView[];
-  text: Record<string, string>;
-  params?: Record<string, ModelParams>;
-  prices?: Record<string, ModelPrice>;
-};
 
 export const saveModelsSchema = z.strictObject({
   providers: z.array(
@@ -62,26 +49,24 @@ export const saveModelsSchema = z.strictObject({
   prices: z.record(priceKey, modelPriceSchema).optional(),
 });
 
-export const testModelSchema = z.strictObject({
+export const discoverModelsSchema = z.strictObject({
   provider: z.string().trim().min(1).max(64),
-  model: z.string().trim().min(1).max(200),
   type: z.enum(providerTypes).optional(),
   url: z.union([providerUrlSchema, z.literal("")]).optional(),
   apiKey: z.string().max(512).optional(),
+});
+
+export const testModelSchema = discoverModelsSchema.extend({
+  model: z.string().trim().min(1).max(200),
   kind: z.enum(["text", "decision"]).optional(),
 });
 
+const optionalGameId = z.string().trim().min(1).max(120).optional();
+
 export const speakSchema = z.strictObject({
-  text: z.string().trim().min(1).max(MAX_SPEECH_TEXT),
-  voice: z.string().trim().min(1).max(64).optional(),
-  format: z.enum(speechFormats).optional(),
-  emotion: z.string().trim().min(1).max(40).optional(),
-  instructions: z.string().trim().min(1).max(MAX_SPEECH_INSTRUCTIONS).optional(),
-  speed: z.number().min(0.25).max(4).optional(),
-  language: z.string().trim().min(1).max(16).optional(),
+  ...speech.methods.speak.input.shape,
   purpose: purposeKey.default("speech"),
-  gameId: z.string().trim().min(1).max(120).optional(),
-  label: z.string().trim().min(1).max(120).optional(),
+  gameId: optionalGameId,
 });
 
 export const transcribeQuerySchema = z.strictObject({
@@ -91,13 +76,9 @@ export const transcribeQuerySchema = z.strictObject({
 });
 
 export const imageRequestSchema = z.strictObject({
-  prompt: z.string().trim().min(1).max(MAX_IMAGE_PROMPT),
-  size: imageSizeSchema.optional(),
-  aspectRatio: aspectRatioSchema.optional(),
+  ...image.methods.generate.input.shape,
   purpose: purposeKey.default("image"),
-  gameId: z.string().trim().min(1).max(120).optional(),
-  label: z.string().trim().min(1).max(120).optional(),
-  tags: assetTagsSchema.optional(),
+  gameId: optionalGameId,
   async: z.boolean().default(true),
 });
 
@@ -107,29 +88,11 @@ export function keysPathOf(modelsPath: string): string {
   return join(dirname(modelsPath), `${base}.keys.json`);
 }
 
-export function readSavedKeys(modelsPath: string): Record<string, SavedKey> {
-  const path = keysPathOf(modelsPath);
-  const st = statNoFollow(path, "Saved keys file");
-  if (!st) return {};
-  if (!st.isFile()) throw fail("internal", "Saved keys file must be a regular file");
-  try {
-    return savedKeysSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-  } catch {
-    throw fail("internal", "Saved keys file is invalid");
-  }
-}
+export const readSavedKeys = (modelsPath: string): Record<string, SavedKey> =>
+  readRegularJson(keysPathOf(modelsPath), (v) => savedKeysSchema.parse(v), "Saved keys file") ?? {};
 
-export function readModelsConfig(modelsPath?: string): ModelsConfig | undefined {
-  if (!modelsPath) return undefined;
-  const st = statNoFollow(modelsPath, "Models config file");
-  if (!st) return undefined;
-  if (!st.isFile()) throw fail("internal", "Models config file must be a regular file");
-  try {
-    return modelsSchema.parse(JSON.parse(readFileSync(modelsPath, "utf8")));
-  } catch {
-    throw fail("internal", "Models config file is invalid");
-  }
-}
+export const readModelsConfig = (modelsPath?: string): ModelsConfig | undefined =>
+  modelsPath ? readRegularJson(modelsPath, (v) => modelsSchema.parse(v), "Models config file") : undefined;
 
 export function inspectModelsConfig(modelsPath?: string): { config?: ModelsConfig; error?: string } {
   try {
@@ -246,12 +209,15 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
   return describeModels(modelsPath);
 }
 
-export async function testModelConnection(
+type ResolvedEndpoint =
+  | { ok: true; type: ProviderType; url: string; apiKey?: string; fetch?: typeof fetch; scrub: (text: string) => string }
+  | { ok: false; error: string };
+
+function resolveEndpointTarget(
   modelsPath: string | undefined,
-  raw: z.input<typeof testModelSchema>,
-  options: { fetch?: typeof fetch; timeout?: number } = {},
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  const input = testModelSchema.parse(raw);
+  input: z.output<typeof discoverModelsSchema>,
+  fetchOverride?: typeof fetch,
+): ResolvedEndpoint {
   const config = readModelsConfig(modelsPath);
   const saved = modelsPath ? readSavedKeys(modelsPath) : {};
   const existing = config && Object.hasOwn(config.providers, input.provider) ? config.providers[input.provider] : undefined;
@@ -273,27 +239,115 @@ export async function testModelConnection(
   if (resolved.missingEnv !== undefined) {
     return { ok: false, error: `The provider "${input.provider}" needs the environment variable ${resolved.missingEnv}` };
   }
-  const apiKey = resolved.apiKey;
   const scrub = createProxyScrubber(modelsPath);
   let proxyFetch: typeof fetch | undefined;
-  if (!options.fetch) {
-    try {
-      proxyFetch = resolveProxyFetch(modelsPath);
-    } catch (error) {
-      return { ok: false, error: scrub(error instanceof Error ? error.message : String(error)) };
-    }
+  if (!fetchOverride) {
+    try { proxyFetch = resolveProxyFetch(modelsPath); }
+    catch (error) { return { ok: false, error: scrub(error instanceof Error ? error.message : String(error)) }; }
   }
+  return { ok: true, type, url, apiKey: resolved.apiKey, fetch: fetchOverride ?? proxyFetch, scrub };
+}
+
+export async function testModelConnection(
+  modelsPath: string | undefined,
+  raw: z.input<typeof testModelSchema>,
+  options: { fetch?: typeof fetch; timeout?: number } = {},
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const input = testModelSchema.parse(raw);
+  const target = resolveEndpointTarget(modelsPath, input, options.fetch);
+  if (!target.ok) return target;
   return testConnection({
     provider: input.provider,
     model: input.model,
-    type,
-    url,
-    apiKey,
+    type: target.type,
+    url: target.url,
+    apiKey: target.apiKey,
     kind: input.kind,
-    fetch: options.fetch ?? proxyFetch,
-    scrub,
+    fetch: target.fetch,
+    scrub: target.scrub,
     timeout: options.timeout,
   });
+}
+
+const MAX_DISCOVER_BYTES = 2 * 1024 * 1024;
+const MAX_DISCOVER_PAGES = 4;
+const MAX_DISCOVER_MODELS = 500;
+
+/** Lists available model IDs from one configured or draft provider endpoint (private mode only, no redirects, bounded size/pages). */
+export async function discoverModels(
+  modelsPath: string | undefined,
+  raw: z.input<typeof discoverModelsSchema>,
+  options: { fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+): Promise<{ ok: true; models: string[]; truncated?: true } | { ok: false; error: string }> {
+  const input = discoverModelsSchema.parse(raw);
+  const target = resolveEndpointTarget(modelsPath, input, options.fetch);
+  if (!target.ok) return target;
+  if (target.type === "vercel") {
+    return { ok: false, error: "Model discovery is not supported for Vercel AI Gateway; enter the model id manually" };
+  }
+  const clean = cleanWith(target.scrub, target.apiKey);
+  const base = target.url.replace(/\/+$/, "");
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (target.type === "anthropic") {
+    headers["anthropic-version"] = "2023-06-01";
+    if (target.apiKey) headers["x-api-key"] = target.apiKey;
+  } else if (target.type === "google") {
+    if (target.apiKey) headers["x-goog-api-key"] = target.apiKey;
+  } else if (target.apiKey) {
+    headers.authorization = `Bearer ${target.apiKey}`;
+  }
+  const timeout = AbortSignal.timeout(options.timeout ?? 15_000);
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
+  const doFetch = target.fetch ?? globalThis.fetch;
+  const found = new Set<string>();
+  let cursor: string | undefined, truncated = false;
+  try {
+    for (let page = 0; page < MAX_DISCOVER_PAGES; page++) {
+      const endpoint =
+        target.type === "anthropic"
+          ? `${base}/models?limit=100${cursor ? `&after_id=${encodeURIComponent(cursor)}` : ""}`
+          : target.type === "google"
+            ? `${base}/models?pageSize=100${cursor ? `&pageToken=${encodeURIComponent(cursor)}` : ""}`
+            : `${base}/models`;
+      const res = await doFetch(endpoint, { method: "GET", headers, redirect: "error", signal });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        return { ok: false, error: clean(`Model list request failed with HTTP ${res.status}`) };
+      }
+      const declared = Number(res.headers.get("content-length") ?? "0");
+      if (Number.isFinite(declared) && declared > MAX_DISCOVER_BYTES) {
+        await res.body?.cancel().catch(() => {});
+        return { ok: false, error: "Model list response exceeded size limit" };
+      }
+      const rawBuf = await readBodyBuffer(res.body, MAX_DISCOVER_BYTES, { onLimit: () => fail("unavailable", "Model list response exceeded size limit"), signal });
+      const data = JSON.parse((rawBuf ?? Buffer.alloc(0)).toString("utf8")) as Record<string, unknown>;
+      const rows = target.type === "google" ? data.models : data.data;
+      if (!Array.isArray(rows)) return { ok: false, error: "Unexpected model list response format" };
+      for (const item of rows) {
+        if (!item || typeof item !== "object") continue;
+        const r = item as Record<string, unknown>;
+        const id = target.type === "google"
+          ? (typeof r.name === "string" ? r.name.replace(/^models\//, "").trim() : "")
+          : (typeof r.id === "string" ? r.id.trim() : "");
+        if (!id || id.length > 200 || found.has(id)) continue;
+        if (found.size >= MAX_DISCOVER_MODELS) { truncated = true; break; }
+        found.add(id);
+      }
+      if (truncated) break;
+      if (target.type === "anthropic" && data.has_more === true && typeof data.last_id === "string" && data.last_id && data.last_id !== cursor) {
+        if (page === MAX_DISCOVER_PAGES - 1) { truncated = true; break; }
+        cursor = data.last_id;
+      } else if (target.type === "google" && typeof data.nextPageToken === "string" && data.nextPageToken && data.nextPageToken !== cursor) {
+        if (page === MAX_DISCOVER_PAGES - 1) { truncated = true; break; }
+        cursor = data.nextPageToken;
+      } else {
+        break;
+      }
+    }
+    return { ok: true, models: [...found].sort(), ...(truncated ? { truncated: true } : {}) };
+  } catch (error) {
+    return { ok: false, error: clean(describeUpstreamError(error, signal)) };
+  }
 }
 
 /** Builds a live model source callback backed by `models.json`, saved keys, and proxy settings. */

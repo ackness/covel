@@ -429,3 +429,69 @@ test("CLI /fork, removed-world forkGame vs restore, and syncBrowserGames forkedF
   assert.deepEqual(info.games.find((g) => g.id === "mistport-fork1")?.forkedFrom, { game: "mistport-orig", step: 3 });
   assert.equal(info.games.find((g) => g.id === "mistport-plain")?.forkedFrom, undefined);
 });
+
+test("forkGame rewrites story illustration tags on line forks, drops discarded branch illustrations, and keeps only latest redraw", async (t) => {
+  const dir = await tempDir(t, "covel-fork-story-assets-");
+  const assets = createAssetStore(join(dir, "assets"));
+  const store = storageSqlite(":memory:");
+  t.after(() => store.close());
+  const kernel = createKernel({ plugins: [store, assetsPlugin(assets), modelDemo(), ...officialPlugins], texts: officialTexts, random: () => 0.5 });
+  const game = await makeGame(kernel, "g-illust", ["official.lore"]);
+  await callOk(game, "main@1/respond", { text: "Branch A" });
+  const seqA = game.steps().at(-1)!.seq;
+  await callOk(game, "kernel@1/goto", { step: 0 });
+  await callOk(game, "main@1/respond", { text: "Branch B" });
+  const seqB = game.steps().at(-1)!.seq;
+
+  // Discarded branch A illustration + two redraws on kept branch B (second is newer, even within the same millisecond).
+  // Both old (superseded) and latest branch B assets are also referenced by official.lore (dual-use).
+  const artA = assets.put({ kind: "image", mime: "image/png", data: TINY_PNG, label: "Branch A art", tags: [`story:${seqA}:0`], gameId: game.id });
+  const artBOld = assets.put({ kind: "image", mime: "image/png", data: TINY_PNG, label: "Branch B old", tags: [`story:${seqB}:0`, "codex"], gameId: game.id });
+  const artBNew = assets.put({ kind: "image", mime: "image/png", data: TINY_PNG, label: "Branch B latest", tags: [`story:${seqB}:0`], gameId: game.id });
+  await callOk(game, "kernel@1/change", {
+    add: {
+      "official.lore": {
+        entries: [
+          { id: "e-old", name: "Old Sketch", text: "Superseded art", image: artBOld.id },
+          { id: "e-new", name: "New Sketch", text: "Latest art", image: artBNew.id },
+        ],
+      },
+    },
+  });
+  assert.ok(artA.id);
+
+  const lineFork = await forkGame(kernel, packs, game.id, { mode: "line", step: game.steps().at(-1)!.seq, assets });
+  const forkedBStep = lineFork.game.steps().find((s) => s.call.name === "main@1/respond")!;
+  assert.notEqual(forkedBStep.seq, seqB);
+  const lineAssets = assets.list({ gameId: lineFork.id, kind: "image", status: "ready" }).items;
+  assert.equal(lineAssets.length, 2);
+  const clonedLatest = lineAssets.find((a) => a.label === "Branch B latest")!;
+  const clonedOld = lineAssets.find((a) => a.label === "Branch B old")!;
+  assert.deepEqual(clonedLatest.tags, [`story:${forkedBStep.seq}:0`]);
+  assert.deepEqual(clonedOld.tags, ["codex"]);
+
+  const allFork = await forkGame(kernel, packs, game.id, { mode: "all", step: seqB, assets });
+  const allAssets = assets.list({ gameId: allFork.id, kind: "image", status: "ready" }).items;
+  const allStoryTags = allAssets.flatMap((a) => (a.tags ?? []).filter((tag) => tag.startsWith("story:"))).sort();
+  assert.deepEqual(allStoryTags, [`story:${seqA}:0`, `story:${seqB}:0`].sort());
+
+  // Forking back to seqB (before the later lore reference step) MUST still keep ONLY the latest redraw (not drop it or fall back to old).
+  const earlierFork = await forkGame(kernel, packs, game.id, { mode: "line", step: seqB, assets });
+  const earlierBSeq = earlierFork.game.steps().at(-1)!.seq;
+  const earlierAssets = assets.list({ gameId: earlierFork.id, kind: "image", status: "ready" }).items;
+  assert.equal(earlierAssets.length, 1);
+  assert.equal(earlierAssets[0]!.label, "Branch B latest");
+  assert.deepEqual(earlierAssets[0]!.tags, [`story:${earlierBSeq}:0`]);
+
+  // Single latest illustration later referenced by official.lore also survives forking back to the earlier step.
+  const singleGame = await makeGame(kernel, "g-illust-single", ["official.lore"]);
+  await callOk(singleGame, "main@1/respond", { text: "Single beat" });
+  const singleSeq = singleGame.steps().at(-1)!.seq;
+  const singleArt = assets.put({ kind: "image", mime: "image/png", data: TINY_PNG, label: "Single art", tags: [`story:${singleSeq}:0`], gameId: singleGame.id });
+  await callOk(singleGame, "kernel@1/change", { add: { "official.lore": { entries: [{ id: "e-single", name: "Single", text: "Later ref", image: singleArt.id }] } } });
+  const singleFork = await forkGame(kernel, packs, singleGame.id, { mode: "line", step: singleSeq, assets });
+  const singleForkAssets = assets.list({ gameId: singleFork.id, kind: "image", status: "ready" }).items;
+  assert.equal(singleForkAssets.length, 1);
+  assert.equal(singleForkAssets[0]!.label, "Single art");
+  assert.deepEqual(singleForkAssets[0]!.tags, [`story:${singleFork.game.steps().at(-1)!.seq}:0`]);
+});

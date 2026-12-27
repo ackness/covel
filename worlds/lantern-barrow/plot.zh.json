@@ -151,5 +151,59 @@
     "id": "ev-dead-full",
     "if": { "unquiet_dead": { "min": 4 } },
     "tell": "黑暗里的脚步与低唱已贴到火光边缘，敏捷与感知检定变得更难。"
+  },
+  {
+    "id": "ev-brannoc-signet",
+    "hidden": true,
+    "if": { "brannoc": { "min": 20 } },
+    "tell": "见你在古冢压迫下仍沉着守纪，布兰诺克・黑尔从贴身皮囊里解出一枚二十年前旧队留下的凹痕铜徽——边缘锯齿正好能拨开千灯廊侧后的暗门栓。",
+    "choices": [
+      {
+        "id": "take-brannoc-token",
+        "label": "接过布兰诺克的旧铜徽，承诺替他查明旧队下落",
+        "tell": "布兰诺克把微凉的铜徽按进你掌心，只简短点了点头；凭这枚暗门铜徽可在不强撬青铜大门的情况下绕进千灯廊暗道。",
+        "rewards": [
+          { "item": "布兰诺克的旧徽章", "about": "可拨开千灯廊暗门栓的二十年前探险队锯齿铜徽", "count": 1 },
+          { "value": "brannoc", "by": 8 },
+          { "value": "renown", "by": 1 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-wren-votive-oil",
+    "hidden": true,
+    "if": { "wren": { "min": 25 } },
+    "tell": "见你既护着灰苇村民又未亵渎古墓亡者，雷恩修女打开随身圣匣，递出修会最后一只封蜡祝圣晨灯油瓶，愿借此安抚渐醒的古冢。",
+    "choices": [
+      {
+        "id": "accept-wren-phial",
+        "label": "收下雷恩修女的祝圣晨灯油瓶并点亮一盏静默壁灯",
+        "tell": "温润的金红火苗沿湿冷铜架平稳燃起，黑暗里的低唱退开几步，古冢的警觉随之缓和。",
+        "rewards": [
+          { "item": "祝圣晨灯油瓶", "about": "黎明灯修会封蜡灯油，可稳住火光并安抚墓中亡灵", "count": 1 },
+          { "value": "wren", "by": 8 },
+          { "value": "barrow_alarm", "by": -1 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-mirelle-cellar-key",
+    "hidden": true,
+    "if": { "mirelle": { "min": 15 } },
+    "tell": "歪角鹿酒馆散客后，梅瑞尔・沃斯把一只沉甸甸的帆布钱袋和一张折痕细密的地窖便条推到你杯边——那是守灯人伊索德上山前夜留下的亲笔字。",
+    "choices": [
+      {
+        "id": "read-ysolde-cellar-note",
+        "label": "细读伊索德留下的地窖便条并收下梅瑞尔的盘缠",
+        "tell": "伊索德仓促写就的字迹记下了能安抚合唱廊亡者的守灯调，还提到黄昏前曾见一名本村人悄悄溜过山巅古灯。",
+        "rewards": [
+          { "item": "伊索德的地窖便条", "about": "记有守灯安魂调与失踪前夜警示的伊索德手稿", "count": 1 },
+          { "value": "mirelle", "by": 8 },
+          { "value": "silver", "by": 6 }
+        ]
+      }
+    ]
   }
 ]

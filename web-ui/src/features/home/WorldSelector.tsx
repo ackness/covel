@@ -1,6 +1,9 @@
 import { AlertTriangle, Check, Pencil } from "lucide-react";
+import { useMemo, useState } from "react";
 import type { WorldInfo } from "@/api/client.ts";
+import { SearchField } from "@/components/SearchField.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
+import { Button } from "@/components/ui/button.tsx";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 
@@ -14,14 +17,41 @@ export function WorldSelector({
   onSelect: (worldId: string) => void;
 }) {
   const { t } = useApp();
+  const [query, setQuery] = useState("");
+  const showSearch = worlds.length > 4;
+  const visible = useMemo(() => {
+    const q = showSearch ? query.trim().toLowerCase() : "";
+    if (!q) return worlds;
+    return worlds.filter((w) => w.title.toLowerCase().includes(q) || w.summary.toLowerCase().includes(q) || w.id.toLowerCase().includes(q));
+  }, [worlds, query, showSearch]);
+
   if (worlds.length <= 1) return null;
 
   return (
     <section data-slot="home-worlds" className="covel-home-worlds space-y-3">
-      <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("worlds")}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("worlds")}</h2>
+        {showSearch ? (
+          <SearchField
+            size="sm"
+            value={query}
+            placeholder={t("search_worlds")}
+            aria-label={t("search_worlds")}
+            clearLabel={t("clear")}
+            onValueChange={setQuery}
+            className="w-full sm:w-56"
+          />
+        ) : null}
+      </div>
       <nav aria-label={t("worlds")} data-slot="world-selector" className="worlds @container/worlds">
+        {visible.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border/80 bg-card/50 px-3.5 py-2.5 text-xs text-muted-foreground">
+            <span>{t("no_matching_worlds")}</span>
+            <Button variant="ghost" size="xs" onClick={() => setQuery("")}>{t("clear")}</Button>
+          </div>
+        ) : (
         <div className="covel-world-grid">
-          {worlds.map((item) => {
+          {visible.map((item) => {
             const selected = item.id === selectedId;
             return (
               <button
@@ -95,6 +125,7 @@ export function WorldSelector({
             );
           })}
         </div>
+        )}
       </nav>
     </section>
   );

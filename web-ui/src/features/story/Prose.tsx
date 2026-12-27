@@ -8,7 +8,7 @@ import { openLightboxFromElement } from "@/components/MediaLightbox.tsx";
 import { MediaView, safeHttpUrl } from "@/components/MediaView.tsx";
 import { MeterBar } from "@/components/patterns.tsx";
 import { Button } from "@/components/ui/button.tsx";
-import { matchDialogueLine, parseInline, type CastMember, type DialogueLine, type Inline } from "@/lib/headless.ts";
+import { matchDialogueLine, parseInline, type CastMember, type Inline } from "@/lib/headless.ts";
 import { cn } from "@/lib/utils";
 import { FormBlock } from "./FormBlock.tsx";
 

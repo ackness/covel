@@ -11,7 +11,7 @@ import { DATA_FILE, WORLD_SLUG, worldAuthor, worldPackSchema, type WorldPackData
 import { checkPack } from "./check.ts";
 import { characterPluginConflict, EXCLUSIVE_SLOTS, loadGameplayPacks } from "./gameplay.ts";
 import { statNoFollow } from "./host-io.ts";
-import { commitEditablePackDir, dirIdentity, listInstalledPacks, removeInstalledPack, withPackLock, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
+import { commitEditablePackDir, dirIdentity, listInstalledPacks, pickFreePackSlug, removeInstalledPack, withPackLock, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
 import { readLiveModelSource } from "./models.ts";
 import { findPacks, missing, parseJson, worldsFolder, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
@@ -187,12 +187,7 @@ export async function saveWorldPackData(packsDir: string, slug: string, data: Wo
   return res.commit();
 }
 
-export function pickFreeSlug(packsDir: string, base: string): string {
-  const taken = new Set([...builtinNames(), ...(existsSync(packsDir) ? readdirSync(packsDir).map((n) => n.toLowerCase()) : [])]);
-  if (!taken.has(base.toLowerCase())) return base;
-  for (let i = 2; i < 1000; i++) if (!taken.has(`${base}-${i}`.toLowerCase())) return `${base}-${i}`;
-  throw fail("conflict", "Could not choose a unique world id");
-}
+export const pickFreeSlug = (packsDir: string, base: string): string => pickFreePackSlug(packsDir, base, builtinNames(), "world");
 
 export async function pluginSchemasFor(packsDir: string, ids: string[], gamesFile?: string): Promise<Record<string, Json>> {
   const packs = findPacks({ packs: existsSync(packsDir) ? packsDir : undefined });

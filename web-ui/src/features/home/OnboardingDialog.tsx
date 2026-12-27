@@ -4,6 +4,7 @@ import { postApi } from "@/api/client.ts";
 import { SecretInput } from "@/components/SecretInput.tsx";
 import { SegmentedControl } from "@/components/SegmentedControl.tsx";
 import { languageDisplayName } from "@/features/settings/GeneralTab.tsx";
+import { emitModelsUpdated, PROVIDER_PRESETS } from "@/lib/model-presets.ts";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
@@ -12,15 +13,8 @@ import { isBuiltinTheme } from "@/lib/theme-rescue.ts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
-import type { ProviderType } from "../../../../web/messages.ts";
 
-const PRESETS: readonly { label: string; name: string; type: ProviderType; url: string; model: string }[] = [
-  { label: "OpenAI", name: "openai", type: "openai", url: "", model: "gpt-4o-mini" },
-  { label: "Anthropic", name: "anthropic", type: "anthropic", url: "", model: "claude-sonnet-4-5" },
-  { label: "Google", name: "google", type: "google", url: "", model: "gemini-2.5-flash" },
-  { label: "OpenRouter", name: "openrouter", type: "openai-compatible", url: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
-  { label: "Ollama", name: "ollama", type: "openai-compatible", url: "http://127.0.0.1:11434/v1", model: "llama3.2" },
-];
+const PRESETS = PROVIDER_PRESETS.filter((p) => p.onboarding);
 
 type StepId = "lang" | "model" | "theme";
 
@@ -112,8 +106,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
     if ("ok" in res && res.ok) {
       setDraft((d) => ({ ...d, apiKey: "" }));
       const refreshed = await refreshStart();
-      await new Promise<void>((r) => setTimeout(r, 0));
-      dispatchEvent(new CustomEvent("covel:models", { detail: { hasModel: Boolean(refreshed?.hasModel ?? true) } }));
+      await emitModelsUpdated(Boolean(refreshed?.hasModel ?? true));
       toast({ title: t("saved"), variant: "success" });
       setStepIndex(steps.length - 1);
     } else {

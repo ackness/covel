@@ -1,6 +1,6 @@
 import {
   BookOpen, Compass, Download, Eye, Globe, HardDrive, Maximize2, Moon, Package, Palette,
-  RotateCcw, Settings, ShieldAlert, Sparkles, Sun, Volume2, VolumeX,
+  RotateCcw, Search, Settings, ShieldAlert, Sparkles, Sun, Volume2, VolumeX,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { KeyCap } from "@/components/KeyCap.tsx";
@@ -62,6 +62,7 @@ export function CommandPalette() {
     if (encodedGameId) {
       list.push(
         ...(activeGame?.undoable ? [{ id: "game:undo", group: "game" as const, label: t("undo"), keywords: "undo rewind", icon: <RotateCcw className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("undo") }] : []),
+        ...(activeGame?.views?.canSearchHistory ? [{ id: "game:history", group: "game" as const, label: t("history_title"), keywords: "history search episodes turns log", icon: <Search className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("history") }] : []),
         ...(activeGame?.hasScene ? [
           { id: "game:view", group: "game" as const, label: `${t("view_read")} / ${t("view_stage")}`, keywords: "read stage view mode", icon: <Eye className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("toggle-view") },
           { id: "game:immersive", group: "game" as const, label: t("stage_immersive"), keywords: "immersive fullscreen stage", icon: <Maximize2 className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("immersive") },
@@ -98,7 +99,7 @@ export function CommandPalette() {
       list.push({ id: `save:${g.id}`, group: "saves", label: g.title || g.id, hint: g.world ?? undefined, keywords: `${g.title ?? ""} ${g.id} ${g.world ?? ""}`, icon: <BookOpen className="size-3.5" aria-hidden="true" />, run: () => navigateGame(g.id) });
     }
     return list;
-  }, [info, encodedGameId, activeGame?.hasScene, activeGame?.undoable, activeGame?.muted, dualMode, activeMode, safeMode, t, exportMarkdown, setGameSettingsOpen, navigateHome, openSettings, toggleMode, exitSafeMode, enterSafeMode, setLookingAt, navigateGame]);
+  }, [info, encodedGameId, activeGame?.hasScene, activeGame?.undoable, activeGame?.muted, activeGame?.views?.canSearchHistory, dualMode, activeMode, safeMode, t, exportMarkdown, setGameSettingsOpen, navigateHome, openSettings, toggleMode, exitSafeMode, enterSafeMode, setLookingAt, navigateGame]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

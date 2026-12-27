@@ -1,4 +1,19 @@
 {
+  "settings.values.name": "名前",
+  "settings.values.rule": "変化のルール",
+  "settings.values.start": "初期値",
+  "settings.values.stages": "段階",
+  "settings.values.min": "最小値",
+  "settings.values.max": "最大値",
+  "settings.values.hidden": "プレイヤーには非表示",
+  "settings.values.forward": "増加のみ許可",
+  "settings.values.health": "戦闘時の体力",
+  "settings.values.world": "世界の数値パネルに表示",
+  "settings.values.person": "好感度パネルで追跡",
+  "settings.values.levels": "好感度ランク",
+  "settings.rules.name": "ルール",
+  "settings.rules.text": "説明",
+  "settings.rules.category": "分類",
   "title": "状態",
   "affinity": "好感度",
   "world_rules": "世界のルール",
@@ -18,5 +33,8 @@
   "level_3": "友好",
   "level_4": "親密",
   "level_5": "献身",
+  "now": "現在の数値（id 別）：",
+  "list": "数値と変化ルールの一覧。数値は増減し、角括弧の段階を持つ項目は段階を移動する：",
+  "hidden": "プレイヤーはこれを知らない",
   "apply": "適用"
 }

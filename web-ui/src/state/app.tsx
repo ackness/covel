@@ -59,66 +59,10 @@ function emitAppToast(titleKey: string, options?: { values?: Record<string, stri
   dispatchEvent(new CustomEvent("covel:toast", { detail: { titleKey, ...options } }));
 }
 
-export type AppContextValue = {
-  info: Start | null;
-  loading: boolean;
-  offline: boolean;
-  language: string;
-  theme: string;
-  activeTheme: string;
-  mode: Mode | null;
-  activeMode: Mode;
-  dualMode: boolean;
-  fellBackFrom: string | undefined;
-  safeMode: boolean;
-  themeTrial: ThemeTrialState | null;
-  appearanceRev: number;
-  readingWidth: ReadingWidth;
-  lookingAt: string | undefined;
-  activeWorld: WorldInfo | undefined;
-  encodedGameId: string | null;
-  gameId: string | null;
-  isStudio: boolean;
-  modelLost: boolean;
-  settingsOpen: boolean;
-  settingsTab: string;
-  gameSettingsOpen: boolean;
-  openOverlays: number;
-  activeGame: ActiveGameBridge | null;
-  t: (key: string, values?: Record<string, string | number>) => string;
-  setLanguage: (next: string) => void;
-  setTheme: (next: string) => void;
-  setMode: (next: Mode) => void;
-  setEffectiveMode: (next: Mode) => void;
-  toggleMode: () => void;
-  setReadingWidth: (next: ReadingWidth) => void;
-  setLookingAt: (worldId: string) => void;
-  reapplyAppearance: () => void;
-  enterSafeMode: (opts?: { revertToDefault?: boolean; toastKey?: string }) => void;
-  exitSafeMode: () => void;
-  resetAppearanceSafe: () => void;
-  startThemeTrial: (draft: ThemeTrialDraft) => void;
-  updateThemeTrialOverrides: (patch: Partial<AppearanceOverrides>) => void;
-  updateThemeTrialSettings: (themeId: string, delta: ThemeSettingsMap) => void;
-  clearThemeTrialSettings: (themeId: string) => void;
-  keepThemeTrial: () => void;
-  cancelThemeTrial: (match?: { scope: AppearanceScope; scopeId?: string }) => void;
-  revertThemeTrial: (auto?: boolean) => void;
-  refreshStart: () => Promise<Start | null>;
-  openSettings: (target?: boolean | string) => void;
-  closeSettings: () => void;
-  setGameSettingsOpen: (open: boolean) => void;
-  setActiveGame: (next: ActiveGameBridge | null) => void;
-  navigateHome: () => void;
-  navigateGame: (gameId: string, handoff?: OpenHandoff) => void;
-  navigateStudio: (studioId: string) => void;
-  consumeHandoff: () => OpenHandoff | undefined;
-  clearModelLost: () => void;
-};
-
+export type AppContextValue = ReturnType<typeof useAppValue>;
 const AppContext = createContext<AppContextValue | null>(null);
 
-export function AppProvider({ children }: { children: ReactNode }) {
+function useAppValue() {
   const { encodedGameId, gameId, isStudio } = useRouteHash();
   const encodedGameIdRef = useRef(encodedGameId);
   encodedGameIdRef.current = encodedGameId;
@@ -601,71 +545,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const clearModelLost = useCallback(() => setModelLost(false), []);
 
-  const value = useMemo<AppContextValue>(() => ({
-    info,
-    loading: info === null,
-    offline,
-    language,
-    theme,
-    activeTheme,
-    mode,
-    activeMode,
-    dualMode,
-    fellBackFrom,
-    safeMode,
-    themeTrial,
-    appearanceRev,
-    readingWidth,
-    lookingAt,
-    activeWorld,
-    encodedGameId,
-    gameId,
-    isStudio,
-    modelLost,
-    settingsOpen,
-    settingsTab,
-    gameSettingsOpen,
-    openOverlays,
-    activeGame,
-    t,
-    setLanguage,
-    setTheme,
-    setMode,
-    setEffectiveMode,
-    toggleMode,
-    setReadingWidth,
-    setLookingAt,
-    reapplyAppearance,
-    enterSafeMode,
-    exitSafeMode,
-    resetAppearanceSafe,
-    startThemeTrial,
-    updateThemeTrialOverrides,
-    updateThemeTrialSettings,
-    clearThemeTrialSettings,
-    keepThemeTrial,
-    cancelThemeTrial,
-    revertThemeTrial,
-    refreshStart,
-    openSettings,
-    closeSettings,
-    setGameSettingsOpen,
-    setActiveGame,
-    navigateHome,
-    navigateGame,
-    navigateStudio,
-    consumeHandoff,
-    clearModelLost,
+  return useMemo(() => ({
+    info, loading: info === null, offline, language, theme, activeTheme, mode, activeMode, dualMode,
+    safeMode, themeTrial, appearanceRev, readingWidth, activeWorld, encodedGameId, gameId, isStudio,
+    modelLost, settingsOpen, settingsTab, gameSettingsOpen, openOverlays, activeGame,
+    t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth, setLookingAt,
+    reapplyAppearance, enterSafeMode, exitSafeMode, resetAppearanceSafe, startThemeTrial,
+    updateThemeTrialOverrides, updateThemeTrialSettings, clearThemeTrialSettings, keepThemeTrial,
+    cancelThemeTrial, revertThemeTrial, refreshStart, openSettings, closeSettings,
+    setGameSettingsOpen, setActiveGame, navigateHome, navigateGame, navigateStudio, consumeHandoff, clearModelLost,
   }), [
-    info, offline, language, theme, activeTheme, mode, activeMode, dualMode, fellBackFrom, safeMode, themeTrial,
-    appearanceRev, readingWidth, lookingAt, activeWorld, encodedGameId, gameId, isStudio, modelLost, settingsOpen, settingsTab,
+    info, offline, language, theme, activeTheme, mode, activeMode, dualMode, safeMode, themeTrial,
+    appearanceRev, readingWidth, activeWorld, encodedGameId, gameId, isStudio, modelLost, settingsOpen, settingsTab,
     gameSettingsOpen, openOverlays, activeGame, t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth,
     setLookingAt, reapplyAppearance, enterSafeMode, exitSafeMode, resetAppearanceSafe, startThemeTrial,
     updateThemeTrialOverrides, updateThemeTrialSettings, clearThemeTrialSettings, keepThemeTrial, cancelThemeTrial,
     revertThemeTrial, refreshStart, openSettings,
     closeSettings, setGameSettingsOpen, navigateHome, navigateGame, navigateStudio, consumeHandoff, clearModelLost,
   ]);
+}
 
+export function AppProvider({ children }: { children: ReactNode }) {
+  const value = useAppValue();
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 

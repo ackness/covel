@@ -1,6 +1,6 @@
 import { Moon, Sun } from "lucide-react";
 import { PanelSection, SettingRow } from "@/components/patterns.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { SelectField } from "@/components/ui/select.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
 import { CUSTOM_PREFIX, DEFAULT_THEME_ID, loadAppearance, loadCustomThemes, saveAppearance, stripColorOverrides } from "@/lib/headless.ts";
 import { isBuiltinTheme } from "@/lib/theme-rescue.ts";
@@ -65,24 +65,14 @@ export function GeneralTab({
           label={t("language")}
           htmlFor="settings-language"
           control={
-            <Select
+            <SelectField
+              id="settings-language"
+              aria-label={t("language")}
+              className="w-full sm:w-48"
               value={activeLanguage}
-              onValueChange={(next) => {
-                setLanguage(next);
-                notifySaved();
-              }}
-            >
-              <SelectTrigger id="settings-language" aria-label={t("language")} className="w-full sm:w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {info.languages.map((code) => (
-                  <SelectItem key={code} value={code}>
-                    {languageDisplayName(code)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              options={info.languages.map((code) => ({ value: code, label: languageDisplayName(code) }))}
+              onValueChange={(next) => { setLanguage(next); notifySaved(); }}
+            />
           }
         />
 
@@ -90,14 +80,21 @@ export function GeneralTab({
           label={t("theme")}
           htmlFor="settings-theme"
           control={
-            <Select
+            <SelectField
+              id="settings-theme"
+              aria-label={t("theme")}
+              className="w-full sm:w-48"
               value={validTheme}
+              options={[
+                { value: "follow", label: t("follow_world") },
+                ...info.themes.map((item) => ({ value: item.id, label: item.title })),
+                ...customThemes.map((item) => ({ value: `${CUSTOM_PREFIX}${item.id}`, label: item.name })),
+              ]}
               onValueChange={(next) => {
                 const resolved = resolveTheme(info.themes, next, activeWorld);
                 const needsTrial = Boolean(next.startsWith(CUSTOM_PREFIX) || (resolved.active && !isBuiltinTheme(resolved.active)));
-                if (needsTrial) {
-                  startThemeTrial({ scope: "global", theme: next });
-                } else {
+                if (needsTrial) startThemeTrial({ scope: "global", theme: next });
+                else {
                   cancelThemeTrial({ scope: "global" });
                   saveAppearance(stripColorOverrides(loadAppearance()));
                   setTheme(next);
@@ -105,24 +102,7 @@ export function GeneralTab({
                   notifySaved();
                 }
               }}
-            >
-              <SelectTrigger id="settings-theme" aria-label={t("theme")} className="w-full sm:w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="follow">{t("follow_world")}</SelectItem>
-                {info.themes.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {item.title}
-                  </SelectItem>
-                ))}
-                {customThemes.map((item) => (
-                  <SelectItem key={item.id} value={`${CUSTOM_PREFIX}${item.id}`}>
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            />
           }
         />
 
@@ -152,22 +132,18 @@ export function GeneralTab({
           label={t("reading_width")}
           htmlFor="settings-width"
           control={
-            <Select
+            <SelectField
+              id="settings-width"
+              aria-label={t("reading_width")}
+              className="w-full sm:w-48"
               value={readingWidth}
-              onValueChange={(next) => {
-                setReadingWidth(next as ReadingWidth);
-                notifySaved();
-              }}
-            >
-              <SelectTrigger id="settings-width" aria-label={t("reading_width")} className="w-full sm:w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="narrow">{t("width_narrow")}</SelectItem>
-                <SelectItem value="normal">{t("width_normal")}</SelectItem>
-                <SelectItem value="wide">{t("width_wide")}</SelectItem>
-              </SelectContent>
-            </Select>
+              options={[
+                { value: "narrow", label: t("width_narrow") },
+                { value: "normal", label: t("width_normal") },
+                { value: "wide", label: t("width_wide") },
+              ]}
+              onValueChange={(next) => { setReadingWidth(next as ReadingWidth); notifySaved(); }}
+            />
           }
         />
 

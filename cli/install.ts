@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { CovelError, fail, pick } from "#kernel";
 import { isPostgresUrl } from "../plugins/storage-postgres/index.ts";
-import { commitFilePair, readBodyBuffer, safeDecode, statNoFollow, type FileCommitOp } from "./host-io.ts";
+import { commitFilePair, readBodyBuffer, readRegularJson, safeDecode, statNoFollow, type FileCommitOp } from "./host-io.ts";
 import { findPacks, packFile, parseJson, problem, readJson, readPluginManifest, readWorld, themeManifest } from "./packs.ts";
 import { snapshot } from "./plugins.ts";
 import { planRevocations, sanitizePathError } from "./trust.ts";
@@ -82,10 +82,14 @@ function statKind(path: string, kind: "file" | "dir", label: string, msg = `${la
   return true;
 }
 
-function readSafeJson<T>(path: string, schema: z.ZodType<T>, fallback: T, label: string): T {
-  if (!statKind(path, "file", label)) return fallback;
-  const raw = wrapFs(() => readFileSync(path, "utf8"), label);
-  try { return schema.parse(JSON.parse(raw)); } catch { throw fail("invalid_input", `${label} is invalid`); }
+const readSafeJson = <T>(path: string, schema: z.ZodType<T>, fallback: T, label: string): T =>
+  readRegularJson(path, (v) => schema.parse(v), label, { statCode: "unavailable", nonFileCode: "not_allowed", invalidCode: "invalid_input" }) ?? fallback;
+
+export function pickFreePackSlug(packsDir: string, base: string, reserved: ReadonlySet<string> = new Set(), label = "pack"): string {
+  const taken = new Set([...reserved, ...(existsSync(packsDir) ? readdirSync(packsDir).map((n) => n.toLowerCase()) : [])]);
+  if (!taken.has(base.toLowerCase())) return base;
+  for (let i = 2; i < 1000; i++) if (!taken.has(`${base}-${i}`.toLowerCase())) return `${base}-${i}`;
+  throw fail("conflict", `Could not choose a unique ${label} id`);
 }
 
 const LOCK_WAIT = new Int32Array(new SharedArrayBuffer(4));

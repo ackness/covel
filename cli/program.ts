@@ -276,6 +276,7 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
   const origin = parsedOrigin.data, title = (await kernel.list()).find((g) => g.game === gameId)?.title ?? "";
   const cloneStep = (s: Step, seq: number, parent: number | null): Step => { const c = structuredClone(s); c.seq = seq; c.parent = parent; c.call.request = crypto.randomUUID(); return c; };
   let forkedSteps: Step[];
+  let oldToNew: Map<number, number> | undefined;
   if (mode === "line") {
     const rawLine: Step[] = [];
     for (let at: number | null = step; at !== null; ) {
@@ -284,10 +285,10 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
       rawLine.push(cur); at = cur.parent;
     }
     const kept = rawLine.reverse().filter((s) => !(isNavigationStep(s) && s.changes.length === 0 && s.shows.length === 0));
-    const oldToNew = new Map(kept.map((s, i) => [s.seq, i]));
+    oldToNew = new Map(kept.map((s, i) => [s.seq, i]));
     forkedSteps = kept.map((s, i) => {
       const c = cloneStep(s, i, i === 0 ? null : i - 1);
-      if (c.call.name === "kernel@1/goto" && isObj(c.call.input)) c.call.input = { step: (typeof c.call.input.step === "number" ? oldToNew.get(c.call.input.step) : undefined) ?? Math.max(0, i - 1) };
+      if (c.call.name === "kernel@1/goto" && isObj(c.call.input)) c.call.input = { step: (typeof c.call.input.step === "number" ? oldToNew!.get(c.call.input.step) : undefined) ?? Math.max(0, i - 1) };
       return c;
     });
   } else {
@@ -302,16 +303,51 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
   try {
     if (opts.assets) {
       const forkRefs = new Set<string>(), allRefs = new Set<string>(), rewrite = new Map<string, string>();
+      const STORY_TAG_RE = /^story:(\d+):(\d+)$/;
       mapStepAssets(forkedSteps, (id) => (forkRefs.add(id), id));
       mapStepAssets(allSteps, (id) => (allRefs.add(id), id));
+      const readyItems = opts.assets.list({ gameId, status: "ready" }).items;
+      const mapStoryTag = (tag: string): string | undefined => {
+        const m = STORY_TAG_RE.exec(tag);
+        if (!m) return undefined;
+        const mappedSeq = oldToNew ? oldToNew.get(Number(m[1])) : Number(m[1]);
+        return mappedSeq !== undefined ? `${mappedSeq}:${m[2]}` : undefined;
+      };
+      const storyWinner = new Map<string, string>();
+      for (const item of readyItems) {
+        for (const tag of item.tags ?? []) {
+          const slot = mapStoryTag(tag);
+          if (slot && !storyWinner.has(slot)) storyWinner.set(slot, item.id);
+        }
+      }
+      const normalizeTags = (oldId: string, tags?: readonly string[]) => {
+        if (!tags?.length) return { nextTags: undefined as string[] | undefined, hasStory: false, keptStory: false };
+        let hasStory = false, keptStory = false;
+        const out: string[] = [];
+        for (const tag of tags) {
+          if (!STORY_TAG_RE.test(tag)) { out.push(tag); continue; }
+          hasStory = true;
+          const slot = mapStoryTag(tag);
+          if (slot && storyWinner.get(slot) === oldId) { keptStory = true; out.push(`story:${slot}`); }
+        }
+        return { nextTags: out.length > 0 ? out : undefined, hasStory, keptStory };
+      };
       const cloneAsset = (oldId: string) => {
         const blob = opts.assets!.read(oldId);
         if (!blob) return undefined;
-        const created = opts.assets!.put({ kind: blob.info.kind, mime: blob.info.mime, data: blob.bytes, label: blob.info.label, ...(blob.info.tags ? { tags: blob.info.tags } : {}), gameId: newId });
+        const { nextTags } = normalizeTags(oldId, blob.info.tags);
+        const created = opts.assets!.put({ kind: blob.info.kind, mime: blob.info.mime, data: blob.bytes, label: blob.info.label, ...(nextTags ? { tags: nextTags } : {}), gameId: newId });
         return (clonedAssets.push(created.id), created.id);
       };
       for (const oldId of forkRefs) { const nextId = cloneAsset(oldId); if (nextId) rewrite.set(oldId, nextId); }
-      for (const item of opts.assets.list({ gameId, status: "ready" }).items) if (!rewrite.has(item.id) && !(allRefs.has(item.id) && !forkRefs.has(item.id))) cloneAsset(item.id);
+      for (const item of readyItems) {
+        if (rewrite.has(item.id)) continue;
+        const { hasStory, keptStory, nextTags } = normalizeTags(item.id, item.tags);
+        if (keptStory) { cloneAsset(item.id); continue; }
+        if (allRefs.has(item.id) && !forkRefs.has(item.id)) continue;
+        if (hasStory && !nextTags) continue;
+        cloneAsset(item.id);
+      }
       if (rewrite.size > 0) forkedSteps = mapStepAssets(forkedSteps, (id) => rewrite.get(id) ?? id);
     }
     const baseInput = forkedSteps[0]!.call.input;

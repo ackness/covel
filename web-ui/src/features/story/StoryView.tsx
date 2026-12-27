@@ -16,6 +16,7 @@ import { useReadingPrefs } from "@/hooks/use-reading-prefs.ts";
 import { useApp } from "@/state/app.tsx";
 import { BlockView, Prose, type ChooseHandler } from "./Prose.tsx";
 
+const STORY_TAG_RE = /^story:(\d+):(\d+)$/;
 const hasVisibleContent = (step: ShownStep) => Boolean(step.said) || step.shows.some((s) => s.block.type !== "sound");
 
 function ReasoningDisclosure({ text, title, streaming = false }: { text: string; title: string; streaming?: boolean }) {
@@ -59,7 +60,6 @@ export type StoryViewProps = {
   onRewind?: (parent: number) => void;
   onFork?: (step: number) => void;
   onGenerateAlternatives?: (step: ShownStep) => void;
-  onSpeechActive?: (active: boolean) => void;
   onChoose: ChooseHandler;
   onSwitchVersion: (target: number) => void;
 };
@@ -86,7 +86,6 @@ export function StoryView({
   onRewind,
   onFork,
   onGenerateAlternatives,
-  onSpeechActive,
   onChoose,
   onSwitchVersion,
 }: StoryViewProps) {
@@ -118,7 +117,6 @@ export function StoryView({
   const drawingRef = useRef(new Set<string>());
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const lastAnnouncedSeqRef = useRef<number>(-1);
-  void onSpeechActive;
 
   const stopSpeech = useCallback(() => {
     speechKeyRef.current = null;
@@ -131,6 +129,30 @@ export function StoryView({
     }
     setSpeech(null);
   }, []);
+
+  /* Hydrate persisted story illustrations for this private game from assets@1 tags without clobbering newer in-session draws. */
+  useEffect(() => {
+    if (isStudio || info?.publicMode || !gameId) return;
+    const ac = new AbortController();
+    void fetch(`/assets?game=${encodeURIComponent(gameId)}&kind=image`, { signal: ac.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { items?: { id: string; status: string; tags?: string[] }[] } | null) => {
+        if (ac.signal.aborted || !data?.items) return;
+        const hydrated: Record<string, string> = {};
+        for (const item of data.items) {
+          if (item.status === "failed" || !item.tags?.length) continue;
+          for (const tag of item.tags) {
+            const m = STORY_TAG_RE.exec(tag);
+            if (!m) continue;
+            const slot = `${m[1]}:${m[2]}`;
+            if (!(slot in hydrated)) hydrated[slot] = item.id;
+          }
+        }
+        if (Object.keys(hydrated).length > 0) setIllustrations((prev) => ({ ...hydrated, ...prev }));
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [gameId, info?.publicMode, isStudio]);
 
   /* Reset speech & image requests cleanly on unmount or when models config changes. */
   useEffect(() => {
@@ -319,17 +341,17 @@ export function StoryView({
   );
 
   const handleIllustrate = useCallback(
-    async (entryKey: string, text: string) => {
+    async (slotKey: string, text: string) => {
       const prompt = text.trim().slice(0, 2000);
-      if (!prompt || drawingRef.current.has(entryKey)) return;
-      drawingRef.current.add(entryKey);
+      if (!prompt || drawingRef.current.has(slotKey)) return;
+      drawingRef.current.add(slotKey);
       setEntryErrors((prev) => {
-        if (!(entryKey in prev)) return prev;
+        if (!(slotKey in prev)) return prev;
         const copy = { ...prev };
-        delete copy[entryKey];
+        delete copy[slotKey];
         return copy;
       });
-      setDrawingKeys((prev) => new Set(prev).add(entryKey));
+      setDrawingKeys((prev) => new Set(prev).add(slotKey));
       if (!imageAbortRef.current || imageAbortRef.current.signal.aborted) {
         imageAbortRef.current = new AbortController();
       }
@@ -338,25 +360,25 @@ export function StoryView({
         const response = await fetch(withLanguage("/image", language), {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ prompt, ...(gameId ? { gameId } : {}) }),
+          body: JSON.stringify({ prompt, ...(gameId ? { gameId, tags: [`story:${slotKey}`] } : {}) }),
           signal,
         });
         const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
         if (signal.aborted) return;
         if (!response.ok || !data.ok || !data.asset) {
-          setEntryErrors((prev) => ({ ...prev, [entryKey]: data.error?.message || t("asset_failed") }));
+          setEntryErrors((prev) => ({ ...prev, [slotKey]: data.error?.message || t("asset_failed") }));
           return;
         }
-        setIllustrations((prev) => ({ ...prev, [entryKey]: data.asset! }));
+        setIllustrations((prev) => ({ ...prev, [slotKey]: data.asset! }));
       } catch {
         if (!signal.aborted) {
-          setEntryErrors((prev) => ({ ...prev, [entryKey]: t("asset_failed") }));
+          setEntryErrors((prev) => ({ ...prev, [slotKey]: t("asset_failed") }));
         }
       } finally {
-        drawingRef.current.delete(entryKey);
+        drawingRef.current.delete(slotKey);
         setDrawingKeys((prev) => {
           const next = new Set(prev);
-          next.delete(entryKey);
+          next.delete(slotKey);
           return next;
         });
       }
@@ -449,12 +471,12 @@ export function StoryView({
                     ) : null}
                     {!comparing
                       ? storyShows.map((item, sIdx) => {
-                          const entryKey = `${gameId}:${step.seq}:${sIdx}:${item.block.type === "text" ? item.block.text : ""}`;
+                          const slotKey = `${step.seq}:${sIdx}`;
                           const text = item.block.type === "text" ? item.block.text : "";
-                          const picAsset = illustrations[entryKey];
-                          const isDrawing = drawingKeys.has(entryKey);
-                          const speechState = speech?.key === entryKey ? speech.status : null;
-                          const err = entryErrors[entryKey];
+                          const picAsset = illustrations[slotKey];
+                          const isDrawing = drawingKeys.has(slotKey);
+                          const speechState = speech?.key === slotKey ? speech.status : null;
+                          const err = entryErrors[slotKey];
                           const showProseActions = (hasSpeech || hasImage) && Boolean(text.trim());
                           const showForkAction = !isStudio && Boolean(onFork && sIdx === storyShows.length - 1);
                           const showAltAction = !isStudio && Boolean(
@@ -483,7 +505,7 @@ export function StoryView({
                                           variant="ghost"
                                           size="xs"
                                           aria-pressed={speechState !== null}
-                                          onClick={() => void handleListen(entryKey, text)}
+                                          onClick={() => void handleListen(slotKey, text)}
                                           className="prose-listen text-muted-foreground hover:text-foreground"
                                         >
                                           {speechState === "loading" ? (
@@ -506,7 +528,7 @@ export function StoryView({
                                           size="xs"
                                           loading={isDrawing}
                                           disabled={isDrawing}
-                                          onClick={() => void handleIllustrate(entryKey, text)}
+                                          onClick={() => void handleIllustrate(slotKey, text)}
                                           className="prose-illustrate text-muted-foreground hover:text-foreground"
                                         >
                                           {!isDrawing ? <ImagePlus aria-hidden="true" /> : null}

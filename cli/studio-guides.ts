@@ -17,6 +17,7 @@ const GUIDE_SOURCES: readonly GuideSource[] = [
   { id: "plugin.skill", title: "Plugin authoring workflow & QuickJS sandbox rules", path: ".claude/skills/create-plugin/SKILL.md", kind: "md" },
   { id: "plugin.template", title: "Minimal plugin pack starter files", path: "templates/plugin", kind: "dir" },
 ];
+export const STUDIO_GUIDE_PATHS: readonly string[] = GUIDE_SOURCES.map((g) => g.path);
 
 type Section = { heading: string; body: string };
 

@@ -208,5 +208,101 @@
       ]
     },
     "tell": "Bring the player's secured evidence and known Key fragments to the final reckoning so the emerging truth answers earlier contradictions, leaving the player to decide whether to expose, seal, or open what lies behind the door."
+  },
+  {
+    "id": "ev-lin-tide-chart",
+    "hidden": true,
+    "if": {
+      "lin-yuanzhou-trust": {
+        "min": 5
+      }
+    },
+    "tell": "Trusting the player with his off-ledger work, Lin Yuanzhou unlocks the oilskin case beneath his drafting table and spreads out a hand-sounded tide chart showing an uncharted drainage culvert branching off beneath Step Ninety.",
+    "choices": [
+      {
+        "id": "copy-lin-culvert-marks",
+        "label": "Trace Lin Yuanzhou's chalk markings for the uncharted culvert",
+        "tell": "Lin Yuanzhou watches the door while you sketch the culvert bearings in grease-chalk; the hidden bypass gives you a dry route when the main Drawdown Steps turn crowded.",
+        "rewards": [
+          {
+            "item": "Culvert chalk map",
+            "about": "Lin Yuanzhou's off-ledger bearings for the drainage passage beneath Step Ninety",
+            "count": 1
+          },
+          {
+            "value": "lin-yuanzhou-trust",
+            "by": 1
+          },
+          {
+            "value": "stress",
+            "by": -2
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-meg-brass-whistle",
+    "hidden": true,
+    "if": {
+      "iron-meg-trust": {
+        "min": 4
+      }
+    },
+    "tell": "Inside a rain-streaked Mid-Harbor pier shed, Iron Meg slides a tarnished brass watch-whistle across a salt crate—the low double-note her lookouts blow to clear the alleys ahead of Council sweeps.",
+    "choices": [
+      {
+        "id": "accept-meg-whistle",
+        "label": "Pocket Iron Meg's brass watch-whistle and honor the alley code",
+        "tell": "Iron Meg nods once as you tuck the brass whistle inside your coat; Salt Fang lookouts along Mid-Harbor will read its signal as safe passage rather than a threat.",
+        "rewards": [
+          {
+            "item": "Salt Fang watch-whistle",
+            "about": "Tarnished brass lookout whistle recognized along Mid-Harbor alleys",
+            "count": 1
+          },
+          {
+            "value": "iron-meg-trust",
+            "by": 1
+          },
+          {
+            "value": "salt-fangs-attitude",
+            "by": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-frost-salt-locket",
+    "hidden": true,
+    "if": {
+      "xiao-shuang-trust": {
+        "min": 5
+      }
+    },
+    "tell": "Beneath the dripping eaves away from Congregation elders, Frost unclasps a salt-crusted tin locket and offers a folded charcoal rubbing of the Echo Gallery's nursery-rhyme copper plate—taken three years ago before two lines were hammered smooth.",
+    "choices": [
+      {
+        "id": "keep-frost-rubbing",
+        "label": "Accept Frost's three-year-old charcoal rubbing and guard it",
+        "tell": "Frost folds your fingers over the damp paper, relieved someone else finally sees the missing couplet; the older lettering exposes where the copper plate was tampered with.",
+        "rewards": [
+          {
+            "item": "Old nursery-rhyme rubbing",
+            "about": "Charcoal rubbing showing two lines later erased from the Echo Gallery plate",
+            "count": 1
+          },
+          {
+            "value": "xiao-shuang-trust",
+            "by": 1
+          },
+          {
+            "value": "stress",
+            "by": -2
+          }
+        ]
+      }
+    ]
   }
 ]

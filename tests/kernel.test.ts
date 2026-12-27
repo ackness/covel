@@ -240,6 +240,15 @@ test("branching, immutability, stale seen, per-game serialization, and cross-gam
   release();
   await Promise.all(calls);
   assert.deepEqual(slow.steps().slice(-2).map((s) => s.shows[0]?.block), [{ type: "text", text: "wait" }, { type: "text", text: "next" }]);
+
+  // Queued write after kernel@1/change re-enabling a plugin waits for the enable commit instead of failing eagerly.
+  const { game: gOrder } = await newGame([echo, counterPlugin]);
+  assert.equal((await gOrder.call("kernel@1/change", { off: [counterPlugin.id] })).ok, true);
+  const [enRes, addRes] = await Promise.all([
+    gOrder.call("kernel@1/change", { on: [counterPlugin.id] }),
+    gOrder.call("counter@1/add", { by: 5 }),
+  ]);
+  assert.deepEqual([enRes.ok, addRes.ok, await value(gOrder)], [true, true, 5]);
 });
 
 test("kernel@1/change grows lists, toggles plugins, respects baton, and preserves undo/reopen invariants", async () => {

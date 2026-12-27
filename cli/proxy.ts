@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
@@ -7,7 +6,7 @@ import { Readable } from "node:stream";
 import tls from "node:tls";
 import { z } from "zod";
 import { fail } from "#kernel";
-import { commitFilePair, readBodyBuffer, safeDecode, statNoFollow, type FileCommitHooks, type FileCommitOp } from "./host-io.ts";
+import { commitFilePair, readBodyBuffer, readRegularJson, safeDecode, type FileCommitHooks, type FileCommitOp } from "./host-io.ts";
 
 export { commitFilePair, type FileCommitHooks, type FileCommitOp };
 
@@ -157,16 +156,9 @@ const siblingFile = (modelsPath: string, suffix: string) => join(dirname(modelsP
 export const networkPathOf = (modelsPath: string) => siblingFile(modelsPath, "network.json");
 export const networkKeysPathOf = (modelsPath: string) => siblingFile(modelsPath, "network.keys.json");
 
-function readRegularJson<T>(path: string, schema: z.ZodType<T>, label: string): T | undefined {
-  const stat = statNoFollow(path, label);
-  if (!stat) return undefined;
-  if (!stat.isFile()) throw fail("internal", `${label} must be a regular file`);
-  try { return schema.parse(JSON.parse(readFileSync(path, "utf8"))); } catch { throw fail("internal", `${label} is invalid`); }
-}
-
 function readParsedNetworkConfig(modelsPath?: string): { config: NetworkConfig; parsed?: ParsedProxy } | undefined {
   if (!modelsPath) return undefined;
-  const config = readRegularJson(networkPathOf(modelsPath), networkConfigSchema, "Network config");
+  const config = readRegularJson(networkPathOf(modelsPath), (v) => networkConfigSchema.parse(v), "Network config");
   if (!config) return undefined;
   let parsed: ParsedProxy | undefined;
   if (config.proxyUrl) {
@@ -180,7 +172,7 @@ function readParsedNetworkConfig(modelsPath?: string): { config: NetworkConfig; 
 
 export const readNetworkConfig = (modelsPath?: string): NetworkConfig | undefined => readParsedNetworkConfig(modelsPath)?.config;
 
-const readNetworkAuth = (modelsPath?: string) => (modelsPath ? readRegularJson(networkKeysPathOf(modelsPath), networkAuthSchema, "Network credentials file") : undefined);
+const readNetworkAuth = (modelsPath?: string) => (modelsPath ? readRegularJson(networkKeysPathOf(modelsPath), (v) => networkAuthSchema.parse(v), "Network credentials file") : undefined);
 
 function inspectEnvProxy(env: NodeJS.ProcessEnv = process.env) {
   const warnings: string[] = [];

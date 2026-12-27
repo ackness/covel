@@ -1,29 +1,26 @@
 import type { Json } from "#kernel";
 import { Check, Download, Moon, Plus, RotateCcw, Sun, Trash2, Upload, Wand2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { postApi, resolveTheme } from "@/api/client.ts";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { PanelSection, SettingRow, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
 import { SchemaForm } from "@/components/SchemaForm.tsx";
-import { SegmentedControl, type SegmentOption } from "@/components/SegmentedControl.tsx";
+import { SegmentedControl } from "@/components/SegmentedControl.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { SelectField } from "@/components/ui/select.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import { Slider } from "@/components/ui/slider.tsx";
 import {
   APPEARANCE_LIMITS, CUSTOM_PREFIX, DEFAULT_THEME_ID, FONT_PRESETS,
   applyAppearanceToElement, colorToHex, contrastRatio, exportCustomThemeJson, hasDangerousCss,
-  importCustomThemeJson, loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings,
-  resolveEffectiveAppearance, saveAppearance, saveCustomThemes, saveScopedAppearance,
-  slugThemeId, stripColorOverrides,
+  importCustomThemeJson, loadAppearance, loadCustomThemes, loadScopedAppearance,
+  saveAppearance, saveCustomThemes, saveScopedAppearance, slugThemeId, stripColorOverrides,
   type AppearanceOverrides, type AppearanceScope, type CustomTheme, type FontPreset, type ScopedAppearance,
 } from "@/lib/headless.ts";
-import {
-  applyTrialOverlay, clearScopedThemeSettings, computeThemeSettingDelta, isBuiltinTheme,
-  resolveParentThemeSettings, themeSettingsToSchema, updateScopedThemeSettings,
-} from "@/lib/theme-rescue.ts";
+import { isBuiltinTheme } from "@/lib/theme-rescue.ts";
+import { useScopedTheme } from "@/hooks/use-scoped-theme.ts";
 import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -68,10 +65,9 @@ export function AppearanceTab({
   onThemesChanged: () => void;
 }) {
   const {
-    info, language, theme, mode, activeMode, activeWorld, gameId, themeTrial, appearanceRev,
+    info, language, theme, activeMode, activeWorld, gameId,
     setTheme, setMode, reapplyAppearance, startThemeTrial, updateThemeTrialOverrides,
-    updateThemeTrialSettings, clearThemeTrialSettings, cancelThemeTrial, refreshStart,
-    closeSettings, navigateStudio, t,
+    cancelThemeTrial, refreshStart, closeSettings, navigateStudio, t,
   } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
@@ -79,76 +75,19 @@ export function AppearanceTab({
   const previewRef = useRef<HTMLDivElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const [scope, setScope] = useState<AppearanceScope>("global");
-  const [localRev, setLocalRev] = useState(0);
-  const [settingsResetRev, setSettingsResetRev] = useState(0);
   const [themeName, setThemeName] = useState("");
   const [openingStudio, setOpeningStudio] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [computedColors, setComputedColors] = useState(() => readComputedColors(loadAppearance(), activeMode));
 
-  const effectiveScope: AppearanceScope =
-    scope === "game" && !gameId ? (activeWorld ? "world" : "global") : scope === "world" && !activeWorld ? "global" : scope;
-  const scopeId = effectiveScope === "world" ? activeWorld?.id : effectiveScope === "game" ? (gameId ?? undefined) : undefined;
-
-  const customThemes = useMemo(() => {
-    void syncRev;
-    void customThemesRev;
-    void localRev;
-    return loadCustomThemes();
-  }, [syncRev, customThemesRev, localRev]);
-
-  const scopeData = useMemo(() => {
-    void syncRev;
-    void localRev;
-    void appearanceRev;
-    const globalOverrides = loadAppearance();
-    const globalThemeSettings = loadThemeSettings();
-    const worldScope = activeWorld ? loadScopedAppearance("world", activeWorld.id) : undefined;
-    const gameScope = gameId ? loadScopedAppearance("game", gameId) : undefined;
-    return { globalOverrides, globalThemeSettings, worldScope, gameScope };
-  }, [syncRev, localRev, appearanceRev, activeWorld, gameId]);
-
-  const trialDraft = themeTrial?.draft ?? null;
-  const trialMatchesScope = Boolean(
-    trialDraft && trialDraft.scope === effectiveScope && trialDraft.scopeId === scopeId,
-  );
-  const trialKey = trialDraft ? `${trialDraft.scope}:${trialDraft.scopeId ?? ""}:${trialDraft.theme}` : "none";
-
-  const overlayedScope = useMemo(
-    () =>
-      applyTrialOverlay(
-        {
-          globalTheme: theme,
-          globalOverrides: scopeData.globalOverrides,
-          globalThemeSettings: scopeData.globalThemeSettings,
-          worldId: effectiveScope === "global" ? undefined : activeWorld?.id,
-          worldScope: effectiveScope === "global" ? undefined : scopeData.worldScope,
-          gameId: effectiveScope === "game" ? gameId : undefined,
-          gameScope: effectiveScope === "game" ? scopeData.gameScope : undefined,
-        },
-        trialDraft,
-      ),
-    [theme, scopeData, activeWorld, gameId, effectiveScope, trialDraft],
-  );
-
-  const effective = useMemo(() => {
-    if (!info) return undefined;
-    return resolveEffectiveAppearance({
-      themes: info.themes,
-      globalTheme: overlayedScope.globalTheme,
-      globalMode: mode,
-      globalOverrides: overlayedScope.globalOverrides,
-      globalThemeSettings: overlayedScope.globalThemeSettings,
-      worldTheme: activeWorld?.theme,
-      worldThemeSettings: activeWorld?.themeSettings,
-      worldScope: overlayedScope.worldScope,
-      gameScope: overlayedScope.gameScope,
-      customThemes,
-    });
-  }, [info, mode, overlayedScope, activeWorld, customThemes]);
+  const {
+    effectiveScope, scopeId, scopeOptions, customThemes, scopeData,
+    trialDraft, trialMatchesScope, effective, resolution,
+    activeThemeId, themeSchema, settingsFormKey,
+    bumpLocalRev, bumpSettingsResetRev, handleThemeSettingsChange, handleResetThemeSettings,
+  } = useScopedTheme(scope, syncRev, customThemesRev);
 
   const activeOverrides = effective?.overrides ?? {};
-  const resolution = effective?.resolution ?? { active: DEFAULT_THEME_ID, own: DEFAULT_THEME_ID, meta: undefined, custom: undefined };
   const overlayedGlobalTheme = trialDraft?.scope === "global" ? trialDraft.theme : theme;
   const overlayedWorldTheme =
     trialDraft?.scope === "world" && activeWorld && trialDraft.scopeId === activeWorld.id
@@ -168,13 +107,6 @@ export function AppearanceTab({
   const ownScopedMode = effectiveScope === "game" ? scopeData.gameScope?.mode : effectiveScope === "world" ? scopeData.worldScope?.mode : undefined;
   const scopeDualMode = (resolution.meta?.modes.length ?? 1) > 1;
 
-  const activeThemeId = resolution.active ?? DEFAULT_THEME_ID;
-  const activeSettingsSpecs = resolution.meta?.settings;
-  const themeSchema = useMemo(
-    () => (activeSettingsSpecs && Object.keys(activeSettingsSpecs).length > 0 ? themeSettingsToSchema(activeSettingsSpecs) : null),
-    [activeSettingsSpecs],
-  );
-
   useEffect(() => {
     if (previewRef.current) applyAppearanceToElement(previewRef.current, activeOverrides);
     const frame = requestAnimationFrame(() => setComputedColors(readComputedColors(activeOverrides, scopeMode)));
@@ -182,12 +114,6 @@ export function AppearanceTab({
   }, [activeOverrides, selectedThemeInScope, scopeMode]);
 
   if (!info) return null;
-
-  const scopeOptions: SegmentOption<AppearanceScope>[] = [
-    { value: "global", label: t("scope_global") },
-    ...(activeWorld ? [{ value: "world" as const, label: t("scope_world") }] : []),
-    ...(gameId ? [{ value: "game" as const, label: t("scope_game") }] : []),
-  ];
 
   const writeScoped = (updater: (cur: ScopedAppearance) => ScopedAppearance) => {
     if (effectiveScope === "global" || !scopeId) return;
@@ -199,14 +125,16 @@ export function AppearanceTab({
   const commitOverrides = (patch: Partial<AppearanceOverrides>) => {
     if (trialMatchesScope) {
       updateThemeTrialOverrides(patch);
-      setLocalRev((n) => n + 1);
+      bumpLocalRev();
       return;
     }
+    const mergeOv = (base: AppearanceOverrides | undefined) => {
+      const next: AppearanceOverrides = { ...base, ...patch };
+      for (const k of Object.keys(next) as (keyof AppearanceOverrides)[]) if (next[k] === undefined) delete next[k];
+      return next;
+    };
     if (effectiveScope === "global") {
-      const next: AppearanceOverrides = { ...loadAppearance(), ...patch };
-      for (const k of Object.keys(next) as (keyof AppearanceOverrides)[]) {
-        if (next[k] === undefined) delete next[k];
-      }
+      const next = mergeOv(loadAppearance());
       saveAppearance(next);
       const merged: AppearanceOverrides = { ...resolution.custom?.overrides, ...next };
       applyAppearanceToElement(document.documentElement, merged);
@@ -214,17 +142,14 @@ export function AppearanceTab({
       setComputedColors(readComputedColors(merged, scopeMode));
     } else {
       writeScoped((cur) => {
-        const nextOv: AppearanceOverrides = { ...cur.overrides, ...patch };
-        for (const k of Object.keys(nextOv) as (keyof AppearanceOverrides)[]) {
-          if (nextOv[k] === undefined) delete nextOv[k];
-        }
+        const nextOv = mergeOv(cur.overrides);
         const rest = { ...cur };
         if (Object.keys(nextOv).length > 0) rest.overrides = nextOv;
         else delete rest.overrides;
         return rest;
       });
     }
-    setLocalRev((n) => n + 1);
+    bumpLocalRev();
     reapplyAppearance();
   };
 
@@ -240,8 +165,8 @@ export function AppearanceTab({
         theme: nextTheme,
         ...(opts?.clearAllOverrides ? { clearAllOverrides: true } : {}),
       });
-      setLocalRev((n) => n + 1);
-      setSettingsResetRev((n) => n + 1);
+      bumpLocalRev();
+      bumpSettingsResetRev();
       onThemesChanged();
       return;
     }
@@ -260,8 +185,8 @@ export function AppearanceTab({
     }
 
     cancelThemeTrial({ scope: effectiveScope, scopeId });
-    setLocalRev((n) => n + 1);
-    setSettingsResetRev((n) => n + 1);
+    bumpLocalRev();
+    bumpSettingsResetRev();
     reapplyAppearance();
     onThemesChanged();
   };
@@ -273,74 +198,15 @@ export function AppearanceTab({
       const base = theme.startsWith(CUSTOM_PREFIX) ? (committed.active ?? DEFAULT_THEME_ID) : theme;
       saveAppearance({});
       setTheme(base);
-      setLocalRev((n) => n + 1);
-      setSettingsResetRev((n) => n + 1);
-      reapplyAppearance();
       onThemesChanged();
     } else if (scopeId) {
       saveScopedAppearance(effectiveScope, scopeId, undefined);
       cancelThemeTrial({ scope: effectiveScope, scopeId });
-      setLocalRev((n) => n + 1);
-      setSettingsResetRev((n) => n + 1);
-      reapplyAppearance();
     }
+    bumpLocalRev();
+    bumpSettingsResetRev();
+    reapplyAppearance();
     toast({ title: t("reset_theme"), variant: "success", durationMs: 2200 });
-  };
-
-  const handleThemeSettingsChange = (nextValues: Record<string, Json>) => {
-    if (!activeSettingsSpecs || !effective) return;
-    const parentValues = resolveParentThemeSettings({
-      scope: effectiveScope,
-      themeId: activeThemeId,
-      specs: activeSettingsSpecs,
-      useWorldStyle: effective.useWorldStyle,
-      worldThemeSettings: activeWorld?.themeSettings,
-      worldId: activeWorld?.id,
-      trial: trialDraft,
-    });
-    if (trialMatchesScope) {
-      const prevOwn =
-        effectiveScope === "global"
-          ? (overlayedScope.globalThemeSettings?.[activeThemeId] ?? {})
-          : effectiveScope === "world"
-            ? (overlayedScope.worldScope?.themeSettings?.[activeThemeId] ?? {})
-            : (overlayedScope.gameScope?.themeSettings?.[activeThemeId] ?? {});
-      const delta = computeThemeSettingDelta({
-        scope: effectiveScope,
-        specs: activeSettingsSpecs,
-        nextValues,
-        parentValues,
-        prevOwn,
-      });
-      updateThemeTrialSettings(activeThemeId, delta);
-      setLocalRev((n) => n + 1);
-      return;
-    }
-    updateScopedThemeSettings({
-      scope: effectiveScope,
-      scopeId,
-      themeId: activeThemeId,
-      specs: activeSettingsSpecs,
-      nextValues,
-      parentValues,
-    });
-    setLocalRev((n) => n + 1);
-    reapplyAppearance();
-  };
-
-  const handleResetThemeSettings = () => {
-    if (trialMatchesScope) {
-      clearThemeTrialSettings(activeThemeId);
-      setLocalRev((n) => n + 1);
-      setSettingsResetRev((n) => n + 1);
-      toast({ title: t("theme_settings_reset"), variant: "success", durationMs: 2200 });
-      return;
-    }
-    clearScopedThemeSettings(effectiveScope, scopeId, activeThemeId);
-    setLocalRev((n) => n + 1);
-    setSettingsResetRev((n) => n + 1);
-    reapplyAppearance();
-    toast({ title: t("theme_settings_reset"), variant: "success", durationMs: 2200 });
   };
 
   const handleSaveCustom = () => {
@@ -412,7 +278,7 @@ export function AppearanceTab({
     if (persistedSelected === customRef) {
       selectTheme(item.base || DEFAULT_THEME_ID);
     } else {
-      setLocalRev((n) => n + 1);
+      bumpLocalRev();
       onThemesChanged();
     }
   };
@@ -453,7 +319,7 @@ export function AppearanceTab({
             value={effectiveScope}
             onValueChange={(next) => {
               setScope(next);
-              setSettingsResetRev((n) => n + 1);
+              bumpSettingsResetRev();
             }}
             aria-label={t("appearance")}
             size="sm"
@@ -480,23 +346,13 @@ export function AppearanceTab({
         }
       >
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          <button
-            type="button"
-            aria-pressed={selectedThemeInScope === "follow"}
-            onClick={() => selectTheme("follow")}
-            className={cn(
-              "flex cursor-pointer items-center justify-between gap-2 rounded-md border px-3 py-2 text-start text-xs font-medium transition-colors hover:bg-accent/50 active:scale-[0.985]",
-              selectedThemeInScope === "follow" ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/30" : "border-border bg-card text-foreground",
-            )}
-          >
-            <span className="truncate">{t("follow_world")}</span>
-            {selectedThemeInScope === "follow" ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
-          </button>
-
-          {info.themes.map((item) => {
+          {([
+            { id: "follow", title: t("follow_world"), modes: undefined },
+            ...info.themes,
+          ] as const).map((item) => {
             const active = selectedThemeInScope === item.id;
-            const dual = item.modes.length > 1;
-            const darkOnly = !dual && item.modes[0] === "dark";
+            const dual = (item.modes?.length ?? 0) > 1;
+            const darkOnly = item.modes && !dual && item.modes[0] === "dark";
             return (
               <button
                 key={item.id}
@@ -510,16 +366,7 @@ export function AppearanceTab({
               >
                 <span className="truncate">{item.title}</span>
                 <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
-                  {dual ? (
-                    <>
-                      <Sun className="size-3" aria-hidden="true" />
-                      <Moon className="size-3" aria-hidden="true" />
-                    </>
-                  ) : darkOnly ? (
-                    <Moon className="size-3" aria-hidden="true" />
-                  ) : (
-                    <Sun className="size-3" aria-hidden="true" />
-                  )}
+                  {dual ? (<><Sun className="size-3" aria-hidden="true" /><Moon className="size-3" aria-hidden="true" /></>) : darkOnly ? <Moon className="size-3" aria-hidden="true" /> : item.modes ? <Sun className="size-3" aria-hidden="true" /> : null}
                   {active ? <Check className="size-3.5 text-primary" aria-hidden="true" /> : null}
                 </span>
               </button>
@@ -560,7 +407,7 @@ export function AppearanceTab({
                         return rest;
                       });
                     }
-                    setLocalRev((n) => n + 1);
+                    bumpLocalRev();
                     reapplyAppearance();
                   }}
                 />
@@ -583,7 +430,7 @@ export function AppearanceTab({
           <SurfaceCard data-slot="theme-settings-section" className="py-1">
             <SchemaForm
               compact
-              key={`${effectiveScope}:${scopeId ?? ""}:${activeThemeId}:${trialKey}:${syncRev}:${settingsResetRev}`}
+              key={settingsFormKey}
               schema={themeSchema.schema}
               values={(effective?.themeSettings ?? {}) as Record<string, Json>}
               labels={themeSchema.labels}
@@ -615,80 +462,43 @@ export function AppearanceTab({
             label={t("font_family")}
             htmlFor="appearance-font"
             control={
-              <Select
+              <SelectField
+                id="appearance-font"
+                aria-label={t("font_family")}
+                className="w-full sm:w-48"
                 value={fontVal}
+                options={FONT_PRESETS.map((preset) => ({ value: preset, label: t(`font_${preset}`) }))}
                 onValueChange={(next) => {
                   const picked = next as FontPreset;
-                  commitOverrides({
-                    font: picked === "default" ? (resolution.custom?.overrides.font ? "default" : undefined) : picked,
-                  });
+                  commitOverrides({ font: picked === "default" ? (resolution.custom?.overrides.font ? "default" : undefined) : picked });
                 }}
-              >
-                <SelectTrigger id="appearance-font" aria-label={t("font_family")} className="w-full sm:w-48">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {FONT_PRESETS.map((preset) => (
-                    <SelectItem key={preset} value={preset}>
-                      {t(`font_${preset}`)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             }
           />
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-foreground">{t("font_size")}</span>
-                <span className="covel-tabular text-muted-foreground">{`${fontSize}px`}</span>
+            {([
+              ["fontSize", "font_size", fontSize, `${fontSize}px`, APPEARANCE_LIMITS.fontSize, 1],
+              ["lineHeight", "line_height", lineHeight, lineHeight.toFixed(2), APPEARANCE_LIMITS.lineHeight, 0.05],
+              ["spacing", "reading_spacing", spacing, `${spacing.toFixed(2)}x`, APPEARANCE_LIMITS.spacing, 0.05],
+            ] as const).map(([key, labelKey, val, formatted, [min, max], step]) => (
+              <div key={key} className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-foreground">{t(labelKey)}</span>
+                  <span className="covel-tabular text-muted-foreground">{formatted}</span>
+                </div>
+                <Slider
+                  min={min}
+                  max={max}
+                  step={step}
+                  value={[val]}
+                  aria-label={t(labelKey)}
+                  onValueChange={(vals) => {
+                    if (vals[0] !== undefined) commitOverrides({ [key]: step === 1 ? vals[0] : Number(vals[0].toFixed(2)) });
+                  }}
+                />
               </div>
-              <Slider
-                min={APPEARANCE_LIMITS.fontSize[0]}
-                max={APPEARANCE_LIMITS.fontSize[1]}
-                step={1}
-                value={[fontSize]}
-                aria-label={t("font_size")}
-                onValueChange={(vals) => {
-                  if (vals[0] !== undefined) commitOverrides({ fontSize: vals[0] });
-                }}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-foreground">{t("line_height")}</span>
-                <span className="covel-tabular text-muted-foreground">{lineHeight.toFixed(2)}</span>
-              </div>
-              <Slider
-                min={APPEARANCE_LIMITS.lineHeight[0]}
-                max={APPEARANCE_LIMITS.lineHeight[1]}
-                step={0.05}
-                value={[lineHeight]}
-                aria-label={t("line_height")}
-                onValueChange={(vals) => {
-                  if (vals[0] !== undefined) commitOverrides({ lineHeight: Number(vals[0].toFixed(2)) });
-                }}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-foreground">{t("reading_spacing")}</span>
-                <span className="covel-tabular text-muted-foreground">{`${spacing.toFixed(2)}x`}</span>
-              </div>
-              <Slider
-                min={APPEARANCE_LIMITS.spacing[0]}
-                max={APPEARANCE_LIMITS.spacing[1]}
-                step={0.05}
-                value={[spacing]}
-                aria-label={t("reading_spacing")}
-                onValueChange={(vals) => {
-                  if (vals[0] !== undefined) commitOverrides({ spacing: Number(vals[0].toFixed(2)) });
-                }}
-              />
-            </div>
+            ))}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">

@@ -1,12 +1,12 @@
 import type { Json } from "#kernel";
 import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SchemaNode } from "../../../web/messages.ts";
 import { SettingRow } from "@/components/patterns.tsx";
 import type { SchemaFormHandle, SchemaFormProps, SchemaReadResult } from "@/components/schema-form-types.ts";
 import { Button, IconButton } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { SelectField } from "@/components/ui/select.tsx";
 import { Slider } from "@/components/ui/slider.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
@@ -325,106 +325,49 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, comp
       markAncestors();
     };
 
+    const row = (control: ReactNode, withFor = true) => (
+      <SettingRow key={key} compact={compact} label={label} description={desc} htmlFor={withFor ? inputId : undefined} control={control} />
+    );
+
     if (draft.kind === "const") {
-      return (
-        <SettingRow
-          key={key}
-          compact={compact}
-          label={label}
-          description={desc}
-          control={<span className="covel-tabular text-xs text-muted-foreground">{String(spec.const)}</span>}
-        />
-      );
+      return row(<span className="covel-tabular text-xs text-muted-foreground">{String(spec.const)}</span>, false);
     }
 
     if (draft.kind === "enum") {
       const allowEmpty = nullable || (!required && spec.default === undefined);
-      const currentVal = draft.index < 0 ? EMPTY_SENTINEL : String(draft.index);
-      return (
-        <SettingRow
-          key={key}
-          compact={compact}
-          label={label}
-          description={desc}
-          htmlFor={inputId}
-          control={
-            <Select
-              value={currentVal}
-              disabled={disabled}
-              onValueChange={(val) => {
-                draft.index = val === EMPTY_SENTINEL ? -1 : Number(val);
-                touchField();
-              }}
-            >
-              <SelectTrigger id={inputId} aria-label={label} className={compact ? "h-8 w-full text-xs sm:w-40" : "w-full sm:w-44"}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {allowEmpty ? <SelectItem value={EMPTY_SENTINEL}>-</SelectItem> : null}
-                {(spec.enum ?? []).map((item, idx) => (
-                  <SelectItem key={idx} value={String(idx)}>
-                    {labels[`settings.${path}.${String(item)}`] ?? String(item)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          }
-        />
+      const options = [
+        ...(allowEmpty ? [{ value: EMPTY_SENTINEL, label: "-" }] : []),
+        ...(spec.enum ?? []).map((item, idx) => ({ value: String(idx), label: labels[`settings.${path}.${String(item)}`] ?? String(item) })),
+      ];
+      return row(
+        <SelectField
+          id={inputId}
+          aria-label={label}
+          disabled={disabled}
+          value={draft.index < 0 ? EMPTY_SENTINEL : String(draft.index)}
+          options={options}
+          className={compact ? "h-8 w-full text-xs sm:w-40" : "w-full sm:w-44"}
+          onValueChange={(val) => { draft.index = val === EMPTY_SENTINEL ? -1 : Number(val); touchField(); }}
+        />,
       );
     }
 
     if (draft.kind === "boolean") {
       if (nullable) {
-        const val = draft.value === true ? "true" : draft.value === false ? "false" : EMPTY_SENTINEL;
-        return (
-          <SettingRow
-            key={key}
-            compact={compact}
-            label={label}
-            description={desc}
-            htmlFor={inputId}
-            control={
-              <Select
-                value={val}
-                disabled={disabled}
-                onValueChange={(next) => {
-                  draft.value = next === "true" ? true : next === "false" ? false : null;
-                  touchField();
-                }}
-              >
-                <SelectTrigger id={inputId} aria-label={label} className={compact ? "h-8 w-32 text-xs" : "w-36"}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={EMPTY_SENTINEL}>-</SelectItem>
-                  <SelectItem value="true">{t("sound_on")}</SelectItem>
-                  <SelectItem value="false">{t("sound_off")}</SelectItem>
-                </SelectContent>
-              </Select>
-            }
-          />
+        return row(
+          <SelectField
+            id={inputId}
+            aria-label={label}
+            disabled={disabled}
+            value={draft.value === true ? "true" : draft.value === false ? "false" : EMPTY_SENTINEL}
+            options={[{ value: EMPTY_SENTINEL, label: "-" }, { value: "true", label: t("sound_on") }, { value: "false", label: t("sound_off") }]}
+            className={compact ? "h-8 w-32 text-xs" : "w-36"}
+            onValueChange={(next) => { draft.value = next === "true" ? true : next === "false" ? false : null; touchField(); }}
+          />,
         );
       }
-      return (
-        <SettingRow
-          key={key}
-          compact={compact}
-          label={label}
-          description={desc}
-          htmlFor={inputId}
-          control={
-            <Switch
-              id={inputId}
-              checked={Boolean(draft.value)}
-              disabled={disabled}
-              aria-label={label}
-              onCheckedChange={(checked) => {
-                draft.value = checked;
-                touchField();
-              }}
-            />
-          }
-        />
+      return row(
+        <Switch id={inputId} checked={Boolean(draft.value)} disabled={disabled} aria-label={label} onCheckedChange={(checked) => { draft.value = checked; touchField(); }} />,
       );
     }
 
@@ -433,155 +376,67 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, comp
       const stepNum = spec.multipleOf !== undefined && spec.multipleOf > 0 ? spec.multipleOf : isInt ? 1 : 0.1;
       const step = spec.multipleOf !== undefined ? String(spec.multipleOf) : isInt ? "1" : "any";
       const useSlider = !nullable && spec.minimum !== undefined && spec.maximum !== undefined && spec.maximum > spec.minimum && spec.maximum - spec.minimum <= 1000;
+      const numberInput = (
+        <Input
+          id={inputId}
+          type="number"
+          className={useSlider ? "covel-tabular h-7 w-16 shrink-0 px-1.5 text-center text-xs" : compact ? "covel-tabular h-8 w-28 text-xs" : "covel-tabular w-32"}
+          value={draft.text}
+          disabled={disabled}
+          min={spec.minimum}
+          max={spec.maximum}
+          step={step}
+          aria-label={label}
+          onChange={(e) => { draft.text = e.target.value; touchField(); }}
+        />
+      );
       if (useSlider) {
         const parsed = Number(draft.text);
         const cur = Number.isFinite(parsed) ? Math.min(spec.maximum!, Math.max(spec.minimum!, parsed)) : spec.minimum!;
-        return (
-          <SettingRow
-            key={key}
-            compact={compact}
-            label={label}
-            description={desc}
-            htmlFor={inputId}
-            control={
-              <div className={compact ? "flex w-full items-center gap-2 sm:w-48" : "flex w-full items-center gap-2.5 sm:w-56"}>
-                <Slider
-                  min={spec.minimum!}
-                  max={spec.maximum!}
-                  step={stepNum}
-                  value={[cur]}
-                  disabled={disabled}
-                  aria-label={`${label} slider`}
-                  onValueChange={(vals) => {
-                    if (vals[0] === undefined) return;
-                    draft.text = String(vals[0]);
-                    touchField();
-                  }}
-                  className="flex-1"
-                />
-                <Input
-                  id={inputId}
-                  type="number"
-                  className="covel-tabular h-7 w-16 shrink-0 px-1.5 text-center text-xs"
-                  value={draft.text}
-                  disabled={disabled}
-                  min={spec.minimum}
-                  max={spec.maximum}
-                  step={step}
-                  aria-label={label}
-                  onChange={(e) => {
-                    draft.text = e.target.value;
-                    touchField();
-                  }}
-                />
-              </div>
-            }
-          />
+        return row(
+          <div className={compact ? "flex w-full items-center gap-2 sm:w-48" : "flex w-full items-center gap-2.5 sm:w-56"}>
+            <Slider min={spec.minimum!} max={spec.maximum!} step={stepNum} value={[cur]} disabled={disabled} aria-label={`${label} slider`} onValueChange={(vals) => { if (vals[0] === undefined) return; draft.text = String(vals[0]); touchField(); }} className="flex-1" />
+            {numberInput}
+          </div>,
         );
       }
-      return (
-        <SettingRow
-          key={key}
-          compact={compact}
-          label={label}
-          description={desc}
-          htmlFor={inputId}
-          control={
-            <Input
-              id={inputId}
-              type="number"
-              className={compact ? "covel-tabular h-8 w-28 text-xs" : "covel-tabular w-32"}
-              value={draft.text}
-              disabled={disabled}
-              min={spec.minimum}
-              max={spec.maximum}
-              step={step}
-              aria-label={label}
-              onChange={(e) => {
-                draft.text = e.target.value;
-                touchField();
-              }}
-            />
-          }
-        />
-      );
+      return row(numberInput);
     }
 
     if (draft.kind === "string") {
       const nullToggle = nullable && !draft.imageRef ? (
-        <Button
-          size="sm"
-          variant={draft.isNull ? "primary" : "outline"}
-          disabled={disabled}
-          aria-pressed={draft.isNull}
-          aria-label={t("field_unset", { names: label })}
-          onClick={() => {
-            draft.isNull = !draft.isNull;
-            if (draft.isNull) draft.text = "";
-            touchField();
-          }}
-        >
+        <Button size="sm" variant={draft.isNull ? "primary" : "outline"} disabled={disabled} aria-pressed={draft.isNull} aria-label={t("field_unset", { names: label })} onClick={() => { draft.isNull = !draft.isNull; if (draft.isNull) draft.text = ""; touchField(); }}>
           -
         </Button>
       ) : null;
+      const textProps = {
+        id: inputId,
+        value: draft.text,
+        disabled,
+        maxLength: spec.maxLength,
+        placeholder: draft.isNull ? "-" : undefined,
+        "aria-label": label,
+        onChange: (e: { target: { value: string } }) => { draft.isNull = false; draft.text = e.target.value; touchField(); },
+      };
 
       if (draft.multiline) {
         return (
           <div key={key} className={compact ? "space-y-1 py-1.5" : "space-y-1.5 py-2"}>
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor={inputId} className="text-sm font-medium text-foreground">
-                {label}
-              </label>
+              <label htmlFor={inputId} className="text-sm font-medium text-foreground">{label}</label>
               {nullToggle}
             </div>
             {desc ? <p className="text-xs text-muted-foreground">{desc}</p> : null}
-            <Textarea
-              id={inputId}
-              autoGrow
-              rows={4}
-              value={draft.text}
-              disabled={disabled}
-              maxLength={spec.maxLength}
-              placeholder={draft.isNull ? "-" : undefined}
-              aria-label={label}
-              onChange={(e) => {
-                draft.isNull = false;
-                draft.text = e.target.value;
-                touchField();
-              }}
-            />
+            <Textarea autoGrow rows={4} {...textProps} />
           </div>
         );
       }
 
-      return (
-        <SettingRow
-          key={key}
-          compact={compact}
-          label={label}
-          description={desc}
-          htmlFor={inputId}
-          control={
-            <div className={compact ? "flex w-full items-center gap-1.5 sm:w-44" : "flex w-full items-center gap-1.5 sm:w-56"}>
-              <Input
-                id={inputId}
-                type="text"
-                className={compact ? "h-8 text-xs" : undefined}
-                value={draft.text}
-                disabled={disabled}
-                maxLength={spec.maxLength}
-                placeholder={draft.isNull ? "-" : undefined}
-                aria-label={label}
-                onChange={(e) => {
-                  draft.isNull = false;
-                  draft.text = e.target.value;
-                  touchField();
-                }}
-              />
-              {nullToggle}
-            </div>
-          }
-        />
+      return row(
+        <div className={compact ? "flex w-full items-center gap-1.5 sm:w-44" : "flex w-full items-center gap-1.5 sm:w-56"}>
+          <Input type="text" className={compact ? "h-8 text-xs" : undefined} {...textProps} />
+          {nullToggle}
+        </div>,
       );
     }
 
@@ -690,30 +545,16 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, comp
       );
     }
 
-    return (
-      <SettingRow
-        key={key}
-        compact={compact}
-        label={label}
-        description={desc}
-        htmlFor={inputId}
-        control={
-          <Input
-            id={inputId}
-            type="text"
-            className={compact ? "covel-tabular h-8 w-full text-xs sm:w-44" : "covel-tabular w-full sm:w-56"}
-            value={draft.kind === "json" ? draft.text : ""}
-            disabled={disabled}
-            aria-label={label}
-            onChange={(e) => {
-              if (draft.kind === "json") {
-                draft.text = e.target.value;
-                touchField();
-              }
-            }}
-          />
-        }
-      />
+    return row(
+      <Input
+        id={inputId}
+        type="text"
+        className={compact ? "covel-tabular h-8 w-full text-xs sm:w-44" : "covel-tabular w-full sm:w-56"}
+        value={draft.kind === "json" ? draft.text : ""}
+        disabled={disabled}
+        aria-label={label}
+        onChange={(e) => { if (draft.kind === "json") { draft.text = e.target.value; touchField(); } }}
+      />,
     );
   }
 

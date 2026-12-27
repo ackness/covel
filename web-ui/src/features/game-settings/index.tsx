@@ -8,21 +8,15 @@ import { PanelSection, SettingRow, StatusBadge, SurfaceCard } from "@/components
 import { ThemeRescueBanners } from "@/components/SafeModeBanner.tsx";
 import { SchemaForm } from "@/components/SchemaForm.tsx";
 import type { SchemaFormHandle } from "@/components/schema-form-types.ts";
-import { SegmentedControl, type SegmentOption } from "@/components/SegmentedControl.tsx";
+import { SegmentedControl } from "@/components/SegmentedControl.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
-import {
-  loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings,
-  resolveEffectiveAppearance, type AppearanceScope,
-} from "@/lib/headless.ts";
-import {
-  applyTrialOverlay, clearScopedThemeSettings, computeThemeSettingDelta, resolveParentThemeSettings,
-  themeSettingsToSchema, updateScopedThemeSettings,
-} from "@/lib/theme-rescue.ts";
+import { useScopedTheme } from "@/hooks/use-scoped-theme.ts";
+import type { AppearanceScope } from "@/lib/headless.ts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -38,9 +32,8 @@ import { SavesPanel } from "./SavesPanel.tsx";
  */
 export default function GameSettingsSheet() {
   const {
-    info, language, theme, mode, activeWorld, encodedGameId, gameId: routeGameId,
-    gameSettingsOpen, activeGame, themeTrial, appearanceRev, setGameSettingsOpen, refreshStart,
-    reapplyAppearance, updateThemeTrialSettings, clearThemeTrialSettings, t,
+    info, language, activeWorld, encodedGameId, gameId: routeGameId,
+    gameSettingsOpen, activeGame, setGameSettingsOpen, refreshStart, t,
   } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
@@ -57,8 +50,6 @@ export default function GameSettingsSheet() {
   const [proposalDirty, setProposalDirty] = useState(false);
   const [savesDirty, setSavesDirty] = useState(false);
   const [themeScope, setThemeScope] = useState<AppearanceScope>("game");
-  const [themeScopeRev, setThemeScopeRev] = useState(0);
-  const [themeSettingsResetRev, setThemeSettingsResetRev] = useState(0);
 
   const views = shared ? shared.views : fallbackViews;
   const viewsError = shared ? shared.error : fallbackError;
@@ -172,52 +163,10 @@ export default function GameSettingsSheet() {
     [shared, encodedGameId, language, t],
   );
 
-  const effectiveScope: AppearanceScope =
-    themeScope === "game" && !gameId ? (activeWorld ? "world" : "global") : themeScope === "world" && !activeWorld ? "global" : themeScope;
-  const activeScopeId = effectiveScope === "world" ? activeWorld?.id : effectiveScope === "game" ? gameId : undefined;
-
-  const trialDraft = themeTrial?.draft ?? null;
-  const trialMatchesScope = Boolean(
-    trialDraft && trialDraft.scope === effectiveScope && trialDraft.scopeId === activeScopeId,
-  );
-  const trialKey = trialDraft ? `${trialDraft.scope}:${trialDraft.scopeId ?? ""}:${trialDraft.theme}` : "none";
-  const themeBundle = useMemo(() => {
-    void themeScopeRev;
-    void appearanceRev;
-    if (!info) return undefined;
-    const overlayed = applyTrialOverlay(
-      {
-        globalTheme: theme,
-        globalOverrides: loadAppearance(),
-        globalThemeSettings: loadThemeSettings(),
-        worldId: effectiveScope === "global" ? undefined : activeWorld?.id,
-        worldScope: effectiveScope === "global" || !activeWorld ? undefined : loadScopedAppearance("world", activeWorld.id),
-        gameId: effectiveScope === "game" ? gameId : undefined,
-        gameScope: effectiveScope === "game" && gameId ? loadScopedAppearance("game", gameId) : undefined,
-      },
-      trialDraft,
-    );
-    const effective = resolveEffectiveAppearance({
-      themes: info.themes,
-      globalTheme: overlayed.globalTheme,
-      globalMode: mode,
-      globalOverrides: overlayed.globalOverrides,
-      globalThemeSettings: overlayed.globalThemeSettings,
-      worldTheme: activeWorld?.theme,
-      worldThemeSettings: activeWorld?.themeSettings,
-      worldScope: overlayed.worldScope,
-      gameScope: overlayed.gameScope,
-      customThemes: loadCustomThemes(),
-    });
-    return { effective, overlayed };
-  }, [info, theme, mode, activeWorld, gameId, effectiveScope, themeScopeRev, appearanceRev, trialDraft]);
-  const effectiveThemeState = themeBundle?.effective;
-
-  const themeSpecs = effectiveThemeState?.resolution.meta?.settings;
-  const themeSchema = useMemo(
-    () => (themeSpecs && Object.keys(themeSpecs).length > 0 ? themeSettingsToSchema(themeSpecs) : null),
-    [themeSpecs],
-  );
+  const {
+    effectiveScope, scopeOptions, effective: effectiveThemeState, activeThemeId, themeSchema,
+    settingsFormKey, bumpSettingsResetRev, handleThemeSettingsChange, handleResetThemeSettings,
+  } = useScopedTheme(themeScope);
 
   const hasDirty = dirtyPlugins.size > 0 || proposalDirty || savesDirty;
   const leavingRef = useRef(false);
@@ -351,72 +300,6 @@ export default function GameSettingsSheet() {
     }
   };
 
-  const scopeOptions: SegmentOption<AppearanceScope>[] = [
-    { value: "global", label: t("scope_global") },
-    ...(activeWorld ? [{ value: "world" as const, label: t("scope_world") }] : []),
-    ...(gameId ? [{ value: "game" as const, label: t("scope_game") }] : []),
-  ];
-
-  const activeThemeId = effectiveThemeState?.resolution.active;
-
-  const handleScopedThemeSettingsChange = (nextValues: Record<string, Json>) => {
-    if (!themeSpecs || !activeThemeId || !effectiveThemeState) return;
-    const parentValues = resolveParentThemeSettings({
-      scope: effectiveScope,
-      themeId: activeThemeId,
-      specs: themeSpecs,
-      useWorldStyle: effectiveThemeState.useWorldStyle,
-      worldThemeSettings: activeWorld?.themeSettings,
-      worldId: activeWorld?.id,
-      trial: trialDraft,
-    });
-    if (trialMatchesScope) {
-      const ov = themeBundle?.overlayed;
-      const prevOwn =
-        effectiveScope === "global"
-          ? (ov?.globalThemeSettings?.[activeThemeId] ?? {})
-          : effectiveScope === "world"
-            ? (ov?.worldScope?.themeSettings?.[activeThemeId] ?? {})
-            : (ov?.gameScope?.themeSettings?.[activeThemeId] ?? {});
-      const delta = computeThemeSettingDelta({
-        scope: effectiveScope,
-        specs: themeSpecs,
-        nextValues,
-        parentValues,
-        prevOwn,
-      });
-      updateThemeTrialSettings(activeThemeId, delta);
-      setThemeScopeRev((n) => n + 1);
-      return;
-    }
-    updateScopedThemeSettings({
-      scope: effectiveScope,
-      scopeId: activeScopeId,
-      themeId: activeThemeId,
-      specs: themeSpecs,
-      nextValues,
-      parentValues,
-    });
-    setThemeScopeRev((n) => n + 1);
-    reapplyAppearance();
-  };
-
-  const handleResetScopedThemeSettings = () => {
-    if (!activeThemeId) return;
-    if (trialMatchesScope) {
-      clearThemeTrialSettings(activeThemeId);
-      setThemeScopeRev((n) => n + 1);
-      setThemeSettingsResetRev((n) => n + 1);
-      toast({ title: t("theme_settings_reset"), variant: "success", durationMs: 2200 });
-      return;
-    }
-    clearScopedThemeSettings(effectiveScope, activeScopeId, activeThemeId);
-    setThemeScopeRev((n) => n + 1);
-    setThemeSettingsResetRev((n) => n + 1);
-    reapplyAppearance();
-    toast({ title: t("theme_settings_reset"), variant: "success", durationMs: 2200 });
-  };
-
   return (
     <Sheet open={gameSettingsOpen} onOpenChange={(next) => { if (!next) void requestClose(); else setGameSettingsOpen(true); }}>
       <SheetContent side="right" closeLabel={t("close")} className="w-[min(94vw,28rem)]">
@@ -539,7 +422,7 @@ export default function GameSettingsSheet() {
                 <PanelSection
                   title={t("theme_settings")}
                   action={
-                    <Button variant="outline" size="xs" onClick={handleResetScopedThemeSettings}>
+                    <Button variant="outline" size="xs" onClick={handleResetThemeSettings}>
                       <RotateCcw aria-hidden="true" />
                       {t("theme_settings_reset")}
                     </Button>
@@ -551,7 +434,7 @@ export default function GameSettingsSheet() {
                       value={effectiveScope}
                       onValueChange={(next) => {
                         setThemeScope(next);
-                        setThemeSettingsResetRev((n) => n + 1);
+                        bumpSettingsResetRev();
                       }}
                       aria-label={t("theme_settings")}
                       size="sm"
@@ -561,11 +444,11 @@ export default function GameSettingsSheet() {
                   <SurfaceCard data-slot="game-theme-settings" className="py-1">
                     <SchemaForm
                       compact
-                      key={`${effectiveScope}:${activeScopeId ?? ""}:${activeThemeId}:${trialKey}:${themeSettingsResetRev}`}
+                      key={settingsFormKey}
                       schema={themeSchema.schema}
                       values={(effectiveThemeState?.themeSettings ?? {}) as Record<string, Json>}
                       labels={themeSchema.labels}
-                      onChange={handleScopedThemeSettingsChange}
+                      onChange={handleThemeSettingsChange}
                     />
                   </SurfaceCard>
                 </PanelSection>

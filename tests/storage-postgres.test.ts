@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import pg from "pg";
-import { createKernel, definePlugin, fail, storage, toFailure, type Step } from "#kernel";
+import { createKernel, definePlugin, storage, toFailure, type Step } from "#kernel";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { createProgram, loadWorld, resolveStorageTarget, restore, save } from "../cli/program.ts";

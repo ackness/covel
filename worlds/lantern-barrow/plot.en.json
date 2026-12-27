@@ -151,5 +151,59 @@
     "id": "ev-dead-full",
     "if": { "unquiet_dead": { "min": 4 } },
     "tell": "Footsteps and whispering choir voices press right up to the edge of your torchlight, making Agility and Insight checks harder."
+  },
+  {
+    "id": "ev-brannoc-signet",
+    "hidden": true,
+    "if": { "brannoc": { "min": 20 } },
+    "tell": "Having seen your discipline hold under barrow pressure, Brannoc Hale unwraps a dented bronze captain's watch-token from his twenty-years-past delve—notched to release the service latch behind the Hall of Lamps.",
+    "choices": [
+      {
+        "id": "take-brannoc-token",
+        "label": "Accept Brannoc's dented watch-token and swear to bring back word of his band",
+        "tell": "Brannoc closes your fingers over the cold bronze disc and gives a curt veteran's nod; the notched token can slip the quiet service latch off the Hall of Lamps without forcing bronze doors.",
+        "rewards": [
+          { "item": "Brannoc's watch-token", "about": "Notched bronze expedition token keyed to the Hall of Lamps side-latch", "count": 1 },
+          { "value": "brannoc", "by": 8 },
+          { "value": "renown", "by": 1 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-wren-votive-oil",
+    "hidden": true,
+    "if": { "wren": { "min": 25 } },
+    "tell": "Moved by your respect for the barrow's dead and Greyreed's living, Sister Wren opens her leather reliquary and offers the Order's last sealed phial of blessed dawn-oil to calm the waking tomb.",
+    "choices": [
+      {
+        "id": "accept-wren-phial",
+        "label": "Take Sister Wren's phial of blessed dawn-oil and relight a silent sconce",
+        "tell": "Gold-warm flame catches cleanly along the damp bronze bracket; the whispering choir recedes a pace into the dark, easing the barrow's alarm.",
+        "rewards": [
+          { "item": "Blessed dawn-oil phial", "about": "Consecrated Order lamp oil that steadies torches and quiets barrow shades", "count": 1 },
+          { "value": "wren", "by": 8 },
+          { "value": "barrow_alarm", "by": -1 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-mirelle-cellar-key",
+    "hidden": true,
+    "if": { "mirelle": { "min": 15 } },
+    "tell": "Once the Crooked Antler taproom empties, Mirelle Voss lays a small canvas pouch beside your mug along with a folded cellar note Lampkeeper Ysolde left the night before she climbed the barrow hill.",
+    "choices": [
+      {
+        "id": "read-ysolde-cellar-note",
+        "label": "Read Ysolde's cellar note and accept Mirelle's travel purse",
+        "tell": "Ysolde's hurried handwriting names the exact tune that pacifies the Choir Gallery and notes she saw a villager slip past the hilltop beacon before dusk.",
+        "rewards": [
+          { "item": "Ysolde's cellar note", "about": "Handwritten watch-tune verses and Ysolde's warning from the night she vanished", "count": 1 },
+          { "value": "mirelle", "by": 8 },
+          { "value": "silver", "by": 6 }
+        ]
+      }
+    ]
   }
 ]

@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { z } from "zod";
-import { canonicalLanguage, createKernel, fail, pick, toFailure, translate, type Json, type Plugin, type Texts } from "#kernel";
+import { canonicalLanguage, createKernel, fail, toFailure, translate, type Plugin, type Texts } from "#kernel";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { MAX_DATA_FILE_BYTES } from "../plugins/world-author/index.ts";
-import { commitEditablePackDir, dirIdentity, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
+import { commitEditablePackDir, dirIdentity, pickFreePackSlug, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
+export { pickFreePackSlug };
 import { findPacks, parseJson, pluginManifest, themeManifest, themesFolder, validateThemeSettings, type Packs, type ThemeSettingSpec, type ThemeSettingValue } from "./packs.ts";
-import { consent } from "./plugins.ts";
+import { consent, digestFileTable } from "./plugins.ts";
 import { limit } from "./sandbox/limits.ts";
 import { readTexts } from "./texts.ts";
 import { SENSITIVE_CONTRACTS } from "./trust.ts";
@@ -147,13 +148,6 @@ export function ensurePluginPackSlug(slug: string): string {
 export function slugifyTheme(raw: string): string {
   const s = raw.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
   return THEME_SLUG_RE.test(s) && s !== "follow" && s !== "prototype" ? s : "custom-theme";
-}
-
-export function pickFreePackSlug(packsDir: string, base: string, reserved: ReadonlySet<string> = new Set()): string {
-  const taken = new Set([...reserved, ...(existsSync(packsDir) ? readdirSync(packsDir).map((n) => n.toLowerCase()) : [])]);
-  if (!taken.has(base.toLowerCase())) return base;
-  for (let i = 2; i < 1000; i++) if (!taken.has(`${base}-${i}`.toLowerCase())) return `${base}-${i}`;
-  throw fail("conflict", "Could not choose a unique pack id");
 }
 
 /** True iff folder is a user-owned standalone theme pack inside packsDir. */
@@ -443,6 +437,18 @@ export function writeBlankThemeSnapshot(destDir: string, slug: string, lang: str
   writeFileSync(join(destDir, "theme.css"), css);
 }
 
+export function remixManifestTitle(filePath: string, cloneTexts?: Texts): void {
+  if (!cloneTexts || !existsSync(filePath)) return;
+  try {
+    const mf = parseJson(readFileSync(filePath, "utf8"), basename(filePath)) as { title?: Record<string, string> };
+    if (!mf.title) return;
+    for (const [k, v] of Object.entries(mf.title)) {
+      mf.title[k] = `${v}${translate(cloneTexts, k, "clone_suffix") ?? " (Remix)"}`;
+    }
+    writeFileSync(filePath, `${JSON.stringify(mf, null, 2)}\n`);
+  } catch {}
+}
+
 export function copyThemeSnapshot(sourceDir: string, destDir: string, cloneTexts?: Texts): void {
   mkdirSync(destDir, { recursive: true, mode: 0o700 });
   for (const name of readdirSync(sourceDir)) {
@@ -452,18 +458,7 @@ export function copyThemeSnapshot(sourceDir: string, destDir: string, cloneTexts
     if (name !== "theme.json" && name !== "theme.css" && !SAFE_THEME_ASSET.test(name)) continue;
     copyFileSync(src, join(destDir, name));
   }
-  if (cloneTexts && existsSync(join(destDir, "theme.json"))) {
-    try {
-      const mf = parseJson(readFileSync(join(destDir, "theme.json"), "utf8"), "theme.json") as { title?: Record<string, string> };
-      if (mf.title) {
-        for (const [k, v] of Object.entries(mf.title)) {
-          const suffix = translate(cloneTexts, k, "clone_suffix") ?? " (Remix)";
-          mf.title[k] = `${v}${suffix}`;
-        }
-        writeFileSync(join(destDir, "theme.json"), `${JSON.stringify(mf, null, 2)}\n`);
-      }
-    } catch {}
-  }
+  remixManifestTitle(join(destDir, "theme.json"), cloneTexts);
 }
 
 const escHtml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -556,12 +551,7 @@ export function computePluginDraftSnapshot(textFiles: ReadonlyMap<string, string
     files.set(name, bytes);
   }
   if (!files.has("index.ts")) throw new Error("Missing index.ts");
-  const hash = createHash("sha256");
-  for (const name of [...files.keys()].sort()) {
-    const bytes = files.get(name)!;
-    hash.update(JSON.stringify([name, bytes.length])).update(bytes);
-  }
-  return { files, digest: hash.digest("hex") };
+  return { files, digest: digestFileTable(files) };
 }
 
 export type PluginStaticCheck = {
@@ -574,30 +564,14 @@ export type PluginStaticCheck = {
 };
 
 function hasDefaultExport(source: string): boolean {
-  const toks: string[] = [];
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i]!, next = source[i + 1] ?? "";
-    if (/\s/.test(ch)) { i++; continue; }
-    if (ch === "/" && next === "/") { i = source.indexOf("\n", i + 2); if (i < 0) break; continue; }
-    if (ch === "/" && next === "*") { i = source.indexOf("*/", i + 2); if (i < 0) break; i += 2; continue; }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      for (i++; i < source.length; i++) { if (source[i] === "\\") i++; else if (source[i] === ch) { i++; break; } }
-      toks.push("STR"); continue;
-    }
-    if (/[A-Za-z_$]/.test(ch)) {
-      let end = i + 1;
-      while (end < source.length && /[\w$]/.test(source[end]!)) end++;
-      toks.push(source.slice(i, end)); i = end; continue;
-    }
-    toks.push(ch); i++;
-  }
+  const toks = tokenizeSource(source);
   for (let j = 0; j < toks.length - 1; j++) {
-    if (toks[j] !== "export") continue;
-    if (toks[j + 1] === "default") return true;
-    if (toks[j + 1] === "{") {
-      for (let k = j + 2; k < toks.length && toks[k] !== "}"; k++) {
-        if (toks[k] === "as" && toks[k + 1] === "default") return true;
+    if (toks[j]!.k !== "id" || toks[j]!.v !== "export") continue;
+    const next = toks[j + 1]!;
+    if (next.k === "id" && next.v === "default") return true;
+    if (next.k === "p" && next.v === "{") {
+      for (let k = j + 2; k < toks.length && !(toks[k]!.k === "p" && toks[k]!.v === "}"); k++) {
+        if (toks[k]!.k === "id" && toks[k]!.v === "as" && toks[k + 1]?.k === "id" && toks[k + 1]!.v === "default") return true;
       }
     }
   }
@@ -869,24 +843,6 @@ export function stageThemeDraft(
   } catch (err) {
     cleanup();
     throw err;
-  }
-}
-
-export async function saveThemeDraft(
-  packsDir: string,
-  slug: string,
-  baseDir: string,
-  textFiles: ReadonlyMap<string, string>,
-  staticFiles: ReadonlySet<string>,
-  opts: SavePackOpts,
-) {
-  const staged = stageThemeDraft(packsDir, slug, baseDir, textFiles, staticFiles, opts);
-  let cleanupPending = staged.cleanup;
-  try {
-    const runCommit = () => { cleanupPending = () => {}; return staged.commit(); };
-    return opts.commitWrap ? await opts.commitWrap(runCommit) : runCommit();
-  } finally {
-    cleanupPending();
   }
 }
 

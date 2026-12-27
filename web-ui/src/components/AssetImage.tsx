@@ -14,6 +14,8 @@ export function AssetImage({
   failedLabel,
   fallback,
   onLoad,
+  onError,
+  onAnimationEnd,
   "data-slot": dataSlot,
 }: {
   assetRef: string;
@@ -23,6 +25,8 @@ export function AssetImage({
   failedLabel: string;
   fallback?: ReactNode;
   onLoad?: (event: SyntheticEvent<HTMLImageElement>) => void;
+  onError?: () => void;
+  onAnimationEnd?: () => void;
   "data-slot"?: string;
 }) {
   const isAsset = isAssetId(assetRef);
@@ -34,17 +38,20 @@ export function AssetImage({
     const abort = new AbortController();
     let mounted = true;
     void waitForAsset(assetRef, abort.signal, () => mounted).then((info) => {
-      if (mounted && info) setResolved({ ref: assetRef, meta: info });
+      if (mounted && info) {
+        setResolved({ ref: assetRef, meta: info });
+        if (info.status === "failed") onError?.();
+      }
     });
     return () => {
       mounted = false;
       abort.abort();
     };
-  }, [assetRef, readyNow]);
+  }, [assetRef, readyNow, onError]);
 
   if (!isAsset) {
     const src = imageSrc(assetRef);
-    return src ? <img src={src} alt={alt} data-slot={dataSlot} onLoad={onLoad} className={className} /> : null;
+    return src ? <img src={src} alt={alt} data-slot={dataSlot} onLoad={onLoad} onError={onError} onAnimationEnd={onAnimationEnd} className={className} /> : null;
   }
 
   const meta: AssetMeta = readyNow
@@ -62,6 +69,8 @@ export function AssetImage({
         data-asset-id={assetRef}
         data-state="ready"
         onLoad={onLoad}
+        onError={onError}
+        onAnimationEnd={onAnimationEnd}
         className={cn("anim-backdrop", className)}
       />
     );

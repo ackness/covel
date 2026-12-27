@@ -94,3 +94,38 @@ export function SelectItem({ className, children, ...props }: ComponentProps<typ
     </SelectPrimitive.Item>
   );
 }
+
+export function SelectField({
+  value,
+  onValueChange,
+  options,
+  id,
+  disabled,
+  className,
+  itemClassName,
+  "aria-label": ariaLabel,
+}: {
+  value: string;
+  onValueChange: (next: string) => void;
+  options: readonly { value: string; label: string }[];
+  id?: string;
+  disabled?: boolean;
+  className?: string;
+  itemClassName?: string;
+  "aria-label"?: string;
+}) {
+  return (
+    <Select value={value} onValueChange={onValueChange} disabled={disabled}>
+      <SelectTrigger id={id} aria-label={ariaLabel} className={className}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value} className={itemClassName}>
+            {opt.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}

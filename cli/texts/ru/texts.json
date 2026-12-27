@@ -527,5 +527,11 @@
   "debug_max_records": "Лимит записей",
   "ideas_form_prompt": "Или представьте персонажа здесь...",
   "delete_world_confirm": "Удалить этот созданный мир? Существующие сохранения останутся в списке.",
-  "world_deleted": "Удалён мир: {names}"
+  "world_deleted": "Удалён мир: {names}",
+  "fetch_models": "Загрузить модели",
+  "models_found": "Моделей: {count}",
+  "browse_plugins_dir": "Каталог плагинов",
+  "browse_worlds_dir": "Каталог миров",
+  "search_worlds": "Поиск миров...",
+  "no_matching_worlds": "Подходящих миров нет"
 }

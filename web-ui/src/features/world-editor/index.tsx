@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/dialog.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { SelectField } from "@/components/ui/select.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
@@ -354,7 +354,7 @@ export default function WorldEditorDialog({
     }
   };
 
-  const handleCheck = async () => {
+  const submit = async (mode: "check" | "save") => {
     if (busyRef.current) return;
     const built = collect();
     if (!built.ok) {
@@ -365,31 +365,53 @@ export default function WorldEditorDialog({
     reqAbortRef.current?.abort();
     const ac = new AbortController();
     reqAbortRef.current = ac;
-    busyRef.current = "check";
-    setBusyAction("check");
+    busyRef.current = mode;
+    setBusyAction(mode);
     setBanner(null);
 
-    const res = await postApi<CheckRes>(
-      `/worlds/editor/${encodeURIComponent(world.id)}/check`,
-      built.payload,
-      ac.signal,
-    );
-    if (ac.signal.aborted) return;
-    busyRef.current = null;
-    setBusyAction(null);
-
-    if ("problems" in res) {
-      if (res.ok) setBanner({ tone: "success", items: [t("editor_ok")] });
-      else {
-        setBanner({ tone: "destructive", items: res.problems });
-        revealError(undefined, res.problems);
+    if (mode === "check") {
+      const res = await postApi<CheckRes>(`/worlds/editor/${encodeURIComponent(world.id)}/check`, built.payload, ac.signal);
+      if (ac.signal.aborted) return;
+      busyRef.current = null;
+      setBusyAction(null);
+      if ("problems" in res) {
+        if (res.ok) setBanner({ tone: "success", items: [t("editor_ok")] });
+        else { setBanner({ tone: "destructive", items: res.problems }); revealError(undefined, res.problems); }
+      } else {
+        const items = [res.error.message || t(res.error.code)];
+        setBanner({ tone: "destructive", items });
+        revealError(undefined, items);
       }
+      return;
+    }
+
+    const res = await postApi<SaveRes>(withLanguage(`/worlds/editor/${encodeURIComponent(world.id)}/save`, language), built.payload, ac.signal);
+    if (ac.signal.aborted) return;
+    if ("ok" in res && res.ok) {
+      try { await onSaved(res.id); }
+      catch {
+        if (!ac.signal.aborted) { busyRef.current = null; setBusyAction(null); }
+        return;
+      }
+      if (ac.signal.aborted) return;
+      toast(
+        res.reloadFailed
+          ? { title: t("studio_saved_reload_failed"), description: res.reloadError || title.trim(), variant: "warning", durationMs: 7000 }
+          : { title: t("saved"), description: title.trim(), variant: "success" },
+      );
+      busyRef.current = null;
+      onOpenChange(false);
     } else {
-      const items = [res.error.message || t(res.error.code)];
-      setBanner({ tone: "destructive", items });
+      busyRef.current = null;
+      setBusyAction(null);
+      const code = "error" in res ? res.error.code : "internal";
+      const items = "error" in res && res.error.message ? res.error.message.split("\n") : [t(code)];
+      setBanner({ tone: "destructive", items, conflict: statusOf(res) === 409 || code === "conflict" });
       revealError(undefined, items);
     }
   };
+  const handleCheck = () => submit("check");
+  const handleSave = () => submit("save");
 
   const isDirty = (): boolean => {
     if (!editorState) return false;
@@ -442,57 +464,6 @@ export default function WorldEditorDialog({
       if (!ok) return;
     }
     await loadEditor(targetLang);
-  };
-
-  const handleSave = async () => {
-    if (busyRef.current) return;
-    const built = collect();
-    if (!built.ok) {
-      setBanner({ tone: "destructive", items: [built.message] });
-      revealError(built.target);
-      return;
-    }
-    reqAbortRef.current?.abort();
-    const ac = new AbortController();
-    reqAbortRef.current = ac;
-    busyRef.current = "save";
-    setBusyAction("save");
-    setBanner(null);
-
-    const res = await postApi<SaveRes>(
-      withLanguage(`/worlds/editor/${encodeURIComponent(world.id)}/save`, language),
-      built.payload,
-      ac.signal,
-    );
-    if (ac.signal.aborted) return;
-
-    if ("ok" in res && res.ok) {
-      try {
-        await onSaved(res.id);
-      } catch {
-        if (!ac.signal.aborted) {
-          busyRef.current = null;
-          setBusyAction(null);
-        }
-        return;
-      }
-      if (ac.signal.aborted) return;
-      toast(
-        res.reloadFailed
-          ? { title: t("studio_saved_reload_failed"), description: res.reloadError || title.trim(), variant: "warning", durationMs: 7000 }
-          : { title: t("saved"), description: title.trim(), variant: "success" },
-      );
-      busyRef.current = null;
-      onOpenChange(false);
-    } else {
-      busyRef.current = null;
-      setBusyAction(null);
-      const code = "error" in res ? res.error.code : "internal";
-      const isConflict = statusOf(res) === 409 || code === "conflict";
-      const items = "error" in res && res.error.message ? res.error.message.split("\n") : [t(code)];
-      setBanner({ tone: "destructive", items, conflict: isConflict });
-      revealError(undefined, items);
-    }
   };
 
   const handleEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -581,22 +552,14 @@ export default function WorldEditorDialog({
                       onValueChange={(nextLang) => void requestReload(nextLang)}
                     />
                   ) : (
-                    <Select
+                    <SelectField
+                      aria-label={t("language")}
+                      className="h-8 w-28 text-xs"
                       value={editorState.language}
-                      onValueChange={(nextLang) => void requestReload(nextLang)}
                       disabled={busyAction !== null}
-                    >
-                      <SelectTrigger aria-label={t("language")} className="h-8 w-28 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {editorState.languages.map((code) => (
-                          <SelectItem key={code} value={code}>
-                            {code}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      options={editorState.languages.map((code) => ({ value: code, label: code }))}
+                      onValueChange={(nextLang) => void requestReload(nextLang)}
+                    />
                   )}
                 </div>
               ) : null}
@@ -636,59 +599,16 @@ export default function WorldEditorDialog({
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="editor-theme">{t("theme")}</Label>
-                    <Select value={themeId} onValueChange={setThemeId} disabled={busyAction !== null}>
-                      <SelectTrigger id="editor-theme" aria-label={t("theme")}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={DEFAULT_THEME}>{t("follow_world")}</SelectItem>
-                        {info.themes.map((th) => (
-                          <SelectItem key={th.id} value={th.id}>
-                            {th.title}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {mainPlugins.length > 1 ? (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="editor-main">{t("narrator_slot")}</Label>
-                      <Select value={chosenMain} onValueChange={handleMainChange} disabled={busyAction !== null}>
-                        <SelectTrigger id="editor-main" aria-label={t("narrator_slot")}>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {mainPlugins.map((p) => (
-                            <SelectItem key={p.id} value={p.id}>
-                              {p.title}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                  {[
+                    { id: "editor-theme", label: t("theme"), value: themeId, onChange: setThemeId, options: [{ value: DEFAULT_THEME, label: t("follow_world") }, ...info.themes.map((th) => ({ value: th.id, label: th.title }))] },
+                    ...(mainPlugins.length > 1 ? [{ id: "editor-main", label: t("narrator_slot"), value: chosenMain, onChange: handleMainChange, options: mainPlugins.map((p) => ({ value: p.id, label: p.title })) }] : []),
+                    ...(combatPlugins.length > 0 ? [{ id: "editor-combat", label: t("combat_slot"), value: activeCombat, onChange: handleCombatChange, options: [{ value: NO_COMBAT, label: t("combat_none") }, ...combatPlugins.map((p) => ({ value: p.id, label: p.title }))] }] : []),
+                  ].map((field) => (
+                    <div key={field.id} className="space-y-1.5">
+                      <Label htmlFor={field.id}>{field.label}</Label>
+                      <SelectField id={field.id} aria-label={field.label} value={field.value} options={field.options} onValueChange={field.onChange} disabled={busyAction !== null} />
                     </div>
-                  ) : null}
-
-                  {combatPlugins.length > 0 ? (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="editor-combat">{t("combat_slot")}</Label>
-                      <Select value={activeCombat} onValueChange={handleCombatChange} disabled={busyAction !== null}>
-                        <SelectTrigger id="editor-combat" aria-label={t("combat_slot")}>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={NO_COMBAT}>{t("combat_none")}</SelectItem>
-                          {combatPlugins.map((p) => (
-                            <SelectItem key={p.id} value={p.id}>
-                              {p.title}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ) : null}
+                  ))}
                 </div>
 
                 {extraPlugins.length > 0 ? (

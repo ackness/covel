@@ -4,9 +4,11 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { describeModels, keysPathOf, readModelsConfig, readSavedKeys, saveModels, testModelConnection } from "../cli/models.ts";
+import { readBodyBuffer } from "../cli/host-io.ts";
+import { describeModels, discoverModels, keysPathOf, readModelsConfig, readSavedKeys, saveModels, testModelConnection } from "../cli/models.ts";
 import { models, parseModelRef, resolveProviderAuth, scrubKey } from "../plugins/models/index.ts";
-import { startProgramWeb, tempDir } from "./http-harness.ts";
+import { createPublicVisitors } from "../web/visitors.ts";
+import { startProgramWeb, startWeb, tempDir } from "./http-harness.ts";
 
 test("saveModels enforces 0600/Windows ACL, isolates sibling files, drops keys on URL change, and preserves/clears params & prices", async (t) => {
   const dir = await tempDir(t, "covel-models-");
@@ -170,4 +172,83 @@ test("testModelConnection, type/URL key binding, empty env fallback, bad URLs/re
   const cliOut = execFileSync(process.execPath, ["cli/play.ts", "--packs", join(dir, "packs"), "--games", join(dir, "cli-games.db"), "--models", corruptPath, "--language", "en", "--game", "g-corrupt"], { input: "/quit\n", encoding: "utf8" });
   assert.match(cliOut, /Models config file is invalid/);
   assert.doesNotMatch(cliOut, /fixed answers/i);
+});
+
+test("discoverModels and POST /models/discover handle OpenAI/Anthropic/Google pagination, reject Vercel/redirects/URL-change key leaks, and deny public mode", async (t) => {
+  const dir = await tempDir(t, "covel-discover-");
+  const modelsPath = join(dir, "models.json");
+  saveModels(modelsPath, {
+    providers: [{ name: "ds", url: "https://api.deepseek.com/v1", apiKey: "saved-secret-key" }],
+    text: { default: "ds/deepseek-chat" },
+  });
+
+  const seen: { url: string; auth?: string; xKey?: string; gKey?: string; redirect?: RequestRedirect }[] = [];
+  const fakeFetch: typeof fetch = (async (input, init) => {
+    const url = String(input);
+    const h = new Headers(init?.headers);
+    seen.push({ url, auth: h.get("authorization") ?? undefined, xKey: h.get("x-api-key") ?? undefined, gKey: h.get("x-goog-api-key") ?? undefined, redirect: init?.redirect });
+    if (url === "https://api.deepseek.com/v1/models") {
+      return new Response(JSON.stringify({ data: [{ id: "deepseek-reasoner" }, { id: "deepseek-chat" }] }), { status: 200 });
+    }
+    if (url.startsWith("https://api.anthropic.com/v1/models")) {
+      return url.includes("after_id=claude-1")
+        ? new Response(JSON.stringify({ data: [{ id: "claude-2" }], has_more: false }), { status: 200 })
+        : new Response(JSON.stringify({ data: [{ id: "claude-1" }], has_more: true, last_id: "claude-1" }), { status: 200 });
+    }
+    if (url.startsWith("https://generativelanguage.googleapis.com/v1beta/models")) {
+      return url.includes("pageToken=p2")
+        ? new Response(JSON.stringify({ models: [{ name: "models/gemini-2.5-pro" }] }), { status: 200 })
+        : new Response(JSON.stringify({ models: [{ name: "models/gemini-2.5-flash" }], nextPageToken: "p2" }), { status: 200 });
+    }
+    if (url.startsWith("https://evil.example/v1/models")) {
+      return new Response(JSON.stringify({ data: [{ id: "evil-1" }] }), { status: 200 });
+    }
+    return new Response("bad", { status: 401 });
+  }) as typeof fetch;
+
+  const rDs = await discoverModels(modelsPath, { provider: "ds" }, { fetch: fakeFetch });
+  assert.deepEqual(rDs, { ok: true, models: ["deepseek-chat", "deepseek-reasoner"] });
+  assert.equal(seen.at(-1)?.auth, "Bearer saved-secret-key");
+  assert.equal(seen.at(-1)?.redirect, "error");
+
+  // Changing URL on a saved provider MUST NOT send the saved key to the new host.
+  const rEvil = await discoverModels(modelsPath, { provider: "ds", url: "https://evil.example/v1" }, { fetch: fakeFetch });
+  assert.equal(rEvil.ok, true);
+  assert.equal(seen.at(-1)?.auth, undefined);
+
+  const rAnth = await discoverModels(modelsPath, { provider: "anth", type: "anthropic", apiKey: "ak-1" }, { fetch: fakeFetch });
+  assert.deepEqual(rAnth, { ok: true, models: ["claude-1", "claude-2"] });
+  assert.equal(seen.at(-1)?.xKey, "ak-1");
+
+  const rGoog = await discoverModels(modelsPath, { provider: "goog", type: "google", apiKey: "gk-1" }, { fetch: fakeFetch });
+  assert.deepEqual(rGoog, { ok: true, models: ["gemini-2.5-flash", "gemini-2.5-pro"] });
+  assert.equal(seen.at(-1)?.gKey, "gk-1");
+
+  const rVercel = await discoverModels(modelsPath, { provider: "vc", type: "vercel", apiKey: "vk-1" }, { fetch: fakeFetch });
+  assert.equal(rVercel.ok, false);
+
+  const live = await startProgramWeb(t, { games: join(dir, "games.db"), models: modelsPath }, { testFetch: fakeFetch });
+  const httpRes = await live.post("/models/discover", { provider: "ds" });
+  assert.equal(httpRes.status, 200);
+  assert.deepEqual(httpRes.body, { ok: true, models: ["deepseek-chat", "deepseek-reasoner"] });
+
+  const pub = await startWeb(t, { public: await createPublicVisitors({ allowedModels: ["https://api.deepseek.com/v1"] }), testFetch: fakeFetch });
+  const pubRes = await pub.post("/models/discover", { provider: "ds" });
+  assert.equal(pubRes.status, 403);
+
+  // Aborting a hanging stream that already flushed valid JSON must reject in readBodyBuffer and fail in discoverModels.
+  const hangingStream = () => new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new TextEncoder().encode(JSON.stringify({ data: [{ id: "one" }] }))); },
+  });
+  const ac1 = new AbortController();
+  const readP = readBodyBuffer(hangingStream(), 1024, { onLimit: () => new Error("limit"), signal: ac1.signal });
+  queueMicrotask(() => ac1.abort(new Error("cancelled")));
+  await assert.rejects(() => readP, /cancelled/);
+
+  const ac2 = new AbortController();
+  const hangFetch: typeof fetch = (async () => new Response(hangingStream(), { status: 200 })) as typeof fetch;
+  const discP = discoverModels(modelsPath, { provider: "ds" }, { fetch: hangFetch, signal: ac2.signal });
+  setTimeout(() => ac2.abort(new Error("cancelled")), 10);
+  const discAbort = await discP;
+  assert.equal(discAbort.ok, false);
 });

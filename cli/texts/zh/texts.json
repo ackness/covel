@@ -527,5 +527,11 @@
   "debug_max_records": "保留条数上限",
   "ideas_form_prompt": "或直接在此用一句话介绍你的角色……",
   "delete_world_confirm": "确定删除这个自创世界吗？该世界已有的存档不会被自动删除。",
-  "world_deleted": "已删除 {names}"
+  "world_deleted": "已删除 {names}",
+  "fetch_models": "获取模型",
+  "models_found": "已获取 {count} 个模型",
+  "browse_plugins_dir": "浏览插件目录",
+  "browse_worlds_dir": "浏览世界目录",
+  "search_worlds": "搜索世界……",
+  "no_matching_worlds": "没有匹配的世界"
 }

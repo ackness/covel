@@ -21,9 +21,18 @@ export function trustFile(games: string) {
   return { path, trusted };
 }
 
+/** Hashes a plugin file table binding sorted paths, byte lengths, and contents. */
+export function digestFileTable(files: ReadonlyMap<string, Buffer>): string {
+  const hash = createHash("sha256");
+  for (const name of [...files.keys()].sort()) {
+    const bytes = files.get(name)!;
+    hash.update(JSON.stringify([name, bytes.length])).update(bytes);
+  }
+  return hash.digest("hex");
+}
+
 /** Bind names and lengths too, so no change in where one module ends and the next begins goes unnoticed. */
 export function snapshot(folder: string) {
-  const hash = createHash("sha256");
   let size = 0;
   const files = new Map<string, Buffer>();
   for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
@@ -40,11 +49,7 @@ export function snapshot(folder: string) {
     files.set(name, bytes);
   }
   if (!files.has("index.ts")) throw new Error("Missing index.ts");
-  for (const name of [...files.keys()].sort()) {
-    const bytes = files.get(name)!;
-    hash.update(JSON.stringify([name, bytes.length])).update(bytes);
-  }
-  return { files, digest: hash.digest("hex") };
+  return { files, digest: digestFileTable(files) };
 }
 
 export function trustHint({ id, folder }: { id: string; folder: string }, games: string) {

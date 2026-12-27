@@ -52,7 +52,7 @@ body:not(:has(.game)) .covel-backdrop-img { opacity: 0.1; }
   [data-slot="home-hero"]:has([data-slot="home-hero-media"]) { flex-direction: row-reverse; align-items: center; gap: 2rem; }
   [data-slot="home-hero-media"] { width: 24rem; flex-shrink: 0; }
 }
-[data-slot="home-worlds"] [data-slot="world-card"] { border-radius: var(--radius-sm); border-inline-start: 2px solid var(--line-strong); }
+[data-slot="home-worlds"] [data-slot="world-card"] { border: 1px solid var(--line); border-inline-start: 2px solid var(--line-strong); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--surface) 78%, transparent); padding: 0.45rem; }
 [data-slot="home-worlds"] [data-slot="world-card"][aria-pressed="true"] { border-inline-start-color: var(--accent); }
 [data-slot="home-saves"] [data-slot="save-row"] { border-inline-start: 2px solid var(--accent-2); border-radius: var(--radius-sm); }
 [data-slot="story-feed"] > div { position: relative; padding-inline-start: 1.75rem; border-inline-start: 2px solid color-mix(in srgb, var(--line-strong) 70%, transparent); }

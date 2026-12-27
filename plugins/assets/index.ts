@@ -278,6 +278,7 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
       reloadIndex();
       const tagNeedle = filter?.tag?.trim().toLowerCase();
       const items = [...records.values()]
+        .reverse()
         .filter((i) => (!filter?.gameId || i.gameId === filter.gameId) && (!filter?.kind || i.kind === filter.kind) && (!filter?.status || i.status === filter.status) && (!tagNeedle || Boolean(i.tags?.some((t) => t.toLowerCase() === tagNeedle))))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .map((i) => ({ ...i }));

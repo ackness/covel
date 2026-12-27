@@ -1,7 +1,9 @@
 # Git, IDE, and local tooling
 .git
 .github
-.claude
+.claude/**
+!.claude/skills/create-world/SKILL.md
+!.claude/skills/create-plugin/SKILL.md
 .codex
 .cursor
 .windsurf
@@ -19,10 +21,16 @@ site
 desktop
 tests
 playtests
-docs
+docs/**
+!docs/authors.md
+!docs/themes.md
 dev
 scripts
-templates
+templates/**
+!templates/world
+!templates/world/**
+!templates/plugin
+!templates/plugin/**
 
 # Runtime asset/media folders (preserve source plugins/assets)
 **/media

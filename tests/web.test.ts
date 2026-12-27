@@ -487,7 +487,9 @@ test("shared UI helpers: proposalCards, parseInline, initialWorld, selective app
   assert.deepEqual(plot?.rows, [{ name: "\u6761\u4ef6 / tide", value: "high" }]);
   assert.equal(entry.id, "p-1");
   const ja: Start = await (await fetch(`${base}/start?language=ja`)).json();
-  assert.equal(ja.plugins.find((p) => p.id === "official.sheet")?.labels["settings.values.start"], "Starting value");
+  assert.equal(ja.plugins.find((p) => p.id === "official.sheet")?.labels["settings.values.start"], "\u521d\u671f\u5024");
+  const fr: Start = await (await fetch(`${base}/start?language=fr`)).json();
+  assert.equal(fr.plugins.find((p) => p.id === "official.sheet")?.labels["settings.values.start"], "Starting value");
 
   // parseInline + zero raw HTML sink audit across web/shared and web-ui/src.
   assert.deepEqual(

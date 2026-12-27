@@ -61,7 +61,7 @@ body:has(.game) [data-slot="backdrop"] { display: block; }
 [data-slot="home-hero"] { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; padding-inline: 0; }
 [data-slot="home-hero-media"] { display: none; }
 [data-slot="home-hero"] h1 { font-family: var(--display); font-size: clamp(2.1rem, 4.8vw, 3.2rem); letter-spacing: 0.01em; }
-[data-slot="home-worlds"] [data-slot="world-card"] { background: color-mix(in srgb, var(--surface) 78%, transparent); backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--card-shadow); }
+[data-slot="home-worlds"] [data-slot="world-card"] { background: color-mix(in srgb, var(--surface) 78%, transparent); backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--card-shadow); padding: 0.45rem; }
 [data-slot="home-saves"] [data-slot="save-row"] { background: color-mix(in srgb, var(--surface) 74%, transparent); backdrop-filter: blur(12px); border-radius: var(--radius); border: 1px solid var(--line); }
 html[data-theme="breeze-stage"] .game { background: linear-gradient(180deg, color-mix(in srgb, var(--ground) var(--theme-scrim), transparent), color-mix(in srgb, var(--ground) calc(var(--theme-scrim) + 26%), transparent)); }
 .game:not(.in-stage) [data-slot="reading-column"] { background: var(--surface); backdrop-filter: var(--blur); box-shadow: var(--shadow); }

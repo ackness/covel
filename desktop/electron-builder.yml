@@ -23,6 +23,7 @@ extraResources:
     to: app-server
     filter:
       - "**/*"
+      - ".claude/**/*"
       - "!**/node_modules/**"
   - from: staging/app-server/node_modules
     to: app-server/node_modules

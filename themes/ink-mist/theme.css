@@ -53,7 +53,7 @@ body:not(:has(.game)) .covel-backdrop-img { opacity: 0.14; }
 [data-slot="home-hero-media"] { display: block; border-radius: 0; }
 [data-slot="home-hero"] { background: transparent; border: 0; border-bottom: 1px solid var(--line-strong); border-radius: 0; box-shadow: none; backdrop-filter: none; padding-inline: 0; }
 [data-slot="home-hero"] h1 { font-size: clamp(2rem, 4.6vw, 2.9rem); font-weight: 700; letter-spacing: 0.025em; }
-[data-slot="home-worlds"] [data-slot="world-card"] { border: 0; border-bottom: 1px solid var(--line); border-inline-start: 2px solid transparent; border-radius: 0; background: transparent; box-shadow: none; }
+[data-slot="home-worlds"] [data-slot="world-card"] { border: 0; border-bottom: 1px solid var(--line); border-inline-start: 2px solid transparent; border-radius: 0; background: transparent; box-shadow: none; padding: 0.6rem 0.75rem; }
 [data-slot="home-worlds"] [data-slot="world-card"][aria-pressed="true"] { border-inline-start-color: var(--accent); background: var(--hover-bg); }
 [data-slot="home-saves"] [data-slot="save-row"] { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
 @media (min-width: 64rem) {

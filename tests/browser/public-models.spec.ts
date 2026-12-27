@@ -14,7 +14,6 @@ import {
   sendAnswer,
   startDemoGame,
   startMockAiServer,
-  waitForState,
   waitUntil,
   type DemoServer,
 } from "./harness.ts";

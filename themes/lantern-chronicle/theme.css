@@ -56,7 +56,7 @@ html[data-mode="light"][data-theme-tone="moss"] { --accent: #3b6b4c; --accent-2:
 body:has(.game) [data-slot="backdrop"] { display: none; }
 body:not(:has(.game)) .covel-backdrop-img, [data-slot="home-backdrop"] { opacity: 0.44; }
 [data-slot="home-hero"] { background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(10px); padding-inline: clamp(1.25rem, 3vw, 2rem); }
-[data-slot="home-worlds"] [data-slot="world-card"] { border: 1px solid var(--line-strong); box-shadow: var(--card-shadow); background: linear-gradient(180deg, color-mix(in srgb, var(--raised) 92%, var(--accent) 4%), var(--surface)); }
+[data-slot="home-worlds"] [data-slot="world-card"] { border: 1px solid var(--line-strong); box-shadow: var(--card-shadow); background: linear-gradient(180deg, color-mix(in srgb, var(--raised) 92%, var(--accent) 4%), var(--surface)); padding: 0.45rem; }
 [data-slot="home-saves"] [data-slot="save-row"] { border-bottom: 1px solid var(--line); border-inline-start: 2px solid var(--accent); }
 [data-slot="home-hero"] h1, [data-slot="side-card"] h2, [data-slot="relations-graph"] h2 { font-family: var(--display); letter-spacing: 0.025em; }
 [data-slot="said-block"] { border-inline-start: 3px solid var(--accent); border-radius: var(--radius-sm); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 18%, transparent); }

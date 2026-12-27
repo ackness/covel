@@ -20,9 +20,9 @@ import { inspectStudioSchema, listStudioGuides, readStudioGuide } from "./studio
 import { buildDraftFilesBlock, buildWorldInspectorPanels, type StudioPanelItem } from "./studio-preview.ts";
 import {
   copyPluginSnapshot, copyThemeSnapshot, ensurePluginPackSlug, ensureThemeSlug, isAllowedPluginDraftPath,
-  isEditablePluginPack, isEditableThemePack, packFolderVersion, pickFreePackSlug, renderThemePreviewHtml,
-  runPluginDryRun, slugifyTheme, stagePluginDraft, stageThemeDraft, validatePluginDraftStatic, validateThemeDraft,
-  writeBlankPluginSnapshot, writeBlankThemeSnapshot,
+  isEditablePluginPack, isEditableThemePack, packFolderVersion, pickFreePackSlug, remixManifestTitle,
+  renderThemePreviewHtml, runPluginDryRun, slugifyTheme, stagePluginDraft, stageThemeDraft,
+  validatePluginDraftStatic, validateThemeDraft, writeBlankPluginSnapshot, writeBlankThemeSnapshot,
 } from "./studio-packs.ts";
 import type { EditablePackCommitResult } from "./install.ts";
 import { readTexts } from "./texts.ts";
@@ -246,6 +246,18 @@ export async function createStudioManager(options: StudioManagerOptions) {
 
   const guideCatalogText = listStudioGuides().map((g) => `- ${g.id}: ${g.title} [${g.sections.slice(0, 6).join(", ")}]`).join("\n");
 
+  const withTempWorld = async <T>(meta: StudioMeta, text: Map<string, string>, fn: (tmp: { root: string; folder: string }) => Promise<T>): Promise<T> => {
+    const tmp = materializeTempWorld(meta.slug, baseDirOf(meta.sessionId), text);
+    try { return await fn(tmp); } finally { tmp.cleanup(); }
+  };
+  const openTempGame = async (meta: StudioMeta, tmp: { root: string; folder: string }, language: string, id: string, useRealModel = false) => {
+    const lang = canonicalLanguage(language);
+    const { start } = await loadWorld(tmp.folder, lang, [], mergeTempWorld(meta.slug, tmp.root));
+    const tempKernel = createKernel({ plugins: [storageMemory(), useRealModel ? makeLiveModel() : modelDemo(), ...builtinLoaded.plugins], texts: builtinLoaded.texts });
+    const game = await tempKernel.create({ id, ...start, first: undefined, language: lang });
+    return { game, start, lang };
+  };
+
   const runPreview = async (meta: StudioMeta, patches: readonly StudioPatch[], language: string): Promise<StudioPreviewResult> => {
     const { text, binaries } = overlayTextFiles(baseDirOf(meta.sessionId), meta.kind, patches);
     const fileCount = text.size + binaries.length;
@@ -258,8 +270,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
       const localizedSettings = localizeThemeSettings(checked.manifest?.settings, language) as Record<string, Json> | undefined;
       return {
         status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: checked.problems, plugins: [], fileCount,
-        themeModes: checked.manifest?.modes ?? ["dark"],
-        ...(localizedSettings ? { themeSettings: localizedSettings } : {}),
+        themeModes: checked.manifest?.modes ?? ["dark"], ...(localizedSettings ? { themeSettings: localizedSettings } : {}),
       };
     }
 
@@ -268,9 +279,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
       const checked = validatePluginDraftStatic(text);
       return {
         status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: checked.problems, plugins: [], fileCount,
-        ...(checked.digest ? { digest: checked.digest } : {}),
-        uses: checked.uses,
-        sensitive: checked.sensitive,
+        ...(checked.digest ? { digest: checked.digest } : {}), uses: checked.uses, sensitive: checked.sensitive,
       };
     }
 
@@ -293,113 +302,78 @@ export async function createStudioManager(options: StudioManagerOptions) {
       return out;
     }
 
-    const tmp = materializeTempWorld(meta.slug, baseDirOf(meta.sessionId), text);
     try {
-      const lang = canonicalLanguage(language);
-      const { start } = await loadWorld(tmp.folder, lang, [], mergeTempWorld(meta.slug, tmp.root));
-      const previewKernel = createKernel({ plugins: [storageMemory(), modelDemo(), ...builtinLoaded.plugins], texts: builtinLoaded.texts });
-      const previewGame = await previewKernel.create({ id: "studio-preview", ...start, first: undefined, language: lang });
-      const rawViews = await previewGame.views();
-      const status = rawViews.filter((v) => v.place === "status").map((v) => ({ plugin: v.plugin, block: previewGame.render(v, lang) as Json }));
-      const livePanel = rawViews.filter((v) => v.place === "panel").map((v) => ({ plugin: v.plugin, block: previewGame.render(v, lang) as Json }));
-      const inspector = buildWorldInspectorPanels({
-        manifest,
-        settings: start.settings,
-        lang,
-        existingPanelPlugins: new Set(livePanel.map((p) => p.plugin)),
-        t: tStudio,
-      });
-      const byPlugin = new Map<string, StudioPanelItem[]>();
-      for (const item of [...livePanel, ...inspector.filter((p) => p.plugin !== "official.studio")]) {
-        const list = byPlugin.get(item.plugin);
-        if (list) list.push(item);
-        else byPlugin.set(item.plugin, [item]);
-      }
-      const orderedIds = [...new Set([manifest.main, ...byPlugin.keys()])];
-      const panel: StudioPanelItem[] = [
-        ...inspector.filter((p) => p.plugin === "official.studio"),
-        filesCard,
-        ...orderedIds.flatMap((id) => byPlugin.get(id) ?? []),
-      ];
-      let relData: StudioPreviewResult["relations"] = EMPTY_RELATIONS;
-      const relationsPlugin = previewGame.plugins().find((p) => p.on && p.provides.includes("relations@1"))?.id;
-      if (relationsPlugin) {
-        const relRes = await previewGame.call("relations@1/list", null);
-        if (relRes.ok && relRes.value && typeof relRes.value === "object" && "nodes" in relRes.value) {
-          relData = relRes.value as StudioPreviewResult["relations"];
+      return await withTempWorld(meta, text, async (tmp) => {
+        const { game: previewGame, start, lang } = await openTempGame(meta, tmp, language, "studio-preview");
+        const rawViews = await previewGame.views();
+        const status = rawViews.filter((v) => v.place === "status").map((v) => ({ plugin: v.plugin, block: previewGame.render(v, lang) as Json }));
+        const livePanel = rawViews.filter((v) => v.place === "panel").map((v) => ({ plugin: v.plugin, block: previewGame.render(v, lang) as Json }));
+        const inspector = buildWorldInspectorPanels({ manifest, settings: start.settings, lang, existingPanelPlugins: new Set(livePanel.map((p) => p.plugin)), t: tStudio });
+        const byPlugin = new Map<string, StudioPanelItem[]>();
+        for (const item of [...livePanel, ...inspector.filter((p) => p.plugin !== "official.studio")]) {
+          const list = byPlugin.get(item.plugin);
+          if (list) list.push(item); else byPlugin.set(item.plugin, [item]);
         }
-      }
-      const out: StudioPreviewResult = {
-        status, panel, relations: relData, ...(relationsPlugin ? { relationsPlugin } : {}),
-        problems: [], plugins: manifest.plugins, fileCount,
-      };
-      if (previewCache.size >= MAX_PREVIEW_CACHE) previewCache.delete(previewCache.keys().next().value!);
-      previewCache.set(cacheKey, out);
-      return out;
+        const orderedIds = [...new Set([manifest.main, ...byPlugin.keys()])];
+        const panel: StudioPanelItem[] = [...inspector.filter((p) => p.plugin === "official.studio"), filesCard, ...orderedIds.flatMap((id) => byPlugin.get(id) ?? [])];
+        let relData: StudioPreviewResult["relations"] = EMPTY_RELATIONS;
+        const relationsPlugin = previewGame.plugins().find((p) => p.on && p.provides.includes("relations@1"))?.id;
+        if (relationsPlugin) {
+          const relRes = await previewGame.call("relations@1/list", null);
+          if (relRes.ok && relRes.value && typeof relRes.value === "object" && "nodes" in relRes.value) relData = relRes.value as StudioPreviewResult["relations"];
+        }
+        const out: StudioPreviewResult = { status, panel, relations: relData, ...(relationsPlugin ? { relationsPlugin } : {}), problems: [], plugins: manifest.plugins, fileCount };
+        if (previewCache.size >= MAX_PREVIEW_CACHE) previewCache.delete(previewCache.keys().next().value!);
+        previewCache.set(cacheKey, out);
+        return out;
+      });
     } catch (err) {
       return { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: [toFailure(err).message], plugins: manifest.plugins, fileCount };
-    } finally {
-      tmp.cleanup();
+    }
+  };
+
+  const checkWorldSnapshot = async (meta: StudioMeta, text: Map<string, string>): Promise<{ ok: boolean; problems: string[] }> => {
+    const parsed = parseWorldDraft(text);
+    if (!parsed.pack) return { ok: false, problems: parsed.problems };
+    const preErrs = precheckPack(parsed.pack, builtinPacks);
+    if (preErrs.length > 0) return { ok: false, problems: preErrs };
+    try {
+      return await withTempWorld(meta, text, async (tmp) => {
+        const single = findPacks({ packs: tmp.root });
+        if (single.errors.size > 0 || !single.worlds.has(meta.slug)) {
+          return { ok: false, problems: [...single.errors.values()].map((m) => m.replaceAll(tmp.root, "<draft>")) };
+        }
+        const { problems } = await checkPack({ ...builtinPacks, worlds: new Map([...builtinPacks.worlds, [meta.slug, single.worlds.get(meta.slug)!]]) }, tmp.folder);
+        return { ok: problems.length === 0, problems: problems.map((m) => m.replaceAll(tmp.root, "<draft>")) };
+      });
+    } catch (err) {
+      return { ok: false, problems: [toFailure(err).message] };
     }
   };
 
   const runFullCheck = async (meta: StudioMeta, patches: readonly StudioPatch[]): Promise<{ ok: boolean; problems: string[] }> => {
     const { text, binaries } = overlayTextFiles(baseDirOf(meta.sessionId), meta.kind, patches);
-    if (meta.kind === "theme") {
-      const checked = validateThemeDraft(text, new Set(binaries.map((b) => b.path)));
-      return { ok: checked.ok, problems: checked.problems };
-    }
-    if (meta.kind === "plugin") {
-      const checked = validatePluginDraftStatic(text);
-      return { ok: checked.ok, problems: checked.problems };
-    }
-    const parsed = parseWorldDraft(text);
-    if (!parsed.pack) return { ok: false, problems: parsed.problems };
-    const preErrs = precheckPack(parsed.pack, builtinPacks);
-    if (preErrs.length > 0) return { ok: false, problems: preErrs };
-    const tmp = materializeTempWorld(meta.slug, baseDirOf(meta.sessionId), text);
-    try {
-      const single = findPacks({ packs: tmp.root });
-      if (single.errors.size > 0 || !single.worlds.has(meta.slug)) {
-        return { ok: false, problems: [...single.errors.values()].map((m) => m.replaceAll(tmp.root, "<draft>")) };
-      }
-      const merged = { ...builtinPacks, worlds: new Map([...builtinPacks.worlds, [meta.slug, single.worlds.get(meta.slug)!]]) };
-      const { problems } = await checkPack(merged, tmp.folder);
-      return { ok: problems.length === 0, problems: problems.map((m) => m.replaceAll(tmp.root, "<draft>")) };
-    } catch (err) {
-      return { ok: false, problems: [toFailure(err).message] };
-    } finally {
-      tmp.cleanup();
-    }
+    if (meta.kind === "theme") { const c = validateThemeDraft(text, new Set(binaries.map((b) => b.path))); return { ok: c.ok, problems: c.problems }; }
+    if (meta.kind === "plugin") { const c = validatePluginDraftStatic(text); return { ok: c.ok, problems: c.problems }; }
+    return checkWorldSnapshot(meta, text);
   };
 
   const runPlaytest = async (meta: StudioMeta, patches: readonly StudioPatch[], language: string, useRealModel?: boolean) => {
     if (meta.kind !== "world") return { ok: false, opening: "", problems: ["Playtest is only available for world drafts"] };
-    const checked = await runFullCheck(meta, patches);
-    if (!checked.ok) return { ok: false, opening: "", problems: checked.problems };
     const { text } = overlayTextFiles(baseDirOf(meta.sessionId), "world", patches);
-    const tmp = materializeTempWorld(meta.slug, baseDirOf(meta.sessionId), text);
+    const checked = await checkWorldSnapshot(meta, text);
+    if (!checked.ok) return { ok: false, opening: "", problems: checked.problems };
     try {
-      const lang = canonicalLanguage(language);
-      const { start } = await loadWorld(tmp.folder, lang, [], mergeTempWorld(meta.slug, tmp.root));
-      const testKernel = createKernel({
-        plugins: [storageMemory(), useRealModel ? makeLiveModel() : modelDemo(), ...builtinLoaded.plugins],
-        texts: builtinLoaded.texts,
+      return await withTempWorld(meta, text, async (tmp) => {
+        const { game: testGame, lang } = await openTempGame(meta, tmp, language, "studio-playtest", useRealModel);
+        const res = await testGame.resume();
+        if (res && !res.ok) return { ok: false, opening: "", problems: [res.error.message] };
+        const opening = testGame.steps().flatMap((s) => s.shows.map((sh) => testGame.render(sh, lang)))
+          .filter((b): b is { type: "text"; text: string } => b.type === "text").map((b) => b.text).join("\n\n").trim();
+        return { ok: true, opening: opening || "(opening succeeded with no prose)", problems: [] };
       });
-      const testGame = await testKernel.create({ id: "studio-playtest", ...start, first: undefined, language: lang });
-      const res = await testGame.resume();
-      if (res && !res.ok) return { ok: false, opening: "", problems: [res.error.message] };
-      const opening = testGame.steps()
-        .flatMap((s) => s.shows.map((sh) => testGame.render(sh, lang)))
-        .filter((b): b is { type: "text"; text: string } => b.type === "text")
-        .map((b) => b.text)
-        .join("\n\n")
-        .trim();
-      return { ok: true, opening: opening || "(opening succeeded with no prose)", problems: [] };
     } catch (err) {
       return { ok: false, opening: "", problems: [toFailure(err).message] };
-    } finally {
-      tmp.cleanup();
     }
   };
 
@@ -500,81 +474,67 @@ export async function createStudioManager(options: StudioManagerOptions) {
     const assertFreeSlug = (slug: string, label: string) => {
       if (readdirSync(root).some((n) => n.toLowerCase() === slug.toLowerCase())) throw fail("conflict", `${label} "${slug}" already exists`);
     };
+    const needSource = (verb: string) => {
+      if (!input.sourceSlug) throw fail("invalid_input", `sourceSlug is required when ${verb} a ${input.kind}`);
+      return input.sourceSlug;
+    };
+    const resolveNewSlug = (ensure: (s: string) => string, slugify: (s: string) => string, fallback: string, reserved: ReadonlySet<string>, label: string) => {
+      const slug = input.slug ? ensure(slugify(input.slug)) : pickFreePackSlug(root, fallback, reserved);
+      assertFreeSlug(slug, label);
+      return slug;
+    };
 
-    if (input.kind === "world") {
-      if (input.mode === "edit") {
-        if (!input.sourceSlug) throw fail("invalid_input", "sourceSlug is required when editing an existing world");
-        targetSlug = ensureSlug(input.sourceSlug);
-        const entry = packs.worlds.get(targetSlug);
-        if (!entry || !isEditableWorldPack(entry.folder, root)) throw fail("not_allowed", `World "${targetSlug}" is not an editable user pack`);
-        sourceFolder = entry.folder; sourceSlug = targetSlug; targetMode = "update";
-        expectedVersion = worldPackVersion(root, targetSlug);
-      } else if (input.mode === "clone") {
-        if (!input.sourceSlug) throw fail("invalid_input", "sourceSlug is required when cloning a world");
-        const src = packs.worlds.get(input.sourceSlug);
-        if (!src) throw fail("not_found", `World "${input.sourceSlug}" not found`);
-        sourceFolder = src.folder; sourceSlug = src.id;
-        targetSlug = input.slug ? ensureSlug(slugifyWorld(input.slug)) : pickFreePackSlug(root, `${src.id}-custom`, new Set([...builtinWorlds, ...activeDraftSlugs]));
-        assertFreeSlug(targetSlug, "World pack");
-      } else {
-        targetSlug = input.slug ? ensureSlug(slugifyWorld(input.slug)) : pickFreePackSlug(root, "new-world", new Set([...builtinWorlds, ...activeDraftSlugs]));
-        assertFreeSlug(targetSlug, "World pack");
-      }
-    } else if (input.kind === "theme") {
-      if (input.mode === "edit") {
-        if (!input.sourceSlug) throw fail("invalid_input", "sourceSlug is required when editing a theme");
-        targetSlug = ensureThemeSlug(input.sourceSlug);
-        const entry = packs.themes.get(targetSlug);
-        if (!entry || !isEditableThemePack(entry.folder, root)) throw fail("not_allowed", `Theme "${targetSlug}" is not an editable user pack`);
-        sourceFolder = entry.folder; sourceSlug = targetSlug; targetMode = "update";
-        expectedVersion = packFolderVersion(root, targetSlug);
-      } else if (input.mode === "clone") {
-        if (!input.sourceSlug) throw fail("invalid_input", "sourceSlug is required when cloning a theme");
-        const src = packs.themes.get(input.sourceSlug);
-        if (!src) throw fail("not_found", `Theme "${input.sourceSlug}" not found`);
-        sourceFolder = src.folder; sourceSlug = src.id;
-        targetSlug = input.slug ? ensureThemeSlug(slugifyTheme(input.slug)) : pickFreePackSlug(root, slugifyTheme(`${src.id}-custom`), new Set([...builtinThemes, ...activeDraftSlugs]));
-        assertFreeSlug(targetSlug, "Theme pack");
-      } else {
-        targetSlug = input.slug ? ensureThemeSlug(slugifyTheme(input.slug)) : pickFreePackSlug(root, "custom-theme", new Set([...builtinThemes, ...activeDraftSlugs]));
-        assertFreeSlug(targetSlug, "Theme pack");
-      }
-    } else {
+    if (input.kind === "plugin") {
       if (input.mode === "clone") throw fail("not_allowed", "Plugin cloning is not supported; create a new plugin or edit an existing pack");
       if (input.mode === "edit") {
-        if (!input.sourceSlug) throw fail("invalid_input", "sourceSlug is required when editing a plugin");
-        const byId = packs.plugins.get(input.sourceSlug);
-        const candidateFolder = byId ? byId.folder : join(root, ensurePluginPackSlug(input.sourceSlug));
-        if (!isEditablePluginPack(candidateFolder, root)) throw fail("not_allowed", `Plugin "${input.sourceSlug}" is not an editable user pack`);
+        const srcId = needSource("editing");
+        const byId = packs.plugins.get(srcId);
+        const candidateFolder = byId ? byId.folder : join(root, ensurePluginPackSlug(srcId));
+        if (!isEditablePluginPack(candidateFolder, root)) throw fail("not_allowed", `Plugin "${srcId}" is not an editable user pack`);
         targetSlug = basename(candidateFolder);
         sourceFolder = candidateFolder; sourceSlug = byId?.id ?? targetSlug; targetMode = "update";
         expectedVersion = packFolderVersion(root, targetSlug);
       } else {
-        targetSlug = input.slug ? ensurePluginPackSlug(slugifyWorld(input.slug)) : pickFreePackSlug(root, "custom-plugin", activeDraftSlugs);
-        assertFreeSlug(targetSlug, "Plugin pack");
+        targetSlug = resolveNewSlug(ensurePluginPackSlug, slugifyWorld, "custom-plugin", activeDraftSlugs, "Plugin pack");
+      }
+    } else {
+      const isWorld = input.kind === "world";
+      const map = isWorld ? packs.worlds : packs.themes;
+      const ensure = isWorld ? ensureSlug : ensureThemeSlug;
+      const slugify = isWorld ? slugifyWorld : slugifyTheme;
+      const isEditable = isWorld ? isEditableWorldPack : isEditableThemePack;
+      const versionOf = isWorld ? worldPackVersion : packFolderVersion;
+      const reserved = new Set([...(isWorld ? builtinWorlds : builtinThemes), ...activeDraftSlugs]);
+      const label = isWorld ? "World pack" : "Theme pack";
+      const cap = isWorld ? "World" : "Theme";
+      if (input.mode === "edit") {
+        targetSlug = ensure(needSource("editing"));
+        const entry = map.get(targetSlug);
+        if (!entry || !isEditable(entry.folder, root)) throw fail("not_allowed", `${cap} "${targetSlug}" is not an editable user pack`);
+        sourceFolder = entry.folder; sourceSlug = targetSlug; targetMode = "update";
+        expectedVersion = versionOf(root, targetSlug);
+      } else if (input.mode === "clone") {
+        const src = map.get(needSource("cloning"));
+        if (!src) throw fail("not_found", `${cap} "${input.sourceSlug}" not found`);
+        sourceFolder = src.folder; sourceSlug = src.id;
+        targetSlug = resolveNewSlug(ensure, slugify, isWorld ? `${src.id}-custom` : slugifyTheme(`${src.id}-custom`), reserved, label);
+      } else {
+        targetSlug = resolveNewSlug(ensure, slugify, isWorld ? "new-world" : "custom-theme", reserved, label);
       }
     }
 
     const sessionId = shortId(`studio-${targetSlug}`, (id) => existingIds.has(id) || existsSync(join(studioRoot, id)));
     const baseDir = baseDirOf(sessionId);
+    const cloneTexts = input.mode === "clone" ? studioTexts["official.studio"] : undefined;
     if (input.kind === "world") {
       if (sourceFolder) {
         copyWorldSnapshot(sourceFolder, baseDir, input.mode === "clone" && sourceSlug ? { from: sourceSlug, to: targetSlug } : undefined);
-        if (input.mode === "clone") {
-          try {
-            const mf = parseJson(readFileSync(join(baseDir, "world.json"), "utf8"), "world.json") as { title?: Record<string, string> };
-            if (mf.title) {
-              const stTexts = studioTexts["official.studio"] ?? {};
-              for (const [k, v] of Object.entries(mf.title)) mf.title[k] = `${v}${translate(stTexts, k, "clone_suffix") ?? " (Remix)"}`;
-              writeFileSync(join(baseDir, "world.json"), `${JSON.stringify(mf, null, 2)}\n`);
-            }
-          } catch {}
-        }
+        remixManifestTitle(join(baseDir, "world.json"), cloneTexts);
       } else {
         writeBlankWorldSnapshot(baseDir, targetSlug, lang, input.gameplay ?? "chronicle", studioTexts["official.studio"] ?? {}, builtinLoaded.plugins);
       }
     } else if (input.kind === "theme") {
-      if (sourceFolder) copyThemeSnapshot(sourceFolder, baseDir, input.mode === "clone" ? studioTexts["official.studio"] : undefined);
+      if (sourceFolder) copyThemeSnapshot(sourceFolder, baseDir, cloneTexts);
       else writeBlankThemeSnapshot(baseDir, targetSlug, lang, studioTexts["official.studio"] ?? {});
     } else {
       if (sourceFolder) copyPluginSnapshot(sourceFolder, baseDir);

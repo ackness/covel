@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { STUDIO_GUIDE_PATHS } from "../../cli/studio-guides.ts";
 import { assertBuiltUi } from "../../web/server.ts";
 
 const DESKTOP_DIR = resolve(import.meta.dirname, "..");
@@ -29,8 +30,10 @@ try {
 await rm(STAGING_DIR, { recursive: true, force: true });
 await mkdir(STAGING_DIR, { recursive: true });
 
-for (const entry of RUNTIME_ENTRIES) {
-  await cp(join(REPO_ROOT, entry), join(STAGING_DIR, entry), {
+for (const entry of [...RUNTIME_ENTRIES, ...STUDIO_GUIDE_PATHS]) {
+  const dest = join(STAGING_DIR, entry);
+  await mkdir(dirname(dest), { recursive: true });
+  await cp(join(REPO_ROOT, entry), dest, {
     recursive: true,
     filter: (src) => !src.endsWith(".test.ts") && !src.endsWith(".spec.ts"),
   });

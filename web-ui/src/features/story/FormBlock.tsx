@@ -7,7 +7,7 @@ import { SearchField } from "@/components/SearchField.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { SelectField } from "@/components/ui/select.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
@@ -524,26 +524,15 @@ export function FormBlock({
       return (
         <div key={field.name} data-slot="form-field" data-field={field.name} className="min-w-0 space-y-1">
           <span className="block truncate text-[11px] font-medium text-muted-foreground">{field.label}</span>
-          <Select
+          <SelectField
+            aria-label={field.label}
+            className="h-8 w-full min-w-0 px-2.5 text-xs"
+            itemClassName="text-xs"
             value={current === "" ? EMPTY_SELECT : current}
             disabled={disabled || submitting}
+            options={field.options.map((opt) => ({ value: opt.value === "" ? EMPTY_SELECT : opt.value, label: opt.label }))}
             onValueChange={(v) => setFieldValue(field.name, v === EMPTY_SELECT ? "" : v)}
-          >
-            <SelectTrigger aria-label={field.label} className="h-8 w-full min-w-0 px-2.5 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {field.options.map((opt) => (
-                <SelectItem
-                  key={opt.value === "" ? EMPTY_SELECT : opt.value}
-                  value={opt.value === "" ? EMPTY_SELECT : opt.value}
-                  className="text-xs"
-                >
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         </div>
       );
     }

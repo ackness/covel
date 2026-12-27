@@ -12,7 +12,7 @@ import {
   listInstalledPacks, packSlugSchema, prepareUpdatePack, prepareZipPack, readTrustedSources, removeInstalledPack, removeTrustedSource,
 } from "../cli/install.ts";
 import { MAX_TRANSCRIBE_BYTES } from "#contracts/transcribe";
-import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema, transcribeAudioAsset } from "../cli/models.ts";
+import { describeModels, discoverModels, discoverModelsSchema, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema, transcribeAudioAsset } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, localizeThemeSettings, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingValue } from "../cli/packs.ts";
 import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { createProxyScrubber, describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
@@ -546,6 +546,12 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         if (!assets) throw fail("unavailable", "Assets are not enabled");
         assets.delete(decode(id));
         return sendJson(response, null);
+      }
+      if (request.method === "POST" && url.pathname === "/models/discover") {
+        denyPublic();
+        if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
+        const input = await body(request, discoverModelsSchema);
+        return sendJson(response, await trackMediaJob(response, true, (signal) => discoverModels(modelsPath, input, { fetch: options.testFetch, signal })));
       }
       if (request.method === "POST" && (url.pathname === "/models" || url.pathname === "/models/test")) {
         if (visitors) {

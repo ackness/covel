@@ -62,125 +62,6 @@ type GraphState = {
   data: RelationsGraphData | null;
 };
 
-type SideTabContentProps = {
-  id: string;
-  world: WorldInfo | undefined;
-  studioKind?: "world" | "theme" | "plugin";
-  encodedId: string;
-  seen: number;
-  callDirect: (name: string, input: Json, at?: number) => Promise<GameCallResult>;
-  grouped: ReadonlyMap<string, ViewBlock[]>;
-  trends: ReadonlyMap<string, "up" | "down">;
-  busy: boolean;
-  pendingChoiceKey?: string | null;
-  onChoose: ChooseHandler;
-  relationsPlugin?: string;
-  relationsTitle: string;
-  graphState: GraphState;
-  graphKey: string;
-  onRetryGraph: () => void;
-  loadingLabel: string;
-  failedLabel: string;
-};
-
-function SideTabContent({
-  id,
-  world,
-  studioKind,
-  encodedId,
-  seen,
-  callDirect,
-  grouped,
-  trends,
-  busy,
-  pendingChoiceKey,
-  onChoose,
-  relationsPlugin,
-  relationsTitle,
-  graphState,
-  graphKey,
-  onRetryGraph,
-  loadingLabel,
-  failedLabel,
-}: SideTabContentProps) {
-  const { t } = useApp();
-
-  if (id === "__world__" && world) {
-    return (
-      <section
-        data-slot="side-card"
-        className="card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-border bg-card p-3.5 shadow-[var(--card-shadow)]"
-      >
-        {world.cover ? (
-          <div className="overflow-hidden rounded-sm border border-border/60">
-            <img
-              src={`/worlds/${world.cover}`}
-              alt=""
-              className="world-tab-cover aspect-[16/10] w-full object-cover"
-            />
-          </div>
-        ) : null}
-        <h2 className="break-words text-sm font-semibold tracking-tight text-foreground">{world.title}</h2>
-        {world.summary ? (
-          <p className="break-words text-xs leading-relaxed text-muted-foreground">{world.summary}</p>
-        ) : null}
-      </section>
-    );
-  }
-
-  const isRelationsTab = Boolean(relationsPlugin && id === relationsPlugin);
-  const graphMatches = graphState.key === graphKey;
-  const graphData = graphMatches ? graphState.data : null;
-  const skipDuplicateRelations = isRelationsTab && Boolean(graphData && graphData.nodes.length > 0);
-  const items = skipDuplicateRelations
-    ? (grouped.get(id) ?? []).filter((item) => item.block.type !== "card")
-    : (grouped.get(id) ?? []);
-  const keys = viewBlockKeys(items, `panel:${id}:`);
-
-  return (
-    <>
-      {isRelationsTab ? (
-        graphData && graphData.nodes.length > 0 ? (
-          <RelationsGraph data={graphData} title={relationsTitle} pluginId={relationsPlugin} />
-        ) : graphMatches && graphState.status === "error" ? (
-          <div
-            data-slot="relations-error"
-            className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/40 px-3 py-2 text-xs text-muted-foreground"
-          >
-            <span>{t("unavailable")}</span>
-            <Button variant="secondary" size="xs" onClick={onRetryGraph}>
-              <RotateCcw aria-hidden="true" />
-              {t("retry")}
-            </Button>
-          </div>
-        ) : graphMatches && graphState.status === "loading" ? (
-          <div
-            data-slot="relations-loading"
-            aria-busy="true"
-            className="covel-shimmer h-28 rounded-md border border-border/60"
-          />
-        ) : null
-      ) : null}
-      {items.map((item, idx) => (
-        <BlockView
-          key={keys[idx]!}
-          block={item.block}
-          plugin={item.plugin}
-          trends={trends}
-          disabled={busy}
-          pendingChoiceKey={pendingChoiceKey}
-          onChoose={onChoose}
-          loadingLabel={loadingLabel}
-          failedLabel={failedLabel}
-        />
-      ))}
-      {id === "official.studio" && studioKind === "theme" ? (
-        <StudioThemePreview key={encodedId} encodedId={encodedId} seen={seen} callDirect={callDirect} />
-      ) : null}
-    </>
-  );
-}
-
 /**
  * Collapsible, drag-resizable desktop right rail (`>= 64rem`) paired with a mobile Radix Sheet (`< 64rem`),
  * unread tab indicators, session-bridged Relations Graph loading, and detachable FloatingPanel pop-out.
@@ -401,23 +282,74 @@ export function SidePanel({
 
   const statusKeys = useMemo(() => viewBlockKeys(status, "status:"), [status]);
 
+  const renderBlock = (item: ViewBlock, key: string) => (
+    <BlockView
+      key={key}
+      block={item.block}
+      plugin={item.plugin}
+      trends={trends}
+      disabled={busy}
+      pendingChoiceKey={pendingChoiceKey}
+      onChoose={onChoose}
+      loadingLabel={loadingLabel}
+      failedLabel={failedLabel}
+    />
+  );
+
+  const renderTab = (id: string) => {
+    if (id === "__world__" && world) {
+      return (
+        <section
+          data-slot="side-card"
+          className="card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-border bg-card p-3.5 shadow-[var(--card-shadow)]"
+        >
+          {world.cover ? (
+            <div className="overflow-hidden rounded-sm border border-border/60">
+              <img src={`/worlds/${world.cover}`} alt="" className="world-tab-cover aspect-[16/10] w-full object-cover" />
+            </div>
+          ) : null}
+          <h2 className="break-words text-sm font-semibold tracking-tight text-foreground">{world.title}</h2>
+          {world.summary ? <p className="break-words text-xs leading-relaxed text-muted-foreground">{world.summary}</p> : null}
+        </section>
+      );
+    }
+    const isRelationsTab = Boolean(relationsPlugin && id === relationsPlugin);
+    const graphMatches = graphState.key === graphKey;
+    const graphData = graphMatches ? graphState.data : null;
+    const items = isRelationsTab && graphData && graphData.nodes.length > 0
+      ? (grouped.get(id) ?? []).filter((item) => item.block.type !== "card")
+      : (grouped.get(id) ?? []);
+    const keys = viewBlockKeys(items, `panel:${id}:`);
+    return (
+      <>
+        {isRelationsTab ? (
+          graphData && graphData.nodes.length > 0 ? (
+            <RelationsGraph data={graphData} title={relationsTitle} pluginId={relationsPlugin} />
+          ) : graphMatches && graphState.status === "error" ? (
+            <div data-slot="relations-error" className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/40 px-3 py-2 text-xs text-muted-foreground">
+              <span>{t("unavailable")}</span>
+              <Button variant="secondary" size="xs" onClick={() => setGraphRetry((n) => n + 1)}>
+                <RotateCcw aria-hidden="true" />
+                {t("retry")}
+              </Button>
+            </div>
+          ) : graphMatches && graphState.status === "loading" ? (
+            <div data-slot="relations-loading" aria-busy="true" className="covel-shimmer h-28 rounded-md border border-border/60" />
+          ) : null
+        ) : null}
+        {items.map((item, idx) => renderBlock(item, keys[idx]!))}
+        {id === "official.studio" && studioKind === "theme" ? (
+          <StudioThemePreview key={encodedId} encodedId={encodedId} seen={seen} callDirect={callDirect} />
+        ) : null}
+      </>
+    );
+  };
+
   const renderSideBody = (allowPopOut: boolean) => (
     <div className="@container/side flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
       {status.length > 0 ? (
         <div className="side-status max-h-[30vh] min-w-0 space-y-2.5 overflow-y-auto border-b border-border p-3.5">
-          {status.map((item, i) => (
-            <BlockView
-              key={statusKeys[i]!}
-              block={item.block}
-              plugin={item.plugin}
-              trends={trends}
-              disabled={busy}
-              pendingChoiceKey={pendingChoiceKey}
-              onChoose={onChoose}
-              loadingLabel={loadingLabel}
-              failedLabel={failedLabel}
-            />
-          ))}
+          {status.map((item, i) => renderBlock(item, statusKeys[i]!))}
         </div>
       ) : null}
 
@@ -482,26 +414,7 @@ export function SidePanel({
                     </Button>
                   </div>
                 ) : (
-                  <SideTabContent
-                    id={id}
-                    world={world}
-                    studioKind={studioKind}
-                    encodedId={encodedId}
-                    seen={seen}
-                    callDirect={callDirect}
-                    grouped={grouped}
-                    trends={trends}
-                    busy={busy}
-                    pendingChoiceKey={pendingChoiceKey}
-                    onChoose={onChoose}
-                    relationsPlugin={relationsPlugin}
-                    relationsTitle={relationsTitle}
-                    graphState={graphState}
-                    graphKey={graphKey}
-                    onRetryGraph={() => setGraphRetry((n) => n + 1)}
-                    loadingLabel={loadingLabel}
-                    failedLabel={failedLabel}
-                  />
+                  renderTab(id)
                 )}
               </TabsContent>
             ))}
@@ -603,26 +516,7 @@ export function SidePanel({
           dockedWidth={desktopOpen && hasSideContent ? measuredWidth : 0}
           onDock={handleDock}
         >
-          <SideTabContent
-            id={activePopped}
-            world={world}
-            studioKind={studioKind}
-            encodedId={encodedId}
-            seen={seen}
-            callDirect={callDirect}
-            grouped={grouped}
-            trends={trends}
-            busy={busy}
-            pendingChoiceKey={pendingChoiceKey}
-            onChoose={onChoose}
-            relationsPlugin={relationsPlugin}
-            relationsTitle={relationsTitle}
-            graphState={graphState}
-            graphKey={graphKey}
-            onRetryGraph={() => setGraphRetry((n) => n + 1)}
-            loadingLabel={loadingLabel}
-            failedLabel={failedLabel}
-          />
+          {renderTab(activePopped)}
         </FloatingPanel>
       ) : null}
 

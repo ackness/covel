@@ -330,10 +330,6 @@ export class GameSession {
     if (emit && this.snap.generatingAlts) this.emit({ generatingAlts: false });
   }
 
-  setSpeechActive = (active: boolean): void => {
-    this.sound?.setSpeechActive(active);
-  };
-
   generateAlternatives = (step: ShownStep): void => {
     if (this.busy() || this.altState || step.parent === null || !step.said) return;
     this.stopAuto(false);

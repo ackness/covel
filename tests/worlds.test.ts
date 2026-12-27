@@ -5,7 +5,9 @@ import { cp, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createKernel, type Game } from "#kernel";
+import { z } from "zod";
+import { createKernel, defineContract, definePlugin, type Game } from "#kernel";
+import { sheet } from "#contracts/sheet";
 import { checkPack } from "../cli/check.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
@@ -293,6 +295,38 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
   assert.ok((await tZh.call("main@1/respond", { text: "\u7b2c 11 \u56de\u5408\u3002" })).ok);
   const turn11 = await viewJson(tZh);
   assert.ok(turn11.includes("02:51") && !turn11.includes("00:06") && turn11.includes("16"));
+
+  // Parameterized hidden-choice check across mistport, lantern-barrow, and last-train (locked -> unlocked -> claimed once -> rejected -> undo restores).
+  const bumpContract = defineContract("bump@1", {
+    methods: { bump: { input: z.object({ id: z.string(), by: z.int() }), output: z.null(), effect: "write", callers: ["player"] } },
+  });
+  const bumpPlugin = definePlugin({ id: "test.bump", uses: { sheet } }).provide(bumpContract, {
+    async bump(input, ctx) { await ctx.use.sheet.change(input); return null; },
+  });
+  const cases = [
+    { world: "mistport", stat: "lin-yuanzhou-trust", by: 3, choice: "copy-lin-culvert-marks", label: "Trace Lin Yuanzhou's chalk markings for the uncharted culvert", rewardText: "Culvert chalk map" },
+    { world: "lantern-barrow", stat: "brannoc", by: 20, choice: "take-brannoc-token", label: "Accept Brannoc's dented watch-token and swear to bring back word of his band", rewardText: "Brannoc's watch-token" },
+    { world: "last-train", stat: "dara", by: 18, choice: "wire-auxiliary-pack", label: "Bridge Dara's auxiliary dry-cell pack onto the train's reserve bus", rewardText: "+15" },
+  ] as const;
+  for (const c of cases) {
+    const store = storageSqlite(join(dir, `hidden-${c.world}.db`));
+    clean.add(() => store.close());
+    const k = createKernel({ plugins: [store, modelDemo(), bumpPlugin, ...official.plugins], texts: official.texts });
+    const loaded = (await loadWorld(resolve(REPO_ROOT, "worlds", c.world), "en")).start;
+    const { "official.character": _char, ...settings } = loaded.settings;
+    const g = await k.create({ id: `h-${c.world}`, ...loaded, first: undefined, plugins: [...loaded.plugins.filter((p) => p !== "official.character"), "test.bump"], settings });
+    await g.resume();
+    assert.equal((await viewJson(g)).includes(c.label), false, `${c.world}: hidden choice must stay hidden before threshold`);
+    assert.ok((await g.call("bump@1/bump", { id: c.stat, by: c.by })).ok);
+    assert.equal((await viewJson(g)).includes(c.label), true, `${c.world}: hidden choice must unlock at threshold`);
+    const claimed = await g.call("plot@1/choose", { id: c.choice });
+    assert.equal(claimed.ok, true);
+    assert.equal(JSON.stringify(g.steps().at(-1)!.shows.map((s) => g.render(s, "en"))).includes(c.rewardText), true, `${c.world}: reward notice must include ${c.rewardText}`);
+    assert.equal((await viewJson(g)).includes(c.label), false, `${c.world}: claimed choice must disappear`);
+    assert.equal((await g.call("plot@1/choose", { id: c.choice })).ok, false, `${c.world}: duplicate claim must be rejected`);
+    assert.ok((await g.call("kernel@1/undo", null)).ok);
+    assert.equal((await viewJson(g)).includes(c.label), true, `${c.world}: undo must restore hidden choice`);
+  }
 });
 
 test("world and plugin templates pass pack check, bilingual CLI play, trust, and standalone type-check", async (t) => {

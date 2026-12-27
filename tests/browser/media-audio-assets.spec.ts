@@ -286,7 +286,13 @@ test("Speech & Image: demo hides buttons, cached Listen replay, Illustrate 320x1
   assert.equal((await imgResp).headers()["content-type"], "image/png");
   const img = page.locator('.prose-picture img[data-state="ready"]').last();
   await img.waitFor({ state: "visible" });
+  const savedImgSrc = (await img.getAttribute("src"))!;
   assert.deepEqual(await img.evaluate((n: HTMLImageElement) => ({ ok: n.complete, w: n.naturalWidth, h: n.naturalHeight })), { ok: true, w: 320, h: 180 });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await waitForState(page, "idle");
+  const reloadedImg = page.locator(`.prose-picture img[data-state="ready"][src="${savedImgSrc}"]`);
+  await reloadedImg.waitFor({ state: "visible" });
+  assert.deepEqual(await reloadedImg.evaluate((n: HTMLImageElement) => ({ ok: n.complete, w: n.naturalWidth, h: n.naturalHeight })), { ok: true, w: 320, h: 180 });
   await toggleColorMode(page);
   await assertNoOverflow(page, "desktop light illustration + speech");
   await toggleColorMode(page);

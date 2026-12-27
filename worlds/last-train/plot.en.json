@@ -140,5 +140,58 @@
     "id": "ev-exposure-full",
     "if": { "exposure": { "min": 4 } },
     "tell": "Soaked and shivering in river-chilled drafts, your hands have gone clumsy; Stamina and Mechanics checks are now harder."
+  },
+  {
+    "id": "ev-dara-spare-breaker",
+    "hidden": true,
+    "if": { "dara": { "min": 18 } },
+    "tell": "Seeing how steadily you keep facts straight under rising water, Dara Quinn unlocks the sealed emergency seat locker behind the cab console and reveals a taped auxiliary dry-cell pack reserved for radio and door solenoids.",
+    "choices": [
+      {
+        "id": "wire-auxiliary-pack",
+        "label": "Bridge Dara's auxiliary dry-cell pack onto the train's reserve bus",
+        "tell": "The console voltmeter climbs cleanly as the auxiliary dry-cell kicks in, buying precious minutes of cabin air, radio reach, and door power.",
+        "rewards": [
+          { "value": "battery", "by": 15 },
+          { "value": "dara", "by": 6 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-graham-pump-schematic",
+    "hidden": true,
+    "if": { "graham": { "min": 10 } },
+    "tell": "Convinced you listen to measurements rather than rumors, Graham Pike flattens a creased Calder River culvert blueprint across his knees and circles the manual bypass valve that bleeds flood pressure without tripping the main pump breaker.",
+    "choices": [
+      {
+        "id": "memorize-pump-blueprint",
+        "label": "Mark Graham's manual bypass valve on the culvert blueprint",
+        "tell": "Graham taps the grease-penciled gate sequence twice and hands you the folded print; with it, anyone reaching the Wharf Street pump room can bleed water cleanly on the first try.",
+        "rewards": [
+          { "item": "Pump-room bypass schematic", "about": "Graham Pike's annotated Calder culvert blueprint marking the manual bypass valve", "count": 1 },
+          { "value": "graham", "by": 8 },
+          { "value": "dara", "by": 4 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-nadia-heat-packs",
+    "hidden": true,
+    "if": { "nadia": { "min": 12 } },
+    "tell": "Grateful that you kept vulnerable riders in mind, Nadia Haddad unzips the inner pouch of her shift bag and hands over chemical warmers and a sealed spare inhaler spacer for the river-chilled tunnel ahead.",
+    "choices": [
+      {
+        "id": "share-nadia-kit",
+        "label": "Distribute Nadia's thermal rescue packs to the chilled riders and walkway team",
+        "tell": "Crackling warmers pass down the aisle and steady shaking hands near the doors; even Kit grins through chattering teeth as morale settles.",
+        "rewards": [
+          { "item": "Thermal rescue packs", "about": "Nadia's chemical hand-warmers and sealed emergency inhaler pouch", "count": 1 },
+          { "value": "nadia", "by": 8 },
+          { "value": "kit", "by": 4 }
+        ]
+      }
+    ]
   }
 ]

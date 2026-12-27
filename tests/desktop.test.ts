@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { STUDIO_GUIDE_PATHS } from "../cli/studio-guides.ts";
 import { basicAuthHeader, isAllowedExternalUrl, isAppUrl } from "../desktop/src/security.ts";
 import { MAX_STARTUP_LOG_BYTES, appendBoundedLog, startCovelServer, type ServerExitInfo } from "../desktop/src/server.ts";
 import { RELEASES_PAGE_URL, checkForUpdate, compareVersions, readIgnoredVersion, shouldNotifyUpdate, writeIgnoredVersion } from "../desktop/src/update.ts";
@@ -75,6 +76,16 @@ test("desktop security, semver, update check, and packaging config enforce origi
   const stageScript = readFileSync(resolve(REPO_ROOT, "desktop/scripts/stage.ts"), "utf8");
   assert.match(stageScript, /"web-ui",\s*"dist"/);
   assert.match(stageScript, /assertBuiltUi\(UI_DIST_DIR\)/);
+  assert.match(stageScript, /STUDIO_GUIDE_PATHS/);
+  const dockerfile = readFileSync(resolve(REPO_ROOT, "Dockerfile"), "utf8");
+  const dockerignore = readFileSync(resolve(REPO_ROOT, ".dockerignore"), "utf8");
+  assert.match(builderCfg, /"\.claude\/\*\*\/\*"/);
+  assert.match(dockerfile, /mkdir -p \/data && chown node:node \/data/);
+  for (const rel of STUDIO_GUIDE_PATHS) {
+    assert.equal(existsSync(resolve(REPO_ROOT, rel)), true, `missing Studio guide source ${rel}`);
+    assert.equal(dockerfile.includes(rel), true, `Dockerfile missing Studio guide source ${rel}`);
+    assert.equal(dockerignore.includes(`!${rel}`), true, `.dockerignore must un-ignore Studio guide source !${rel}`);
+  }
 });
 
 test("desktop server bounds logs, handles unexpected exits, boots with loopback auth/CSP/UI, and cancels pending image jobs on stop", async (t) => {

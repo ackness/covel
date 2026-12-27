@@ -33,6 +33,13 @@ COPY --from=ui --chown=node:node /app/web-ui/dist ./web-ui/dist
 COPY --chown=node:node plugins ./plugins
 COPY --chown=node:node worlds ./worlds
 COPY --chown=node:node themes ./themes
+COPY --chown=node:node docs/authors.md docs/themes.md ./docs/
+COPY --chown=node:node templates/world ./templates/world
+COPY --chown=node:node templates/plugin ./templates/plugin
+COPY --chown=node:node .claude/skills/create-world/SKILL.md ./.claude/skills/create-world/SKILL.md
+COPY --chown=node:node .claude/skills/create-plugin/SKILL.md ./.claude/skills/create-plugin/SKILL.md
+
+RUN mkdir -p /data && chown node:node /data
 
 USER node
 EXPOSE 3300

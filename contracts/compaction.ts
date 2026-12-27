@@ -103,23 +103,42 @@ export function buildCompactedMessages(
   return out;
 }
 
-export type CompactParams = {
-  talk: readonly Message[];
-  stored: readonly StoredSummary[];
-  compactAt: number;
+type SummaryModelParams = {
   signal: AbortSignal;
   language: string;
   t: (key: string, values?: Record<string, string | number>) => string;
   compact: (messages: Message[]) => Promise<string>;
+};
+
+export type CompactParams = SummaryModelParams & {
+  talk: readonly Message[];
+  stored: readonly StoredSummary[];
+  compactAt: number;
   labels?: { user?: string; assistant?: string };
 };
+
+async function runSummaryModel(params: SummaryModelParams, prompt: string): Promise<string | undefined> {
+  const langName = new Intl.DisplayNames("en", { type: "language" }).of(params.language) ?? params.language;
+  try {
+    const clean = (
+      await params.compact([
+        { role: "system", text: params.t("compact_rules", { language: langName }) },
+        { role: "user", text: prompt },
+      ])
+    ).trim();
+    return clean || undefined;
+  } catch (error) {
+    if (params.signal.aborted) throw error;
+    return undefined;
+  }
+}
 
 /**
  * Freezes ~60% of older uncompacted turn pairs into a new immutable Depth-1 Episode summary.
  * Never mutates earlier episodes, never loses raw talk, propagates cancellation, and degrades gracefully on model error.
  */
 export async function maybeCompactTalk(params: CompactParams): Promise<EpisodeSummary | undefined> {
-  const { talk, stored, compactAt, signal, language, t, compact, labels } = params;
+  const { talk, stored, compactAt, t, labels } = params;
   const covered = coveredPairsOf(stored);
   const startIdx = 1 + covered * 2;
   const uncompacted = talk.slice(startIdx);
@@ -131,7 +150,6 @@ export async function maybeCompactTalk(params: CompactParams): Promise<EpisodeSu
   const maxTake = Math.max(1, Math.min(pairs - KEEP_RECENT_PAIRS, Math.ceil(pairs * 0.6)));
   const userLabel = labels?.user ?? "Player";
   const assistantLabel = labels?.assistant ?? "Story";
-  const langName = new Intl.DisplayNames("en", { type: "language" }).of(language) ?? language;
   const formatExcerpt = (count: number) =>
     talk
       .slice(startIdx, startIdx + count * 2)
@@ -146,11 +164,8 @@ export async function maybeCompactTalk(params: CompactParams): Promise<EpisodeSu
   const buildPrompt = (count: number): string | undefined => {
     const excerpt = formatExcerpt(count);
     if (excerpt.length > MAX_COMPACT_EXCERPT_CHARS) return undefined;
-    try {
-      return t("compact_episode", { from: covered + 1, until: covered + count, excerpt });
-    } catch {
-      return undefined;
-    }
+    try { return t("compact_episode", { from: covered + 1, until: covered + count, excerpt }); }
+    catch { return undefined; }
   };
 
   const sliceChars = talk.slice(startIdx, startIdx + maxTake * 2).reduce((n, m) => n + m.text.length, 0);
@@ -170,52 +185,23 @@ export async function maybeCompactTalk(params: CompactParams): Promise<EpisodeSu
     takePairs = lo;
   }
 
-  try {
-    const clean = (
-      await compact([
-        { role: "system", text: t("compact_rules", { language: langName }) },
-        { role: "user", text: prompt },
-      ])
-    ).trim();
-    if (!clean) return undefined;
-    return { depth: 1, from: covered, until: covered + takePairs, text: clean };
-  } catch (error) {
-    if (signal.aborted) throw error;
-    // A failed compaction never blocks or loses the story turn.
-    return undefined;
-  }
+  const clean = await runSummaryModel(params, prompt);
+  return clean ? { depth: 1, from: covered, until: covered + takePairs, text: clean } : undefined;
 }
 
 /** Condenses an oversized visible backlog (e.g. a silent actor in narrator-cast) while keeping recent beats verbatim. */
-export async function compactBacklog(params: {
-  entries: readonly string[];
-  compactAt: number;
-  signal: AbortSignal;
-  language: string;
-  t: (key: string, values?: Record<string, string | number>) => string;
-  compact: (messages: Message[]) => Promise<string>;
-}): Promise<string> {
-  const { entries, compactAt, signal, language, t, compact } = params;
+export async function compactBacklog(params: SummaryModelParams & { entries: readonly string[]; compactAt: number }): Promise<string> {
+  const { entries, compactAt, t } = params;
   const joined = entries.join("\n\n");
   if (entries.length < 4 || joined.length < compactAt) return joined;
   const take = Math.max(1, Math.min(entries.length - KEEP_RECENT_PAIRS, Math.ceil(entries.length * 0.6)));
   const excerpt = entries.slice(0, take).map(sanitizeCompactionText).filter(Boolean).join("\n\n");
   if (!excerpt || excerpt.length > MAX_COMPACT_EXCERPT_CHARS) return joined;
-  const langName = new Intl.DisplayNames("en", { type: "language" }).of(language) ?? language;
-  try {
-    const prompt = t("compact_episode", { from: 1, until: take, excerpt });
-    const clean = (
-      await compact([
-        { role: "system", text: t("compact_rules", { language: langName }) },
-        { role: "user", text: prompt },
-      ])
-    ).trim();
-    if (!clean) return joined;
-    return `${t("summary_prefix", { summary: clean })}\n\n${entries.slice(take).join("\n\n")}`;
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return joined;
-  }
+  let prompt: string;
+  try { prompt = t("compact_episode", { from: 1, until: take, excerpt }); }
+  catch { return joined; }
+  const clean = await runSummaryModel(params, prompt);
+  return clean ? `${t("summary_prefix", { summary: clean })}\n\n${entries.slice(take).join("\n\n")}` : joined;
 }
 
 /** Builds the Story summary side-panel card when at least one immutable episode summary exists. */

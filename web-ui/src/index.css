@@ -274,6 +274,14 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
       transparent 100%
     );
   }
+  html[data-mode="light"] .covel-home-backdrop-scrim {
+    background: linear-gradient(
+      95deg,
+      color-mix(in srgb, var(--ground) 90%, transparent) 0%,
+      color-mix(in srgb, var(--ground) 58%, transparent) 58%,
+      color-mix(in srgb, var(--ground) 14%, transparent) 100%
+    );
+  }
   .covel-home-view {
     position: relative;
     z-index: 1;

@@ -741,18 +741,19 @@ export function createKernel(options: {
         if (!uncertain) {
           const done = checkDone();
           if (done) return Promise.resolve(done);
-          try {
-            const target = resolve(name, "player");
-            if (target.contract.methods[target.method]!.effect === "read") {
+          let target: ReturnType<typeof resolve> | undefined;
+          try { target = resolve(name, "player"); } catch { target = undefined; }
+          if (target && target.contract.methods[target.method]!.effect === "read") {
+            try {
               checkSeen();
               const startGen = commitGen;
               return run(target, input, rootFrame(false, "player", undefined, startGen), "player").then(
                 (value) => (commitGen !== startGen ? refuse(fail("expired", "The game has gone on since; look again")) : { ok: true as const, value }),
                 refuse,
               );
+            } catch (error) {
+              return Promise.resolve(refuse(error));
             }
-          } catch (error) {
-            return Promise.resolve(refuse(error));
           }
         }
         return enqueue(async (): Promise<Result> => {

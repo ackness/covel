@@ -13,7 +13,8 @@ import { findPacks } from "../cli/packs.ts";
 import { snapshot } from "../cli/plugins.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
 import { createStudioManager } from "../cli/studio.ts";
-import { isEditablePluginPack, packFolderVersion, saveThemeDraft, validatePluginDraftStatic, validateThemeCss } from "../cli/studio-packs.ts";
+import { isEditablePluginPack, packFolderVersion, stageThemeDraft, validatePluginDraftStatic, validateThemeCss } from "../cli/studio-packs.ts";
+import { buildWorldInspectorPanels } from "../cli/studio-preview.ts";
 import { readTexts } from "../cli/texts.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldEditorState, readWorldPackData, saveWorldEditorData, saveWorldPackData } from "../cli/world-author.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -401,7 +402,7 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   let renameCount = 0;
   let backupErr = "";
   try {
-    await saveThemeDraft(
+    stageThemeDraft(
       packsDir,
       "harbor-ink",
       join(packsDir, "harbor-ink"),
@@ -413,7 +414,7 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
         expectedVersion: packFolderVersion(packsDir, "harbor-ink"),
         hooks: { rename: (a, b) => { if (++renameCount >= 2) throw new Error("disk full"); renameSync(a, b); } },
       },
-    );
+    ).commit();
   } catch (err) { backupErr = err instanceof Error ? err.message : String(err); }
   const backupMatch = /preserved at (.+)$/.exec(backupErr);
   assert.ok(backupMatch && existsSync(backupMatch[1]!), "double-rename failure must preserve .prev backup directory");
@@ -754,4 +755,16 @@ test("Studio cross-turn messages preserve byte-identical prompt prefix and exter
   assert.deepEqual(m2.slice(0, 2), m1.slice(0, 2));
   assert.deepEqual(m2[2], { role: "assistant", text: "Reply 1" });
   assert.match(m2[3]!.text, /^Second request\n\n\[draft slug=prefix-world /);
+
+  // Studio world inspector accurately counts array-based scene cast expressions.
+  const lt = await loadWorld(findPacks().worlds.get("last-train")!.folder, "en");
+  const panels = buildWorldInspectorPanels({
+    manifest: { title: { en: "Last Train" }, main: lt.start.main, plugins: lt.start.plugins, settings: {} },
+    settings: lt.start.settings as Record<string, Record<string, Json>>,
+    lang: "en",
+    existingPanelPlugins: new Set(),
+    t: (key, vals) => (key === "preview_exprs" ? `${vals?.count} exprs` : key),
+  });
+  const castBlock = panels.find((p) => p.plugin === "official.scene" && (p.block as { title?: string }).title === "preview_scene_cast")?.block as { rows?: { value: string }[] } | undefined;
+  assert.ok(castBlock?.rows?.some((r) => /[1-9]\d* exprs/.test(r.value)));
 });

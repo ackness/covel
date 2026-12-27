@@ -593,71 +593,65 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         setImmersive((prev) => (inStage ? !prev : true));
         setMobileSideOpen(false);
       } else if (action === "mute") sound.setSoundEnabled(!sound.enabled);
+      else if (action === "history" && !isStudio && snap.views?.canSearchHistory) setHistoryOpen(true);
     };
     window.addEventListener("covel:game-command", onCommand);
     return () => window.removeEventListener("covel:game-command", onCommand);
-  }, [busy, inStage, session, setViewMode, snap.hasScene, snap.undoable, sound]);
+  }, [busy, inStage, isStudio, session, setViewMode, snap.hasScene, snap.undoable, snap.views?.canSearchHistory, sound]);
 
-  const handleSaveStudio = useCallback(async () => {
+  const runStudioOp = useCallback(async (opKind: "save" | "reload", fn: (originEncoded: string, isCurrent: () => boolean) => Promise<void>) => {
     if (!isStudio || studioAction) return;
     const originEncoded = encodedId, op = ++studioOpRef.current;
     const isCurrent = () => mountedRef.current && activeEncodedRef.current === originEncoded && studioOpRef.current === op;
-    setStudioAction("save");
-    try {
-      const res = await postApi<{ ok: true; id: string; kind: "world" | "theme" | "plugin"; title: string; needsConsent?: boolean; reloadFailed?: boolean; reloadError?: string }>(
-        withLanguage(`/studio/${originEncoded}/save`, language),
-        { expectedSeen: snap.seen },
-      );
-      if (!isCurrent()) return;
-      if ("ok" in res && res.ok) {
-        const savedKind = res.kind ?? studioMeta?.kind ?? "world";
-        if (res.reloadFailed) {
-          setStudioSavedBanner({ kind: savedKind, id: res.id, reloadError: res.reloadError ?? "" });
-          toast({ title: t("studio_saved_reload_failed"), description: res.reloadError || res.id, variant: "warning", durationMs: 7000 });
-          return;
-        }
-        await refreshStart();
-        if (!isCurrent()) return;
-        if (savedKind === "plugin" || res.needsConsent) {
-          setStudioSavedBanner({ kind: "plugin", id: res.id });
-          toast({ title: t("studio_saved_plugin"), description: res.id, variant: "success" });
-        } else if (savedKind === "theme") {
-          setStudioSavedBanner({ kind: "theme", id: res.id });
-          toast({ title: t("studio_saved_theme"), description: res.id, variant: "success" });
-        } else {
-          setStudioSavedBanner(null);
-          toast({ title: t("studio_saved"), description: res.id, variant: "success" });
-        }
-      } else {
-        const err = "error" in res ? res.error : { code: "invalid_input", message: "" };
-        toast({ title: t(err.code), description: err.message, variant: "destructive" });
-      }
-    } finally {
-      if (isCurrent()) setStudioAction(null);
-    }
-  }, [encodedId, isStudio, language, refreshStart, snap.seen, studioAction, studioMeta?.kind, t, toast]);
+    setStudioAction(opKind);
+    try { await fn(originEncoded, isCurrent); }
+    finally { if (isCurrent()) setStudioAction(null); }
+  }, [encodedId, isStudio, studioAction]);
 
-  const handleRetryStudioReload = useCallback(async () => {
-    if (!isStudio || studioAction) return;
-    const originEncoded = encodedId, op = ++studioOpRef.current;
-    const isCurrent = () => mountedRef.current && activeEncodedRef.current === originEncoded && studioOpRef.current === op;
-    setStudioAction("reload");
-    try {
-      const res = await postApi<{ ok: true }>(withLanguage(`/studio/${originEncoded}/reload`, language), null);
-      if (!isCurrent()) return;
-      if ("ok" in res && res.ok) {
-        await refreshStart();
-        if (!isCurrent()) return;
-        setStudioSavedBanner((prev) => (prev && prev.kind !== "world" ? { kind: prev.kind, id: prev.id } : null));
-        toast({ title: t("studio_saved"), variant: "success" });
-      } else {
-        const err = "error" in res ? res.error : { code: "unavailable", message: "" };
-        toast({ title: t(err.code), description: err.message, variant: "destructive" });
+  const handleSaveStudio = useCallback(() => runStudioOp("save", async (originEncoded, isCurrent) => {
+    const res = await postApi<{ ok: true; id: string; kind: "world" | "theme" | "plugin"; title: string; needsConsent?: boolean; reloadFailed?: boolean; reloadError?: string }>(
+      withLanguage(`/studio/${originEncoded}/save`, language),
+      { expectedSeen: snap.seen },
+    );
+    if (!isCurrent()) return;
+    if ("ok" in res && res.ok) {
+      const savedKind = res.kind ?? studioMeta?.kind ?? "world";
+      if (res.reloadFailed) {
+        setStudioSavedBanner({ kind: savedKind, id: res.id, reloadError: res.reloadError ?? "" });
+        toast({ title: t("studio_saved_reload_failed"), description: res.reloadError || res.id, variant: "warning", durationMs: 7000 });
+        return;
       }
-    } finally {
-      if (isCurrent()) setStudioAction(null);
+      await refreshStart();
+      if (!isCurrent()) return;
+      if (savedKind === "plugin" || res.needsConsent) {
+        setStudioSavedBanner({ kind: "plugin", id: res.id });
+        toast({ title: t("studio_saved_plugin"), description: res.id, variant: "success" });
+      } else if (savedKind === "theme") {
+        setStudioSavedBanner({ kind: "theme", id: res.id });
+        toast({ title: t("studio_saved_theme"), description: res.id, variant: "success" });
+      } else {
+        setStudioSavedBanner(null);
+        toast({ title: t("studio_saved"), description: res.id, variant: "success" });
+      }
+    } else {
+      const err = "error" in res ? res.error : { code: "invalid_input", message: "" };
+      toast({ title: t(err.code), description: err.message, variant: "destructive" });
     }
-  }, [encodedId, isStudio, language, refreshStart, studioAction, t, toast]);
+  }), [language, refreshStart, runStudioOp, snap.seen, studioMeta?.kind, t, toast]);
+
+  const handleRetryStudioReload = useCallback(() => runStudioOp("reload", async (originEncoded, isCurrent) => {
+    const res = await postApi<{ ok: true }>(withLanguage(`/studio/${originEncoded}/reload`, language), null);
+    if (!isCurrent()) return;
+    if ("ok" in res && res.ok) {
+      await refreshStart();
+      if (!isCurrent()) return;
+      setStudioSavedBanner((prev) => (prev && prev.kind !== "world" ? { kind: prev.kind, id: prev.id } : null));
+      toast({ title: t("studio_saved"), variant: "success" });
+    } else {
+      const err = "error" in res ? res.error : { code: "unavailable", message: "" };
+      toast({ title: t(err.code), description: err.message, variant: "destructive" });
+    }
+  }), [language, refreshStart, runStudioOp, t, toast]);
 
   const loadingLabel = t("asset_loading");
   const failedLabel = t("asset_failed");
@@ -752,38 +746,28 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               }}
               className="view-toggle inline-flex min-w-0 items-center gap-0.5 rounded-md border border-border bg-secondary/75 p-0.5"
             >
-              <button
-                type="button"
-                data-slot="segmented-control-item"
-                data-state={!inStage ? "active" : "inactive"}
-                aria-pressed={!inStage}
-                aria-label={t("view_read")}
-                title={t("view_read")}
-                onClick={() => setViewMode("read")}
-                className={cn(
-                  "inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-sm px-2 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
-                  !inStage ? "bg-popover text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <BookOpen className="size-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">{t("view_read")}</span>
-              </button>
-              <button
-                type="button"
-                data-slot="segmented-control-item"
-                data-state={inStage ? "active" : "inactive"}
-                aria-pressed={inStage}
-                aria-label={t("view_stage")}
-                title={t("view_stage")}
-                onClick={() => setViewMode("stage")}
-                className={cn(
-                  "inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-sm px-2 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
-                  inStage ? "bg-popover text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Sparkles className="size-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">{t("view_stage")}</span>
-              </button>
+              {([
+                ["read", !inStage, BookOpen, "view_read"],
+                ["stage", inStage, Sparkles, "view_stage"],
+              ] as const).map(([modeKey, active, Icon, labelKey]) => (
+                <button
+                  key={modeKey}
+                  type="button"
+                  data-slot="segmented-control-item"
+                  data-state={active ? "active" : "inactive"}
+                  aria-pressed={active}
+                  aria-label={t(labelKey)}
+                  title={t(labelKey)}
+                  onClick={() => setViewMode(modeKey)}
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-sm px-2 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+                    active ? "bg-popover text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t(labelKey)}</span>
+                </button>
+              ))}
             </div>
           ) : null}
 
@@ -816,25 +800,28 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                     <span className="text-xs text-muted-foreground">{t("sound_volume")}</span>
                     <input type="range" min={0} max={100} step={5} value={sound.enabled ? Math.round(sound.volume * 100) : 0} aria-label={t("sound_volume")} onChange={(e) => onVolumeChange(Number(e.target.value))} className="h-1 flex-1 cursor-pointer accent-primary" />
                   </div>
-                  {musicMenu && musicMenu.tracks.length > 0 ? (
+                  {musicMenu && musicMenu.tracks.length > 0 ? (() => {
+                    const itemCls = "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50";
+                    return (
                     <>
-                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/auto", null)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/auto", null)} className={itemCls}>
                         <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" />
                         <span>{t("music_auto")}</span>
                       </button>
-                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/silence", null)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/silence", null)} className={itemCls}>
                         <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" />
                         <span>{t("music_silence")}</span>
                       </button>
                       <div className="my-1 h-px bg-border" />
                       {musicMenu.tracks.map((tr) => (
-                        <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/play", { track: tr.id }, true)} className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50">
+                        <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/play", { track: tr.id }, true)} className={itemCls}>
                           <Check className={cn("size-3.5 shrink-0", !(musicMenu.mode !== "muted" && musicMenu.track === tr.id) && "opacity-0")} aria-hidden="true" />
                           <span className="truncate">{tr.title || tr.id}</span>
                         </button>
                       ))}
                     </>
-                  ) : (
+                    );
+                  })() : (
                     <div className="px-2 py-1.5 text-xs text-muted-foreground">{t("music_none")}</div>
                   )}
                 </div>
@@ -946,7 +933,6 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                     busy={busy}
                     immersive={stageImmersive}
                     onRewind={rewindTo}
-                    onSpeechActive={session.setSpeechActive}
                     onToggleImmersive={() => { setImmersive((v) => !v); setMobileSideOpen(false); }}
                   />
                 </ErrorBoundary>
@@ -983,7 +969,6 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                   onRewind={rewindTo}
                   onFork={(step) => void handleFork(step)}
                   onGenerateAlternatives={session.generateAlternatives}
-                  onSpeechActive={session.setSpeechActive}
                   onChoose={handleChoose}
                   onSwitchVersion={(target) => {
                     void session.stopAuto(false);
