@@ -28,6 +28,8 @@ export async function tempDir(tOrClean: TestContext | Cleaner, prefix = "covel-t
 /** Starts createWeb() on 127.0.0.1:0 with LIFO closeHttp cleanup and JSON/SSE helpers. */
 export async function startWeb(tOrClean: TestContext | Cleaner, ...args: Parameters<typeof createWeb>) {
   const server = createWeb(...args).listen(0, "127.0.0.1");
+  server.keepAliveTimeout = 60_000;
+  server.headersTimeout = 65_000;
   await once(server, "listening");
   asCleaner(tOrClean).add(() => closeHttp(server));
   const { port } = server.address() as AddressInfo;
@@ -71,6 +73,8 @@ export async function startMockHttp(
       res.end(String(err));
     }
   }).listen(0, "127.0.0.1");
+  server.keepAliveTimeout = 60_000;
+  server.headersTimeout = 65_000;
   await once(server, "listening");
   asCleaner(tOrClean).add(() => closeHttp(server));
   const { port } = server.address() as AddressInfo;
