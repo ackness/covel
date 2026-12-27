@@ -306,3 +306,182 @@ test("Selective settings import preview and Developer trace disclosure", async (
   await assertNoOverflow(page, "settings shell ux");
   await assertClean();
 });
+
+test("Dedicated 404 page handles unknown HTTP paths, malformed hashes, missing games, and returns cleanly to Worlds", async (t) => {
+  const { startServer, openPage } = await import("./harness.ts");
+  const server = await startServer(t);
+
+  // 1. Desktop EN: direct navigation to unknown HTTP pathname returns HTTP 404 with themed NotFoundView & returns to /.
+  const desktop = await openPage(t, { browser, url: server.url, path: "/", allowHttpErrors: true, viewport: VIEWPORTS.desktop });
+  const { page } = desktop;
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  assert.equal(await page.locator('[data-slot="desktop-rail"] [data-slot="github-link"]').getAttribute("href"), "https://github.com/ackness/covel");
+  assert.equal(await page.locator('[data-slot="desktop-rail"] [data-slot="docs-link"]').getAttribute("href"), "https://covel.cc/docs/en/");
+  assert.equal(await page.locator('[data-slot="desktop-rail"] [data-slot="github-link"]').getAttribute("rel"), "noopener noreferrer");
+
+  const resp = await page.goto(`${server.url}/does-not-exist/trail`, { waitUntil: "domcontentloaded" });
+  assert.equal(resp?.status(), 404);
+  const notFound = page.locator('[data-slot="not-found-view"]');
+  await notFound.waitFor({ state: "visible" });
+  await notFound.getByRole("heading", { name: "Page not found" }).waitFor({ state: "visible" });
+  assert.equal(await notFound.locator('[data-slot="not-found-path"]').textContent(), "/does-not-exist/trail");
+  assert.equal(await page.title(), "Page not found - Covel");
+  assert.equal(await page.locator('[data-slot="desktop-rail"] a[aria-current="page"]').count(), 0);
+  await assertNoOverflow(page, "404 desktop");
+
+  await notFound.locator('[data-slot="not-found-home"]').click();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  assert.equal(await page.evaluate(() => `${location.pathname}${location.hash}`), "/");
+
+  // Browser Back restores 404 cleanly; Shell desktop rail Worlds link also returns to /.
+  await page.goBack();
+  await notFound.waitFor({ state: "visible" });
+  await page.locator('[data-slot="desktop-rail"] a', { hasText: "Worlds" }).click();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  assert.equal(await page.evaluate(() => location.pathname), "/");
+
+  // 2. Malformed hash routes (incl. raw and percent-encoded separators/query/fragment) and missing game ID show NotFoundView without live game controls.
+  for (const badHash of ["#/a/b", "#/a%2Fb", "#/abc?ref=help", "#/abc#frag", "#/abc%3Fref=1", "#/abc%23frag", "#/studio/abc%3Fref=1", "#/studio/abc%23frag", "#/studio/", "#weird"]) {
+    await page.evaluate((h: string) => { location.hash = h; }, badHash);
+    await notFound.waitFor({ state: "visible" });
+    assert.equal(await notFound.locator('[data-slot="not-found-path"]').textContent(), decodeURI(badHash));
+    await notFound.locator('[data-slot="not-found-home"]').click();
+    await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  }
+
+  await page.evaluate(() => { location.hash = "#/no-such-game-404"; });
+  await notFound.waitFor({ state: "visible" });
+  await notFound.getByRole("heading", { name: "Page not found" }).waitFor({ state: "visible" });
+  assert.equal(await page.title(), "Page not found - Covel");
+  assert.equal(await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).count(), 0);
+  await page.keyboard.press("Control+k");
+  const pal = page.getByRole("dialog", { name: "Command palette" });
+  await pal.waitFor({ state: "visible" });
+  assert.equal(await pal.getByText("Adjust this game").count(), 0);
+  await page.keyboard.press("Escape");
+  await pal.waitFor({ state: "detached" });
+  await notFound.locator('[data-slot="not-found-home"]').click();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await desktop.assertClean();
+
+  // 3. Mobile ZH: UTF-8 percent-encoded unknown path decodes cleanly with zero overflow and returns to Worlds.
+  const mobile = await openPage(t, {
+    browser, url: server.url, path: "/%E4%B8%8D%E5%AD%98%E5%9C%A8", allowHttpErrors: true, viewport: VIEWPORTS.phone, locale: "zh-CN",
+  });
+  const mView = mobile.page.locator('[data-slot="not-found-view"]');
+  await mView.waitFor({ state: "visible" });
+  await mView.getByRole("heading", { name: "\u627e\u4e0d\u5230\u8fd9\u4e2a\u9875\u9762" }).waitFor({ state: "visible" });
+  assert.equal(await mView.locator('[data-slot="not-found-path"]').textContent(), "/\u4e0d\u5b58\u5728");
+  await assertNoOverflow(mobile.page, "404 mobile zh");
+  await mView.locator('[data-slot="not-found-home"]').click();
+  await mobile.page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  assert.equal(await mobile.page.locator('[data-slot="home-status"] [data-slot="docs-link"]').getAttribute("href"), "https://covel.cc/docs/");
+  assert.equal(await mobile.page.locator('[data-slot="home-status"] [data-slot="github-link"]').getAttribute("href"), "https://github.com/ackness/covel");
+  assert.equal(await mobile.page.evaluate(() => location.pathname), "/");
+  await mobile.assertClean();
+});
+
+test("Settings General displays version, commit hash GitHub link, update dot, incremental/full buttons, channel switcher, and data folder", async (t) => {
+  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  let mockStatus: Record<string, unknown> = {
+    channel: "github",
+    state: "available",
+    currentVersion: "0.1.0",
+    currentCommit: "87adf3fb10c55a3b",
+    latestVersion: "0.2.0",
+    releaseUrl: "https://github.com/ackness/covel/releases/tag/v0.2.0",
+    canApply: true,
+    canApplyFull: true,
+    canConfigureChannel: true,
+    dataDir: "~/.covel-v3",
+    downloadBytes: 1_500_000,
+    fullBytes: 24_000_000,
+  };
+  const actions: Record<string, unknown>[] = [];
+  let getCount = 0;
+  let releaseSlowCheck!: () => void;
+  let markSlowCheckEntered!: () => void;
+  const slowCheckEntered = new Promise<void>((r) => { markSlowCheckEntered = r; });
+  const slowCheckRelease = new Promise<void>((r) => { releaseSlowCheck = r; });
+  let markOpenDirDone!: () => void;
+  const openDirDone = new Promise<void>((r) => { markOpenDirDone = r; });
+  await page.route("**/start*", async (route) => {
+    const resp = await route.fetch();
+    const data = (await resp.json()) as { build: Record<string, unknown> };
+    data.build.dataDir = "~/.covel-v3";
+    data.build.canOpenDataDir = true;
+    await route.fulfill({ response: resp, body: JSON.stringify(data) });
+  });
+  await page.route("**/update", async (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      actions.push(body);
+      if (body.action === "open_data_dir") {
+        await route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ ok: true }) });
+        markOpenDirDone();
+        return;
+      }
+      if (body.action === "check") {
+        markSlowCheckEntered();
+        await slowCheckRelease;
+        await route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ ...mockStatus, state: "checking" }) });
+        return;
+      }
+      if (body.action === "channel") {
+        mockStatus = { ...mockStatus, channel: body.source, customUrl: body.customUrl, state: "up_to_date" };
+      } else if (body.action === "apply") {
+        mockStatus = { ...mockStatus, state: "ready", appliedMode: body.mode ?? "incremental" };
+      }
+      await route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify(mockStatus) });
+      return;
+    }
+    getCount++;
+    // First passive GET returns "checking" to verify UI polls until desktop startup check settles!
+    const reply = getCount === 1 ? { ...mockStatus, state: "checking" } : mockStatus;
+    await route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify(reply) });
+  });
+
+  // Trigger fresh load so passive GET /update starts in "checking" and polls cleanly to "available".
+  await page.reload();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  const settingsBtn = page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]');
+  await settingsBtn.waitFor({ state: "visible" });
+  await page.waitForFunction(() => (document.querySelector('[data-slot="desktop-rail"] [data-slot="settings-trigger"]')?.getAttribute("aria-label") ?? "").includes("0.2.0"));
+  assert.ok(getCount >= 2, "UI must poll GET /update when startup check is still in checking state");
+
+  await settingsBtn.click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor({ state: "visible" });
+  await dialog.getByText("Version & updates").waitFor({ state: "visible" });
+  await dialog.getByText(/^v\d+\.\d+\.\d+/).waitFor({ state: "visible" });
+  await dialog.getByText("Update v0.2.0 available").waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "Download update" }).waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: /Full overwrite/ }).waitFor({ state: "visible" });
+  await dialog.getByText("Data folder").waitFor({ state: "visible" });
+
+  // Regression P1 #2: clicking Open folder during an in-flight Check MUST NOT wedge polling or freeze "Checking..."!
+  const beforePollCount = getCount;
+  await dialog.getByRole("button", { name: "Check for updates" }).click();
+  await slowCheckEntered;
+  await dialog.getByRole("button", { name: "Open folder" }).click();
+  await openDirDone;
+  releaseSlowCheck();
+  await dialog.getByText("Update v0.2.0 available").waitFor({ state: "visible" });
+  assert.ok(getCount > beforePollCount, "Polling must resume cleanly after concurrent open_data_dir");
+  assert.deepEqual(actions.slice(0, 2), [{ action: "check" }, { action: "open_data_dir" }]);
+
+  // Click Full overwrite -> transitions to Ready with Restart button.
+  await dialog.getByRole("button", { name: /Full overwrite/ }).click();
+  await dialog.getByRole("button", { name: "Restart to apply" }).waitFor({ state: "visible" });
+  assert.deepEqual(actions[2], { action: "apply", mode: "full" });
+
+  // Switch update channel to Custom CDN / R2 and save URL.
+  await dialog.locator("#settings-update-channel").click();
+  await page.getByRole("option", { name: "Custom CDN / R2" }).click();
+  await dialog.getByLabel("Manifest base URL").fill("https://updates.covel.cc/stable");
+  await dialog.getByRole("button", { name: "Save source" }).click();
+  await dialog.getByText("Up to date").waitFor({ state: "visible" });
+  assert.deepEqual(actions[3], { action: "channel", source: "custom", customUrl: "https://updates.covel.cc/stable" });
+
+  await assertClean();
+});

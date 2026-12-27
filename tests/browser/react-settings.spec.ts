@@ -67,7 +67,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   });
 
   // Open Global Settings modal.
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.waitFor({ state: "visible" });
   const clickTab = async (name: string) => {
@@ -338,7 +338,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   const corruptServer = await startServer(t);
   await writeFile(corruptServer.modelsPath, "{ broken json");
   const s1 = await openPage(t, { browser, url: corruptServer.url, viewport: VIEWPORTS.desktop });
-  await s1.page.getByRole("button", { name: "Settings" }).click();
+  await s1.page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
   const dlg1 = s1.page.getByRole("dialog", { name: "Settings" });
   await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "Models" }).click();
   await dlg1.locator('[data-slot="alert"][role="alert"]').waitFor({ state: "visible" });
@@ -360,8 +360,11 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   const pubUrl = `http://localhost:${(pubSrv.address() as AddressInfo).port}`;
   assert.equal((await fetch(`${pubUrl}/debug`)).status, 403);
   const s2 = await openPage(t, { browser, url: pubUrl, viewport: VIEWPORTS.desktop });
-  const publicNoModelBanner = s2.page.getByText("No model is set up, so the answers are fixed. See README.md.");
+  const publicNoModelBanner = s2.page.locator('[data-slot="no-model-banner"]');
   await publicNoModelBanner.waitFor({ state: "visible" });
+  const bannerText = await publicNoModelBanner.innerText();
+  assert.ok(bannerText.includes("Settings \u2192 Models"), `expected Settings guidance, got: ${bannerText}`);
+  assert.ok(!bannerText.includes("README.md"), `should not point web players to README.md: ${bannerText}`);
 
   // Instrument fetch + covel:models ordering to verify /start completes BEFORE covel:models fires!
   await s2.page.evaluate(() => {
@@ -387,7 +390,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   await dlg2.getByRole("textbox", { name: "API key" }).fill("pub-ephemeral-key-999");
   await dlg2.getByRole("button", { name: "Test connection" }).click();
   await dlg2.getByText("Connected").waitFor({ state: "visible" });
-  await dlg2.getByRole("button", { name: "Use for session" }).click();
+  await dlg2.getByRole("button", { name: "Save in browser" }).click();
   await dlg2.getByRole("button", { name: "Clear key" }).waitFor({ state: "visible" });
   await s2.page.waitForFunction(() => ((window as unknown as { __modelTimeline?: string[] }).__modelTimeline ?? []).includes("covel:models:true"));
 
@@ -414,7 +417,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   await s2.page.waitForFunction(() => document.documentElement.dataset.state === "idle" && document.body.innerText.includes("OK"));
   assert.ok(mock.requests > reqsBeforeTurn, "visitor model must handle the real turn");
 
-  // Check IndexedDB + localStorage + sessionStorage for zero key leakage.
+  // Check IndexedDB + sessionStorage + non-credential localStorage for zero key leakage; key lives only in covel:publicModel.
   const leakedBrowser = await s2.page.evaluate(async () => {
     const idbDump: unknown[] = [];
     const dbs = await indexedDB.databases();
@@ -436,13 +439,16 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
       }
       db.close();
     }
+    const { "covel:publicModel": storedModel, ...otherLocal } = { ...localStorage };
     return {
       hasIdbRows: idbDump.some((d) => (d as { rows: unknown[] }).rows.length > 0),
-      leaked: JSON.stringify({ ls: { ...localStorage }, ss: { ...sessionStorage }, idb: idbDump }).includes("pub-ephemeral-key-999"),
+      storedLocally: JSON.parse(storedModel ?? "{}").apiKey === "pub-ephemeral-key-999",
+      leaked: JSON.stringify({ ls: otherLocal, ss: { ...sessionStorage }, idb: idbDump }).includes("pub-ephemeral-key-999"),
     };
   });
   assert.equal(leakedBrowser.hasIdbRows, true, "public turn must persist save to IndexedDB");
-  assert.equal(leakedBrowser.leaked, false, "visitor API key must never be stored in localStorage, sessionStorage, or IndexedDB");
+  assert.equal(leakedBrowser.storedLocally, true, "visitor API key must be stored in browser covel:publicModel");
+  assert.equal(leakedBrowser.leaked, false, "visitor API key must never leak into other localStorage keys, sessionStorage, or IndexedDB saves");
 
   // Download save from Game Settings Sheet and verify exported JSON has zero visitor API key!
   await s2.page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
@@ -460,7 +466,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   // Return Home, re-open Settings -> Clear key -> covel:models fires AFTER /start -> Home demo banner reappears!
   await s2.page.goto(pubUrl);
   await s2.page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
-  await s2.page.getByRole("button", { name: "Settings" }).click();
+  await s2.page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
   await dlg2.waitFor({ state: "visible" });
   await dlg2.locator('nav[role="tablist"]').getByRole("tab", { name: "Models" }).click();
   await dlg2.getByRole("button", { name: "Clear key" }).click();
@@ -479,7 +485,7 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
   const g1 = (await (await fetch(`${server.url}/games`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story", extensions: [] }),
+    body: JSON.stringify({ world: "mistport", language: "en", plugins: ["official.narrator", "official.author"], extensions: [] }),
   })).json()) as { id: string };
   const g2 = (await (await fetch(`${server.url}/games`, {
     method: "POST",
@@ -565,8 +571,25 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
   await sheet.getByText("Harbor Backup").waitFor({ state: "detached" });
   assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "1");
   await assertNoOverflow(page, "desktop game settings sheet");
-  await sheet.getByRole("button", { name: "Close" }).click();
+
+  // 4. ProposalPanel "Set up models" button honors dirty-guard confirmation before leaving Sheet for Global Settings -> Models.
+  await sheet.getByRole("combobox", { name: "Passage length" }).click();
+  await page.getByRole("option", { name: "Long" }).click();
+  await sheet.getByRole("button", { name: "Set up models" }).click();
+  await confirmDlg.waitFor({ state: "visible" });
+  await confirmDlg.getByRole("button", { name: "Keep editing" }).click();
+  await confirmDlg.waitFor({ state: "detached" });
+  assert.equal(await sheet.getByRole("combobox", { name: "Passage length" }).textContent(), "Long", "Keep editing must preserve unsaved draft");
+  await sheet.getByRole("button", { name: "Set up models" }).click();
+  await confirmDlg.waitFor({ state: "visible" });
+  await confirmDlg.getByRole("button", { name: "Discard changes" }).click();
+  await confirmDlg.waitFor({ state: "detached" });
   await sheet.waitFor({ state: "detached" });
+  const modelsDlg = page.getByRole("dialog", { name: "Settings" });
+  await modelsDlg.waitFor({ state: "visible" });
+  assert.equal(await modelsDlg.locator('nav[role="tablist"]').getByRole("tab", { name: "Models" }).getAttribute("aria-selected"), "true");
+  await modelsDlg.getByRole("button", { name: "Close" }).click();
+  await modelsDlg.waitFor({ state: "detached" });
   assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "0");
   assert.deepEqual(await getCsp(), []);
   assertNoErrors();
@@ -695,7 +718,7 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
   const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
   // Open Settings -> Plugins and verify first nested edit + nullable boolean + array Add/Delete + non-player secret omission!
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Plugins" }).click();
   const card = dialog.locator('[data-slot="surface-card"]', { hasText: "Schema Probe" }).first();

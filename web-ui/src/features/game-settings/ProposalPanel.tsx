@@ -16,12 +16,14 @@ export function ProposalPanel({
   seen,
   onCall,
   onDone,
+  onSetupModels,
   onDirtyChange,
 }: {
   gameId: string;
   seen: number;
   onCall: (name: string, input: Json, at?: number) => Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }>;
   onDone: () => void;
+  onSetupModels?: () => Promise<void> | void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { info, language, t } = useApp();
@@ -44,9 +46,13 @@ export function ProposalPanel({
   if (!info) return null;
 
   if (!info.hasModel) {
+    const canSetup = info.canEditModels || (info.publicModels?.allowed.length ?? 0) > 0;
     return (
-      <PanelSection title={t("review")}>
-        <p className="text-xs text-muted-foreground">{t("no_model")}</p>
+      <PanelSection
+        title={t("review")}
+        action={canSetup && onSetupModels ? <Button variant="secondary" size="xs" onClick={() => void onSetupModels()}>{t("setup_models")}</Button> : undefined}
+      >
+        <p className="text-xs text-muted-foreground">{t(canSetup ? "no_model_ui" : "no_model_demo")}</p>
       </PanelSection>
     );
   }

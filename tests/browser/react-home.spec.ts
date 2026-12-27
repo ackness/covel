@@ -42,7 +42,8 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   const app = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
   const { page } = app;
 
-  // Verify React shell + nonce CSP meta + 4 official worlds with loaded cover art.
+  // Verify React shell + nonce CSP meta + 4 official worlds with loaded cover art (and zero public-deployment notice in private mode).
+  assert.equal(await page.locator('[data-slot="public-notice"]').count(), 0, "private mode must never show public deployment notice");
   const hasNonce = await page.evaluate(() => Boolean(document.querySelector('meta[name="csp-nonce"]')?.getAttribute("content")));
   assert.equal(hasNonce, true, "CSP nonce meta must be injected");
   const worldButtons = page.locator('[data-slot="world-selector"] button[data-world-id]');
@@ -469,6 +470,8 @@ test("React Home: public mode hides authoring & shows no-model banner, corrupt m
   assert.equal(await pub.page.getByRole("button", { name: "Create world" }).count(), 0);
   assert.equal(await pub.page.getByRole("button", { name: "New in Studio" }).count(), 0);
   await pub.page.locator('[data-slot="no-model-banner"]').waitFor({ state: "visible" });
+  const pubBannerText = await pub.page.locator('[data-slot="no-model-banner"]').innerText();
+  assert.ok(pubBannerText.includes("Settings \u2192 Models") && !pubBannerText.includes("README.md"), pubBannerText);
   await pub.page.locator('[data-slot="no-model-banner"]').getByRole("button", { name: "Set up models" }).waitFor({ state: "visible" });
   await pub.assertClean();
 

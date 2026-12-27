@@ -38,8 +38,8 @@ export function PortraitsPanel({
     if (!info || info.publicMode) return;
     const res = await fetch(`/assets?game=${encodeURIComponent(gameId)}&kind=image`, { signal }).catch(() => undefined);
     if (signal?.aborted || !res?.ok) return;
-    const data = (await res.json()) as { items: AssetMeta[] };
-    setItems(data.items.filter((i) => i.status === "ready"));
+    const data = (await res.json().catch(() => undefined)) as { items: AssetMeta[] } | undefined;
+    if (!signal?.aborted && data) setItems(data.items.filter((i) => i.status === "ready"));
   }, [gameId, info]);
 
   useEffect(() => {

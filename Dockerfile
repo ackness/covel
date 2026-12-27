@@ -21,7 +21,8 @@ RUN pnpm --dir web-ui run build
 
 FROM node:26-slim
 WORKDIR /app
-ENV NODE_ENV=production PORT=3300 COVEL_HOST=0.0.0.0 COVEL_HEALTH_FILE=/tmp/covel-health.json
+ARG COVEL_BUILD_COMMIT=""
+ENV NODE_ENV=production PORT=3300 COVEL_HOST=0.0.0.0 COVEL_HEALTH_FILE=/tmp/covel-health.json COVEL_BUILD_COMMIT=$COVEL_BUILD_COMMIT
 
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json ./

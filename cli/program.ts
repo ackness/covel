@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
 import { canonicalLanguage, createKernel, fail, isNavigationStep, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type ReadableBlock, type Step } from "#kernel";
@@ -16,9 +16,10 @@ import { models } from "../plugins/models/index.ts";
 import { isPostgresUrl, storagePostgres } from "../plugins/storage-postgres/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
-const defaultGames = join(homedir(), ".covel-v3", "games.db");
-const defaultPacks = join(homedir(), ".covel-v3", "packs");
-const defaultModels = join(homedir(), ".covel-v3", "models.json");
+const defaultHome = process.env.COVEL_HOME?.trim() ? resolve(process.env.COVEL_HOME.trim()) : join(homedir(), ".covel-v3");
+const defaultGames = join(defaultHome, "games.db");
+const defaultPacks = join(defaultHome, "packs");
+const defaultModels = join(defaultHome, "models.json");
 
 export const packHelp = `  --packs <folder>  Look here for additional packs
   --games <file>    Use this games database (SQLite path or PostgreSQL URL) and trusted.json beside it

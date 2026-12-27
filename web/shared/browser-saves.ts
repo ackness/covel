@@ -6,7 +6,7 @@ export type SavedFile = { covel: 1; steps: SavedStep[] };
 export type BrowserSaveRecord = { id: string; aliases?: string[]; world: string | null; title?: string; time: string; save: SavedFile; stepCount: number; rev: number; updatedAt: number; deleted?: boolean; lease?: { token: string; until: number } };
 export type SaveCandidate = { id: string; world: string | null; title?: string; time: string; save: SavedFile; expectedRev?: number };
 export type SaveDecision = { status: "write" | "unchanged"; record: BrowserSaveRecord } | { status: "stale"; existing?: BrowserSaveRecord } | { status: "conflict"; existing: BrowserSaveRecord };
-export type SaveBroadcast = ({ type: "saved"; id: string; rev: number; stepCount: number } | { type: "renamed"; id: string; title: string; rev: number } | { type: "deleted"; ids: string[] } | { type: "remapped"; oldId: string; newId: string; rev: number }) & { tabId: string };
+export type SaveBroadcast = ({ type: "saved"; id: string; rev: number; stepCount: number } | { type: "renamed"; id: string; title: string; rev: number } | { type: "deleted"; ids: string[] } | { type: "remapped"; oldId: string; newId: string; rev: number } | { type: "public_model"; suppressAuto?: boolean; cleared?: boolean }) & { tabId: string };
 export type SaveIssue = "conflict" | "quota" | "unavailable";
 export type ServerOpResult = { ok: true } | { ok: false; code: string; status?: number };
 
@@ -43,7 +43,7 @@ export function decideSaveWrite(existing: BrowserSaveRecord | undefined, incomin
   return { status: "write", record: { id: incoming.id, world: incoming.world ?? existing.world, time: incoming.time, save: incoming.save, stepCount, rev: existing.rev + 1, updatedAt: now, ...(title ? { title } : {}), ...(existing.aliases?.length ? { aliases: existing.aliases } : {}), ...(existing.lease ? { lease: existing.lease } : {}) } };
 }
 
-function withSaveLock<T>(fn: () => Promise<T>): Promise<T> {
+export function withSaveLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = async () => {
     const lm = getLocks();
     if (!lm) return fn();
@@ -73,6 +73,7 @@ function ensureChannel(): BroadcastChannel | undefined {
   return channel;
 }
 const broadcast = (msg: SaveBroadcast) => { try { ensureChannel()?.postMessage(msg); } catch {} };
+export const broadcastPublicModel = (opts?: { suppressAuto?: boolean; cleared?: boolean }) => broadcast({ type: "public_model", ...opts, tabId: TAB });
 export const subscribeBrowserSaves = (fn: (msg: SaveBroadcast) => void, signal?: AbortSignal) => { ensureChannel(); listeners.add(fn); signal?.addEventListener("abort", () => listeners.delete(fn), { once: true }); };
 function openDb(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise;

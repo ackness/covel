@@ -25,7 +25,7 @@ async function startCustomServer(t: TestContext, opts?: { packsDir?: string }) {
   const dir = await mkdtemp(join(tmpdir(), "covel-rescue-"));
   const modelsPath = join(dir, "models.json");
   const prog = await createProgram({ games: ":memory:", models: modelsPath, ...(opts?.packsDir ? { packs: opts.packsDir } : {}) });
-  const srv = createWeb({ ...prog, modelsPath }).listen(0, "127.0.0.1");
+  const srv = createWeb({ ...prog, modelsPath, updateEnv: { COVEL_NO_UPDATE_CHECK: "1" } }).listen(0, "127.0.0.1");
   await once(srv, "listening");
   t.after(async () => {
     await new Promise<void>((done) => {

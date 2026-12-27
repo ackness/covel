@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, isNavigationCall, isNavigationStep, pick, resolveParents, resolveStep, toFailure, translate, type Failure, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, characterPluginConflict, describeGameplayPacks, pluginSlot, shouldAutoEnablePersona } from "../cli/gameplay.ts";
@@ -28,7 +28,8 @@ import { ZIP_LIMITS } from "../cli/zip.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import { debugRetentionSchema, type DebugStore } from "../plugins/debug-jsonl/index.ts";
 import { estimateCost, scrubKey } from "../cli/model-shared.ts";
-import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
+import { createUpdateService, resolveBuildInfo } from "./build-info.ts";
+import type { Branch, BuildInfo, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
@@ -48,6 +49,18 @@ const statuses: Record<string, number> = {
 };
 const publicStatuses: Record<string, number> = { ...statuses, rate_limited: 429, unavailable: 503 };
 const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf|ogg|mp3|wav|webm|mp4)$/;
+const wantsHtmlDocument = (request: IncomingMessage): boolean => {
+  if (request.method !== "GET" || !(request.headers.accept ?? "").includes("text/html")) return false;
+  const dest = request.headers["sec-fetch-dest"], mode = request.headers["sec-fetch-mode"];
+  return (!dest || dest === "document") && (!mode || mode === "navigate");
+};
+const isKnownGetRoute = (area: string | undefined, id: string | undefined, action: string | undefined, rest: string[]): boolean =>
+  (((area === "themes" || area === "worlds") && Boolean(id && action && ASSET.test(action) && rest.length === 0)) ||
+    ((area === "start" || area === "packs" || area === "network" || area === "permissions" || area === "debug" || area === "update") && id === undefined) ||
+    (area === "studio" && Boolean(id) && action === "theme-preview" && rest.length === 0) ||
+    (area === "worlds" && id === "editor" && Boolean(action) && rest.length === 0) ||
+    (area === "games" && Boolean(id) && action === "save" && rest.length === 0) ||
+    (area === "assets" && (id === undefined || (Boolean(id) && (action === undefined || action === "info") && rest.length === 0))));
 const decode = (part: string) => safeDecode(part, "Bad address", "not_found");
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
 const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
@@ -74,6 +87,13 @@ const packRemoveSchema = z.object({ slug: packSlugSchema });
 const packSourceSchema = z.object({ action: z.enum(["add", "remove"]), source: z.string().min(1) });
 const packCatalogSchema = z.object({ url: z.string().min(1) });
 const renameGame = z.object({ title: z.string().max(120) });
+const updateActionSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("check") }),
+  z.strictObject({ action: z.literal("apply"), mode: z.enum(["incremental", "full"]).optional() }),
+  z.strictObject({ action: z.literal("restart") }),
+  z.strictObject({ action: z.literal("open_data_dir") }),
+  z.strictObject({ action: z.literal("channel"), source: z.enum(["github", "custom"]), customUrl: z.string().max(512).optional() }),
+]);
 
 type ReasoningHub = { listeners: Set<(text: string) => void>; pending: string; byStep: Map<number, string> };
 const reasoningHubs = new WeakMap<Game, ReasoningHub>();
@@ -220,10 +240,12 @@ export type WebOptions =
       kernel: Kernel; assets?: AssetStore; debug?: DebugStore; hasModel: boolean; models?: Record<string, string>;
       modelsPath?: string; gamesPath?: string; packsDir?: string; uiDir?: string;
       reload?: () => Promise<{ kernel: Kernel; packs: Packs }>; cancelBackground?: () => Promise<unknown>;
-      packs: Packs; password?: string; testFetch?: typeof fetch; packFetch?: typeof fetch; studioWriteMeta?: (target: string, content: string) => void; public?: undefined;
+      packs: Packs; password?: string; testFetch?: typeof fetch; packFetch?: typeof fetch; studioWriteMeta?: (target: string, content: string) => void;
+      buildInfo?: BuildInfo; updateFetch?: typeof fetch; updateApiUrl?: string; updateEnv?: NodeJS.ProcessEnv; allowHttpCustomUpdate?: boolean; public?: undefined;
     }
   | {
       public: PublicVisitors; password?: string; testFetch?: typeof fetch; packFetch?: undefined; uiDir?: string;
+      buildInfo?: BuildInfo; updateFetch?: undefined; updateApiUrl?: undefined; updateEnv?: undefined; allowHttpCustomUpdate?: undefined;
       kernel?: undefined; assets?: undefined; debug?: undefined; packs?: undefined; hasModel?: undefined;
       models?: undefined; modelsPath?: undefined; gamesPath?: undefined; packsDir?: undefined; reload?: undefined; cancelBackground?: undefined; studioWriteMeta?: undefined;
     };
@@ -254,6 +276,10 @@ export function createWeb(options: WebOptions) {
   const canInstallPacks = !visitors && Boolean(canEditPermissions && packsDir);
 const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
   const getPackFetch = () => packFetch ?? resolveProxyFetch(modelsPath);
+  const localDataDir = !visitors ? (gamesPath && gamesPath !== ":memory:" ? dirname(gamesPath) : modelsPath ? dirname(modelsPath) : undefined) : undefined;
+  const buildInfo = options.buildInfo ?? resolveBuildInfo({ dataDir: localDataDir, env: options.updateEnv });
+  const build = visitors ? { version: buildInfo.version, ...visitors.publicBuild } : buildInfo;
+  const updateService = !visitors ? createUpdateService({ build, getFetch: () => options.updateFetch ?? getPackFetch() ?? fetch, dataDir: localDataDir, apiUrl: options.updateApiUrl, env: options.updateEnv, allowHttpCustom: options.allowHttpCustomUpdate }) : undefined;
   let closing = false, trustQueue: Promise<unknown> = Promise.resolve(), kernelGen = 0;
   let studioPromise: Promise<StudioManager> | undefined;
   const getStudio = () => {
@@ -386,7 +412,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       catch (error) { modelConfig = { providers: [], text: {} }; modelConfigError = error instanceof Error ? error.message : "Models config file is invalid"; }
     }
     const visitorModel = activeSession?.getModelView();
-    const publicModels = visitors && visitors.allowedModels.length > 0 ? { allowed: visitors.allowedModels, ...(visitorModel ? { active: visitorModel } : {}) } : undefined;
+    const publicModels = visitors && visitors.allowedModels.length > 0 ? { allowed: visitors.allowedModels, rev: activeSession?.getModelRev() ?? visitors.poolEpoch, ...(visitorModel ? { active: visitorModel } : {}) } : undefined;
     const hasModel = visitors ? Boolean(visitorModel) : modelConfigError ? false : modelsPath ? Boolean(modelConfig.text.default) : Boolean(options.hasModel);
     const games = activeKernel
       ? (await activeKernel.list()).map(({ game, time, origin, title }) => {
@@ -410,7 +436,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       models: modelConfig.text, modelConfig, ...(modelConfigError ? { modelConfigError } : {}),
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
       canEditModels: !visitors && Boolean(modelsPath), sharedModels: !visitors && Boolean(password),
-      ...(debugStore ? { canDebug: true } : {}), ...(visitors ? { publicMode: true } : {}), ...(publicModels ? { publicModels } : {}),
+      ...(debugStore ? { canDebug: true } : {}), build, ...(!visitors ? { canCheckUpdates: true } : {}), ...(visitors ? { publicMode: true, publicBuild: visitors.publicBuild } : {}), ...(publicModels ? { publicModels } : {}),
     };
   }
 
@@ -430,9 +456,10 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       if (UI_ASSET.test(url.pathname)) return sendFile(response, join(uiDir, url.pathname.slice(1)), "public, max-age=31536000, immutable");
       if (url.pathname === "/icon.png") return sendFile(response, iconFile);
     }
+    const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
+    if (wantsHtmlDocument(request) && !isKnownGetRoute(area, id, action, rest)) return sendReactHtml(response, reactIndex, 404);
     if (!["same-origin", "none", undefined].includes(request.headers["sec-fetch-site"] as string | undefined)) throw fail("not_allowed", "Not from another website");
 
-    const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
     if (rest.length > 0 && !(area === "worlds" && id === "editor" && rest.length === 1)) throw fail("not_found", "No such address");
     if (request.method === "GET" && (area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
       const { folder } = area === "themes" ? required(packs.themes, id) : required(packs.worlds, id);
@@ -450,6 +477,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         if (area === "packs" && id === undefined) { denyPublic(); return sendJson(response, { installed: installedViews(language), sources: readTrustedSources(gamesPath, false), canInstallPacks }); }
         if (area === "network" && id === undefined) { denyPublic(); return sendJson(response, modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {})); }
         if (area === "permissions" && id === undefined) { denyPublic(); return sendJson(response, { permissions: describePermissions(language), canEditPermissions }); }
+        if (area === "update" && id === undefined) { denyPublic(); return sendJson(response, await updateService!.getStatus()); }
         if (area === "studio" && id && action === "theme-preview") {
           const mgr = await getStudio();
           const nonce = randomBytes(16).toString("base64url");
@@ -570,11 +598,11 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             } finally { response.off("close", onClose); }
           }
           const parsed = visitors.parseVisitorModel(raw, session);
-          if (!parsed) { session?.setModel(undefined); return sendJson(response, { ok: true, publicModels: { allowed: visitors.allowedModels }, hasModel: false }); }
+          if (!parsed) { session?.setModel(undefined); return sendJson(response, { ok: true, publicModels: { allowed: visitors.allowedModels, rev: session?.getModelRev() ?? visitors.poolEpoch }, hasModel: false }); }
           if (!session) session = visitors.acquire(request, response);
           session.setModel(parsed);
           const active = session.getModelView();
-          return sendJson(response, { ok: true, publicModels: { allowed: visitors.allowedModels, ...(active ? { active } : {}) }, hasModel: Boolean(active) });
+          return sendJson(response, { ok: true, publicModels: { allowed: visitors.allowedModels, rev: session.getModelRev(), ...(active ? { active } : {}) }, hasModel: Boolean(active) });
         }
         if (url.pathname === "/models") {
           if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
@@ -592,6 +620,12 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         denyPublic();
         if (!modelsPath) throw fail("not_allowed", "Network settings cannot be saved here");
         return sendJson(response, { ok: true, network: saveNetwork(modelsPath, await body(request, saveNetworkSchema)) });
+      }
+      if (request.method === "POST" && url.pathname === "/update") {
+        denyPublic();
+        const input = await body(request, updateActionSchema);
+        const res = await updateService!.runAction(input);
+        return sendJson(response, res.body, res.status);
       }
       if (request.method === "POST" && area === "debug" && (id === "retention" || id === "clear") && action === undefined) {
         denyPublic();
@@ -1076,11 +1110,11 @@ function sendJson(response: ServerResponse, value: unknown, status = 200): void 
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
 }
 
-async function sendReactHtml(response: ServerResponse, path: string): Promise<void> {
+async function sendReactHtml(response: ServerResponse, path: string, status = 200): Promise<void> {
   const html = await readFile(path, "utf8").catch(() => { throw fail("not_found", "No such file"); });
   const nonce = randomBytes(16).toString("base64url");
   const injected = html.replace("</head>", `  <meta name="csp-nonce" content="${nonce}" />\n  </head>`);
-  response.writeHead(200, {
+  response.writeHead(status, {
     "content-type": "text/html; charset=utf-8",
     "x-content-type-options": "nosniff",
     "cache-control": "no-cache",

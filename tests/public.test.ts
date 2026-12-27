@@ -694,7 +694,7 @@ test("clear aborts in-flight turns/backoff/tests, split-chunk & tool-arg scrubbi
   const child = spawn(
     process.execPath,
     [join(import.meta.dirname, "../web/serve.ts"), "--public", "--allow-model", "default", "--port", String(freePort), "--games", join(workDir, "games.db"), "--models", join(workDir, "models.json")],
-    { cwd: workDir, env: { ...process.env, HOME: workDir, XDG_CONFIG_HOME: workDir, XDG_DATA_HOME: workDir, ...(useStdinEof ? { COVEL_EXIT_ON_STDIN_EOF: "1" } : {}) }, stdio: ["pipe", "pipe", "pipe"] },
+    { cwd: workDir, env: { ...process.env, HOME: workDir, XDG_CONFIG_HOME: workDir, XDG_DATA_HOME: workDir, COVEL_BUILD_COMMIT: "abc1234deadbeef", COVEL_PUBLIC_REPO: "", ...(useStdinEof ? { COVEL_EXIT_ON_STDIN_EOF: "1" } : {}) }, stdio: ["pipe", "pipe", "pipe"] },
   );
   t.after(() => { if (child.exitCode === null) child.kill("SIGKILL"); });
   const cliBase = `http://127.0.0.1:${freePort}`;
@@ -704,12 +704,146 @@ test("clear aborts in-flight turns/backoff/tests, split-chunk & tool-arg scrubbi
     if (!cliStart) await new Promise((r) => setTimeout(r, 100));
   }
   assert.ok(cliStart?.publicMode && !cliStart.canEditModels && cliStart.publicModels?.allowed.length === 3);
+  assert.equal(cliStart.publicBuild?.repository, "https://github.com/ackness/covel");
+  assert.equal(cliStart.publicBuild?.commit, "abc1234deadbeef");
   assert.equal((await fetch(`${cliBase}/games`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "mistport", language: "en" }) })).status, 200);
   const cliSet = await fetch(`${cliBase}/models`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "openai", url: "https://api.openai.com/v1", model: "gpt-4o-mini", apiKey: secret }) });
   assert.equal(cliSet.status, 200);
-  assert.equal((await fetch(`${cliBase}/models`, { method: "POST", headers: { "content-type": "application/json", cookie: cookiePair(cliSet) }, body: JSON.stringify({ clear: true }) })).status, 200);
+  const cliSetRev = ((await cliSet.json()) as { publicModels?: { rev?: string } }).publicModels?.rev;
+  assert.ok(cliSetRev && cliSetRev !== cliStart.publicModels?.rev);
+  const cliCookie = cookiePair(cliSet);
+  assert.equal((await fetch(`${cliBase}/models`, { method: "POST", headers: { "content-type": "application/json", cookie: cliCookie }, body: JSON.stringify({ clear: true }) })).status, 200);
+  // Stale expectedRev on both save and clear must be rejected with 409 conflict (and rev rotates across sessions too).
+  const staleRes = await fetch(`${cliBase}/models`, { method: "POST", headers: { "content-type": "application/json", cookie: cliCookie }, body: JSON.stringify({ type: "openai", url: "https://api.openai.com/v1", model: "gpt-4o-mini", apiKey: secret, expectedRev: cliSetRev }) });
+  assert.equal(staleRes.status, 409);
+  const staleClear = await fetch(`${cliBase}/models`, { method: "POST", headers: { "content-type": "application/json", cookie: cliCookie }, body: JSON.stringify({ clear: true, expectedRev: cliSetRev }) });
+  assert.equal(staleClear.status, 409);
+  assert.equal(((await (await fetch(`${cliBase}/start`, { headers: { cookie: cliCookie } })).json()) as Start).hasModel, false);
   const exited = once(child, "exit");
   if (useStdinEof) child.stdin?.end(); else child.kill("SIGTERM");
   await exited;
   assert.deepEqual(await readdir(workDir), [], "public server must write zero files on disk");
+});
+
+test("public mode serves world-tailored demo replies (en/zh) and strictly validated publicBuild metadata (absent in private mode)", async (t) => {
+  // 1. Malformed repo (scheme/query/hash) and invalid commit fall back safely; empty COVEL_BUILD_COMMIT falls back to GIT_SHA.
+  const badMeta = await createPublicVisitors({ publicBuild: { repository: "javascript:alert(1)", commit: "<img>" } });
+  t.after(() => badMeta.disposeAll());
+  assert.deepEqual(badMeta.publicBuild, { repository: "https://github.com/ackness/covel" });
+
+  const queryMeta = await createPublicVisitors({ publicBuild: { repository: "https://github.com/example/covel?x=1#frag", commit: "1234567" } });
+  t.after(() => queryMeta.disposeAll());
+  assert.deepEqual(queryMeta.publicBuild, { repository: "https://github.com/ackness/covel", commit: "1234567" });
+
+  const prevBuild = process.env.COVEL_BUILD_COMMIT, prevGit = process.env.GIT_SHA;
+  process.env.COVEL_BUILD_COMMIT = "";
+  process.env.GIT_SHA = "deadbeef1234";
+  try {
+    const fallbackMeta = await createPublicVisitors({});
+    t.after(() => fallbackMeta.disposeAll());
+    assert.equal(fallbackMeta.publicBuild.commit, "deadbeef1234");
+  } finally {
+    if (prevBuild === undefined) delete process.env.COVEL_BUILD_COMMIT; else process.env.COVEL_BUILD_COMMIT = prevBuild;
+    if (prevGit === undefined) delete process.env.GIT_SHA; else process.env.GIT_SHA = prevGit;
+  }
+
+  const goodCommit = "c1e2867d9abcdef1234567890abcdef123456789";
+  const demoOnlyVisitors = await createPublicVisitors({ publicBuild: { commit: goodCommit } });
+  t.after(() => demoOnlyVisitors.disposeAll());
+  const demoOnly = await startWeb(t, { public: demoOnlyVisitors });
+  const pubStart = (await (await fetch(`${demoOnly.base}/start`)).json()) as Start;
+  assert.deepEqual(pubStart.publicBuild, { repository: "https://github.com/ackness/covel", commit: goodCommit });
+
+  const visitors = await createPublicVisitors({ allowedModels: ["default"], publicBuild: { commit: goodCommit } });
+  t.after(() => visitors.disposeAll());
+  const pub = await startWeb(t, { public: visitors });
+
+  // Private mode never exposes publicBuild.
+  const packs = findPacks();
+  const { plugins, texts } = await loadPlugins(packs);
+  const sq = storageSqlite(":memory:");
+  t.after(() => sq.close());
+  const priv = await startWeb(t, { kernel: createKernel({ plugins: [sq, modelDemo(), ...plugins], texts }), hasModel: false, packs });
+  const privStart = (await (await fetch(`${priv.base}/start`)).json()) as Start;
+  assert.equal(privStart.publicMode, undefined);
+  assert.equal(privStart.publicBuild, undefined);
+
+  // 2. Demo-only server (no --allow-model) keeps world opening but never tells players to enter an API key in Settings.
+  const demoCreate = await fetch(`${demoOnly.base}/games`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "mistport", language: "en", plugins: ["official.narrator"] }),
+  });
+  const demoCookie = cookiePair(demoCreate);
+  const { id: demoId } = (await demoCreate.json()) as { id: string };
+  await fetch(`${demoOnly.base}/games/${demoId}/call`, {
+    method: "POST", headers: { "content-type": "application/json", cookie: demoCookie },
+    body: JSON.stringify({ name: "main@1/respond", input: { text: "firefighting" }, request: "d0" }),
+  });
+  const demoSave = await (await fetch(`${demoOnly.base}/games/${demoId}/save`, { headers: { cookie: demoCookie } })).text();
+  assert.match(demoSave, /Su Yao.*Custom model keys are disabled/is);
+  assert.doesNotMatch(demoSave, /Settings → Models|A wolf steps out/);
+
+  // 3. With --allow-model, all 4 built-in worlds produce distinct openings + honest memory-only copy; ensemble never recursively quotes guidance.
+  const expected: Record<string, { en: RegExp; zh: RegExp }> = {
+    mistport: { en: /Su Yao.*Settings → Models/is, zh: /苏窈.*设置 → 模型/s },
+    "lantern-barrow": { en: /Ysolde.*Settings → Models/is, zh: /伊索德.*设置 → 模型/s },
+    "last-train": { en: /Line 4.*Settings → Models/is, zh: /四号线.*设置 → 模型/s },
+    "haruka-academy": { en: /Mio Kamishiro.*Settings → Models/is, zh: /神代澪.*设置 → 模型/s },
+  };
+  for (const [world, patterns] of Object.entries(expected)) {
+    for (const lang of ["en", "zh"] as const) {
+      const created = await fetch(`${pub.base}/games`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ world, language: lang, plugins: ["official.narrator"] }),
+      });
+      const cookie = cookiePair(created);
+      const { id } = (await created.json()) as { id: string };
+      await fetch(`${pub.base}/games/${id}/call`, {
+        method: "POST", headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({ name: "main@1/respond", input: { text: "Hello" }, request: "r0" }),
+      });
+      const save0 = await (await fetch(`${pub.base}/games/${id}/save`, { headers: { cookie } })).text();
+      assert.match(save0, patterns[lang], `${world} (${lang}) opening`);
+      assert.doesNotMatch(save0, /\(demo\) You are heard:|nothing uploaded|绝不上传/i, `${world} (${lang}) must keep honest copy`);
+      await fetch(`${pub.base}/games/${id}/call`, {
+        method: "POST", headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({ name: "main@1/respond", input: { text: "firefighting" }, request: "r1" }),
+      });
+      const save1 = await (await fetch(`${pub.base}/games/${id}/save`, { headers: { cookie } })).text();
+      assert.match(save1, lang === "en" ? /firefighting.*ephemeral memory/is : /firefighting.*内存中临时处理/s);
+      assert.doesNotMatch(save1, /A wolf steps out/);
+    }
+  }
+
+  // 4. Ensemble (narrator-cast) multi-turn must not recursively quote prior actor setup instructions; custom worlds mentioning built-in titles fall back to default.
+  const ensCreate = await fetch(`${pub.base}/games`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "haruka-academy", language: "en", gameplay: "ensemble" }),
+  });
+  const ensCookie = cookiePair(ensCreate);
+  const { id: ensId } = (await ensCreate.json()) as { id: string };
+  for (const [req, text] of [["e1", "Walk into the clubroom"], ["e2", "Ask about the festival"]] as const) {
+    await fetch(`${pub.base}/games/${ensId}/call`, {
+      method: "POST", headers: { "content-type": "application/json", cookie: ensCookie },
+      body: JSON.stringify({ name: "main@1/respond", input: { text }, request: req }),
+    });
+  }
+  const ensSave = await (await fetch(`${pub.base}/games/${ensId}/save`, { headers: { cookie: ensCookie } })).text();
+  assert.doesNotMatch(ensSave, /hears your action.*Public preview mode/is);
+
+  const customDemo = modelDemo(undefined, { publicGuide: true, allowModel: true, worldHints: [{ id: "mistport", titles: ["Mistport: Quiet Fog"] }] });
+  const customSq = storageSqlite(":memory:");
+  t.after(() => customSq.close());
+  const customK = createKernel({ plugins: [customSq, customDemo, ...plugins], texts });
+  const customG = await customK.create({
+    id: "custom-mention",
+    language: "en",
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: "# Custom Skyport\n\nInspired slightly by Mistport: Quiet Fog." } },
+  });
+  await customG.call("main@1/respond", { text: "Look up" });
+  const customProse = customG.steps().flatMap((s) => s.shows).map((s) => (s.block.type === "text" ? s.block.text : "")).join("\n");
+  assert.doesNotMatch(customProse, /Su Yao/);
+  assert.match(customProse, /waiting for a narrator/i);
 });

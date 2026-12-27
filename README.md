@@ -57,27 +57,46 @@ COVEL_PASSWORD=... node web/serve.ts
 cloudflared tunnel --url http://127.0.0.1:3300
 ```
 
-Everybody with the password shares the same games and settings. For a public demo server (isolated in-memory visitors, browser IndexedDB saves, `GET /healthz` probe):
+Everybody with the password shares the same games and settings. For a public trial server (isolated in-memory visitors, browser IndexedDB saves, world-tailored setup guidance before a model is added, a dismissible open-source build notice bar, and unauthenticated `GET /healthz`):
 
 ```sh
-docker build -t covel-v3 .
+docker build --build-arg COVEL_BUILD_COMMIT="$(git rev-parse HEAD)" -t covel-v3 .
 docker run --rm -p 127.0.0.1:3300:3300 covel-v3
 ```
 
-The container builds and bundles `web-ui/dist/`, runs as non-root `node`, pins `--public` in its `ENTRYPOINT`, listens on `0.0.0.0:$PORT` (default `3300`), and exposes unauthenticated `GET /healthz`. To let public visitors bring their own in-memory session keys, set `COVEL_PUBLIC_MODEL_ORIGINS` (comma-separated HTTPS base URLs, or `default` for OpenAI, Anthropic, and Google) or append `--allow-model <url|default>`:
+The container builds and bundles `web-ui/dist/`, runs as non-root `node`, pins `--public` in its `ENTRYPOINT`, listens on `0.0.0.0:$PORT` (default `3300`), and exposes unauthenticated `GET /healthz`. To let public visitors bring their own keys (stored in the visitor's browser, held only in ephemeral server memory while playing to call their chosen provider, never written to persistent server storage, and automatically rehydrated across server restarts), set `COVEL_PUBLIC_MODEL_ORIGINS` (comma-separated HTTPS base URLs, or `default` for OpenAI, Anthropic, and Google) or append `--allow-model <url|default>`:
 
 ```sh
 docker run --rm -p 127.0.0.1:3300:3300 \
-  -e COVEL_PUBLIC_MODEL_ORIGINS=https://api.openai.com/v1 \
+  -e COVEL_PUBLIC_MODEL_ORIGINS=default \
   covel-v3
 ```
 
-The default `CMD` enables `--trust-proxy` for deployments behind a trusted reverse proxy (Cloudflare, Caddy, nginx), which can also handle gzip/brotli response compression while Covel serves immutable `/ui/*` assets and nonce-protected `/`. When exposing the container directly without a reverse proxy, override `CMD` without `--trust-proxy` (for example, `docker run --rm -p 3300:3300 covel-v3 --port 3300`). For a private self-hosted container with persistent saves, override the entrypoint to drop `--public`, mount a volume, bind loopback, and set `COVEL_PASSWORD`:
+The default `CMD` enables `--trust-proxy` for deployments behind a trusted reverse proxy (Cloudflare, Caddy, nginx). Put TLS and gzip/brotli compression at the proxy layer, disable proxy buffering on SSE streams (`/games/:id/events`), and keep the host port bound to `127.0.0.1` so clients cannot bypass the proxy. When exposing the container directly without a reverse proxy, override `CMD` without `--trust-proxy` (for example, `docker run --rm -p 3300:3300 covel-v3 --port 3300`). For a private self-hosted container with persistent saves, override the entrypoint to drop `--public`, mount a volume, bind loopback, and set `COVEL_PASSWORD`:
 
 ```sh
 docker run --rm -p 127.0.0.1:3300:3300 -v covel-data:/data -e COVEL_PASSWORD=... \
   --entrypoint node covel-v3 web/serve.ts --host 0.0.0.0 --games /data/games.db --models /data/models.json --packs /data/packs
 ```
+
+### Deployment options & environment variables
+
+| Option / Env | Mode | Default | Description |
+| --- | --- | --- | --- |
+| `--port <n>` / `PORT` | All | `3300` | HTTP listen port |
+| `--host <ip>` / `COVEL_HOST` | All | `127.0.0.1` (`0.0.0.0` in Docker) | HTTP listen address |
+| `COVEL_PASSWORD` | All | unset | HTTP Basic Auth password for everything except `/healthz` (env-only so it stays out of process lists; mainly used in private mode) |
+| `--games <path\|url>` / `COVEL_DATABASE_URL` | Private | `~/.covel-v3/games.db` | SQLite path or `postgres://` URL (`COVEL_DATABASE_URL` applies unless `--games` is set to a non-default value) |
+| `COVEL_HOME` | Private / Desktop | `~/.covel-v3` | Unified player data directory (`games.db`, `studio.db`, `models.json`, `update.json`, `packs/`, `assets/`, `backups/`). Windows Portable also auto-uses `<exe-dir>/covel-data/` when present |
+| `--models` / `--packs` / `--debug` | Private | `~/.covel-v3/models.json`, `~/.covel-v3/packs`, debug off | Paths for model config/keys, extra packs, and optional JSONL debug log |
+| `--worlds` / `--themes` | All | bundled `worlds/`, `themes/` | Override built-in worlds or themes directories |
+| `--public` | Public | `false` (`Dockerfile` pins it) | Isolated in-memory visitor pool; zero visitor persistence on server disk; authoring/packs disabled |
+| `--trust-proxy` | Public | `false` (`Dockerfile` `CMD` enables it) | Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a front reverse proxy |
+| `--allow-model <url\|default>` / `COVEL_PUBLIC_MODEL_ORIGINS` | Public | unset (demo only) | HTTPS allowlist (repeatable flag or comma-separated env; `default` enables OpenAI, Anthropic, Google) |
+| `COVEL_BUILD_COMMIT` / `COVEL_PUBLIC_REPO` | All | first non-empty of `COVEL_BUILD_COMMIT` / `GIT_SHA` / `SOURCE_COMMIT` / `GITHUB_SHA` / `build-info.json` / `git HEAD`, `https://github.com/ackness/covel` | Commit hash and clean HTTPS repository URL shown in **Settings → General** (and in the dismissible public deployment banner) |
+| `COVEL_UPDATE_SOURCE` / `COVEL_UPDATE_URL` / `COVEL_NO_UPDATE_CHECK` | Private / Desktop | `github`, unset, unset | Override the update channel (`github` or `custom` static CDN / Cloudflare R2 base URL) or disable passive startup checks (`1`). Also configurable in **Settings → General** and `<dataDir>/update.json` |
+| `COVEL_HEALTH_FILE` | All | unset (`/tmp/covel-health.json` in Docker) | Exclusive readiness marker written on startup for `node web/healthcheck.ts` against `GET /healthz` |
+| `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` | Private | unset | Outbound proxy for model requests (overridable in **Settings → Network**) |
 
 ## Command line
 
@@ -108,7 +127,7 @@ External and custom themes are protected by a **4-layer zero-code Safe Mode**: `
 
 ## Desktop app and documentation site
 
-- **Desktop shell (`desktop/`):** optional Electron wrapper outside the root workspace that bundles `web-ui/dist/` and boots the V3 server on `127.0.0.1` with a per-run auth token and isolated data directory (`pnpm --dir desktop install && pnpm --dir desktop run dev`).
+- **Desktop shell (`desktop/`):** optional Electron wrapper outside the root workspace that bundles `web-ui/dist/` and boots the V3 server on `127.0.0.1` with a per-run auth token, instant startup splash, and unified `~/.covel-v3/` player data folder (separate from V1's `~/.covel/` and from app-managed runtime updates in Electron `userData/v3-runtime/`). Supports switchable **GitHub Releases** or **Custom CDN / Cloudflare R2** channels and both **incremental** (3-layer `code`/`deps`/`worlds` reuse) and **full-overwrite** signed runtime updates with automatic crash rollback (`pnpm --dir desktop run runtime:keygen` generates the Ed25519 signing keypair for `COVEL_UPDATE_PRIVATE_KEY` / `COVEL_UPDATE_PUBLIC_KEY`).
 - **Documentation site (`site/`):** builds static English and Chinese docs from `README*.md` and `docs/*.md` (`pnpm --dir site run check`, `build`, `preview`).
 
 Architecture, interfaces, and engineering practices live in [dev/design.md](dev/design.md), [dev/spec.md](dev/spec.md), [dev/practices.md](dev/practices.md), and [dev/later.md](dev/later.md).

@@ -33,7 +33,7 @@ import { SavesPanel } from "./SavesPanel.tsx";
 export default function GameSettingsSheet() {
   const {
     info, language, activeWorld, encodedGameId, gameId: routeGameId,
-    gameSettingsOpen, activeGame, setGameSettingsOpen, refreshStart, t,
+    gameSettingsOpen, activeGame, setGameSettingsOpen, openSettings, refreshStart, t,
   } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
@@ -477,6 +477,11 @@ export default function GameSettingsSheet() {
                   seen={views.seen}
                   onCall={callGame}
                   onDone={() => setGameSettingsOpen(false)}
+                  onSetupModels={async () => {
+                    if (!(await confirmLeave())) return;
+                    closeConfirmed();
+                    openSettings(true);
+                  }}
                   onDirtyChange={setProposalDirty}
                 />
               </>

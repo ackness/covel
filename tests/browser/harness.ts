@@ -116,7 +116,7 @@ export async function startServer(t: TestContext, options: ServerOptions = {}): 
     throw error;
   }
 
-  const env: NodeJS.ProcessEnv = { ...process.env, ...options.env };
+  const env: NodeJS.ProcessEnv = { COVEL_NO_UPDATE_CHECK: "1", ...process.env, ...options.env };
   if (!options.env || !("COVEL_PASSWORD" in options.env)) delete env.COVEL_PASSWORD;
 
   let child: ChildProcess | undefined;

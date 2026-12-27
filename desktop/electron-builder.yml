@@ -7,7 +7,7 @@ directories:
   output: release
   buildResources: resources
 
-artifactName: ${productName}-desktop-${version}-${os}-${arch}.${ext}
+artifactName: ${productName}-electron-${version}-${os}-${arch}.${ext}
 
 # Publishing is disabled; release artifacts are staged manually.
 publish: null
@@ -31,8 +31,23 @@ extraResources:
       - "**/*"
       - "!**/.cache/**"
       - "!**/*.map"
+      - "!**/*.ts"
+      - "!**/*.tsx"
+      - "!**/*.mts"
+      - "!**/*.cts"
+      - "!**/*.tsbuildinfo"
+      - "!**/*.md"
+      - "!**/*.mdx"
+      - "!**/*.mkd"
+      - "!**/*.mp3"
+      - "!**/docs/**"
 
 asar: true
+electronLanguages:
+  - en-US
+  - zh-CN
+  - ja
+  - ru
 
 # Run V3's TypeScript server via ELECTRON_RUN_AS_NODE=1 using the bundled runtime.
 electronFuses:
@@ -49,9 +64,9 @@ mac:
   minimumSystemVersion: "13.5.0"
   target:
     - target: dmg
-      arch: [arm64, x64]
+      arch: [arm64]
     - target: zip
-      arch: [arm64, x64]
+      arch: [arm64]
   category: public.app-category.games
   darkModeSupport: true
   hardenedRuntime: true
@@ -78,7 +93,8 @@ win:
       - sha256
 
 portable:
-  artifactName: ${productName}-desktop-${version}-${os}-${arch}-portable.${ext}
+  artifactName: ${productName}-electron-${version}-${os}-${arch}-portable.${ext}
+  splashImage: resources/portable-splash.bmp
 
 nsis:
   oneClick: false

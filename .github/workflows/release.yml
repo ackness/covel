@@ -1,9 +1,11 @@
 name: Release (manual)
 
 # Starts only by hand (select the target branch or tag in GitHub's "Use workflow
-# from" picker). Runs the full check matrix and browser test, builds the
-# documentation site, and uploads dry-run source/docs archives with SHA-256
-# checksums. Nothing is published, tagged, or deployed.
+# from" picker). Runs the full check matrix and browser test, builds unsigned
+# macOS (arm64) and Windows (x64) Electron desktop packages with the same asset
+# naming as V1 releases (`Covel-electron-<version>-*` + `SHA256SUMS.txt`), and
+# also archives source/docs snapshots. Publishes a GitHub Release only when
+# `publish_release` is explicitly enabled on an existing matching `v*` tag.
 on:
   workflow_dispatch:
     inputs:
@@ -12,6 +14,11 @@ on:
         required: false
         type: string
         default: "/"
+      publish_release:
+        description: "Publish to the existing v* tag GitHub Release (requires tag ref matching desktop/package.json version)."
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,6 +47,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir web-ui install --frozen-lockfile
       - run: pnpm run check:ui
+      - run: pnpm run check:site
       - run: pnpm check
 
   browser:
@@ -61,11 +69,118 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:browser
 
-  package:
-    name: Package release artifacts (dry run)
+  build-electron-mac:
+    name: Electron mac-arm64
     needs: [check, browser]
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: mise.toml
+      - name: Restore Electron binaries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('desktop/pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir web-ui install --frozen-lockfile
+      - run: pnpm run build:ui
+      - run: pnpm --dir desktop install --frozen-lockfile
+      - name: Package Electron mac-arm64
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          COVEL_BUILD_COMMIT: ${{ github.sha }}
+          COVEL_UPDATE_PUBLIC_KEY: ${{ vars.COVEL_UPDATE_PUBLIC_KEY }}
+        run: pnpm --dir desktop run dist:mac
+      - name: Verify packaged macOS runtime
+        run: node desktop/scripts/verify-packaged.ts mac
+      - name: Check expected macOS artifact names
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="$(node -p 'JSON.parse(require("node:fs").readFileSync("desktop/package.json","utf8")).version' | tr -d '\r')"
+          for f in "Covel-electron-${ver}-mac-arm64.dmg" "Covel-electron-${ver}-mac-arm64.zip"; do
+            test -f "desktop/release/$f" || { echo "::error::Missing expected artifact: $f"; exit 1; }
+          done
+      - name: Upload Electron mac-arm64 artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: covel-electron-mac-arm64
+          path: |
+            desktop/release/Covel-electron-*-mac-arm64.dmg
+            desktop/release/Covel-electron-*-mac-arm64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  build-electron-win:
+    name: Electron windows-x64
+    needs: [check, browser]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: mise.toml
+      - name: Restore Electron binaries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('desktop/pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir web-ui install --frozen-lockfile
+      - run: pnpm run build:ui
+      - run: pnpm --dir desktop install --frozen-lockfile
+      - name: Package Electron windows-x64
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          COVEL_BUILD_COMMIT: ${{ github.sha }}
+          COVEL_UPDATE_PUBLIC_KEY: ${{ vars.COVEL_UPDATE_PUBLIC_KEY }}
+        run: |
+          pnpm --dir desktop run dist:win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify packaged Windows runtime
+        run: node desktop/scripts/verify-packaged.ts win
+      - name: Check expected Windows artifact names
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="$(node -p 'JSON.parse(require("node:fs").readFileSync("desktop/package.json","utf8")).version' | tr -d '\r')"
+          for f in "Covel-electron-${ver}-win-x64.exe" "Covel-electron-${ver}-win-x64-portable.exe" "Covel-electron-${ver}-win-x64.zip"; do
+            test -f "desktop/release/$f" || { echo "::error::Missing expected artifact: $f"; exit 1; }
+          done
+      - name: Upload Electron windows-x64 artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: covel-electron-win
+          path: |
+            desktop/release/Covel-electron-*-win-x64.exe
+            desktop/release/Covel-electron-*-win-x64-portable.exe
+            desktop/release/Covel-electron-*-win-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  package:
+    name: Assemble release artifacts and checksums
+    needs: [check, browser, build-electron-mac, build-electron-win]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      label: ${{ steps.pack.outputs.label }}
+      version: ${{ steps.pack.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,11 +190,23 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: mise.toml
-      - name: Build documentation site
+      - name: Download Electron artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-electron
+          pattern: covel-electron-*
+          merge-multiple: true
+      - name: Build incremental runtime layers and manifest
         env:
-          SITE_BASE: ${{ inputs.site_base || '/' }}
-        run: pnpm --dir site run build
-      - name: Package source and docs archives with checksums
+          COVEL_BUILD_COMMIT: ${{ github.sha }}
+          COVEL_UPDATE_PRIVATE_KEY: ${{ secrets.COVEL_UPDATE_PRIVATE_KEY }}
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir web-ui install --frozen-lockfile
+          pnpm run build:ui
+          pnpm --dir desktop run stage
+          node desktop/scripts/pack-runtime.ts --stage desktop/staging/app-server --out release-electron
+      - name: Verify desktop artifact set and write SHA256SUMS.txt
         id: pack
         shell: bash
         run: |
@@ -88,15 +215,138 @@ jobs:
           raw_label="${GITHUB_REF_NAME:-${commit:0:7}}"
           safe_label="$(printf '%s' "$raw_label" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')"
           label="${safe_label:-${commit:0:7}}"
+          version="$(node -p 'JSON.parse(require("node:fs").readFileSync("desktop/package.json","utf8")).version')"
+          root_version="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json","utf8")).version')"
+          if [[ "$root_version" != "$version" ]]; then
+            echo "::error::Root package.json version ($root_version) does not match desktop/package.json ($version)."
+            exit 1
+          fi
           echo "label=$label" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          expected=(
+            "Covel-electron-${version}-mac-arm64.dmg"
+            "Covel-electron-${version}-mac-arm64.zip"
+            "Covel-electron-${version}-win-x64-portable.exe"
+            "Covel-electron-${version}-win-x64.exe"
+            "Covel-electron-${version}-win-x64.zip"
+            "covel-runtime-manifest.json"
+            "covel-runtime-code-${version}.tar.gz"
+            "covel-runtime-full-${version}.tar.gz"
+          )
+          for f in "${expected[@]}"; do
+            test -f "release-electron/$f" || { echo "::error::Missing expected release artifact: $f"; exit 1; }
+          done
+          (
+            cd release-electron
+            shopt -s nullglob
+            sum_files=(*.dmg *.zip *.exe covel-runtime-*.tar.gz covel-runtime-manifest.json)
+            if [[ -f covel-runtime-manifest.json.sig ]]; then
+              sum_files+=(covel-runtime-manifest.json.sig)
+            fi
+            sha256sum -- "${sum_files[@]}" > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+      - name: Upload assembled Electron release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: covel-electron-release-${{ steps.pack.outputs.label }}
+          path: |
+            release-electron/*.dmg
+            release-electron/*.zip
+            release-electron/*.exe
+            release-electron/covel-runtime-*.tar.gz
+            release-electron/covel-runtime-manifest.json
+            release-electron/covel-runtime-manifest.json.sig
+            release-electron/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build documentation site
+        env:
+          SITE_BASE: ${{ inputs.site_base || '/' }}
+        run: pnpm --dir site run build
+      - name: Package source and docs archives with checksums
+        shell: bash
+        env:
+          LABEL: ${{ steps.pack.outputs.label }}
+        run: |
+          set -euo pipefail
+          label="$LABEL"
           mkdir -p release-staging
           git archive --format=tar.gz --prefix="covel-${label}/" -o "release-staging/covel-source-${label}.tar.gz" HEAD
           tar -czf "release-staging/covel-docs-${label}.tar.gz" -C site/dist .
           (cd release-staging && sha256sum -- *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
-      - name: Upload staged release artifacts
+      - name: Upload staged source and docs archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: covel-release-${{ steps.pack.outputs.label }}
           path: release-staging/
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    needs: [package]
+    if: ${{ inputs.publish_release == true }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release tag matches desktop version
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          DESKTOP_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_TYPE" != "tag" ]] || [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::publish_release requires running from an existing semantic-version tag such as v0.1.0."
+            exit 1
+          fi
+          if [[ "${RELEASE_TAG#v}" != "$DESKTOP_VERSION" ]]; then
+            echo "::error::Tag $RELEASE_TAG does not match desktop/package.json version $DESKTOP_VERSION."
+            exit 1
+          fi
+      - name: Download assembled Electron release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: covel-electron-release-${{ needs.package.outputs.label }}
+          path: release/electron
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: release/electron/SHA256SUMS.txt
+      - name: Resolve release upload file list
+        id: files
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "list<<EOF"
+            echo "release/electron/*.dmg"
+            echo "release/electron/*.zip"
+            echo "release/electron/*.exe"
+            echo "release/electron/covel-runtime-*.tar.gz"
+            echo "release/electron/covel-runtime-manifest.json"
+            if [[ -f release/electron/covel-runtime-manifest.json.sig ]]; then
+              echo "release/electron/covel-runtime-manifest.json.sig"
+            fi
+            echo "release/electron/SHA256SUMS.txt"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          name: Covel ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: ${{ steps.files.outputs.list }}

@@ -1,8 +1,9 @@
 import {
-  BookOpen, Compass, Download, Eye, Globe, HardDrive, Maximize2, Moon, Package, Palette,
+  BookOpen, BookText, Compass, Download, Eye, Globe, HardDrive, Maximize2, Moon, Package, Palette,
   RotateCcw, Search, Settings, ShieldAlert, Sparkles, Sun, Volume2, VolumeX,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { docsUrlFor, GITHUB_URL, GitHubMark } from "@/components/ExternalLinks.tsx";
 import { KeyCap } from "@/components/KeyCap.tsx";
 import { SearchField } from "@/components/SearchField.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog.tsx";
@@ -23,7 +24,7 @@ const emitGameCmd = (action: string) => { window.dispatchEvent(new CustomEvent("
 /** Global Ctrl+K / Cmd+K quick-action palette across navigation, active game controls, worlds, and saves. */
 export function CommandPalette() {
   const {
-    info, activeMode, dualMode, safeMode, activeWorld, activeGame, encodedGameId, gameId, openOverlays,
+    info, language, activeMode, dualMode, safeMode, activeWorld, activeGame, encodedGameId, gameId, isStudio, notFound, openOverlays,
     setLookingAt, toggleMode, enterSafeMode, exitSafeMode, openSettings, setGameSettingsOpen, navigateHome, navigateGame, t,
   } = useApp();
   const { toast } = useToast();
@@ -59,7 +60,8 @@ export function CommandPalette() {
   const items = useMemo<PaletteItem[]>(() => {
     if (!info) return [];
     const list: PaletteItem[] = [];
-    if (encodedGameId) {
+    const liveGame = Boolean(encodedGameId && !activeGame?.removed && !(isStudio && !info.canAuthorWorlds));
+    if (liveGame && !isStudio) {
       list.push(
         ...(activeGame?.undoable ? [{ id: "game:undo", group: "game" as const, label: t("undo"), keywords: "undo rewind", icon: <RotateCcw className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("undo") }] : []),
         ...(activeGame?.views?.canSearchHistory ? [{ id: "game:history", group: "game" as const, label: t("history_title"), keywords: "history search episodes turns log", icon: <Search className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("history") }] : []),
@@ -77,8 +79,10 @@ export function CommandPalette() {
         },
         { id: "game:export-md", group: "game", label: t("export_markdown"), keywords: "export markdown md story", icon: <Download className="size-3.5" aria-hidden="true" />, run: exportMarkdown },
         { id: "game:adjust", group: "game", label: t("adjust"), keywords: "game settings plugins branches", icon: <Settings className="size-3.5" aria-hidden="true" />, run: () => setGameSettingsOpen(true) },
-        { id: "nav:home", group: "nav", label: t("worlds"), keywords: "home worlds lobby", icon: <Globe className="size-3.5" aria-hidden="true" />, run: navigateHome },
       );
+    }
+    if (encodedGameId || notFound) {
+      list.push({ id: "nav:home", group: "nav", label: t("worlds"), keywords: "home worlds lobby", icon: <Globe className="size-3.5" aria-hidden="true" />, run: navigateHome });
     }
     list.push(
       { id: "nav:settings", group: "nav", label: t("settings"), keywords: "settings general preferences", icon: <Settings className="size-3.5" aria-hidden="true" />, run: () => openSettings("general") },
@@ -87,6 +91,8 @@ export function CommandPalette() {
       { id: "nav:data", group: "nav", label: t("data_settings"), keywords: "data export import backup", icon: <HardDrive className="size-3.5" aria-hidden="true" />, run: () => openSettings("data") },
       ...(info.canInstallPacks ? [{ id: "nav:packs", group: "nav" as const, label: t("install_packs"), keywords: "packs import zip", icon: <Package className="size-3.5" aria-hidden="true" />, run: () => openSettings("packs") }] : []),
       { id: "nav:onboarding", group: "nav", label: t("onboarding_open"), keywords: "onboarding setup wizard guide", icon: <Compass className="size-3.5" aria-hidden="true" />, run: () => { window.dispatchEvent(new Event("covel:open-onboarding")); } },
+      { id: "nav:docs", group: "nav", label: t("docs_link"), keywords: "docs documentation guide manual help", icon: <BookText className="size-3.5" aria-hidden="true" />, run: () => { window.open(docsUrlFor(language), "_blank", "noopener,noreferrer"); } },
+      { id: "nav:github", group: "nav", label: t("github_link"), keywords: "github repo source code open source", icon: <GitHubMark className="size-3.5" />, run: () => { window.open(GITHUB_URL, "_blank", "noopener,noreferrer"); } },
     );
     if (dualMode) {
       list.push({ id: "view:mode", group: "view", label: activeMode === "dark" ? t("light_mode") : t("dark_mode"), keywords: "dark light mode theme color", icon: activeMode === "dark" ? <Sun className="size-3.5" aria-hidden="true" /> : <Moon className="size-3.5" aria-hidden="true" />, run: toggleMode });
@@ -99,7 +105,7 @@ export function CommandPalette() {
       list.push({ id: `save:${g.id}`, group: "saves", label: g.title || g.id, hint: g.world ?? undefined, keywords: `${g.title ?? ""} ${g.id} ${g.world ?? ""}`, icon: <BookOpen className="size-3.5" aria-hidden="true" />, run: () => navigateGame(g.id) });
     }
     return list;
-  }, [info, encodedGameId, activeGame?.hasScene, activeGame?.undoable, activeGame?.muted, activeGame?.views?.canSearchHistory, dualMode, activeMode, safeMode, t, exportMarkdown, setGameSettingsOpen, navigateHome, openSettings, toggleMode, exitSafeMode, enterSafeMode, setLookingAt, navigateGame]);
+  }, [info, language, encodedGameId, isStudio, notFound, activeGame?.removed, activeGame?.hasScene, activeGame?.undoable, activeGame?.muted, activeGame?.views?.canSearchHistory, dualMode, activeMode, safeMode, t, exportMarkdown, setGameSettingsOpen, navigateHome, openSettings, toggleMode, exitSafeMode, enterSafeMode, setLookingAt, navigateGame]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

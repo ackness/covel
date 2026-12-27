@@ -1,0 +1,182 @@
+import type { ModelParamsView, ProviderType, PublicModelsView } from "../../../web/messages.ts";
+import { fetchStart, postApi, syncPublicModelFlag } from "@/api/client.ts";
+import { broadcastPublicModel, subscribeBrowserSaves, withSaveLock } from "@/lib/headless.ts";
+
+const STORAGE_KEY = "covel:publicModel";
+const VALID_TYPES = new Set<ProviderType>(["openai-compatible", "openai", "anthropic", "google", "vercel"]);
+
+export type StoredPublicModel = { type: ProviderType; url: string; model: string; apiKey: string; params?: ModelParamsView };
+type PublicModelOk = { ok: true; publicModels: PublicModelsView; hasModel: boolean };
+export type PublicModelResponse =
+  | (PublicModelOk & { persisted?: boolean; staleLeft?: boolean; localCleared?: boolean })
+  | { ok: false; error: { code: string; message: string; retryable?: boolean } };
+
+let clearFailed = false;
+let mutationGen = 0;
+let lastRehydrateRev: string | null = null;
+let syncBound = false;
+let inFlight: Promise<"restored" | "none" | "failed"> | null = null;
+const listeners = new Set<(cleared?: boolean) => void>();
+const notifyListeners = (cleared?: boolean) => { for (const fn of listeners) fn(cleared); };
+
+const normalizeBody = (input: { type: ProviderType; url: string; model: string; apiKey?: string; params?: ModelParamsView }) => ({
+  type: input.type, url: input.url.trim(), model: input.model.trim(),
+  ...(input.apiKey?.trim() ? { apiKey: input.apiKey.trim() } : {}),
+  ...(input.params ? { params: input.params } : {}),
+});
+
+function ensureSync(): void {
+  if (syncBound) return;
+  syncBound = true;
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", (ev: StorageEvent) => {
+      if (ev.key !== null && ev.key !== STORAGE_KEY) return;
+      mutationGen += 1;
+      const cleared = !ev.newValue;
+      if (cleared) { clearFailed = false; syncPublicModelFlag(false, true); }
+      notifyListeners(cleared);
+    });
+  }
+  subscribeBrowserSaves((msg) => {
+    if (msg.type !== "public_model") return;
+    mutationGen += 1;
+    if (msg.suppressAuto !== undefined) clearFailed = msg.suppressAuto;
+    if (msg.cleared) {
+      syncPublicModelFlag(false, true);
+      if (lastRehydrateRev !== null) {
+        const rev = lastRehydrateRev;
+        lastRehydrateRev = null;
+        void withSaveLock(() => postApi<PublicModelOk>("/models", { clear: true, expectedRev: rev })).then((r) => {
+          if ("ok" in r && r.ok) { syncPublicModelFlag(false, true); notifyListeners(true); }
+        });
+      }
+    }
+    notifyListeners(Boolean(msg.cleared));
+  });
+}
+
+/** True when raw browser storage still holds an entry (even if marked stale after a failed removal). */
+export function hasRawStoredPublicModel(): boolean {
+  try { return Boolean(localStorage.getItem(STORAGE_KEY)); } catch { return false; }
+}
+
+/** Reads valid browser-local public-mode model credentials (returns null once marked stale by failed write/clear). */
+export function readStoredPublicModel(): StoredPublicModel | null {
+  ensureSync();
+  if (clearFailed) return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const p = raw ? (JSON.parse(raw) as Partial<StoredPublicModel> | null) : null;
+    if (!p || typeof p !== "object" || !VALID_TYPES.has(p.type as ProviderType)) return null;
+    if (typeof p.url !== "string" || !p.url.trim() || typeof p.model !== "string" || !p.model.trim() || typeof p.apiKey !== "string" || !p.apiKey.trim()) return null;
+    return {
+      type: p.type as ProviderType, url: p.url.trim(), model: p.model.trim(), apiKey: p.apiKey.trim(),
+      ...(p.params && typeof p.params === "object" && !Array.isArray(p.params) ? { params: p.params } : {}),
+    };
+  } catch { return null; }
+}
+
+export function writeStoredPublicModel(entry: StoredPublicModel): { persisted: boolean; staleLeft: boolean } {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeBody(entry)));
+    clearFailed = false;
+    return { persisted: true, staleLeft: false };
+  } catch {
+    // Evict any stale previous config; if removal also fails, mark stale so neither auto-restore nor save/test reuses it.
+    try { localStorage.removeItem(STORAGE_KEY); clearFailed = false; return { persisted: false, staleLeft: false }; }
+    catch { clearFailed = true; return { persisted: false, staleLeft: hasRawStoredPublicModel() }; }
+  }
+}
+
+export function clearStoredPublicModel(): boolean {
+  try { localStorage.removeItem(STORAGE_KEY); clearFailed = false; return true; }
+  catch { clearFailed = true; return false; }
+}
+
+export function subscribeStoredPublicModel(fn: (cleared?: boolean) => void, signal?: AbortSignal): void {
+  ensureSync();
+  listeners.add(fn);
+  signal?.addEventListener("abort", () => listeners.delete(fn), { once: true });
+}
+
+/** Applies a visitor model config to server memory and persists credentials locally in the browser when available. */
+export function applyPublicModel(input: Omit<StoredPublicModel, "apiKey"> & { apiKey?: string }): Promise<PublicModelResponse> {
+  ensureSync();
+  return withSaveLock(async () => {
+    mutationGen += 1;
+    lastRehydrateRev = null;
+    const cleanUrl = input.url.trim(), stored = readStoredPublicModel();
+    const effectiveKey = input.apiKey?.trim() || (stored && stored.type === input.type && stored.url === cleanUrl ? stored.apiKey : "");
+    const res = await postApi<PublicModelOk>("/models", normalizeBody({ ...input, apiKey: effectiveKey || undefined }));
+    if (!("ok" in res && res.ok)) return res;
+    const write = effectiveKey
+      ? writeStoredPublicModel({ ...input, url: res.publicModels.active?.url ?? cleanUrl, apiKey: effectiveKey })
+      : { persisted: false, staleLeft: clearFailed && hasRawStoredPublicModel() };
+    syncPublicModelFlag(res.hasModel, !res.hasModel);
+    broadcastPublicModel({ suppressAuto: clearFailed });
+    return { ...res, persisted: write.persisted, staleLeft: write.staleLeft };
+  });
+}
+
+/** Clears both browser-local credentials and the server's ephemeral in-memory session key atomically. */
+export function clearPublicModel(): Promise<PublicModelResponse> {
+  ensureSync();
+  return withSaveLock(async () => {
+    mutationGen += 1;
+    lastRehydrateRev = null;
+    let localCleared = clearStoredPublicModel();
+    const res = await postApi<PublicModelOk>("/models", { clear: true });
+    if (("ok" in res && res.ok) || (!res.ok && res.error.code === "not_allowed")) {
+      if (!localCleared) localCleared = clearStoredPublicModel();
+      syncPublicModelFlag(false, true);
+      broadcastPublicModel({ suppressAuto: !localCleared, cleared: true });
+      return "ok" in res && res.ok ? { ...res, localCleared } : { ok: true, publicModels: { allowed: [] }, hasModel: false, localCleared };
+    }
+    return res;
+  });
+}
+
+/**
+ * Re-applies browser-local public model credentials to a fresh server session after restarts or eviction.
+ * Protected by `withSaveLock`, server `expectedRev`, cross-tab `mutationGen`/`clearFailed`, and versioned compensation.
+ */
+export function rehydratePublicModel(language = "en"): Promise<"restored" | "none" | "failed"> {
+  ensureSync();
+  if (!readStoredPublicModel()) return Promise.resolve("none");
+  if (inFlight) return inFlight;
+  const run = withSaveLock(async (): Promise<"restored" | "none" | "failed"> => {
+    const startGen = mutationGen;
+    if (!readStoredPublicModel()) return "none";
+    const probe = await fetchStart(language);
+    if (!probe.ok) return "failed";
+    if (!probe.data.publicMode || startGen !== mutationGen || clearFailed) return "none";
+    if (probe.data.hasModel) { syncPublicModelFlag(true); return "restored"; }
+    const latest = readStoredPublicModel();
+    if (!latest) return "none";
+    if (!probe.data.publicModels?.allowed.length) return "failed";
+    const expectedRev = probe.data.publicModels.rev;
+    const res = await postApi<PublicModelOk>("/models", { ...normalizeBody(latest), ...(expectedRev !== undefined ? { expectedRev } : {}) });
+    if ("ok" in res && res.ok && res.hasModel) {
+      let activeRev: string | null = res.publicModels.rev ?? null;
+      if (startGen !== mutationGen || clearFailed || !readStoredPublicModel()) {
+        const cur = readStoredPublicModel();
+        if (!cur) {
+          await postApi<PublicModelOk>("/models", { clear: true, ...(activeRev !== null ? { expectedRev: activeRev } : {}) });
+          syncPublicModelFlag(false, true);
+          return "none";
+        }
+        if (cur.apiKey !== latest.apiKey || cur.url !== latest.url || cur.model !== latest.model || cur.type !== latest.type) {
+          const r2 = await postApi<PublicModelOk>("/models", { ...normalizeBody(cur), ...(activeRev !== null ? { expectedRev: activeRev } : {}) });
+          activeRev = "ok" in r2 && r2.ok ? (r2.publicModels.rev ?? null) : null;
+        }
+      }
+      lastRehydrateRev = activeRev;
+      syncPublicModelFlag(true);
+      return "restored";
+    }
+    return !res.ok && res.error.code === "conflict" ? "none" : "failed";
+  });
+  inFlight = run;
+  void run.finally(() => { if (inFlight === run) inFlight = null; });
+  return run;
+}

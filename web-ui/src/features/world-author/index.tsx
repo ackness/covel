@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { SelectField } from "@/components/ui/select.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
 import { defaultTranslateTarget } from "@/lib/headless.ts";
 import { useApp } from "@/state/app.tsx";
@@ -205,18 +205,14 @@ export default function WorldAuthorDialog({
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="author-gameplay">{t("gameplay_pack")}</Label>
-                  <Select value={gameplay} onValueChange={setGameplay} disabled={submitting}>
-                    <SelectTrigger id="author-gameplay" aria-label={t("gameplay_pack")}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {info.gameplayPacks.map((pack) => (
-                        <SelectItem key={pack.id} value={pack.id}>
-                          {pack.title}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <SelectField
+                    id="author-gameplay"
+                    aria-label={t("gameplay_pack")}
+                    value={gameplay}
+                    onValueChange={setGameplay}
+                    disabled={submitting}
+                    options={info.gameplayPacks.map((pack) => ({ value: pack.id, label: pack.title }))}
+                  />
                 </div>
               </div>
             ) : null}
@@ -226,21 +222,14 @@ export default function WorldAuthorDialog({
                 <Label htmlFor="author-language">
                   {t(mode === "translate" ? "author_target_lang" : "language")}
                 </Label>
-                <Select value={targetLang} onValueChange={setTargetLang} disabled={submitting}>
-                  <SelectTrigger
-                    id="author-language"
-                    aria-label={t(mode === "translate" ? "author_target_lang" : "language")}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {availableLangs.map((code) => (
-                      <SelectItem key={code} value={code}>
-                        {`${languageDisplayName(code, language)} (${code})`}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SelectField
+                  id="author-language"
+                  aria-label={t(mode === "translate" ? "author_target_lang" : "language")}
+                  value={targetLang}
+                  onValueChange={setTargetLang}
+                  disabled={submitting}
+                  options={availableLangs.map((code) => ({ value: code, label: `${languageDisplayName(code, language)} (${code})` }))}
+                />
               </div>
             ) : null}
 

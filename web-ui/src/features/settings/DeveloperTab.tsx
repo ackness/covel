@@ -75,7 +75,8 @@ export function DeveloperTab() {
       setErrorMsg(t("unavailable"));
       return;
     }
-    setReport((await res.json()) as DebugReportView);
+    const data = (await res.json().catch(() => undefined)) as DebugReportView | undefined;
+    if (!signal?.aborted && data) setReport(data);
   }, [t]);
 
   useEffect(() => {

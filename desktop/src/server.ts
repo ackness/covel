@@ -22,6 +22,7 @@ export type StartServerOptions = {
   env?: NodeJS.ProcessEnv;
   port?: number;
   stopTimeoutMs?: number;
+  signal?: AbortSignal;
   onExit?: (info: ServerExitInfo) => void;
 };
 
@@ -30,6 +31,7 @@ export type RunningServer = {
   port: number;
   token: string;
   dataDir: string;
+  isAlive: () => boolean;
   stop: () => Promise<void>;
 };
 
@@ -70,6 +72,7 @@ async function stopChild(child: ChildProcess, timeoutMs = 5000): Promise<void> {
 
 /** Spawns V3's web/serve.ts on 127.0.0.1 with an isolated data directory and per-run auth token. */
 export async function startCovelServer(options: StartServerOptions): Promise<RunningServer> {
+  if (options.signal?.aborted) throw new Error("Covel server startup aborted");
   const serverRoot = resolve(options.serverRoot);
   const dataDir = resolve(options.dataDir);
   const packsDir = join(dataDir, "packs");
@@ -92,7 +95,9 @@ export async function startCovelServer(options: StartServerOptions): Promise<Run
   let recentStderr = "";
 
   for (let attempt = 0; attempt < attempts; attempt++) {
+    if (options.signal?.aborted) throw new Error("Covel server startup aborted");
     if (!options.port) port = await freePort();
+    if (options.signal?.aborted) throw new Error("Covel server startup aborted");
     const readyLine = `http://localhost:${port}`;
     const proc = spawn(
       options.execPath ?? process.execPath,
@@ -123,10 +128,15 @@ export async function startCovelServer(options: StartServerOptions): Promise<Run
 
         const cleanupStartup = () => {
           clearTimeout(timer);
+          options.signal?.removeEventListener("abort", onAbort);
           proc.stdout.off("data", onStdout);
           proc.stderr.off("data", onStderr);
           proc.off("error", onError);
           proc.off("exit", onEarlyExit);
+        };
+        const onAbort = () => {
+          cleanupStartup();
+          fail(new Error("Covel server startup aborted"));
         };
         const onStdout = (chunk: string) => {
           const lines = (pendingLine + chunk).split(/\r?\n/);
@@ -149,6 +159,7 @@ export async function startCovelServer(options: StartServerOptions): Promise<Run
           fail(new Error(`Covel server exited early (code=${code}, signal=${signal}): ${startupStderr}`));
         };
 
+        options.signal?.addEventListener("abort", onAbort, { once: true });
         proc.stdout.on("data", onStdout);
         proc.stderr.on("data", onStderr);
         proc.once("error", onError);
@@ -160,13 +171,14 @@ export async function startCovelServer(options: StartServerOptions): Promise<Run
     } catch (error) {
       await stopChild(proc, options.stopTimeoutMs);
       lastError = error;
-      if (!startupStderr.includes("EADDRINUSE")) break;
+      if (options.signal?.aborted || !startupStderr.includes("EADDRINUSE")) break;
     }
   }
 
   if (!child) throw lastError;
   const running = child;
   let stopped = false;
+  let exited = false;
 
   // After ready: keep draining stdio without unbounded accumulation, and report unexpected exits.
   running.stdout?.resume();
@@ -174,6 +186,7 @@ export async function startCovelServer(options: StartServerOptions): Promise<Run
     recentStderr = appendBoundedLog(recentStderr, chunk, MAX_RUNTIME_STDERR_BYTES);
   });
   running.once("exit", (code, signal) => {
+    exited = true;
     if (!stopped) options.onExit?.({ code, signal, stderr: recentStderr });
   });
 
@@ -183,5 +196,5 @@ export async function startCovelServer(options: StartServerOptions): Promise<Run
     await stopChild(running, options.stopTimeoutMs);
   };
 
-  return { url: `http://127.0.0.1:${port}`, port, token, dataDir, stop };
+  return { url: `http://127.0.0.1:${port}`, port, token, dataDir, isAlive: () => !stopped && !exited, stop };
 }

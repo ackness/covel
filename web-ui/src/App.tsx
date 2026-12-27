@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState } from "react";
 import { CommandPalette } from "@/components/CommandPalette.tsx";
 import { ConfirmProvider } from "@/components/ConfirmDialog.tsx";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
+import { NotFoundView } from "@/components/NotFoundView.tsx";
 import { ThemeRescueBanners } from "@/components/SafeModeBanner.tsx";
 import { Shell } from "@/components/Shell.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -57,8 +58,8 @@ function PreloadErrorListener() {
 
 function AppWorkspace() {
   const {
-    info, offline, language, encodedGameId, isStudio, settingsOpen, settingsTab,
-    gameSettingsOpen, closeSettings, setGameSettingsOpen, refreshStart, t,
+    info, offline, language, encodedGameId, gameId, isStudio, notFound, badPath, activeGame, settingsOpen, settingsTab,
+    gameSettingsOpen, closeSettings, setGameSettingsOpen, navigateHome, refreshStart, t,
   } = useApp();
   const [homeRetry, setHomeRetry] = useState(0);
   const [gameRetry, setGameRetry] = useState(0);
@@ -109,7 +110,7 @@ function AppWorkspace() {
         {!settingsOpen && !gameSettingsOpen ? <ThemeRescueBanners /> : null}
         <Shell>
           <ErrorBoundary
-            resetKey={encodedGameId ?? "home"}
+            resetKey={notFound ? `not-found:${badPath ?? ""}` : (encodedGameId ?? "home")}
             title={t("error_boundary_title")}
             description={t("unavailable")}
             detailsLabel={t("developer")}
@@ -120,7 +121,15 @@ function AppWorkspace() {
             onRefresh={reloadPage}
           >
             <Suspense fallback={<ViewFallback label={t("loading")} />}>
-              {encodedGameId ? <GameView encodedId={encodedGameId} isStudio={isStudio} /> : <HomeView />}
+              {notFound ? (
+                <NotFoundView path={badPath} onReturnHome={navigateHome} />
+              ) : isStudio && !info.canAuthorWorlds ? (
+                <NotFoundView title={t("not_allowed")} description="" path={`#/studio/${gameId ?? ""}`} onReturnHome={navigateHome} />
+              ) : encodedGameId ? (
+                <GameView encodedId={encodedGameId} isStudio={isStudio} />
+              ) : (
+                <HomeView />
+              )}
             </Suspense>
           </ErrorBoundary>
         </Shell>
@@ -149,7 +158,7 @@ function AppWorkspace() {
           </ErrorBoundary>
         ) : null}
 
-        {gameSettingsOpen && encodedGameId && !isStudio ? (
+        {gameSettingsOpen && encodedGameId && !isStudio && !activeGame?.removed ? (
           <ErrorBoundary
             overlay
             resetKey={`game-settings:${encodedGameId}`}

@@ -2,12 +2,15 @@ import { ArrowRight, ChevronDown, Compass, Copy, Languages, Palette, Pencil, Pla
 import { Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { playerDefaultsPayload, postApi, withLanguage } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
+import { ExternalProjectLinks } from "@/components/ExternalLinks.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
 import { worldHasLanguage } from "@/lib/headless.ts";
+import { emitModelsUpdated } from "@/lib/model-presets.ts";
+import { clearPublicModel, hasRawStoredPublicModel, rehydratePublicModel } from "@/lib/public-model-store.ts";
 import type { AuthorMode } from "@/features/world-author/index.tsx";
 import { useApp } from "@/state/app.tsx";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
@@ -26,7 +29,7 @@ function readGuideDismissed(): boolean {
 const openOnboarding = () => { window.dispatchEvent(new Event("covel:open-onboarding")); };
 
 export default function HomeView() {
-  const { info, language, activeWorld, modelLost, setLookingAt, openSettings, navigateGame, navigateStudio, refreshStart, t } = useApp();
+  const { info, language, activeWorld, modelLost, setLookingAt, openSettings, clearModelLost, navigateGame, navigateStudio, refreshStart, t } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
 
@@ -81,6 +84,7 @@ export default function HomeView() {
   if (!info) return null;
 
   const canSetupModels = info.canEditModels || (info.publicModels?.allowed.length ?? 0) > 0;
+  const hasStoredKey = Boolean(info.publicMode && hasRawStoredPublicModel());
   const showModelGuide = !info.modelConfigError && !info.hasModel && info.canEditModels && !guideDismissed;
   const showNoModelBar = !info.modelConfigError && !info.hasModel && !showModelGuide;
   const canAuthor = Boolean(info.canAuthorWorlds && !info.publicMode);
@@ -104,6 +108,16 @@ export default function HomeView() {
     setStarting(true);
     setStartError(null);
     try {
+      if (info.publicMode) {
+        const status = await rehydratePublicModel(language);
+        if (!mountedRef.current) return;
+        if (status === "failed" && !modelLost) {
+          await refreshStart();
+          if (!mountedRef.current) return;
+          toast({ title: t("session_model_lost"), variant: "warning" });
+          return;
+        }
+      }
       const defaults = playerDefaultsPayload(info.plugins);
       const res = await postApi<{ id: string }>("/games", {
         world: world.id,
@@ -135,6 +149,10 @@ export default function HomeView() {
     setRestoring(true);
     setRestoreError(null);
     try {
+      if (info.publicMode) {
+        await rehydratePublicModel(language);
+        if (!mountedRef.current) return;
+      }
       const result = await postApi<{ id: string }>("/restore", file);
       if (!mountedRef.current) return;
       if ("id" in result) {
@@ -256,18 +274,43 @@ export default function HomeView() {
             ) : showNoModelBar ? (
               <div data-slot="no-model-banner" role="status" className="covel-home-pill">
                 <span className="min-w-0 text-xs text-muted-foreground">
-                  {t(modelLost ? "session_model_lost" : "no_model")}
+                  {t(modelLost ? "session_model_lost" : canSetupModels ? "no_model_ui" : "no_model_demo")}
                 </span>
-                {canSetupModels ? (
-                  <Button variant="secondary" size="xs" onClick={() => openSettings(true)}>
-                    {t("setup_models")}
-                  </Button>
-                ) : null}
+                <div className="flex shrink-0 flex-wrap items-center gap-1">
+                  {canSetupModels ? (
+                    <Button variant="secondary" size="xs" onClick={() => openSettings(true)}>
+                      {t("setup_models")}
+                    </Button>
+                  ) : null}
+                  {hasStoredKey && (modelLost || !canSetupModels) ? (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={async () => {
+                        const res = await clearPublicModel();
+                        if (!mountedRef.current) return;
+                        if ("ok" in res && res.ok) {
+                          clearModelLost();
+                          await refreshStart();
+                          if (!mountedRef.current) return;
+                          await emitModelsUpdated(false, true);
+                          const localOk = res.localCleared !== false;
+                          toast({ title: t(localOk ? "public_model_cleared" : "public_model_clear_local_failed"), variant: localOk ? "success" : "warning" });
+                        } else {
+                          toast({ title: res.error.message || t(res.error.code), variant: "destructive" });
+                        }
+                      }}
+                    >
+                      {t("public_model_clear")}
+                    </Button>
+                  ) : null}
+                </div>
               </div>
             ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
+            <ExternalProjectLinks size="icon-sm" className="sm:hidden" />
             <Button variant="ghost" size="xs" disabled={starting} loading={restoring} onClick={() => fileInputRef.current?.click()}>
               <Upload aria-hidden="true" />
               {t("open_save")}

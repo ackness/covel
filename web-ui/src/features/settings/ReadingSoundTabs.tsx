@@ -1,6 +1,6 @@
 import { Volume2, VolumeX } from "lucide-react";
 import { PanelSection, SettingRow } from "@/components/patterns.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { SelectField } from "@/components/ui/select.tsx";
 import { Slider } from "@/components/ui/slider.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
 import { useReadingPrefs } from "@/hooks/use-reading-prefs.ts";
@@ -43,24 +43,17 @@ export function ReadingTab() {
           label={t("reading_visible")}
           htmlFor="reading-visible"
           control={
-            <Select
+            <SelectField
+              id="reading-visible"
+              aria-label={t("reading_visible")}
+              className="w-full sm:w-40"
               value={String(prefs.visibleMessages)}
+              options={VISIBLE_LIMITS.map((limit) => ({ value: String(limit), label: limit === "all" ? t("reading_visible_all") : String(limit) }))}
               onValueChange={(val) => {
                 const parsed = parseVisibleMessages(val);
                 if (parsed !== undefined) setReadingPref("visibleMessages", parsed);
               }}
-            >
-              <SelectTrigger id="reading-visible" aria-label={t("reading_visible")} className="w-full sm:w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {VISIBLE_LIMITS.map((limit) => (
-                  <SelectItem key={String(limit)} value={String(limit)}>
-                    {limit === "all" ? t("reading_visible_all") : String(limit)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            />
           }
         />
       </div>

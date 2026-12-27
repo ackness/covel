@@ -1,8 +1,13 @@
 import { BookOpen, Compass, Moon, Settings, SlidersHorizontal, Sun } from "lucide-react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import { ExternalProjectLinks } from "@/components/ExternalLinks.tsx";
+import { PublicNoticeBanner } from "@/components/PublicNoticeBanner.tsx";
 import { IconButton } from "@/components/ui/button.tsx";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
+
+export const isPlainClick = (e: MouseEvent<HTMLAnchorElement>) =>
+  !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0;
 
 /**
  * Persistent application chrome:
@@ -12,10 +17,22 @@ import { useApp } from "@/state/app.tsx";
  * - Semantic `<main id="main-content">` landmark hosting the active feature view
  */
 export function Shell({ children }: { children: ReactNode }) {
-  const { info, activeWorld, encodedGameId, gameId, isStudio, activeMode, dualMode, openOverlays, toggleMode, openSettings, setGameSettingsOpen, t } = useApp();
-  const inGame = encodedGameId !== null;
-  const sessionId = gameId ?? info?.games[0]?.id;
-  const sessionHref = isStudio && encodedGameId ? `#/studio/${encodedGameId}` : sessionId ? `#/${encodeURIComponent(sessionId)}` : undefined;
+  const {
+    info, activeWorld, encodedGameId, gameId, isStudio, notFound, activeGame, activeMode, dualMode, openOverlays, updateStatus,
+    toggleMode, openSettings, setGameSettingsOpen, navigateHome, navigateGame, navigateStudio, t,
+  } = useApp();
+  const hasUpdate = updateStatus?.state === "available" || updateStatus?.state === "ready";
+  const settingsLabel = hasUpdate && updateStatus.latestVersion
+    ? `${t("settings")} - ${t(updateStatus.state === "ready" ? "update_ready" : "update_available", { names: updateStatus.latestVersion })}`
+    : t("settings");
+  const routeBlocked = Boolean(activeGame?.removed || (isStudio && info && !info.canAuthorWorlds));
+  const inGame = encodedGameId !== null && !routeBlocked;
+  const sessionId = (inGame ? gameId : null) ?? info?.games[0]?.id;
+  const sessionHref = inGame && isStudio && encodedGameId ? `/#/studio/${encodedGameId}` : sessionId ? `/#/${encodeURIComponent(sessionId)}` : undefined;
+  const openSession = () => {
+    if (inGame && isStudio && gameId) navigateStudio(gameId);
+    else if (sessionId) navigateGame(sessionId);
+  };
   const isDark = activeMode === "dark";
   const modeLabel = isDark ? t("light_mode") : t("dark_mode");
 
@@ -56,19 +73,25 @@ export function Shell({ children }: { children: ReactNode }) {
       >
         <div className="flex flex-col items-center gap-2">
           <a
-            href="#"
+            href="/"
             aria-label="Covel"
+            onClick={(e) => {
+              if (isPlainClick(e)) {
+                e.preventDefault();
+                navigateHome();
+              }
+            }}
             className="mb-2 flex size-10 items-center justify-center rounded-md transition-transform duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:scale-105 active:scale-95"
           >
             <img src="/icon.png" alt="" className="size-8 rounded-md object-contain" />
           </a>
 
-          <RailLink href="#" active={!inGame} label={t("worlds")}>
+          <RailLink href="/" active={!inGame && !notFound && !routeBlocked} onSelect={navigateHome} label={t("worlds")}>
             <Compass className="size-4.5" aria-hidden="true" />
           </RailLink>
 
           {sessionHref ? (
-            <RailLink href={sessionHref} active={inGame} label={t(isStudio ? "studio_title" : "session")}>
+            <RailLink href={sessionHref} active={inGame} onSelect={openSession} label={t(isStudio ? "studio_title" : "session")}>
               <BookOpen className="size-4.5" aria-hidden="true" />
             </RailLink>
           ) : null}
@@ -88,13 +111,15 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
 
         <div className="flex flex-col items-center gap-1.5">
+          <ExternalProjectLinks />
           {dualMode ? (
             <IconButton variant="ghost" aria-label={modeLabel} onClick={toggleMode}>
               {isDark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
             </IconButton>
           ) : null}
-          <IconButton variant="ghost" data-slot="settings-trigger" aria-label={t("settings")} onClick={() => openSettings(false)}>
+          <IconButton variant="ghost" data-slot="settings-trigger" aria-label={settingsLabel} title={settingsLabel} className="relative" onClick={() => openSettings(false)}>
             <Settings aria-hidden="true" />
+            {hasUpdate ? <span aria-hidden="true" className="absolute end-1.5 top-1.5 size-2 rounded-full bg-primary ring-2 ring-[var(--rail-bg)]" /> : null}
           </IconButton>
         </div>
       </nav>
@@ -105,6 +130,7 @@ export function Shell({ children }: { children: ReactNode }) {
         tabIndex={-1}
         className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] outline-none sm:pb-0"
       >
+        <PublicNoticeBanner />
         {children}
       </main>
 
@@ -114,12 +140,12 @@ export function Shell({ children }: { children: ReactNode }) {
         data-slot="mobile-nav"
         className="fixed inset-x-0 bottom-0 z-[var(--z-topbar)] flex items-center justify-around border-t border-border bg-[var(--rail-bg)]/95 px-2 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:hidden"
       >
-        <MobileLink href="#" active={!inGame} label={t("worlds")}>
+        <MobileLink href="/" active={!inGame && !notFound} onSelect={navigateHome} label={t("worlds")}>
           <Compass className="size-4.5" aria-hidden="true" />
         </MobileLink>
 
         {sessionHref ? (
-          <MobileLink href={sessionHref} active={inGame} label={t(isStudio ? "studio_title" : "session")}>
+          <MobileLink href={sessionHref} active={inGame} onSelect={openSession} label={t(isStudio ? "studio_title" : "session")}>
             <BookOpen className="size-4.5" aria-hidden="true" />
           </MobileLink>
         ) : null}
@@ -150,10 +176,14 @@ export function Shell({ children }: { children: ReactNode }) {
         <button
           type="button"
           data-slot="settings-trigger"
+          aria-label={settingsLabel}
           onClick={() => openSettings(false)}
-          className="flex min-w-14 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="relative flex min-w-14 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
-          <Settings className="size-4.5" aria-hidden="true" />
+          <span className="relative">
+            <Settings className="size-4.5" aria-hidden="true" />
+            {hasUpdate ? <span aria-hidden="true" className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-primary ring-2 ring-[var(--rail-bg)]" /> : null}
+          </span>
           <span className="truncate">{t("settings")}</span>
         </button>
       </nav>
@@ -161,12 +191,18 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-function RailLink({ href, active, label, children }: { href: string; active: boolean; label: string; children: ReactNode }) {
+function RailLink({ href, active, onSelect, label, children }: { href: string; active: boolean; onSelect?: () => void; label: string; children: ReactNode }) {
   return (
     <a
       href={href}
       aria-current={active ? "page" : undefined}
       title={label}
+      onClick={(e) => {
+        if (onSelect && isPlainClick(e)) {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
       className={cn(
         "flex w-12 flex-col items-center gap-1 rounded-md py-1.5 text-[11px] font-medium transition-colors active:scale-[0.985]",
         active
@@ -180,11 +216,17 @@ function RailLink({ href, active, label, children }: { href: string; active: boo
   );
 }
 
-function MobileLink({ href, active, label, children }: { href: string; active: boolean; label: string; children: ReactNode }) {
+function MobileLink({ href, active, onSelect, label, children }: { href: string; active: boolean; onSelect?: () => void; label: string; children: ReactNode }) {
   return (
     <a
       href={href}
       aria-current={active ? "page" : undefined}
+      onClick={(e) => {
+        if (onSelect && isPlainClick(e)) {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
       className={cn(
         "flex min-w-14 flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
         active ? "text-primary" : "text-muted-foreground hover:text-foreground",

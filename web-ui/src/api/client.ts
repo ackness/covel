@@ -1,9 +1,9 @@
 import type { Failure, Json, Result } from "#kernel";
 import type {
-  Branch, CatalogPackView, Choice, DebugReportView, ExternalPluginPermission, GameplayPackView,
+  Branch, BuildInfo, CatalogPackView, Choice, DebugReportView, ExternalPluginPermission, GameplayPackView,
   HistoryEpisode, HistoryExpandResult, HistoryHit, HistorySearchResult, HistoryTurnView,
   InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
-  Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, ViewBlock, WorldEditorState,
+  Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, UpdateStatusView, ViewBlock, WorldEditorState,
 } from "../../../web/messages.ts";
 import {
   applyAppearanceToElement, applyThemeSettingsToElement, enforceSafeModeOnDocument, isSafeMode,
@@ -15,10 +15,10 @@ import { applyTrialOverlay, type ThemeTrialDraft } from "@/lib/theme-rescue.ts";
 export type Screen = Extract<ScreenEvent, { type: "screen" }>;
 export type ViewsEvent = Extract<ScreenEvent, { type: "views" }>;
 export type {
-  Branch, CatalogPackView, Choice, DebugReportView, ExternalPluginPermission, GameplayPackView,
+  Branch, BuildInfo, CatalogPackView, Choice, DebugReportView, ExternalPluginPermission, GameplayPackView,
   HistoryEpisode, HistoryExpandResult, HistoryHit, HistorySearchResult, HistoryTurnView,
   InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
-  Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, ViewBlock, WorldEditorState,
+  Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, UpdateStatusView, ViewBlock, WorldEditorState,
 };
 
 export type WorldInfo = Start["worlds"][number];
@@ -33,6 +33,26 @@ export const statusOf = (value: unknown): number | undefined => (value && typeof
 
 export const withLanguage = (path: string, language: string): string =>
   `${path}${path.includes("?") ? "&" : "?"}language=${encodeURIComponent(language)}`;
+
+export async function fetchUpdateStatus(signal?: AbortSignal): Promise<UpdateStatusView | null> {
+  try {
+    const res = await fetch("/update", { signal });
+    return res.ok ? ((await res.json()) as UpdateStatusView) : null;
+  } catch {
+    return null;
+  }
+}
+
+export type UpdateActionPayload =
+  | { action: "check" }
+  | { action: "apply"; mode?: "incremental" | "full" }
+  | { action: "restart" }
+  | { action: "open_data_dir" }
+  | { action: "channel"; source: "github" | "custom"; customUrl?: string };
+
+export async function postUpdateAction(payload: UpdateActionPayload): Promise<UpdateStatusView | { ok: true; restarting?: true } | ApiFailure> {
+  return postApi<UpdateStatusView | { ok: true; restarting?: true }>("/update", payload);
+}
 
 /** Fetches `/start` localized to `language`, returning status + payload. */
 export async function fetchStart(language: string, signal?: AbortSignal): Promise<{ ok: true; data: Start } | { ok: false; status: number }> {

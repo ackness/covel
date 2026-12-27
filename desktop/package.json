@@ -1,6 +1,7 @@
 {
   "name": "covel-desktop",
   "version": "0.1.0",
+  "covelMinShellVersion": "0.1.0",
   "private": true,
   "type": "module",
   "author": "Covel",
@@ -9,6 +10,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "stage": "node scripts/stage.ts",
+    "pack:runtime": "node scripts/pack-runtime.ts",
+    "runtime:keygen": "node scripts/pack-runtime.ts keygen",
+    "verify": "node scripts/verify-packaged.ts",
+    "splash:portable": "electron scripts/generate-portable-splash.mjs",
     "dev": "pnpm run build && electron .",
     "pack": "pnpm run build && pnpm run stage && electron-builder --dir",
     "dist:mac": "pnpm run build && pnpm run stage && electron-builder --mac --publish=never",

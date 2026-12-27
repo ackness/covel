@@ -131,7 +131,7 @@ export type NetworkView = {
 };
 
 export type PublicModelsView = {
-  allowed: { url: string; type: ProviderType }[];
+  allowed: { url: string; type: ProviderType }[]; rev?: string;
   active?: { type: ProviderType; url: string; model: string; hasKey: boolean; params?: ModelParamsView };
 };
 
@@ -185,6 +185,39 @@ export type HistoryExpandResult = {
   turns: HistoryTurnView[];
 };
 
+export type BuildInfo = {
+  version: string;
+  commit?: string;
+  repository: string;
+  shellVersion?: string;
+  runtimeSource?: "bundled" | "updated";
+  dataDir?: string;
+  canOpenDataDir?: boolean;
+};
+
+export type UpdateStatusView = {
+  channel: "github" | "custom";
+  customUrl?: string;
+  state: "idle" | "checking" | "up_to_date" | "available" | "downloading" | "ready" | "error";
+  currentVersion: string;
+  currentCommit?: string;
+  shellVersion?: string;
+  dataDir?: string;
+  latestVersion?: string;
+  latestCommit?: string;
+  releaseUrl?: string;
+  canApply?: boolean;
+  canApplyFull?: boolean;
+  canConfigureChannel?: boolean;
+  requiresShellUpgrade?: boolean;
+  downloadBytes?: number;
+  fullBytes?: number;
+  reusedLayers?: string[];
+  appliedMode?: "incremental" | "full";
+  error?: string;
+  checkedAt?: string;
+};
+
 export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
@@ -205,7 +238,10 @@ export type Start = {
   canEditModels: boolean;
   sharedModels: boolean;
   canDebug?: boolean;
+  build: BuildInfo;
+  canCheckUpdates?: boolean;
   publicMode?: boolean;
+  publicBuild?: { repository: string; commit?: string };
   publicModels?: PublicModelsView;
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: "main" | "combat" })[];
   permissions: ExternalPluginPermission[];

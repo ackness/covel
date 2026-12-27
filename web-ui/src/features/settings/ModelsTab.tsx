@@ -1,7 +1,6 @@
-import type { Json } from "#kernel";
 import { ChevronDown, Plus, PlugZap, RefreshCw, Trash2 } from "lucide-react";
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
-import { postApi, syncPublicModelFlag, type Start } from "@/api/client.ts";
+import { postApi, type Start } from "@/api/client.ts";
 import { ActionBar } from "@/components/ActionBar.tsx";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { EmptyState, PanelSection, SettingRow, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
@@ -14,6 +13,7 @@ import { SelectField } from "@/components/ui/select.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import type { ModelParamsView, ModelPriceView, ProviderType, PublicModelsView, ReasoningEffort } from "../../../../web/messages.ts";
 import { emitModelsUpdated, PROVIDER_PRESETS } from "@/lib/model-presets.ts";
+import { applyPublicModel, clearPublicModel, hasRawStoredPublicModel, readStoredPublicModel, subscribeStoredPublicModel } from "@/lib/public-model-store.ts";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 import type { DirtyGuard } from "./index.tsx";
@@ -167,11 +167,13 @@ function PublicModelsPanel({
 }) {
   const { refreshStart, clearModelLost, t } = useApp();
   const { toast } = useToast();
+  const stored = readStoredPublicModel();
+  const activeOrStored = pm.active ?? (stored ? { ...stored, hasKey: true } : undefined);
 
-  const choices = pm.active && !pm.allowed.some((a) => a.url === pm.active!.url)
-    ? [...pm.allowed, { url: pm.active.url, type: pm.active.type }]
+  const choices = activeOrStored && !pm.allowed.some((a) => a.url === activeOrStored.url)
+    ? [...pm.allowed, { url: activeOrStored.url, type: activeOrStored.type }]
     : pm.allowed;
-  const initial = pm.active ?? { type: choices[0]!.type, url: choices[0]!.url, model: "", hasKey: false };
+  const initial = activeOrStored ?? { type: choices[0]!.type, url: choices[0]!.url, model: "", hasKey: false };
 
   const [url, setUrl] = useState(initial.url);
   const [type, setType] = useState<ProviderType>(initial.type);
@@ -180,17 +182,28 @@ function PublicModelsPanel({
   const [baseline, setBaseline] = useState({ url: initial.url, type: initial.type, model: initial.model });
   const [busy, setBusy] = useState(false);
   const [statusError, setStatusError] = useState("");
+  const [, bumpStore] = useState(0);
+  useEffect(() => {
+    const ac = new AbortController();
+    subscribeStoredPublicModel(() => bumpStore((n) => n + 1), ac.signal);
+    return () => ac.abort();
+  }, []);
 
   const hasActive = Boolean(pm.active?.hasKey);
+  const hasAnyKey = hasActive || hasRawStoredPublicModel();
   const sameActive = Boolean(hasActive && pm.active?.url === url && pm.active?.type === type);
+  const sameStored = Boolean(stored && stored.url === url && stored.type === type);
+  const hasKeyForSelected = sameActive || sameStored;
 
   const [testState, runTest, testing] = useActionState<TestState, FormData>(async () => {
     if (!model.trim()) return { status: "error", message: `${t("invalid_input")}: ${t("price_model")}` };
+    const liveStored = readStoredPublicModel();
+    const effectiveKey = apiKey.trim() || (liveStored && liveStored.url === url && liveStored.type === type ? liveStored.apiKey : "");
     const res = await postApi<{ ok: true } | { ok: false; error: string }>("/models/test", {
       type,
       url,
       model: model.trim(),
-      ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      ...(effectiveKey ? { apiKey: effectiveKey } : {}),
     });
     if ("ok" in res && res.ok) return { status: "ok", message: t("test_ok") };
     const msg = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable");
@@ -205,31 +218,40 @@ function PublicModelsPanel({
     return () => registerDirtyGuard(null);
   }, [registerDirtyGuard, isDirty, busy, testing]);
 
-  const submitPublic = async (payload: Record<string, Json>, toastKey: string, cleared: boolean) => {
-    setBusy(true);
-    setStatusError("");
-    const res = await postApi<{ ok: true; publicModels: PublicModelsView; hasModel: boolean }>("/models", payload);
+  const finishPublic = async (res: Awaited<ReturnType<typeof applyPublicModel>>, cleared: boolean) => {
     if ("ok" in res && res.ok) {
       setApiKey("");
       setBaseline({ url, type, model: model.trim() });
-      syncPublicModelFlag(cleared ? false : res.hasModel, cleared ? true : !res.hasModel);
       if (cleared) clearModelLost();
       const refreshed = await refreshStart();
       if (!cleared && refreshed?.hasModel) clearModelLost();
       setBusy(false);
-      await emitModelsUpdated(Boolean(refreshed?.hasModel ?? (cleared ? false : res.hasModel)));
-      toast({ title: t(toastKey), variant: "success" });
+      await emitModelsUpdated(Boolean(refreshed?.hasModel ?? (cleared ? false : res.hasModel)), cleared);
+      const key = cleared
+        ? (res.localCleared === false ? "public_model_clear_local_failed" : "public_model_cleared")
+        : (res.persisted ? "public_model_active" : res.staleLeft ? "public_model_stale_local" : "public_model_session_only");
+      const warn = cleared ? res.localCleared === false : !res.persisted;
+      toast({ title: t(key), variant: warn ? "warning" : "success" });
     } else {
       setBusy(false);
       setStatusError(res.error.message || t(res.error.code));
     }
   };
 
-  const handleApply = () => {
-    if (!model.trim() || (!apiKey.trim() && !sameActive)) return setStatusError(t("invalid_input"));
-    return submitPublic({ type, url, model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }, "public_model_active", false);
+  const handleApply = async () => {
+    if (!model.trim() || (!apiKey.trim() && !hasKeyForSelected)) return setStatusError(t("invalid_input"));
+    setBusy(true);
+    setStatusError("");
+    await finishPublic(
+      await applyPublicModel({ type, url, model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }),
+      false,
+    );
   };
-  const handleClear = () => submitPublic({ clear: true }, "public_model_cleared", true);
+  const handleClear = async () => {
+    setBusy(true);
+    setStatusError("");
+    await finishPublic(await clearPublicModel(), true);
+  };
 
   return (
     <PanelSection
@@ -287,7 +309,7 @@ function PublicModelsPanel({
           <SecretInput
             id="pub-model-key"
             value={apiKey}
-            placeholder={sameActive ? t("public_key_active_hint") : t("public_key_placeholder")}
+            placeholder={sameStored ? t("public_key_active_hint") : sameActive ? t("public_key_session_hint") : t("public_key_placeholder")}
             aria-label={t("api_key")}
             showLabel={t("show_secret")}
             hideLabel={t("hide_secret")}
@@ -313,7 +335,7 @@ function PublicModelsPanel({
                 {testing ? t("testing") : t("test_connection")}
               </Button>
             </form>
-            {hasActive ? (
+            {hasAnyKey ? (
               <Button variant="destructive" size="sm" disabled={busy || testing} onClick={() => void handleClear()}>
                 {t("public_model_clear")}
               </Button>
@@ -436,7 +458,7 @@ function TaskParamsSection({
 }
 
 export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard: DirtyGuard | null) => void }) {
-  const { info, refreshStart, t } = useApp();
+  const { info, refreshStart, clearModelLost, t } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
 
@@ -521,7 +543,31 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
             ))}
           </SurfaceCard>
         ) : (
-          <EmptyState title={t("no_model")} />
+          <EmptyState
+            title={t("no_model_demo")}
+            action={
+              info.publicMode && hasRawStoredPublicModel() ? (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={async () => {
+                    const res = await clearPublicModel();
+                    if ("ok" in res && res.ok) {
+                      clearModelLost();
+                      await refreshStart();
+                      await emitModelsUpdated(false, true);
+                      const localOk = res.localCleared !== false;
+                      toast({ title: t(localOk ? "public_model_cleared" : "public_model_clear_local_failed"), variant: localOk ? "success" : "warning" });
+                    } else {
+                      toast({ title: res.error.message || t(res.error.code), variant: "destructive" });
+                    }
+                  }}
+                >
+                  {t("public_model_clear")}
+                </Button>
+              ) : undefined
+            }
+          />
         )}
       </PanelSection>
     );

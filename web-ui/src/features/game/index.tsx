@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { postApi, statusOf, withLanguage, type OpenHandoff, type ShownStep } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { MediaLightboxHost } from "@/components/MediaLightbox.tsx";
+import { NotFoundView } from "@/components/NotFoundView.tsx";
 import { StatusBadge } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button, IconButton } from "@/components/ui/button.tsx";
@@ -22,6 +23,7 @@ import { BlockView, StoryView } from "@/features/story/index.ts";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
 import { useSoundPrefs } from "@/hooks/use-sound-prefs.ts";
 import { persistLiveSave, readBrowserSave, restoreBrowserSave, saveIssueKey } from "@/lib/headless.ts";
+import { rehydratePublicModel } from "@/lib/public-model-store.ts";
 import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -196,15 +198,16 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   useEffect(() => {
     setActiveGame({
       encodedId,
-      steps: snap.steps,
-      hasScene: snap.hasScene,
-      undoable: snap.undoable,
+      removed: snap.removed,
+      steps: snap.removed ? [] : snap.steps,
+      hasScene: !snap.removed && snap.hasScene,
+      undoable: !snap.removed && snap.undoable,
       muted: !sound.enabled,
-      views: snap.views,
-      error: sessionError,
+      views: snap.removed ? null : snap.views,
+      error: snap.removed ? "" : sessionError,
       call: session.callDirect,
     });
-  }, [encodedId, snap.steps, snap.hasScene, snap.undoable, sound.enabled, snap.views, sessionError, session, setActiveGame]);
+  }, [encodedId, snap.removed, snap.steps, snap.hasScene, snap.undoable, sound.enabled, snap.views, sessionError, session, setActiveGame]);
   useEffect(() => () => setActiveGame(null), [setActiveGame]);
 
   /* Always attempt live `/games/:id/save` first so quota/storage failures never lose the latest turn; fall back with timestamp or error toast. */
@@ -458,6 +461,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
           res.error.code === "not_found" &&
           statusOf(res) === 404
         ) {
+          await rehydratePublicModel(language);
           const restored = await restoreBrowserSave(gameId);
           if (!restored.ok) {
             toast({ title: t(restored.code), variant: "destructive" });
@@ -661,28 +665,12 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
 
   if (snap.removed) {
     return (
-      <div className="game anim-view-swap flex min-h-0 flex-1 flex-col">
-        <header className="topbar sticky top-0 z-[var(--z-sticky)] flex items-center justify-between gap-3 border-b border-border bg-[var(--header-bg)]/95 px-4 py-2.5 backdrop-blur-sm">
-          <Button variant="ghost" size="sm" onClick={navigateHome}>
-            <ArrowLeft aria-hidden="true" />
-            {t("worlds")}
-          </Button>
-          <h1 className="truncate text-sm font-semibold text-foreground">{titleText}</h1>
-          <span />
-        </header>
-        <div className="mx-auto flex w-full max-w-lg flex-1 items-center justify-center p-6">
-          <Alert
-            variant="destructive"
-            action={
-              <Button variant="secondary" size="sm" onClick={navigateHome}>
-                {t("worlds")}
-              </Button>
-            }
-          >
-            {t("removed")}
-          </Alert>
-        </div>
-      </div>
+      <NotFoundView
+        title={snap.removedWasOpen ? t("removed") : t("not_found_title")}
+        description={snap.removedWasOpen ? "" : t("not_found_body")}
+        path={isStudio ? `#/studio/${gameId}` : `#/${gameId}`}
+        onReturnHome={navigateHome}
+      />
     );
   }
 

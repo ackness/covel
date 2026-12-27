@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
 import { Label } from "@/components/ui/label.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { SelectField } from "@/components/ui/select.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
@@ -257,22 +257,17 @@ export function GettingReady({
 
           <div className="space-y-1.5">
             <Label htmlFor="getting-ready-pack">{t("gameplay_pack")}</Label>
-            <Select value={value.pack} onValueChange={handlePackChange}>
-              <SelectTrigger id="getting-ready-pack" aria-label={t("gameplay_pack")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={DEFAULT_PACK}>{t("gameplay_default")}</SelectItem>
-                {value.pack === CUSTOM_PACK ? (
-                  <SelectItem value={CUSTOM_PACK}>{t("customized_badge")}</SelectItem>
-                ) : null}
-                {info.gameplayPacks.map((pack) => (
-                  <SelectItem key={pack.id} value={pack.id}>
-                    {pack.title}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SelectField
+              id="getting-ready-pack"
+              aria-label={t("gameplay_pack")}
+              value={value.pack}
+              onValueChange={handlePackChange}
+              options={[
+                { value: DEFAULT_PACK, label: t("gameplay_default") },
+                ...(value.pack === CUSTOM_PACK ? [{ value: CUSTOM_PACK, label: t("customized_badge") }] : []),
+                ...info.gameplayPacks.map((pack) => ({ value: pack.id, label: pack.title })),
+              ]}
+            />
             {activePack?.summary ? (
               <p className="text-xs leading-relaxed text-muted-foreground">{activePack.summary}</p>
             ) : null}

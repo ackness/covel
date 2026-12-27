@@ -1,12 +1,12 @@
 import type { Json } from "#kernel";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  applyThemeStyles, fetchStart, syncPublicModelFlag,
-  type OpenHandoff, type ShownStep, type Start, type ViewsEvent, type WorldInfo,
+  applyThemeStyles, fetchStart, fetchUpdateStatus, postUpdateAction, syncPublicModelFlag,
+  type OpenHandoff, type ShownStep, type Start, type UpdateActionPayload, type UpdateStatusView, type ViewsEvent, type WorldInfo,
 } from "@/api/client.ts";
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
 import {
-  DEFAULT_THEME_ID, applyThemeSettingsToElement, enforceSafeModeOnDocument, initialWorld, isSafeMode,
+  DEFAULT_THEME_ID, applyThemeSettingsToElement, enforceSafeModeOnDocument, initialWorld, isSafeMode, isSafeModeUrl,
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance,
   saveAppearance, saveScopedAppearance, saveThemeSettings, setSafeMode, subscribeBrowserSaves, syncBrowserGames,
   type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
@@ -17,6 +17,7 @@ import {
   createEscapeRescueDetector, exitSafeModeUrl, isBuiltinTheme, resolveTrialOverrides,
   resolveTrialThemeSettings, type ThemeTrialDraft,
 } from "@/lib/theme-rescue.ts";
+import { readStoredPublicModel, rehydratePublicModel, subscribeStoredPublicModel } from "@/lib/public-model-store.ts";
 import { useOverlayCount } from "@/state/overlays.tsx";
 
 export type Mode = "dark" | "light";
@@ -24,6 +25,7 @@ export type ReadingWidth = "narrow" | "normal" | "wide";
 export type GameCallResult = { ok: true; value: Json } | { ok: false; code: string; message: string };
 export type ActiveGameBridge = {
   encodedId: string;
+  removed?: boolean;
   steps: readonly ShownStep[];
   hasScene: boolean;
   undoable: boolean;
@@ -63,7 +65,7 @@ export type AppContextValue = ReturnType<typeof useAppValue>;
 const AppContext = createContext<AppContextValue | null>(null);
 
 function useAppValue() {
-  const { encodedGameId, gameId, isStudio } = useRouteHash();
+  const { encodedGameId, gameId, isStudio, notFound, badPath } = useRouteHash();
   const encodedGameIdRef = useRef(encodedGameId);
   encodedGameIdRef.current = encodedGameId;
   const openOverlays = useOverlayCount();
@@ -85,6 +87,11 @@ function useAppValue() {
   const [appearanceRev, setAppearanceRev] = useState(0);
   const [safeMode, setSafeModeState] = useState<boolean>(() => isSafeMode());
   const [themeTrial, setThemeTrial] = useState<ThemeTrialState | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatusView | null>(null);
+  const updateInitRef = useRef(false);
+  const updateSeqRef = useRef(0);
+  const updateActionBusyRef = useRef(0);
+  const updateToastedRef = useRef("");
 
   const loadSeq = useRef(0);
   const handoffRef = useRef<OpenHandoff | undefined>(undefined);
@@ -112,11 +119,18 @@ function useAppValue() {
       }, 2000);
       return null;
     }
-    const data = res.data;
+    let data = res.data;
     if (data.publicMode) {
+      if (!data.hasModel && (await rehydratePublicModel(lang)) === "restored") {
+        if (seq !== loadSeq.current) return null;
+        const again = await fetchStart(lang);
+        if (seq !== loadSeq.current) return null;
+        if (again.ok) data = again.data;
+      }
+      if (seq !== loadSeq.current) return null;
       await syncBrowserGames(data);
       if (seq !== loadSeq.current) return null;
-      const lost = syncPublicModelFlag(data.hasModel);
+      const lost = syncPublicModelFlag(data.hasModel) || (!data.hasModel && Boolean(readStoredPublicModel()));
       if (lost) setModelLost(true);
       else if (data.hasModel) setModelLost(false);
     }
@@ -147,16 +161,20 @@ function useAppValue() {
   /* Sync openOverlays ref & flush any deferred cross-tab Home reload once overlays close. */
   useEffect(() => {
     openOverlaysRef.current = openOverlays;
-    if (openOverlays === 0 && staleHomeRef.current && !encodedGameId) {
+    if (openOverlays === 0 && staleHomeRef.current && !encodedGameId && !notFound) {
       staleHomeRef.current = false;
       void loadStart(language);
     }
-  }, [openOverlays, encodedGameId, language, loadStart]);
+  }, [openOverlays, encodedGameId, notFound, language, loadStart]);
 
-  /* Sync cross-tab IndexedDB save mutations across ALL views so GameSettingsSheet never flashes stale deleted saves. */
+  /* Sync cross-tab IndexedDB save mutations & local public-model key updates across ALL views. */
   useEffect(() => {
     if (!info?.publicMode) return;
     const ac = new AbortController();
+    subscribeStoredPublicModel((cleared) => {
+      if (cleared) setModelLost(false);
+      void loadStart(language);
+    }, ac.signal);
     subscribeBrowserSaves((msg) => {
       if (msg.type === "deleted" || msg.type === "renamed" || msg.type === "remapped") {
         setInfo((prev) => {
@@ -192,13 +210,13 @@ function useAppValue() {
   }, [info?.publicMode, encodedGameId, language, loadStart]);
 
   const activeWorld = useMemo<WorldInfo | undefined>(() => {
-    if (!info) return undefined;
+    if (!info || notFound) return undefined;
     if (gameId) {
       const game = info.games.find((g) => g.id === gameId);
       return game?.world ? info.worlds.find((w) => w.id === game.world) : undefined;
     }
     return initialWorld(info, lookingAt);
-  }, [info, gameId, lookingAt]);
+  }, [info, notFound, gameId, lookingAt]);
 
   const trialDraft = themeTrial?.draft ?? null;
 
@@ -409,7 +427,9 @@ function useAppValue() {
   /* Apply styles & schedule Layer 4 300ms DOM visibility sentinel for external/custom themes. */
   useEffect(() => {
     if (!info) return;
-    document.title = activeWorld ? `${activeWorld.title} - Covel` : "Covel";
+    document.title = notFound || activeGame?.removed || (isStudio && !info.canAuthorWorlds)
+      ? `${info.texts.not_found_title ?? "Not found"} - Covel`
+      : activeWorld ? `${activeWorld.title} - Covel` : "Covel";
     let cancelled = false;
     let sentinelTimer: ReturnType<typeof setTimeout> | null = null;
     const activeId = effectiveAppearance?.resolution.active;
@@ -443,7 +463,7 @@ function useAppValue() {
       cancelled = true;
       if (sentinelTimer) clearTimeout(sentinelTimer);
     };
-  }, [info, theme, mode, activeWorld, gameId, appearanceRev, safeMode, trialDraft, effectiveAppearance, enterSafeMode]);
+  }, [info, theme, mode, activeWorld, gameId, isStudio, activeGame?.removed, notFound, appearanceRev, safeMode, trialDraft, effectiveAppearance, enterSafeMode]);
 
   /* One-time subtle notice when a stored legacy/uninstalled theme ID falls back to default. */
   useEffect(() => {
@@ -519,23 +539,35 @@ function useAppValue() {
     setGameSettingsRequested(open);
   }, []);
 
+  const pushRootRoute = useCallback((nextHash: string) => {
+    const search = isSafeModeUrl() ? "?safe=1" : "";
+    if (location.pathname !== "/") {
+      history.pushState(null, "", `/${search}${nextHash}`);
+      dispatchEvent(new Event("covel:route"));
+    } else if (nextHash) {
+      location.hash = nextHash;
+    } else if (location.hash) {
+      location.hash = "";
+    }
+  }, []);
+
   const navigateHome = useCallback(() => {
     setGameSettingsRequested(false);
-    if (location.hash) location.hash = "";
+    pushRootRoute("");
     void loadStart(language);
-  }, [language, loadStart]);
+  }, [language, loadStart, pushRootRoute]);
 
   const navigateGame = useCallback((targetId: string, handoff?: OpenHandoff) => {
     setGameSettingsRequested(false);
     handoffRef.current = handoff;
-    location.hash = `#/${encodeURIComponent(targetId)}`;
-  }, []);
+    pushRootRoute(`#/${encodeURIComponent(targetId)}`);
+  }, [pushRootRoute]);
 
   const navigateStudio = useCallback((studioId: string) => {
     setGameSettingsRequested(false);
     handoffRef.current = undefined;
-    location.hash = `#/studio/${encodeURIComponent(studioId)}`;
-  }, []);
+    pushRootRoute(`#/studio/${encodeURIComponent(studioId)}`);
+  }, [pushRootRoute]);
 
   const consumeHandoff = useCallback(() => {
     const next = handoffRef.current;
@@ -545,23 +577,109 @@ function useAppValue() {
 
   const clearModelLost = useCallback(() => setModelLost(false), []);
 
+  const applyUpdateStatus = useCallback((next: UpdateStatusView | null, seq?: number) => {
+    if (!next || (seq !== undefined && seq !== updateSeqRef.current)) return;
+    setUpdateStatus(next);
+    if ((next.state === "available" || next.state === "ready") && next.latestVersion) {
+      const key = `${next.channel}:${next.state}:${next.latestVersion}:${next.latestCommit ?? ""}`;
+      if (updateToastedRef.current !== key) {
+        updateToastedRef.current = key;
+        emitAppToast(next.state === "ready" ? "update_ready" : "update_available", { values: { names: next.latestVersion }, variant: "default" });
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!info?.canCheckUpdates || updateInitRef.current) return;
+    updateInitRef.current = true;
+    const seq = ++updateSeqRef.current;
+    const ac = new AbortController();
+    void fetchUpdateStatus(ac.signal).then((st) => { if (!ac.signal.aborted) applyUpdateStatus(st, seq); });
+    return () => ac.abort();
+  }, [info?.canCheckUpdates, applyUpdateStatus]);
+
+  useEffect(() => {
+    if (!info?.canCheckUpdates || (updateStatus?.state !== "checking" && updateStatus?.state !== "downloading")) return;
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = async () => {
+      if (ac.signal.aborted) return;
+      if (updateActionBusyRef.current > 0) {
+        timer = setTimeout(() => void poll(), 300);
+        return;
+      }
+      const seq = updateSeqRef.current;
+      const st = await fetchUpdateStatus(ac.signal);
+      if (ac.signal.aborted) return;
+      if (seq === updateSeqRef.current && st) applyUpdateStatus(st, seq);
+      if (!ac.signal.aborted && (seq !== updateSeqRef.current || !st || st.state === "checking" || st.state === "downloading")) {
+        timer = setTimeout(() => void poll(), 500);
+      }
+    };
+    timer = setTimeout(() => void poll(), 400);
+    return () => { if (timer) clearTimeout(timer); ac.abort(); };
+  }, [info?.canCheckUpdates, updateStatus?.state, applyUpdateStatus]);
+
+  const runUpdateAction = useCallback(async (payload: UpdateActionPayload): Promise<boolean> => {
+    if (payload.action === "open_data_dir") { const r = await postUpdateAction(payload); return "ok" in r && r.ok; }
+    const seq = ++updateSeqRef.current;
+    const blocksPoll = payload.action === "check" || payload.action === "channel";
+    if (blocksPoll) {
+      updateActionBusyRef.current++;
+      setUpdateStatus((prev) => ({
+        channel: prev?.channel ?? "github",
+        ...(prev?.customUrl ? { customUrl: prev.customUrl } : {}),
+        currentVersion: prev?.currentVersion ?? info?.build.version ?? "0.0.0",
+        ...(prev?.currentCommit ? { currentCommit: prev.currentCommit } : {}),
+        ...(prev?.canConfigureChannel ? { canConfigureChannel: prev.canConfigureChannel } : {}),
+        state: "checking",
+      }));
+    }
+    try {
+      const res = await postUpdateAction(payload);
+      if (seq !== updateSeqRef.current) return false;
+      if ("channel" in res) {
+        applyUpdateStatus(res, seq);
+        return true;
+      }
+      if ("ok" in res && res.ok) return true;
+      const errText = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message || res.error.code) : "Update failed";
+      setUpdateStatus((prev) => ({
+        channel: prev?.channel ?? "github",
+        ...(prev?.customUrl ? { customUrl: prev.customUrl } : {}),
+        state: "error",
+        currentVersion: prev?.currentVersion ?? info?.build.version ?? "0.0.0",
+        ...(prev?.currentCommit ? { currentCommit: prev.currentCommit } : {}),
+        ...(prev?.latestVersion ? { latestVersion: prev.latestVersion } : {}),
+        ...(prev?.releaseUrl ? { releaseUrl: prev.releaseUrl } : {}),
+        ...(prev?.canApply ? { canApply: prev.canApply } : {}),
+        ...(prev?.canApplyFull ? { canApplyFull: prev.canApplyFull } : {}),
+        ...(prev?.canConfigureChannel ? { canConfigureChannel: prev.canConfigureChannel } : {}),
+        error: errText,
+      }));
+      return false;
+    } finally {
+      if (blocksPoll) updateActionBusyRef.current = Math.max(0, updateActionBusyRef.current - 1);
+    }
+  }, [applyUpdateStatus, info?.build.version]);
+
   return useMemo(() => ({
     info, loading: info === null, offline, language, theme, activeTheme, mode, activeMode, dualMode,
-    safeMode, themeTrial, appearanceRev, readingWidth, activeWorld, encodedGameId, gameId, isStudio,
-    modelLost, settingsOpen, settingsTab, gameSettingsOpen, openOverlays, activeGame,
+    safeMode, themeTrial, appearanceRev, readingWidth, activeWorld, encodedGameId, gameId, isStudio, notFound, badPath,
+    modelLost, settingsOpen, settingsTab, gameSettingsOpen, openOverlays, activeGame, updateStatus,
     t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth, setLookingAt,
     reapplyAppearance, enterSafeMode, exitSafeMode, resetAppearanceSafe, startThemeTrial,
     updateThemeTrialOverrides, updateThemeTrialSettings, clearThemeTrialSettings, keepThemeTrial,
     cancelThemeTrial, revertThemeTrial, refreshStart, openSettings, closeSettings,
-    setGameSettingsOpen, setActiveGame, navigateHome, navigateGame, navigateStudio, consumeHandoff, clearModelLost,
+    setGameSettingsOpen, setActiveGame, navigateHome, navigateGame, navigateStudio, consumeHandoff, clearModelLost, runUpdateAction,
   }), [
     info, offline, language, theme, activeTheme, mode, activeMode, dualMode, safeMode, themeTrial,
-    appearanceRev, readingWidth, activeWorld, encodedGameId, gameId, isStudio, modelLost, settingsOpen, settingsTab,
-    gameSettingsOpen, openOverlays, activeGame, t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth,
+    appearanceRev, readingWidth, activeWorld, encodedGameId, gameId, isStudio, notFound, badPath, modelLost, settingsOpen, settingsTab,
+    gameSettingsOpen, openOverlays, activeGame, updateStatus, t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth,
     setLookingAt, reapplyAppearance, enterSafeMode, exitSafeMode, resetAppearanceSafe, startThemeTrial,
     updateThemeTrialOverrides, updateThemeTrialSettings, clearThemeTrialSettings, keepThemeTrial, cancelThemeTrial,
     revertThemeTrial, refreshStart, openSettings,
-    closeSettings, setGameSettingsOpen, navigateHome, navigateGame, navigateStudio, consumeHandoff, clearModelLost,
+    closeSettings, setGameSettingsOpen, navigateHome, navigateGame, navigateStudio, consumeHandoff, clearModelLost, runUpdateAction,
   ]);
 }
 

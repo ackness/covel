@@ -74,7 +74,8 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
       setMediaError(true);
       return;
     }
-    setMedia((await res.json()) as AssetList);
+    const data = (await res.json().catch(() => undefined)) as AssetList | undefined;
+    if (!signal?.aborted && data) setMedia(data);
   }, [info]);
 
   useEffect(() => {

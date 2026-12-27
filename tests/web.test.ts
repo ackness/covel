@@ -809,3 +809,42 @@ test("streaming stop and upstream failure refresh all SSE watchers via step_abor
   assert.equal(after2A.type === "views" ? after2A.seen : -1, baseSeen);
   assert.equal(after2B.type === "views" ? after2B.seen : -1, baseSeen);
 });
+
+test("unknown browser HTML navigations return 404 SPA shell while API, asset, download, and cross-site guards stay JSON", async (t) => {
+  const { port } = await setup(t);
+  const locked = await setup(t, { password: "secret" });
+  const navHeaders = { accept: "text/html,application/xhtml+xml,*/*;q=0.8", "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" };
+
+  // Browser document navigations to unknown paths get 404 HTML with strict per-request nonce CSP (including cross-site links).
+  for (const path of ["/nonexistent", "/worlds/mistport", "/games/abc", "/studio/abc", "/a/b/c", "/worlds/mistport/world.json"]) {
+    const res = await rawHttp(port, { method: "GET", path, headers: { ...navHeaders, "sec-fetch-site": "cross-site" } });
+    assert.equal(res.status, 404, path);
+    assert.match(String(res.headers["content-type"] ?? ""), /^text\/html\b/, path);
+    assert.equal(res.headers["x-content-type-options"], "nosniff", path);
+    assert.equal(res.headers["cache-control"], "no-cache", path);
+    const csp = String(res.headers["content-security-policy"] ?? "");
+    const nonce = csp.match(/style-src 'self' 'nonce-([\w-]+)'/)?.[1];
+    assert.ok(nonce, path);
+    assert.ok(res.body.includes(`<meta name="csp-nonce" content="${nonce}" />`), path);
+  }
+
+  // Auth still protects unknown HTML navigations on password-locked servers.
+  assert.equal((await rawHttp(locked.port, { method: "GET", path: "/nonexistent", headers: navHeaders })).status, 401);
+
+  // API fetches, CORS requests, and non-document subresources still receive JSON 404 (or 403 cross-site).
+  for (const headers of [{ accept: "*/*" }, { accept: "text/html", "sec-fetch-dest": "image" }, { accept: "text/html", "sec-fetch-mode": "cors" }] as Record<string, string>[]) {
+    const res = await rawHttp(port, { method: "GET", path: "/nonexistent", headers });
+    assert.equal(res.status, 404);
+    assert.match(String(res.headers["content-type"] ?? ""), /^application\/json\b/);
+    assert.equal((JSON.parse(res.body) as { error: { code: string } }).error.code, "not_found");
+  }
+  assert.equal((await rawHttp(port, { method: "GET", path: "/nonexistent", headers: { accept: "text/html", "sec-fetch-mode": "cors", "sec-fetch-site": "cross-site" } })).status, 403);
+
+  // Known GET API/asset/download routes keep cross-site 403 and JSON 404 even when Accept includes text/html.
+  for (const path of ["/start", "/games/missing/save", "/themes/breeze-stage/theme.css", "/debug", "/assets"]) {
+    assert.equal((await rawHttp(port, { method: "GET", path, headers: { ...navHeaders, "sec-fetch-site": "cross-site" } })).status, 403, path);
+  }
+  const missingSave = await rawHttp(port, { method: "GET", path: "/games/missing/save", headers: navHeaders });
+  assert.equal(missingSave.status, 404);
+  assert.match(String(missingSave.headers["content-type"] ?? ""), /^application\/json\b/);
+});

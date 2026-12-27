@@ -8,6 +8,7 @@ import {
   castFromScene, isLiveOnServer, persistLiveSave, restoreBrowserSave,
   restoreStoppedDraft, stripRestoredDraft, subscribeBrowserSaves, type CastMember, type RestoredDraft, type SaveIssue,
 } from "@/lib/headless.ts";
+import { readStoredPublicModel, rehydratePublicModel, subscribeStoredPublicModel } from "@/lib/public-model-store.ts";
 import { createSoundPlayer } from "@/lib/sound.ts";
 
 export type SessionNotice =
@@ -38,6 +39,7 @@ export type GameSessionSnapshot = {
   working: boolean;
   sending: boolean;
   removed: boolean;
+  removedWasOpen: boolean;
   idlePaused: boolean;
   needsModelConfirm: boolean;
   editing: EditState | null;
@@ -86,6 +88,7 @@ const INITIAL: GameSessionSnapshot = {
   working: true,
   sending: false,
   removed: false,
+  removedWasOpen: false,
   idlePaused: false,
   needsModelConfirm: false,
   editing: null,
@@ -350,7 +353,7 @@ export class GameSession {
 
   private hadPublicModel(): boolean {
     const info = this.host.getInfo();
-    return Boolean(info?.publicMode && (info.hasModel || hasPublicModelFlag() || this.snap.needsModelConfirm));
+    return Boolean(info?.publicMode && (info.hasModel || hasPublicModelFlag() || this.snap.needsModelConfirm || readStoredPublicModel()));
   }
 
   private restoreErrorNotice(code: Failure["code"], retry: () => void): SessionNotice {
@@ -389,7 +392,12 @@ export class GameSession {
     const sig = this.ac.signal;
     window.addEventListener(
       "covel:models",
-      () => {
+      (ev) => {
+        const detail = (ev as CustomEvent<{ hasModel?: boolean; cleared?: boolean }>).detail;
+        if (detail?.cleared) {
+          this.clearModelLostState();
+          return;
+        }
         const info = this.host.getInfo();
         if (!info?.publicMode) {
           if (info?.hasModel) this.clearModelLostState();
@@ -407,6 +415,9 @@ export class GameSession {
     );
     const info = this.host.getInfo();
     if (info?.publicMode) {
+      subscribeStoredPublicModel((cleared) => {
+        if (cleared && !sig.aborted && !this.navigating) this.clearModelLostState();
+      }, sig);
       subscribeBrowserSaves((msg) => {
         if (sig.aborted || this.navigating) return;
         if (msg.type === "deleted") {
@@ -421,12 +432,21 @@ export class GameSession {
     }
   }
 
+  private async restorePublicSession(usePendingRemap = false) {
+    await rehydratePublicModel(this.host.language);
+    if (this.ac.signal.aborted || this.navigating) return null;
+    const target = usePendingRemap ? this.pendingRemap : undefined;
+    const restored = target ? { ok: true as const, id: target } : await restoreBrowserSave(this.host.gameId);
+    if (usePendingRemap) this.pendingRemap = undefined;
+    return this.ac.signal.aborted || this.navigating ? null : restored;
+  }
+
   private async boot(): Promise<void> {
     this.syncDocumentState();
     const info = this.host.getInfo();
     if (info?.publicMode && !isLiveOnServer(this.host.gameId)) {
-      const restored = await restoreBrowserSave(this.host.gameId);
-      if (this.ac.signal.aborted || this.navigating) return;
+      const restored = await this.restorePublicSession();
+      if (!restored) return;
       if (restored.ok) {
         const loss = await this.detectModelLoss();
         if (this.ac.signal.aborted || this.navigating) return;
@@ -463,9 +483,9 @@ export class GameSession {
             const info = this.host.getInfo();
             if (info?.publicMode && !this.restoring) {
               this.restoring = true;
-              void restoreBrowserSave(this.host.gameId).then((restored) => {
+              void this.restorePublicSession().then((restored) => {
                 this.restoring = false;
-                if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen) return;
+                if (!restored || gen !== this.streamGen) return;
                 if (restored.ok) {
                   if (this.snap.sending) {
                     this.pendingRemap = restored.id;
@@ -527,20 +547,13 @@ export class GameSession {
     this.restoring = true;
     this.stopStream();
     this.emit({ working: true, notice: null });
-    const restored = await restoreBrowserSave(this.host.gameId);
+    const restored = await this.restorePublicSession();
     this.restoring = false;
-    if (this.ac.signal.aborted || this.navigating) return;
+    if (!restored) return;
     if (restored.ok) {
-      let modelLost = this.snap.needsModelConfirm;
-      if (modelLost) {
-        const fresh = await this.fetchFreshStart();
-        if (this.ac.signal.aborted || this.navigating) return;
-        if (fresh?.hasModel) {
-          modelLost = false;
-          this.host.clearModelLost();
-        }
-      }
-      this.navigateTo(restored.id, this.preserveHandoff(modelLost ? { modelLost: true } : undefined));
+      const loss = await this.detectModelLoss(this.snap.needsModelConfirm);
+      if (this.ac.signal.aborted || this.navigating) return;
+      this.navigateTo(restored.id, this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined));
       return;
     }
     if (restored.code === "not_found") {
@@ -688,10 +701,8 @@ export class GameSession {
     if (this.ac.signal.aborted || this.navigating) return false;
 
     if (!result.ok && info?.publicMode && result.error.code === "not_found" && statusOf(result) === 404) {
-      const targetId = this.pendingRemap ?? (await restoreBrowserSave(this.host.gameId));
-      const restored = typeof targetId === "string" ? { ok: true as const, id: targetId } : targetId;
-      this.pendingRemap = undefined;
-      if (this.ac.signal.aborted || this.navigating) return false;
+      const restored = await this.restorePublicSession(true);
+      if (!restored) return false;
 
       if (restored.ok) {
         if (hadModel) {
@@ -805,10 +816,8 @@ export class GameSession {
     let res = await send(this.host.encodedId);
     if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
     if (!res.ok && info?.publicMode && res.error.code === "not_found" && statusOf(res) === 404) {
-      const targetId = this.pendingRemap ?? (await restoreBrowserSave(this.host.gameId));
-      const restored = typeof targetId === "string" ? { ok: true as const, id: targetId } : targetId;
-      this.pendingRemap = undefined;
-      if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+      const restored = await this.restorePublicSession(true);
+      if (!restored) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
       if (!restored.ok) return { ok: false, code: restored.code, message: this.host.t(restored.code) };
       const loss = await this.detectModelLoss(hadModel);
       if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
@@ -958,7 +967,8 @@ export class GameSession {
         this.cancelAlts(false);
         this.stopAuto(false);
         this.clearPreviewNow();
-        this.emit({ removed: true, working: false, sending: false, generatingAlts: false, pendingSaid: null, notice: null });
+        const wasOpen = this.snap.steps.length > 0 || this.snap.views !== null;
+        this.emit({ removed: true, removedWasOpen: wasOpen, working: false, sending: false, generatingAlts: false, pendingSaid: null, notice: null });
         return;
       }
       case "idle": {
@@ -966,7 +976,7 @@ export class GameSession {
         this.stopAuto(false);
         this.clearPreviewNow();
         this.liveStepPending = false;
-        if (this.hadPublicModel()) {
+        if (this.hadPublicModel() && !readStoredPublicModel()) {
           void this.host.refreshStart();
           this.emit({
             idlePaused: true,
@@ -1174,10 +1184,11 @@ export class GameSession {
 
 /** React 19 hook binding one authoritative GameSession per `(encodedId, language)`. */
 export function useGameSession(host: SessionHost): { session: GameSession; snap: GameSessionSnapshot } {
+  const sessionKey = `${host.apiPrefix ?? "/games"}:${host.encodedId}`;
   // Constructor is pure (zero side effects); start/dispose live in useEffect for React 19 StrictMode safety.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const session = useMemo(() => new GameSession(host), [host.encodedId, host.language]);
-  const prevRef = useRef<{ encodedId: string; session: GameSession } | null>(null);
+  const session = useMemo(() => new GameSession(host), [sessionKey, host.language]);
+  const prevRef = useRef<{ key: string; session: GameSession } | null>(null);
 
   useLayoutEffect(() => {
     session.updateHost(host);
@@ -1186,13 +1197,13 @@ export function useGameSession(host: SessionHost): { session: GameSession; snap:
   useEffect(() => {
     const prev = prevRef.current;
     const carry =
-      prev && prev.encodedId === host.encodedId && prev.session !== session
+      prev && prev.key === sessionKey && prev.session !== session
         ? prev.session.getHandoffForReload()
         : undefined;
-    prevRef.current = { encodedId: host.encodedId, session };
+    prevRef.current = { key: sessionKey, session };
     session.start(carry);
     return () => session.dispose();
-  }, [session, host.encodedId]);
+  }, [session, sessionKey]);
 
   const snap = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   return { session, snap };

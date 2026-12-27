@@ -132,9 +132,10 @@ const visitorEndpoint = {
   apiKey: z.string().max(512).regex(/^[\x20-\x7e]*$/, "Invalid API key").trim().optional(),
 };
 export const visitorModelTestSchema = z.strictObject(visitorEndpoint);
+const revSchema = z.string().min(1).max(64).optional();
 export const visitorModelSaveSchema = z.union([
-  z.strictObject({ clear: z.literal(true) }),
-  z.strictObject({ ...visitorEndpoint, params: modelParamsSchema.optional() }),
+  z.strictObject({ clear: z.literal(true), expectedRev: revSchema }),
+  z.strictObject({ ...visitorEndpoint, params: modelParamsSchema.optional(), expectedRev: revSchema }),
 ]);
 
 export function resolveVisitorEndpoint(input: { type: ProviderType; url?: string }, allowed: readonly AllowedModelEntry[]): string {

@@ -184,7 +184,7 @@ test("Story, Undo, Edit-Rewrite, Version Compare (desktop dark/light + phone zh-
   assert.equal(await page.locator('[data-slot="editing-banner"]').count(), 0);
   assert.equal(await page.locator(".story .prose").count(), proseBell);
   await page.locator(".story .said-rewind").last().click();
-  await waitForState(page, "idle");
+  await page.waitForFunction((n) => document.documentElement.dataset.state === "idle" && document.querySelectorAll(".story .prose").length === n, proseBase);
   assert.equal(await page.locator(".story .prose").count(), proseBase);
   await assertClean();
 });
@@ -233,6 +233,7 @@ test("Concurrent ordinary rewrite stale-head conflict, same-game language switch
   const settingsDialog = page.getByRole("dialog");
   await settingsDialog.getByRole("combobox", { name: "Language" }).click();
   await page.getByRole("option", { name: "\u65e5\u672c\u8a9e" }).click();
+  await page.getByRole("listbox").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.documentElement.lang === "ja");
   await settingsDialog.locator("button").first().focus();
   await page.keyboard.press("Escape");

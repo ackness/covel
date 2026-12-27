@@ -1,0 +1,11 @@
+{
+  "public_mistport": "Pale brine fog pauses along Mistport's pier as the tide bell fades to a low hum. Su Yao folds her half-letter and meets your gaze: *\"The fog is still quiet—waiting for a true storyteller to wake the Undertow.\"*",
+  "public_lantern_barrow": "Cold mist curls up from Greyreed Marsh around the open bronze doors of Lantern Barrow. Lampkeeper Ysolde's watch-lamp waits unlit on the threshold, ready for a spark to wake the tomb beneath the hill.",
+  "public_last_train": "Emergency lamps cast a steady yellow glow across Line 4's stalled carriage beneath the river. Kit lowers his phone as dark water creeps toward the rear doors—the whole carriage is holding its breath for your next call.",
+  "public_haruka_academy": "April sea breeze lifts the white curtains of Class 2-B overlooking Seireki Town's harbor. Mio Kamishiro rests a hand on the Literature Club's merger notice and smiles: *\"Twenty-one days until the Sea Breeze Festival—whenever the story wakes, we can turn this page together.\"*",
+  "public_default": "The scene is set and waiting for a narrator to bring it to life.",
+  "public_reply": "The world hears your action—*\"{said}\"*—yet stays paused in preview mode while no live model is active.",
+  "public_reply_plain": "The world stays paused in preview mode while no live model is active.",
+  "public_footer_configure": "**Public preview mode (no model configured)**\nOpen **Settings → Models** to add your own API key and play live. Covel is open source: your saves and model key stay in this browser; while playing, the server holds them only in ephemeral memory to call your chosen model provider and never writes them to persistent server storage.",
+  "public_footer_demo_only": "**Public demo mode**\nCustom model keys are disabled on this public preview server. To play with your own AI model, run or self-host Covel locally (100% open source)."
+}

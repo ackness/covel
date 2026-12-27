@@ -207,6 +207,36 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
 
   if (!info) return null;
 
+  const renderTabButtons = (compact: boolean) =>
+    navItems.map((item) => {
+      const Icon = item.icon;
+      const selected = activeTab === item.id;
+      return (
+        <button
+          key={item.id}
+          ref={setTabButtonRef(item.id)}
+          id={`${tabsId}-tab-${item.id}`}
+          type="button"
+          role="tab"
+          tabIndex={selected ? 0 : -1}
+          aria-selected={selected}
+          aria-controls={panelId}
+          onClick={() => void selectTab(item.id)}
+          className={cn(
+            compact
+              ? "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-sm px-2.5 py-1.5 text-xs font-medium transition-colors"
+              : "flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-start text-xs font-medium transition-colors active:scale-[0.99]",
+            selected
+              ? "border border-border bg-popover text-foreground shadow-[var(--shadow-sm)]"
+              : "border border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          )}
+        >
+          <Icon className={compact ? "size-3.5 shrink-0" : "size-4 shrink-0"} aria-hidden="true" />
+          <span className={compact ? undefined : "truncate"}>{t(item.labelKey)}</span>
+        </button>
+      );
+    });
+
   return (
     <Dialog open={settingsOpen} onOpenChange={(next) => { if (!next) void requestClose(); }}>
       <DialogContent
@@ -229,32 +259,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
             onKeyDown={(e) => handleTabKeyDown(e, "horizontal")}
             className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-secondary/45 px-3 py-2"
           >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const selected = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  ref={setTabButtonRef(item.id)}
-                  id={`${tabsId}-tab-${item.id}`}
-                  type="button"
-                  role="tab"
-                  tabIndex={selected ? 0 : -1}
-                  aria-selected={selected}
-                  aria-controls={panelId}
-                  onClick={() => void selectTab(item.id)}
-                  className={cn(
-                    "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-sm px-2.5 py-1.5 text-xs font-medium transition-colors",
-                    selected
-                      ? "border border-border bg-popover text-foreground shadow-[var(--shadow-sm)]"
-                      : "border border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                  )}
-                >
-                  <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t(item.labelKey)}</span>
-                </button>
-              );
-            })}
+            {renderTabButtons(true)}
           </div>
         ) : null}
 
@@ -268,32 +273,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
               onKeyDown={(e) => handleTabKeyDown(e, "vertical")}
               className="covel-scroll flex w-48 shrink-0 flex-col gap-0.5 border-e border-border bg-secondary/40 p-2.5"
             >
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const selected = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    ref={setTabButtonRef(item.id)}
-                    id={`${tabsId}-tab-${item.id}`}
-                    type="button"
-                    role="tab"
-                    tabIndex={selected ? 0 : -1}
-                    aria-selected={selected}
-                    aria-controls={panelId}
-                    onClick={() => void selectTab(item.id)}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-start text-xs font-medium transition-colors active:scale-[0.99]",
-                      selected
-                        ? "border border-border bg-popover text-foreground shadow-[var(--shadow-sm)]"
-                        : "border border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                    )}
-                  >
-                    <Icon className="size-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{t(item.labelKey)}</span>
-                  </button>
-                );
-              })}
+              {renderTabButtons(false)}
             </nav>
           ) : null}
 

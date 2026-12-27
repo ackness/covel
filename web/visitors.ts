@@ -6,6 +6,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models, testConnection } from "../plugins/models/index.ts";
 import { createMemoryStorage, defaultStorageMemoryLimits, type StorageMemoryLimits } from "../plugins/storage-memory/index.ts";
+import { resolveBuildInfo } from "./build-info.ts";
 import {
   cleanVisitorParams, createSafeModelFetch, parseAllowedModels, resolveVisitorEndpoint, scrubVisitorKey,
   visitorModelSaveSchema, visitorModelTestSchema,
@@ -22,6 +23,7 @@ export type PublicOptions = {
   ipRateLimit?: number; visitorRateLimit?: number; maxStreamsPerVisitor?: number; storage?: StorageMemoryLimits;
   trustProxy?: boolean; secureCookies?: boolean; now?: () => number; random?: () => number;
   allowedModels?: readonly string[]; allowLoopback?: boolean; dnsLookup?: DnsLookupFn; modelFetch?: typeof fetch;
+  publicBuild?: { repository?: string; commit?: string };
 };
 
 type RateBucket = { count: number; resetAt: number };
@@ -29,7 +31,7 @@ type MemoryStore = ReturnType<typeof createMemoryStorage>;
 type ActiveVisitorModel = VisitorModelState & { abort: AbortController };
 type VisitorRecord = {
   key: string; kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>;
-  lastActive: number; inFlight: number; mutateQueue: Promise<unknown>;
+  lastActive: number; inFlight: number; mutateQueue: Promise<unknown>; modelRev: string;
   model?: ActiveVisitorModel;
 };
 export type VisitorModelView = { type: VisitorModelState["type"]; url: string; model: string; hasKey: boolean; params?: VisitorModelState["params"] };
@@ -37,7 +39,7 @@ export type VisitorSession = {
   kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>; isNew: boolean;
   isActive: () => boolean;
   runMutation: <T>(fn: () => Promise<T>) => Promise<T>;
-  getModelView: () => VisitorModelView | undefined;
+  getModelView: () => VisitorModelView | undefined; getModelRev: () => string;
   setModel: (next: VisitorModelState | undefined) => void;
   getActiveFor: (type: VisitorModelState["type"], url: string) => { apiKey: string; signal: AbortSignal } | undefined;
   release: () => void; rollbackNew: (response: ServerResponse) => void;
@@ -92,6 +94,13 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   for (const [id, entry] of packs.plugins) if (entry.external) packs.plugins.delete(id);
   const { plugins, texts }: { plugins: Plugin[]; texts: Record<string, Texts> } = await loadPlugins(packs);
   if (plugins.some((p) => packs.plugins.get(p.id)?.external)) throw new Error("External plugins are forbidden in public mode");
+  const resolvedBuild = resolveBuildInfo(options.publicBuild);
+  const publicBuild = resolvedBuild.commit
+    ? { repository: resolvedBuild.repository, commit: resolvedBuild.commit }
+    : { repository: resolvedBuild.repository };
+  const poolEpoch = randomBytes(8).toString("hex");
+  const worldHints = [...packs.worlds.values()].filter((w) => !w.extends).map((w) => ({ id: w.id, titles: Object.values(w.title) }));
+  const publicDemo = () => modelDemo(undefined, { publicGuide: true, allowModel: allowedModels.length > 0, worldHints });
 
   const sessions = new Map<string, VisitorRecord>();
   const ipBuckets = new Map<string, RateBucket>();
@@ -128,6 +137,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   function replaceModel(record: VisitorRecord, next: VisitorModelState | undefined): void {
     const prev = record.model;
     record.model = next ? { ...next, abort: new AbortController() } : undefined;
+    record.modelRev = randomBytes(8).toString("hex");
     prev?.abort.abort(fail("cancelled", "Model configuration changed"));
   }
 
@@ -178,7 +188,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
         record.mutateQueue = run.catch(() => {});
         return run;
       },
-      getModelView: () => toModelView(record.model),
+      getModelView: () => toModelView(record.model), getModelRev: () => record.modelRev,
       setModel(next) { replaceModel(record, next); },
       getActiveFor(type, url) {
         return record.model && record.model.type === type && record.model.url === url
@@ -231,7 +241,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     const token = randomBytes(32).toString("base64url");
     const key = hashToken(token);
     const storage = createMemoryStorage(storageLimits);
-    const record: VisitorRecord = { key, kernel: undefined as unknown as Kernel, storage, readers: new Map(), lastActive: now(), inFlight: 0, mutateQueue: Promise.resolve() };
+    const record: VisitorRecord = { key, kernel: undefined as unknown as Kernel, storage, readers: new Map(), lastActive: now(), inFlight: 0, mutateQueue: Promise.resolve(), modelRev: randomBytes(8).toString("hex") };
     const modelPlugin = allowedModels.length > 0
       ? models(
           () => {
@@ -248,9 +258,9 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
               signal: m.abort.signal,
             };
           },
-          { fallback: modelDemo() },
+          { fallback: publicDemo() },
         )
-      : modelDemo();
+      : publicDemo();
     record.kernel = createKernel({ texts, plugins: [storage.plugin, modelPlugin, ...plugins], random: options.random });
     sessions.set(key, record);
     consumeRate(visitorBuckets, key, visitorRateLimit);
@@ -261,13 +271,14 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   }
 
   return {
-    packs, maxRestoreBytes, retryAfterSeconds: Math.max(1, Math.ceil(rateWindowMs / 1000)), checkRequest, lookup, acquire, sweep,
+    packs, publicBuild, poolEpoch, maxRestoreBytes, retryAfterSeconds: Math.max(1, Math.ceil(rateWindowMs / 1000)), checkRequest, lookup, acquire, sweep,
     allowedModels: allowedViews,
     parseVisitorModel(raw: unknown, existing?: VisitorSession): VisitorModelState | undefined {
       if (allowedModels.length === 0) throw fail("not_allowed", "Disabled on a public server");
       const parsed = visitorModelSaveSchema.safeParse(raw);
       if (!parsed.success) throw fail("invalid_input", "This request has the wrong shape");
       const input = parsed.data;
+      if (input.expectedRev !== undefined && (existing ? existing.getModelRev() : poolEpoch) !== input.expectedRev) throw fail("conflict", "Model state changed");
       if ("clear" in input) return undefined;
       const url = resolveVisitorEndpoint({ type: input.type, url: input.url }, allowedModels);
       const apiKey = input.apiKey || existing?.getActiveFor(input.type, url)?.apiKey || "";
