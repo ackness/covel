@@ -227,7 +227,7 @@ test("discoverModels and POST /models/discover handle OpenAI/Anthropic/Google pa
   const rVercel = await discoverModels(modelsPath, { provider: "vc", type: "vercel", apiKey: "vk-1" }, { fetch: fakeFetch });
   assert.equal(rVercel.ok, false);
 
-  const live = await startProgramWeb(t, { games: join(dir, "games.db"), models: modelsPath }, { testFetch: fakeFetch });
+  const live = await startProgramWeb(t, { models: modelsPath }, { testFetch: fakeFetch });
   const httpRes = await live.post("/models/discover", { provider: "ds" });
   assert.equal(httpRes.status, 200);
   assert.deepEqual(httpRes.body, { ok: true, models: ["deepseek-chat", "deepseek-reasoner"] });

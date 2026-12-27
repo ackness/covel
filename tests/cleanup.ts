@@ -1,8 +1,13 @@
 import { rm } from "node:fs/promises";
 import type { TestContext } from "node:test";
 
-/** Runs registered cleanups in LIFO order inside one t.after hook so servers and SQLite DBs always close before temp dirs are removed. */
-export function cleanup(t: TestContext) {
+type CleanerHandle = { add: (fn: () => unknown) => void; dir: (path: string) => void };
+const cleaners = new WeakMap<TestContext, CleanerHandle>();
+
+/** Runs registered cleanups in LIFO order inside one t.after hook per test so servers and SQLite DBs always close before temp dirs are removed. */
+export function cleanup(t: TestContext): CleanerHandle {
+  const existing = cleaners.get(t);
+  if (existing) return existing;
   const tasks: (() => unknown)[] = [];
   t.after(async () => {
     let firstErr: unknown;
@@ -15,7 +20,7 @@ export function cleanup(t: TestContext) {
     }
     if (firstErr !== undefined) throw firstErr;
   });
-  return {
+  const handle: CleanerHandle = {
     add: (fn: () => unknown) => {
       tasks.push(fn);
     },
@@ -23,6 +28,8 @@ export function cleanup(t: TestContext) {
       tasks.push(() => rm(path, { recursive: true, force: true }));
     },
   };
+  cleaners.set(t, handle);
+  return handle;
 }
 
 /** Closes an HTTP/HTTPS server immediately without stalling on keep-alive sockets. */
