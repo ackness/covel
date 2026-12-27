@@ -61,7 +61,7 @@ test("world manifest security, circular files, bundled worlds checkPack, plugin 
   // Every game plugin settings schema converts to JSON Schema.
   assert.deepEqual(
     gamePlugins.filter((p) => p.settings).map((p) => { assert.equal(z.toJSONSchema(p.settings!, { io: "input" }).type, "object", p.id); return p.id; }).sort(),
-    ["official.character", "official.checks", "official.combat-dnd", "official.items", "official.journal", "official.lore", "official.music", "official.narrator", "official.narrator-cast", "official.narrator-dialogue", "official.narrator-gm", "official.narrator-spectator", "official.persona", "official.plot", "official.relations", "official.scene", "official.sheet", "official.time"],
+    ["official.actors", "official.character", "official.checks", "official.combat-dnd", "official.items", "official.journal", "official.lore", "official.music", "official.narrator", "official.narrator-cast", "official.narrator-dialogue", "official.narrator-gm", "official.narrator-spectator", "official.persona", "official.plot", "official.relations", "official.scene", "official.sheet", "official.time", "official.watch"],
   );
 
   // Bad settings refused at creation; starting with additions commits once.
@@ -104,7 +104,7 @@ export default definePlugin({ id: "ann.weather", uses: { facts: every(facts) }, 
   assert.equal(refused.status === 1 && refused.stderr.includes(`node cli/pack.ts trust ${id} --packs '${packs}' --games '${games}'`), true);
   const trusted = cmd(["trust", id], "yes\n");
   assert.equal(trusted.status, 0, trusted.stderr);
-  for (const label of [id, "Forecast", "A wet day", JSON.stringify(folder), "Sandbox", "facts@1", "model@1 costs money", "story secrets"]) assert.ok(trusted.stdout.includes(label), trusted.stdout);
+  for (const label of [id, "Forecast", "A wet day", JSON.stringify(folder), "Sandbox", "facts@1", "model@1, agent@1, and watch@1 can spend money", "story secrets"]) assert.ok(trusted.stdout.includes(label), trusted.stdout);
   assert.deepEqual([(await checkPack(findPacks({ packs }), folder, games)).problems, existsSync(marker)], [[], false]);
 
   // 2. Trusted plugin runs in sandbox, persists across reopen, works via loadExtension; edits/bad imports/bad exports fail closed.

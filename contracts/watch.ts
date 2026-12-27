@@ -1,0 +1,109 @@
+import { z } from "zod";
+import { defineContract, type Json } from "#kernel";
+
+const json = z.json() as z.ZodType<Json>;
+
+export const watchIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/, "Invalid watch id")
+  .refine((id) => !(id in Object.prototype) && id !== "__proto__" && id !== "prototype" && id !== "constructor", "Reserved watch id");
+export const watchOutcomeSchema = z.enum(["completed", "expired", "cleared"]);
+export type WatchOutcome = z.infer<typeof watchOutcomeSchema>;
+
+export const signalKindSchema = z.enum(["published", "updated", "completed", "expired", "cleared"]);
+export type SignalKind = z.infer<typeof signalKindSchema>;
+
+export const watchRecordSchema = z.strictObject({
+  id: watchIdSchema,
+  target: z.string().trim().min(1).max(80),
+  state: z.string().trim().min(1).max(240),
+  impact: z.string().trim().min(1).max(240).optional(),
+  endWhen: z.string().trim().min(1).max(240).optional(),
+  since: z.int().min(0),
+  sinceTime: z.string().trim().min(1).max(120).optional(),
+});
+export type WatchRecord = z.infer<typeof watchRecordSchema>;
+
+export const watchSignalSchema = z.strictObject({
+  kind: signalKindSchema,
+  record: watchRecordSchema,
+  reason: z.string().max(240).optional(),
+});
+export type WatchSignal = z.infer<typeof watchSignalSchema>;
+
+export const watch = defineContract("watch@1", {
+  methods: {
+    publish: {
+      description:
+        "Record or update an active public ongoing state, restriction, temporary circumstance, or tracked goal (e.g. bound hands, lingering poison, temporary absence, alert status, or authoring requirement). Omit id to create a new record; pass an existing id to update or partially relax it. Never record hidden secrets or unrevealed spoilers here.",
+      input: z.strictObject({
+        id: watchIdSchema.optional().describe("Existing watch id to update or partially relax, or a stable id when publishing; omit to generate one"),
+        target: z.string().trim().min(1).max(80).describe("Who or what this state applies to, such as player, a character name/id, a place, a faction, or draft"),
+        state: z.string().trim().min(1).max(240).describe("Clear natural-language description of the ongoing state"),
+        impact: z.string().trim().max(240).optional().describe("Optional practical effect while active; pass empty string when updating to clear"),
+        endWhen: z.string().trim().max(240).optional().describe("Optional natural-language condition under which this state ends; pass empty string when updating to clear"),
+      }),
+      output: watchRecordSchema,
+      effect: "write",
+      callers: ["model", "plugin"],
+    },
+    resolve: {
+      description:
+        "End an active watched state when it is clearly completed, expired, healed, or cleared. Only pass an id from the active watch list.",
+      input: z.strictObject({
+        id: watchIdSchema.describe("Active watch id from the list"),
+        outcome: watchOutcomeSchema.default("cleared").describe("Why it ended: completed, expired, or cleared"),
+        reason: z.string().trim().max(240).default("").describe("Brief evidence-based reason"),
+      }),
+      output: watchRecordSchema,
+      effect: "write",
+      callers: ["model", "plugin"],
+    },
+    list: {
+      description: "Read currently active watched states, optionally filtered by target.",
+      input: z.strictObject({ target: z.string().trim().min(1).max(80).optional() }).default({}),
+      output: z.array(watchRecordSchema),
+      effect: "read",
+      callers: ["player", "plugin"],
+    },
+    review: {
+      description: "Batch-evaluate active watched states against current context and authoritative state, resolving any whose end condition is clearly satisfied.",
+      input: z.strictObject({
+        context: z.string().max(16_000),
+        input: z.string().max(4_000).optional(),
+        state: json.optional(),
+      }),
+      output: z.strictObject({
+        checked: z.int().min(0),
+        changed: z.array(watchSignalSchema),
+      }),
+      effect: "write",
+      callers: ["plugin"],
+    },
+  },
+});
+
+export const signals = defineContract("signals@1", {
+  methods: {
+    changed: {
+      description: "Transactional notification invoked synchronously when a watched state is published, updated, completed, expired, or cleared.",
+      input: watchSignalSchema,
+      output: z.null(),
+      effect: "write",
+      callers: ["plugin"],
+    },
+  },
+});
+
+/** Formats a watch record into a concise natural-language summary line for prompts and facts. */
+export function formatWatchLine(record: WatchRecord): string {
+  const details = [
+    ...(record.impact ? [`impact: ${record.impact}`] : []),
+    ...(record.endWhen ? [`ends when: ${record.endWhen}`] : []),
+    ...(record.sinceTime ? [`since: ${record.sinceTime}`] : []),
+  ];
+  return details.length > 0
+    ? `[${record.id}] ${record.target}: ${record.state} (${details.join("; ")})`
+    : `[${record.id}] ${record.target}: ${record.state}`;
+}

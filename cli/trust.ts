@@ -7,7 +7,7 @@ import { describe, problem, readPluginManifest, type Packs } from "./packs.ts";
 import { consent, snapshot, trustFile } from "./plugins.ts";
 
 /** Contracts that can spend money, seize the conversation, or read world secrets. */
-export const SENSITIVE_CONTRACTS = new Set(["model@1", "kernel@1", "facts@1", "values@1"]);
+export const SENSITIVE_CONTRACTS = new Set(["model@1", "agent@1", "watch@1", "kernel@1", "facts@1", "values@1"]);
 
 const contractName = z.string().regex(/^[a-z][a-z0-9-]*@\d+$/);
 export const pluginIdSchema = z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/);

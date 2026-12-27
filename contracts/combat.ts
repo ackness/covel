@@ -48,8 +48,8 @@ export const combat = defineContract("combat@1", {
       callers: ["plugin", "model"],
     },
     attack: {
-      description: "Hit the enemy (or a named target id in a multi-foe fight).",
-      input: z.union([z.null(), z.object({ target: z.string().optional() })]),
+      description: "Hit the enemy (optionally choosing a target id and/or equipped weapon id).",
+      input: z.union([z.null(), z.object({ target: z.string().optional(), weapon: z.string().optional() })]),
       output: z.null(),
       effect: "write",
       callers: ["player"],

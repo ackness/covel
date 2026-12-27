@@ -39,5 +39,20 @@
   "short_rest": "Short rest: recovered {healed} HP ({dice}/{maxDice} hit dice left).",
   "long_rest": "Long rest: HP fully restored and conditions cleared ({dice}/{maxDice} hit dice).",
   "lingering_fact": "Lingering conditions: {list}",
-  "foes_list": "Preset foes for combat@1/start (pass id or name):"
+  "foes_list": "Preset foes for combat@1/start (pass id or name):",
+  "attack_weapon": "Attack with {weapon}",
+  "attack_target_weapon": "Attack {enemy} ({weapon})",
+  "tactics_row": "Tactical status",
+  "tactics_notice": "Active conditions affecting combat: {note}",
+  "tactics_role": "You are a tactical combat referee. Evaluate strictly from [authoritative_state] and [context] whether ongoing conditions grant advantage/disadvantage on attacks or physically prevent using specific equipped weapons. Return null if uncertain.",
+  "tactics_edge_q": "Considering the player's active ongoing states, should the player's attack roll be normal, advantage (adv), or disadvantage (dis)?",
+  "tactics_weapon_q": "Can the player physically wield and strike with equipped weapon \"{name}\" ({about}) given the active ongoing states?",
+  "weapon_blocked_default": "blocked by active condition",
+  "watch_poisoned_state": "Poisoned from combat",
+  "watch_poisoned_impact": "Disadvantage on attacks and strenuous physical actions",
+  "watch_poisoned_end": "Cured by antidote, medicine, healing magic, or a long rest",
+  "watch_frightened_state": "Shaken and frightened from combat",
+  "watch_frightened_impact": "Disadvantage on attacks while fear lingers",
+  "watch_frightened_end": "Calmed down, rested, or reassured",
+  "watch_cleared": "Recovered during rest or combat resolution"
 }

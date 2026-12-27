@@ -1,0 +1,16 @@
+{
+  "id": "official.watch",
+  "title": {
+    "en": "Ongoing States",
+    "zh": "持续状态",
+    "ja": "継続状態",
+    "ru": "Текущие состояния"
+  },
+  "summary": {
+    "en": "Natural-language ongoing conditions, requirements, semantic review, and transactional change signals",
+    "zh": "管理自然语言持续状态、语义复核与事务性状态变更信号",
+    "ja": "自然言語の継続状態・要件の記録、意味評価、変更シグナル配信を行います",
+    "ru": "Отслеживание состояний на естественном языке, семантическая проверка и транзакционные сигналы"
+  },
+  "uses": ["agent@1", "signals@1", "time@1", "values@1", "sheet@1", "items@1", "scene@1"]
+}

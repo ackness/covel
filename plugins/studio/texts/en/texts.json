@@ -14,6 +14,8 @@
   "progress_edit": "Editing {count} file(s) and validating pack...",
   "progress_check_ok": "Validation passed (0 issues).",
   "progress_check_issues": "Validation found {count} issue(s); fixing...",
+  "progress_req_save": "Tracking authoring requirement...",
+  "progress_req_done": "Marking requirement {id} completed...",
   "check_ok": "Pack check passed with 0 issues.",
   "check_fail": "Pack check found {count} issue(s):\n{details}",
   "playtest_ok": "Sandbox playtest opening succeeded:\n\n{opening}",

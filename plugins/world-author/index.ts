@@ -1,6 +1,8 @@
 import { z } from "zod";
-import { canonicalLanguage, defineContract, definePlugin, fail, pick, toFailure, type Json } from "#kernel";
+import { canonicalLanguage, defineContract, definePlugin, every, fail, pick, toFailure, type Json } from "#kernel";
+import { agent, clipText, MAX_INPUT, MAX_QUESTION } from "#contracts/agent";
 import { model, type Message } from "#contracts/model";
+import { studioKindSchema } from "#contracts/studio";
 
 export const WORLD_SLUG = /^[\w-]+$/;
 export const slugSchema = z.string().regex(WORLD_SLUG);
@@ -63,6 +65,15 @@ export const worldAuthorContract = defineContract("world-author@1", {
       input: z.strictObject({ slug: slugSchema, targetLanguage: z.string().trim().min(1), sourceLanguage: z.string().trim().min(1), current: worldPackSchema }),
       output: z.strictObject({ pack: worldPackSchema }),
       effect: "write", callers: ["player"],
+    },
+    classify: {
+      input: z.strictObject({
+        prompt: z.string().trim().min(1).max(4000),
+        kinds: z.array(studioKindSchema).min(1).default(["world", "theme", "plugin"]),
+        gameplays: z.array(z.string().trim().min(1)).min(1).default(["story", "tabletop-rpg", "visual-novel", "chronicle", "ensemble", "gm", "spectator"]),
+      }),
+      output: z.strictObject({ kind: studioKindSchema, gameplay: z.string(), reason: z.string() }),
+      effect: "write", callers: ["player", "plugin"],
     },
   },
 });
@@ -218,7 +229,7 @@ export function worldAuthor(validate: ValidateWorldDraft = async () => ({ proble
     }
   }
 
-  return definePlugin({ id: "official.world-author", scope: "host", uses: { model } }).provide(worldAuthorContract, {
+  return definePlugin({ id: "official.world-author", scope: "host", uses: { model, agents: every(agent) } }).provide(worldAuthorContract, {
     async create(input, ctx) {
       const lang = canonicalLanguage(input.language);
       const messages: Message[] = [
@@ -301,6 +312,31 @@ export function worldAuthor(validate: ValidateWorldDraft = async () => ({ proble
         };
       });
       return { pack };
+    },
+    async classify({ prompt, kinds, gameplays }, ctx) {
+      const uniqueKinds = [...new Set(kinds)].slice(0, 16);
+      const uniqueGameplays = [...new Set(gameplays)].slice(0, 16);
+      const fallbackKind = uniqueKinds.includes("world") ? "world" : uniqueKinds[0]!;
+      const fallbackGameplay = uniqueGameplays.includes("chronicle") ? "chronicle" : uniqueGameplays[0]!;
+      const evaluator = ctx.use.agents[0];
+      if (!evaluator) return { kind: fallbackKind, gameplay: fallbackGameplay, reason: "" };
+      const questions = [
+        ...(uniqueKinds.length > 1 ? [{ id: "kind", question: clipText(`Which Covel pack kind best matches the author's request? (${uniqueKinds.join(", ")})`, MAX_QUESTION), choices: uniqueKinds }] : []),
+        ...(uniqueGameplays.length > 1 ? [{ id: "gameplay", question: clipText(`If authoring a world, which gameplay preset best fits the author's request? (${uniqueGameplays.join(", ")})`, MAX_QUESTION), choices: uniqueGameplays }] : []),
+      ];
+      if (questions.length === 0) return { kind: fallbackKind, gameplay: fallbackGameplay, reason: "" };
+      const verdicts = await evaluator.judge({
+        role: "Classify what kind of Covel pack (world, theme, or plugin) and gameplay style the author wants to create from their request. Return null if ambiguous.",
+        evidence: { input: clipText(prompt, MAX_INPUT) },
+        questions,
+        purpose: "author",
+      });
+      const kv = verdicts.find((v) => v.id === "kind");
+      const gv = verdicts.find((v) => v.id === "gameplay");
+      const kind = (kv?.choice && uniqueKinds.includes(kv.choice as typeof fallbackKind) ? kv.choice : fallbackKind) as typeof fallbackKind;
+      const gameplay = gv?.choice && uniqueGameplays.includes(gv.choice) ? gv.choice : fallbackGameplay;
+      const reason = [kv?.reason, gv?.reason].filter(Boolean).join("; ");
+      return { kind, gameplay, reason };
     },
   });
 }

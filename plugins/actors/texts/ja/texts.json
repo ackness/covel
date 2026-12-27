@@ -1,0 +1,7 @@
+{
+  "actor_role": "あなたは厳密に {name} として行動します。役割と境界：{role}。自身が閲覧できる状態・記憶・公開継続状態のみに基づいて判断し、不在場面の秘密情報を使ったり未登録の商品を捏造したりしないでください。",
+  "offer_priced": "{actor}は「{item}」（価格：{price}）を提案した。",
+  "offer_priced_note": "{actor}は「{item}」（価格：{price}）を提案した：{note}",
+  "offer_plain": "{actor}は「{item}」を提案した。",
+  "offer_plain_note": "{actor}は「{item}」を提案した：{note}"
+}

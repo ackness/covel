@@ -287,9 +287,21 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
     }
     const kept = rawLine.reverse().filter((s) => !(isNavigationStep(s) && s.changes.length === 0 && s.shows.length === 0));
     oldToNew = new Map(kept.map((s, i) => [s.seq, i]));
+    const oldKeys = [...oldToNew.keys()];
+    const remapSeq = (seq: number) => {
+      const exact = oldToNew!.get(seq);
+      if (exact !== undefined) return exact;
+      for (let k = oldKeys.length - 1; k >= 0; k--) if (oldKeys[k]! <= seq) return oldToNew!.get(oldKeys[k]!)!;
+      return 0;
+    };
     forkedSteps = kept.map((s, i) => {
       const c = cloneStep(s, i, i === 0 ? null : i - 1);
       if (c.call.name === "kernel@1/goto" && isObj(c.call.input)) c.call.input = { step: (typeof c.call.input.step === "number" ? oldToNew!.get(c.call.input.step) : undefined) ?? Math.max(0, i - 1) };
+      if ((c.call.name === "watch@1/publish" || c.call.name === "watch@1/resolve") && isObj(c.result) && typeof c.result.since === "number") c.result.since = remapSeq(c.result.since);
+      for (const ch of c.changes) {
+        if (ch.op === "put" && ch.plugin === "official.watch" && ch.key === "items" && isObj(ch.value) && typeof ch.value.since === "number") ch.value.since = remapSeq(ch.value.since);
+        if (ch.op === "append" && ch.plugin === "official.actors" && ch.key === "memory" && isObj(ch.value) && typeof ch.value.step === "number") ch.value.step = remapSeq(ch.value.step);
+      }
       return c;
     });
   } else {

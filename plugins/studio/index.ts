@@ -1,8 +1,10 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, fail, main, view, type BlockInput, type Ctx, type Json } from "#kernel";
+import { appendOnly, definePlugin, every, fail, main, view, type BlockInput, type Ctx, type Json } from "#kernel";
+import { clipText, MAX_CONTEXT, MAX_INPUT } from "#contracts/agent";
 import { model, type Message } from "#contracts/model";
 import { relations, type relationEdgeSchema, type relationNodeSchema } from "#contracts/relations";
 import { studio, studioKindSchema, studioPatchSchema, type StudioKind, type StudioPatch } from "#contracts/studio";
+import { formatWatchLine, signals, watch, watchIdSchema } from "#contracts/watch";
 
 export type StudioMeta = {
   kind: StudioKind;
@@ -53,6 +55,13 @@ const editFilesArgs = z.strictObject({
   changes: z.array(studioPatchSchema).min(1).max(48),
   nextIdeas: z.array(z.string().trim().min(1).max(140)).max(4).optional(),
 });
+const trackReqArgs = z.strictObject({
+  id: watchIdSchema.optional(),
+  requirement: z.string().trim().min(1).max(240).optional(),
+  endWhen: z.string().trim().max(240).optional(),
+  resolve: z.boolean().default(false),
+  reason: z.string().trim().max(240).default(""),
+});
 
 const settings = z.strictObject({
   kind: studioKindSchema.default("world"),
@@ -72,7 +81,7 @@ const state = {
   lastDryRun: z.strictObject({ ok: z.boolean(), digest: z.string(), summary: z.string(), problems: z.array(z.string()) }).nullable().default(null),
 };
 
-const uses = { model };
+const uses = { model, watches: every(watch) };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 function metaOf(ctx: C): StudioMeta {
@@ -99,6 +108,7 @@ const STUDIO_TOOLS = [
   { name: "list_files", description: "List all current draft text files and static binary assets (filename, kind, byte size).", input: z.toJSONSchema(listFilesArgs, { io: "input" }) as Json },
   { name: "read_file", description: "Read a text file in the current draft (optional 1-based startLine/endLine).", input: z.toJSONSchema(readFileArgs, { io: "input" }) as Json },
   { name: "edit_files", description: "Atomically create, update, or delete (content: null) text files in the draft, immediately running pack validation and returning diagnostics. Optionally pass up to 3 concise nextIdeas in the user's language.", input: z.toJSONSchema(editFilesArgs, { io: "input" }) as Json },
+  { name: "track_requirement", description: "Record, update, or complete a persistent authoring requirement on this draft (e.g. bilingual files, light mode, theme settings). Requirements cannot be marked completed while draft validation has problems.", input: z.toJSONSchema(trackReqArgs, { io: "input" }) as Json },
 ];
 
 function systemPrompt(ctx: C, meta: StudioMeta, host: StudioHost): string {
@@ -173,7 +183,9 @@ export function studioPlugin(host: StudioHost) {
         const past = (await ctx.state.get("history")).slice(-MAX_HISTORY);
         const files = host.listFiles(meta, patches);
         const problems = await ctx.state.get("lastProblems");
-        const snapshotSummary = `[draft slug=${meta.slug} kind=${meta.kind} lang=${meta.language} files=${files.map((f) => f.path).join(",")}${problems.length ? ` problems=${problems.length}` : " check=ok"}]`;
+        const activeReqs = ctx.use.watches[0] ? await ctx.use.watches[0].list({ target: "draft" }) : [];
+        const reqSummary = activeReqs.length > 0 ? `\n[requirements]\n${activeReqs.map(formatWatchLine).join("\n")}` : "";
+        const snapshotSummary = `[draft slug=${meta.slug} kind=${meta.kind} lang=${meta.language} files=${files.map((f) => f.path).join(",")}${problems.length ? ` problems=${problems.length}` : " check=ok"}]${reqSummary}`;
         // Append the latest draft snapshot to the tail of the current user message and persist it verbatim so cross-turn prefixes stay byte-identical.
         const userMessage = `${text}\n\n${snapshotSummary}`;
 
@@ -184,14 +196,10 @@ export function studioPlugin(host: StudioHost) {
         ];
 
         const applied: StudioPatch[] = [];
+        const pendingResolves: { id: string; reason: string }[] = [];
         const trace: string[] = [];
-        const noteStep = async (line: string) => {
-          trace.push(line);
-          await ctx.preview(`- ${line}\n`);
-        };
-        let finalReply = "";
-        let latestProblems = problems;
-        let nextIdeas: string[] | undefined;
+        const noteStep = async (line: string) => { trace.push(line); await ctx.preview(`- ${line}\n`); };
+        let finalReply = "", latestProblems = problems, nextIdeas: string[] | undefined, editFailed = false;
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
           if (ctx.signal.aborted) throw fail("cancelled", "Stopped");
@@ -242,27 +250,45 @@ export function studioPlugin(host: StudioHost) {
                 await noteStep(ctx.t("progress_edit", { count: args.changes.length }));
                 const rejected = host.validateEdit(meta, patches, args.changes);
                 if (rejected) {
+                  editFailed = true;
+                  pendingResolves.length = 0;
                   results.push({ name: call.name, result: { ok: false, error: rejected } });
                 } else {
+                  const candidate = [...patches, ...args.changes];
+                  const checked = await host.checkDraft(meta, candidate);
                   for (const ch of args.changes) (patches.push(ch), applied.push(ch));
                   if (args.nextIdeas?.length) nextIdeas = args.nextIdeas;
-                  const checked = await host.checkDraft(meta, patches);
                   latestProblems = checked.problems;
+                  editFailed = !checked.ok;
+                  if (!checked.ok) pendingResolves.length = 0;
                   await noteStep(ctx.t(checked.ok ? "progress_check_ok" : "progress_check_issues", { count: checked.problems.length }));
-                  results.push({
-                    name: call.name,
-                    result: {
-                      ok: checked.ok,
-                      edited: args.changes.map((c) => c.path),
-                      problems: checked.problems,
-                      files: host.listFiles(meta, patches).map((f) => f.path),
-                    },
-                  });
+                  results.push({ name: call.name, result: { ok: checked.ok, edited: args.changes.map((c) => c.path), problems: checked.problems, files: host.listFiles(meta, patches).map((f) => f.path) } });
+                }
+              } else if (call.name === "track_requirement") {
+                const args = trackReqArgs.parse(rawInput);
+                const watchSvc = ctx.use.watches[0];
+                if (!watchSvc) {
+                  results.push({ name: call.name, result: { ok: false, error: "Requirement tracking is not enabled in this session" } });
+                } else if (args.resolve) {
+                  if (!args.id) results.push({ name: call.name, result: { ok: false, error: "id is required to complete a requirement" } });
+                  else if (latestProblems.length > 0 || editFailed) results.push({ name: call.name, result: { ok: false, error: "Cannot mark requirement completed while draft validation has problems" } });
+                  else if (!(await watchSvc.list({ target: "draft" })).some((r) => r.id === args.id)) results.push({ name: call.name, result: { ok: false, error: `No active requirement "${args.id}"` } });
+                  else {
+                    pendingResolves.push({ id: args.id, reason: args.reason });
+                    await noteStep(ctx.t("progress_req_done", { id: args.id }));
+                    results.push({ name: call.name, result: { ok: true, pending: true, id: args.id } });
+                  }
+                } else if (!args.requirement) {
+                  results.push({ name: call.name, result: { ok: false, error: "requirement text is required" } });
+                } else {
+                  await noteStep(ctx.t("progress_req_save"));
+                  results.push({ name: call.name, result: { ok: true, record: await watchSvc.publish({ ...(args.id ? { id: args.id } : {}), target: "draft", state: args.requirement, ...(args.endWhen !== undefined ? { endWhen: args.endWhen } : {}) }) } });
                 }
               } else {
                 results.push({ name: call.name, result: { ok: false, error: `Unknown tool ${call.name}` } });
               }
             } catch (err) {
+              if (call.name === "edit_files") (editFailed = true, pendingResolves.length = 0);
               results.push({ name: call.name, result: { ok: false, error: err instanceof Error ? err.message : String(err) } });
             }
           }
@@ -296,21 +322,30 @@ export function studioPlugin(host: StudioHost) {
         await ctx.state.append("history", { role: "assistant", text: finalReply });
         await ctx.state.set("lastProblems", latestProblems);
         await ctx.state.set("checked", true);
-        if (nextIdeas) await ctx.state.set("ideas", nextIdeas);
-        else if (applied.length > 0) await ctx.state.set("ideas", []);
+        const watchSvc = ctx.use.watches[0];
+        const canFinalizeReqs = latestProblems.length === 0 && !editFailed && Boolean(watchSvc);
+        if (canFinalizeReqs) {
+          for (const done of pendingResolves) {
+            if ((await watchSvc!.list({ target: "draft" })).some((r) => r.id === done.id)) {
+              await watchSvc!.resolve({ id: done.id, outcome: "completed", reason: done.reason });
+            }
+          }
+        }
         if (applied.length > 0) {
           await ctx.state.set("lastPlaytest", null);
           await ctx.state.set("lastDryRun", null);
+          if (canFinalizeReqs && (await watchSvc!.list({ target: "draft" })).length > 0) {
+            await watchSvc!.review({
+              context: clipText(`[edited]\n${applied.map((p) => p.path).join(", ")}\n\n[assistant]\n${finalReply}`, MAX_CONTEXT),
+              input: clipText(text, MAX_INPUT),
+              state: { checkOk: true, kind: meta.kind, slug: meta.slug, files: host.listFiles(meta, patches).map((f) => f.path) },
+            });
+          }
         }
+        if (nextIdeas) await ctx.state.set("ideas", nextIdeas);
+        else if (applied.length > 0) await ctx.state.set("ideas", []);
         await ctx.show({ type: "text", text: finalReply });
-        if (trace.length > 0) {
-          await ctx.show({
-            type: "card",
-            title: { key: "tool_trace_title" },
-            text: trace.map((s) => `- ${s}`).join("\n"),
-            rows: [],
-          });
-        }
+        if (trace.length > 0) await ctx.show({ type: "card", title: { key: "tool_trace_title" }, text: trace.map((s) => `- ${s}`).join("\n"), rows: [] });
         return null;
       },
     })
@@ -382,6 +417,12 @@ export function studioPlugin(host: StudioHost) {
             : { key: "dryrun_fail", values: { details: res.problems.slice(0, 6).join("\n") } },
         });
         return res;
+      },
+    })
+    .provide(signals, {
+      async changed(_, ctx) {
+        await ctx.state.set("ideas", []);
+        return null;
       },
     })
     .provide(relations, {

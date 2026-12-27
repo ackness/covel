@@ -1,14 +1,18 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, view, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, every, fail, view, type Ctx, type Json } from "#kernel";
 import { activity, requireUnlocked } from "#contracts/activity";
+import { after } from "#contracts/after";
+import { agent, clipText, isStartNews, MAX_CONTEXT, MAX_INPUT, MAX_QUESTION } from "#contracts/agent";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 import { model } from "#contracts/model";
 import { plot, questQuery } from "#contracts/plot";
 import { review } from "#contracts/review";
+import { scene } from "#contracts/scene";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
+import { formatWatchLine, watch } from "#contracts/watch";
 import { planPoints, plannerSchema, pointSchema, type Point, type Reward, type WritableTarget } from "./planner.ts";
 
 const settings = z.strictObject({
@@ -18,7 +22,7 @@ const settings = z.strictObject({
   .refine(({ points }) => new Set(points.map((p) => p.id)).size === points.length, "two points have the same id")
   .refine(({ points }) => { const ids = points.flatMap((p) => p.choices.map((c) => c.id)); return new Set(ids).size === ids.length; }, "two choices have the same id");
 
-const uses = { providers: every(values), items: every(items), sheet: every(sheet), models: every(model), activities: every(activity) };
+const uses = { providers: every(values), items: every(items), sheet: every(sheet), models: every(model), activities: every(activity), agents: every(agent), scenes: every(scene), watches: every(watch) };
 const pointStatusSchema = z.enum(["done", "missed", "expired"]);
 type PointStatus = z.infer<typeof pointStatusSchema>;
 const state = {
@@ -186,16 +190,84 @@ async function find(ctx: C, id: string): Promise<Entry> {
   return matches[0]!;
 }
 
+async function verifyOpenPoints(ctx: C, passage: { before: string; news: string; story: string }): Promise<void> {
+  const evaluator = ctx.use.agents[0];
+  if (!evaluator) return;
+  const candidates = (await open(ctx)).filter((p) => Boolean(p.when));
+  if (candidates.length === 0) return;
+  const rawInput = passage.news.startsWith("[player]") ? passage.news.slice("[player]".length).trim() : undefined;
+  const playerInput = rawInput ? clipText(rawInput, MAX_INPUT) : undefined;
+  const rawContext = [passage.before ? `[before]\n${passage.before}` : "", !rawInput && passage.news ? passage.news : "", passage.story ? `[narrator]\n${passage.story}` : ""].filter(Boolean).join("\n\n");
+  if (!rawContext) return;
+  const context = clipText(rawContext, MAX_CONTEXT);
+  const [vals, hiddenLists, carried, curScene, activeWatches] = await Promise.all([
+    readValues(ctx.use.providers),
+    Promise.all(ctx.use.sheet.map((s) => s.hidden(null))),
+    ctx.use.items[0] ? ctx.use.items[0].list(null) : Promise.resolve([]),
+    ctx.use.scenes[0] ? ctx.use.scenes[0].current(null) : Promise.resolve(undefined),
+    ctx.use.watches[0] ? ctx.use.watches[0].list({}) : Promise.resolve([]),
+  ]);
+  const hidden = new Set(hiddenLists.flat());
+  const baseState = {
+    ...(curScene ? { scene: { place: curScene.place, placeName: curScene.placeName ?? null, present: curScene.present.map((p) => p.name) } } : {}),
+    ...(carried.length > 0 ? { items: carried.map((i) => ({ id: i.id, name: i.name, count: i.count, equipped: i.equipped })) } : {}),
+    ...(activeWatches.length > 0 ? { ongoingStates: activeWatches.map(formatWatchLine) } : {}),
+  };
+  const pubState: Json = { ...baseState, values: Object.fromEntries([...vals.entries()].filter(([k]) => !hidden.has(k))) };
+  const privState: Json = { ...baseState, values: Object.fromEntries(vals) };
+  // Keep public and private/hidden point evaluations strictly isolated in separate batches.
+  const batches: [Entry[], Json][] = [
+    [candidates.filter((p) => Boolean(p.goal) && !p.hidden), pubState],
+    [candidates.filter((p) => !p.goal || p.hidden), privState],
+  ];
+  for (const [group, st] of batches) {
+    for (const part of chunk(group, 8)) {
+      if (part.length === 0) continue;
+      // Map arbitrary plot point IDs to short batch keys so >80-char valid point IDs never exceed questionSchema.id.
+      const byQid = new Map(part.map((p, idx) => [`q${idx}`, p]));
+      const verdicts = await evaluator.judge({
+        role: ctx.t("verify_role"),
+        evidence: { state: st, context, ...(playerInput ? { input: playerInput } : {}) },
+        questions: [...byQid.entries()].map(([qid, p]) => ({
+          id: qid,
+          question: clipText(
+            p.goal
+              ? ctx.t("verify_goal_q", { goal: clipText(p.goal, 180), when: clipText(p.when!, 280) })
+              : ctx.t("verify_event_q", { when: clipText(p.when!, 420) }),
+            MAX_QUESTION,
+          ),
+          choices: p.goal ? ["done", "pending", "lost"] : ["done", "pending"],
+        })),
+        purpose: "judge",
+      });
+      for (const v of verdicts) {
+        if (v.choice !== "done" && v.choice !== "lost") continue;
+        const target = byQid.get(v.id);
+        if (!target) continue;
+        const live = (await open(ctx)).find((p) => p.id === target.id);
+        if (!live) continue;
+        if (v.choice === "done") await settle(ctx, live);
+        else if (live.goal) { await mark(ctx, live, "missed"); if (!live.hidden) await showLost(ctx, live); }
+      }
+    }
+  }
+}
+
 /**
  * What can happen in a story, once each: goals the player sees and events they do not. The world brings some and the
  * player takes on others. The narrator hears about a secret only when it is due, so it cannot give it away.
  */
 export default definePlugin({ id: "official.plot", uses, state, settings })
   .provide(plot, {
-    happened: async ({ id }, ctx) => settle(ctx, await find(ctx, id)),
+    async happened({ id }, ctx) {
+      const point = await find(ctx, id);
+      if (ctx.caller === "model" && ctx.use.agents[0] && point.when) throw fail("not_allowed", "Plot conditions are verified automatically after the turn");
+      return settle(ctx, point);
+    },
     async lost({ id }, ctx) {
       const point = await find(ctx, id);
       if (!point.goal) throw fail("not_allowed", `${id} is no goal`);
+      if (ctx.caller === "model" && ctx.use.agents[0] && point.when) throw fail("not_allowed", "Plot conditions are verified automatically after the turn");
       await mark(ctx, point, "missed");
       if (!point.hidden) await showLost(ctx, point);
       return null;
@@ -228,6 +300,7 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
     settle: (_, ctx) => settle(ctx),
   })
   .provide(changes, { changed: (_, ctx) => settle(ctx) })
+  .provide(after, { async after(passage, ctx) { if (!isStartNews(passage.news)) await verifyOpenPoints(ctx, passage); return null; } })
   .provide(review, {
     async review(passage, ctx) {
       const { enabled, every: interval, maxPlanned } = ctx.settings.planner;
@@ -257,7 +330,7 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
     },
     async check(_, ctx) {
       const quests = new Set((await goals(ctx)).map(({ quest }) => quest));
-      const points = (await open(ctx)).filter(({ when }) => when);
+      const points = ctx.use.agents[0] ? [] : (await open(ctx)).filter(({ when }) => when);
       return [...(quests.size > 0 ? [ctx.t("quests"), ...[...quests].map((q) => `- ${q}`)] : []), ...(points.length > 0 ? [ctx.t("list"), ...points.map(({ id, when }) => `- ${id}: ${when}`)] : [])].join("\n");
     },
   })

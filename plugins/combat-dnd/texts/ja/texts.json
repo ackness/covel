@@ -39,5 +39,20 @@
   "short_rest": "小休憩：HPが {healed} 回復した（ヒット・ダイス残り {dice}/{maxDice}）。",
   "long_rest": "大休憩：HPが全快し、状態異常が治った（ヒット・ダイス {dice}/{maxDice}）。",
   "lingering_fact": "残っている状態異常：{list}",
-  "foes_list": "combat@1/start で使える敵一覧（id または名前を指定）："
+  "foes_list": "combat@1/start で使える敵一覧（id または名前を指定）：",
+  "attack_weapon": "{weapon}で攻撃",
+  "attack_target_weapon": "{enemy}を{weapon}で攻撃",
+  "tactics_row": "戦況への影響",
+  "tactics_notice": "戦闘に影響している継続状態：{note}",
+  "tactics_role": "あなたは戦闘の戦術審判です。[authoritative_state] と [context] のみに基づき、継続状態が攻撃の有利・不利を生むか、装備中の武器の使用を物理的に妨げるか判定してください。不明確なら null を返してください。",
+  "tactics_edge_q": "現在の継続状態を踏まえ、プレイヤーの攻撃ロールは通常（normal）・有利（adv）・不利（dis）のどれですか？",
+  "tactics_weapon_q": "現在の継続状態のもとで、装備中の武器「{name}」（{about}）を実際に使って攻撃できますか？",
+  "weapon_blocked_default": "継続状態により使用不可",
+  "watch_poisoned_state": "戦闘による毒状態",
+  "watch_poisoned_impact": "攻撃や激しい身体行動が不利になる",
+  "watch_poisoned_end": "解毒薬、治療、または大休憩で回復",
+  "watch_frightened_state": "戦闘による恐怖が残っている",
+  "watch_frightened_impact": "落ち着くまで攻撃が不利になる",
+  "watch_frightened_end": "落ち着きを取り戻すか休憩で回復",
+  "watch_cleared": "休憩または戦闘解決により解除"
 }

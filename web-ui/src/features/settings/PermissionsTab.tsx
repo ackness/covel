@@ -12,6 +12,8 @@ import { useToast } from "@/state/toast.tsx";
 
 const RISK_KEYS: Record<string, string> = {
   "model@1": "perm_risk_model",
+  "agent@1": "perm_risk_agent",
+  "watch@1": "perm_risk_watch",
   "kernel@1": "perm_risk_kernel",
   "facts@1": "perm_risk_facts",
   "values@1": "perm_risk_values",

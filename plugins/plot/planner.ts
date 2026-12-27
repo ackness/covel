@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Client, Json } from "#kernel";
+import { parseLooseJson } from "#contracts/agent";
 import type { model } from "#contracts/model";
 
 export const conditionSchema = z.record(z.string(), z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })]));
@@ -63,12 +64,6 @@ const planOutputSchema = z.object({
   })).max(2),
 });
 
-function parseJson(text: string): unknown {
-  const trimmed = text.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
-  if (!trimmed.startsWith("{")) return undefined;
-  try { return JSON.parse(trimmed); } catch { return undefined; }
-}
-
 const validCondition = (ifMap: Point["if"], vals: Map<string, number | string>) => {
   const entries = Object.entries(ifMap);
   return entries.length > 0 && entries.every(([key, want]) => {
@@ -108,7 +103,7 @@ export async function planPoints(
   ];
   const answer = await llm.text({ purpose: "plan", messages, tools: [{ name: "plan", description: ctx.t("planner_tool"), input: z.toJSONSchema(planOutputSchema, { io: "input" }) as Json }] }).catch(() => undefined);
   const call = answer?.toolCalls.find((item) => item.name === "plan");
-  const parsed = answer ? planOutputSchema.safeParse(call ? (typeof call.input === "string" ? parseJson(call.input) : call.input) : parseJson(answer.text)) : undefined;
+  const parsed = answer ? planOutputSchema.safeParse(call ? (typeof call.input === "string" ? parseLooseJson(call.input) : call.input) : parseLooseJson(answer.text)) : undefined;
   if (!parsed?.success) return [];
 
   const takenIds = new Set(existing.map((p) => p.id)), takenChoices = new Set(existing.flatMap((p) => p.choices.map((c) => c.id)));

@@ -1,15 +1,8 @@
 import { definePlugin, every, kernel } from "#kernel";
+import { actionKey, formatCorrectionNote } from "#contracts/agent";
 import { facts } from "#contracts/facts";
 import { model } from "#contracts/model";
 import { review } from "#contracts/review";
-
-const canonicalJson = (value: unknown): string => {
-  if (!value || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
-};
-const callKey = (call: { name: string; input: unknown }) => `${call.name}\0${canonicalJson(call.input)}`;
 
 /**
  * Assumes that a model tells better stories, and misses fewer facts, when it does not have to keep the
@@ -59,7 +52,7 @@ export default definePlugin({ id: "official.bookkeeper", uses: { model, kernel, 
       }
     }
     for (const call of calls) {
-      const key = callKey(call);
+      const key = actionKey(call);
       if (acceptedKeys.has(key)) continue;
       try {
         await ctx.use.kernel.useTool(call);
@@ -72,10 +65,7 @@ export default definePlugin({ id: "official.bookkeeper", uses: { model, kernel, 
     }
     if (refused.length && !ctx.signal.aborted) {
       // Keep accepted calls even if the correction fails. The kernel records both attempts.
-      const note = [
-        accepted.length ? `[accepted]\n${ctx.t("already_applied")}: ${JSON.stringify(accepted)}` : "",
-        `[refused]\n${JSON.stringify(refused)}`,
-      ].filter(Boolean).join("\n\n");
+      const note = formatCorrectionNote(accepted, refused, ctx.t("already_applied"));
       let retryCalls: typeof calls = [];
       try {
         const retried = await ask(note);
@@ -86,7 +76,7 @@ export default definePlugin({ id: "official.bookkeeper", uses: { model, kernel, 
         partialFailed = true;
       }
       for (const call of retryCalls) {
-        const key = callKey(call);
+        const key = actionKey(call);
         if (acceptedKeys.has(key)) continue;
         try {
           await ctx.use.kernel.useTool(call);

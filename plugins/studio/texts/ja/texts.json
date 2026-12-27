@@ -14,6 +14,8 @@
   "progress_edit": "{count} 件のファイルを編集して検証中…",
   "progress_check_ok": "検証に合格しました（問題 0 件）。",
   "progress_check_issues": "検証で {count} 件の問題を検出、修正を続けます…",
+  "progress_req_save": "作成要件を記録中…",
+  "progress_req_done": "要件 {id} を完了としてマーク中…",
   "check_ok": "検証に合格しました（問題 0 件）。",
   "check_fail": "検証で {count} 件の問題が見つかりました：\n{details}",
   "playtest_ok": "サンドボックス試遊の開始に成功しました：\n\n{opening}",

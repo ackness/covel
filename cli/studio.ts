@@ -435,7 +435,13 @@ export async function createStudioManager(options: StudioManagerOptions) {
     },
   });
 
-  const kernel: Kernel = createKernel({ plugins: [store, makeLiveModel(), hostPlugin], texts: studioTexts });
+  const studioSupportIds = new Set(["official.agent", "official.watch"]);
+  const studioSupportPlugins = builtinLoaded.plugins.filter((p) => studioSupportIds.has(p.id));
+  const studioSupportTexts = Object.fromEntries(Object.entries(builtinLoaded.texts).filter(([id]) => studioSupportIds.has(id)));
+  const kernel: Kernel = createKernel({
+    plugins: [store, makeLiveModel(), hostPlugin, ...studioSupportPlugins],
+    texts: { ...studioTexts, ...studioSupportTexts },
+  });
   const openSessions = new Map<string, Game>();
   const sessionQueues = new Map<string, Promise<unknown>>();
   const withSessionLock = <T>(sessionId: string, fn: () => Promise<T>): Promise<T> => {
@@ -546,10 +552,13 @@ export async function createStudioManager(options: StudioManagerOptions) {
     const game = await kernel.create({
       id: sessionId,
       main: "official.studio",
-      plugins: ["official.studio"],
+      plugins: ["official.studio", ...studioSupportPlugins.map((p) => p.id)],
       language: lang,
       origin: { studio: true, kind: input.kind, slug: targetSlug, ...(sourceSlug ? { sourceSlug } : {}) },
-      settings: { "official.studio": { kind: input.kind, slug: targetSlug, language: lang, sessionId, ...(sourceSlug ? { sourceSlug } : {}) } },
+      settings: {
+        "official.studio": { kind: input.kind, slug: targetSlug, language: lang, sessionId, ...(sourceSlug ? { sourceSlug } : {}) },
+        ...(studioSupportPlugins.some((p) => p.id === "official.watch") ? { "official.watch": { autoReview: false } } : {}),
+      },
     });
     await kernel.rename(sessionId, title);
     openSessions.set(sessionId, game);
