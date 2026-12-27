@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "author": "Covel",
-  "description": "Covel V3 desktop shell",
+  "description": "Covel desktop shell",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",

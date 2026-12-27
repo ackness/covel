@@ -79,7 +79,7 @@ after(async () => {
   await browser?.close();
 });
 
-test("desktop: V1 ZIP refusal, V3 ZIP install, A7 permissions/digest/changed-confirm/revoke, replace ZIP, trusted sources, catalog refusal, and remove", async (t: TestContext) => {
+test("desktop: V1 ZIP refusal, pack ZIP install, A7 permissions/digest/changed-confirm/revoke, replace ZIP, trusted sources, catalog refusal, and remove", async (t: TestContext) => {
   const dir = await mkdtemp(join(tmpdir(), "covel-packs-perms-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const v1Path = join(dir, "old-v1.zip");
@@ -101,7 +101,7 @@ test("desktop: V1 ZIP refusal, V3 ZIP install, A7 permissions/digest/changed-con
   assert.equal(await v1Dialog.locator("section", { hasText: "Installed packs" }).locator('[data-slot="surface-card"]').count(), 0);
   await v1Dialog.getByRole("button", { name: "Close" }).click();
 
-  // 2. V3 ZIP install -> inspect A7 contracts, risk notices & 64-hex SHA-256 digest -> grant consent -> persists across reload -> play.
+  // 2. Pack ZIP install -> inspect A7 contracts, risk notices & 64-hex SHA-256 digest -> grant consent -> persists across reload -> play.
   const { page, assertClean } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
   const dialog = await openGlobalSettings(page, "Install packs");
   await dialog.locator('input[type="file"][aria-label="Install ZIP"]').setInputFiles(v3Path1);
@@ -173,7 +173,7 @@ test("desktop: V1 ZIP refusal, V3 ZIP install, A7 permissions/digest/changed-con
   await dialog2.getByRole("button", { name: "Add" }).click();
   await dialog2.getByRole("textbox", { name: /owner\/repo/i }).fill(`${v1CatBase}/catalog.json`);
   await dialog2.getByRole("button", { name: "Install", exact: true }).click();
-  const catRow = dialog2.locator("div", { hasText: "Clockwork Market" }).filter({ hasText: "Not a V3 archive" }).last();
+  const catRow = dialog2.locator("div", { hasText: "Clockwork Market" }).filter({ hasText: "Unsupported archive format" }).last();
   await catRow.waitFor({ state: "visible" });
   assert.equal(await catRow.getByRole("button", { name: "Install" }).count(), 0);
 

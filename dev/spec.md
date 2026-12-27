@@ -1,4 +1,4 @@
-# Covel V3 interface specification
+# Covel interface specification
 
 Once code exists, the types in the code are what counts; this file only explains them.
 
@@ -56,7 +56,7 @@ export default definePlugin({
 - A world gives its title and summary per language in `world.json`, and longer content in files: `{ "file": { "en": "en.md", "zh": "zh.md" } }`. `{ "image": "name.webp" }` stands for a picture, also inside a `.json` file.
 - **Ids** that a model or a person gets to see are a word and four characters, `quest-k3f9`, from `ctx.id("quest")`; never a UUID, which costs tokens in every request. The request ids of clients are the exception: they never reach a model and must not collide, so they should be long.
 - Later: a world replaces a plugin's texts, prompts and images with files of the same path, never its code.
-- A pack is a folder under `worlds/`, `themes/`, `plugins/` or `~/.covel-v3/packs/` (`--packs`). A folder can contain any combination of `world.json`, `theme.json` with `theme.css`, and `plugin.json` with `index.ts`. A world or theme takes its id from the folder. Duplicate ids are refused, with built-ins taking precedence.
+- A pack is a folder under `worlds/`, `themes/`, `plugins/` or `~/.covel/packs/` (`--packs`). A folder can contain any combination of `world.json`, `theme.json` with `theme.css`, and `plugin.json` with `index.ts`. A world or theme takes its id from the folder. Duplicate ids are refused, with built-ins taking precedence.
 - A game plugin has a manifest such as `{ "id": "ann.weather", "title": { "en": "Weather" }, "summary": { "en": "Forecast for the port." } }`. Its default export must be a game plugin with that id. It imports `#kernel`, `#contracts/<name>`, `zod` and relative modules in its folder. Keep private contracts there too. The program chooses its host plugins separately.
 - A `world.json` with `"extends": "mistport"` adds to that world. It supplies a title, an optional summary, additional `plugins` and lists in `settings`. Mark a list with `.meta({ grows: true })` to allow additions. `loadExtension(folder, language)` returns the input for `kernel@1/change`. `loadWorld(folder, language, extensionFolders)` puts the same additions in `NewGame.with` in order.
 

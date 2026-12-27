@@ -33,7 +33,7 @@ import { SessionNoticeAlert } from "./SessionNoticeAlert.tsx";
 import { formatStoryMarkdown, markdownFilename } from "../../../../web/shared/export-markdown.ts";
 
 /**
- * Complete Covel V3 Game Workspace:
+ * Complete Covel Game Workspace:
  * - Authoritative POST fetch SSE session (`useGameSession`)
  * - Read (StoryView) & Stage (StageView) toggle with scoped `<ErrorBoundary>`s
  * - Collapsible desktop Side Panel + mobile Sheet (`SidePanel`) + Relations SVG Graph

@@ -67,12 +67,12 @@ export function pathsOverlap(a: string, b: string): boolean {
 }
 
 /**
- * Resolves unified V3 desktop storage paths:
- * - Player data (`games.db`, `models.json`, `packs/`, `assets/`, `update.json`) defaults to `~/.covel-v3/`
- *   so V3 CLI and V3 Desktop share one human-editable folder completely isolated from V1 (`~/.covel/`).
+ * Resolves unified Covel desktop storage paths:
+ * - Player data (`games.db`, `models.json`, `packs/`, `assets/`, `update.json`) defaults to `~/.covel/`
+ *   so CLI and Desktop share one human-editable folder (distinct filenames from legacy V1 `covel.db`/`config.toml`).
  * - Passing `--user-data-dir` (tests / isolated profiles) isolates player data under `<userData>/data`.
  * - Setting `COVEL_HOME` or placing a `covel-data/` folder beside a Windows Portable EXE redirects player data cleanly.
- * - App-managed runtime updates & V8 compile caches stay under V3-namespaced folders inside Electron `userData`
+ * - App-managed runtime updates & V8 compile caches stay under dedicated folders inside Electron `userData`
  *   and are guaranteed never to overlap player data.
  */
 export function resolveDesktopPaths(options: {
@@ -102,13 +102,13 @@ export function resolveDesktopPaths(options: {
       dataDir = portableData;
       dataSource = "portable";
     } else {
-      dataDir = join(home, ".covel-v3");
+      dataDir = join(home, ".covel");
       dataSource = "home";
     }
   }
 
-  const runtimeDir = join(userData, "v3-runtime");
-  const compileCacheRoot = join(userData, "v3-compile-cache");
+  const runtimeDir = join(userData, "runtime");
+  const compileCacheRoot = join(userData, "compile-cache");
   if (pathsOverlap(dataDir, runtimeDir) || pathsOverlap(dataDir, compileCacheRoot)) {
     throw new Error(`Player data directory (${dataDir}) must not overlap app runtime/cache directories`);
   }

@@ -69,7 +69,7 @@ const poolSchema = z.strictObject({
 export const systemSchema = z.discriminatedUnion("kind", [d20Schema, percentileSchema, poolSchema]);
 export type CheckSystem = z.infer<typeof systemSchema>;
 
-/** Matches V3's original 1d20 rules when a world specifies no custom system. */
+/** Default 1d20 check rules when a world specifies no custom system. */
 export const DEFAULT_SYSTEM: CheckSystem = { kind: "d20", dice: "1d20", targets: { easy: 7, normal: 11, hard: 15, extreme: 19 }, edge: true, partial: 3 };
 
 export const stepDifficulty = (base: Difficulty, extra: number): Difficulty =>

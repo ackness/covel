@@ -393,7 +393,7 @@ test("Settings General displays version, commit hash GitHub link, update dot, in
     canApply: true,
     canApplyFull: true,
     canConfigureChannel: true,
-    dataDir: "~/.covel-v3",
+    dataDir: "~/.covel",
     downloadBytes: 1_500_000,
     fullBytes: 24_000_000,
   };
@@ -408,7 +408,7 @@ test("Settings General displays version, commit hash GitHub link, update dot, in
   await page.route("**/start*", async (route) => {
     const resp = await route.fetch();
     const data = (await resp.json()) as { build: Record<string, unknown> };
-    data.build.dataDir = "~/.covel-v3";
+    data.build.dataDir = "~/.covel";
     data.build.canOpenDataDir = true;
     await route.fulfill({ response: resp, body: JSON.stringify(data) });
   });

@@ -49,7 +49,7 @@ electronLanguages:
   - ja
   - ru
 
-# Run V3's TypeScript server via ELECTRON_RUN_AS_NODE=1 using the bundled runtime.
+# Run Covel's TypeScript server via ELECTRON_RUN_AS_NODE=1 using the bundled runtime.
 electronFuses:
   resetAdHocDarwinSignature: true
   runAsNode: true

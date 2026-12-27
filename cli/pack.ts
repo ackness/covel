@@ -17,7 +17,7 @@ const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <i
   list                       List packs without running their code
   check <folder>             Check a pack with fixed answers
   trust <id>                 Allow this version of a plugin to run in the sandbox
-  install <source>           Install a V3 pack from a ZIP file, GitHub owner/repo[@ref], or trusted catalog URL
+  install <source>           Install a Covel pack from a ZIP file, GitHub owner/repo[@ref], or trusted catalog URL
   update <slug>              Update an installed pack (code changes require re-consent)
   remove <slug>              Remove an installed pack and revoke its plugin consent
   sources [add|remove <s>]   List or manage trusted GitHub and catalog sources

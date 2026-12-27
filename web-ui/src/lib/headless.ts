@@ -1,5 +1,5 @@
 /**
- * Direct re-exports of Covel V3's pure, Codex-audited headless logic modules.
+ * Direct re-exports of Covel's pure, audited headless logic modules.
  * Keeping one source of truth preserves every security, sanitizer, and IndexedDB concurrency invariant.
  */
 export * from "../../../web/shared/appearance.ts";

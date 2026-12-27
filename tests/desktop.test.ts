@@ -353,10 +353,10 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   const fakeUserData = join(root, "userData");
   const portableDir = join(root, "portable-exe-dir");
   const pDefault = resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: {} });
-  assert.equal(pDefault.dataDir, join(fakeHome, ".covel-v3"));
+  assert.equal(pDefault.dataDir, join(fakeHome, ".covel"));
   assert.equal(pDefault.dataSource, "home");
-  assert.equal(pDefault.runtimeDir, join(fakeUserData, "v3-runtime"));
-  assert.equal(pDefault.compileCacheRoot, join(fakeUserData, "v3-compile-cache"));
+  assert.equal(pDefault.runtimeDir, join(fakeUserData, "runtime"));
+  assert.equal(pDefault.compileCacheRoot, join(fakeUserData, "compile-cache"));
   const pIso = resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel", "--user-data-dir=/tmp/x"], env: {} });
   assert.equal(pIso.dataDir, join(fakeUserData, "data"));
   assert.equal(pIso.dataSource, "isolated");
@@ -368,20 +368,20 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   assert.equal(pPort.dataDir, join(portableDir, "covel-data"));
   assert.equal(pPort.dataSource, "portable");
   // Reject overlapping COVEL_HOME (direct, case-alias, symlink, and broken symlink) inside runtimeDir/compileCacheRoot.
-  assert.throws(() => resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: { COVEL_HOME: join(fakeUserData, "v3-runtime", "saves") } }), /must not overlap/);
-  assert.throws(() => resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: { COVEL_HOME: join(fakeUserData, "v3-compile-cache") } }), /must not overlap/);
-  assert.throws(() => resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: { COVEL_HOME: join(fakeUserData, "V3-RUNTIME", "saves") } }), /must not overlap/);
-  assert.throws(() => resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: { COVEL_HOME: join(fakeUserData, "V3-Compile-Cache", "0.1.0") } }), /must not overlap/);
-  ensureManagedCompileCache(join(fakeUserData, "v3-compile-cache"), "0.1.0-old");
+  assert.throws(() => resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: { COVEL_HOME: join(fakeUserData, "runtime", "saves") } }), /must not overlap/);
+  assert.throws(() => resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: { COVEL_HOME: join(fakeUserData, "compile-cache") } }), /must not overlap/);
+  assert.throws(() => resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: { COVEL_HOME: join(fakeUserData, "RUNTIME", "saves") } }), /must not overlap/);
+  assert.throws(() => resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: { COVEL_HOME: join(fakeUserData, "Compile-Cache", "0.1.0") } }), /must not overlap/);
+  ensureManagedCompileCache(join(fakeUserData, "compile-cache"), "0.1.0-old");
   const cacheSymlink = join(root, "symlink-to-cache");
-  symlinkSync(join(fakeUserData, "v3-compile-cache", "0.1.0-old"), cacheSymlink);
+  symlinkSync(join(fakeUserData, "compile-cache", "0.1.0-old"), cacheSymlink);
   assert.throws(() => resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: { COVEL_HOME: join(cacheSymlink, "saves") } }), /must not overlap/);
   const brokenRuntimeLink = join(root, "broken-runtime-link");
-  symlinkSync(join(fakeUserData, "v3-runtime", "future-slot"), brokenRuntimeLink);
+  symlinkSync(join(fakeUserData, "runtime", "future-slot"), brokenRuntimeLink);
   assert.throws(() => resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: { COVEL_HOME: brokenRuntimeLink } }), /must not overlap/);
   // confirmRuntimeHealthy refuses to delete even a MANAGED cache slot when referenced through a symlinked dataDir.
-  confirmRuntimeHealthy(join(fakeUserData, "v3-runtime"), { dataDir: join(cacheSymlink, "saves"), compileCacheRoot: join(fakeUserData, "v3-compile-cache"), activeCacheKey: "0.1.0-new" });
-  assert.equal(existsSync(join(fakeUserData, "v3-compile-cache", "0.1.0-old")), true);
+  confirmRuntimeHealthy(join(fakeUserData, "runtime"), { dataDir: join(cacheSymlink, "saves"), compileCacheRoot: join(fakeUserData, "compile-cache"), activeCacheKey: "0.1.0-new" });
+  assert.equal(existsSync(join(fakeUserData, "compile-cache", "0.1.0-old")), true);
   // ensureManagedCompileCache refuses to adopt pre-existing unmarked folders or symlinks.
   const adoptCacheRoot = join(root, "adopt-cache");
   mkdirSync(join(adoptCacheRoot, "1.2.3-1.2.3"), { recursive: true });
@@ -391,7 +391,7 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   symlinkSync(join(adoptCacheRoot, "1.2.3-personal"), join(adoptCacheRoot, "1.2.3-link"));
   assert.equal(ensureManagedCompileCache(adoptCacheRoot, "1.2.3-1.2.3"), undefined);
   assert.equal(ensureManagedCompileCache(adoptCacheRoot, "1.2.3-link"), undefined);
-  confirmRuntimeHealthy(join(fakeUserData, "v3-runtime"), { compileCacheRoot: adoptCacheRoot, activeCacheKey: "9.9.9-active" });
+  confirmRuntimeHealthy(join(fakeUserData, "runtime"), { compileCacheRoot: adoptCacheRoot, activeCacheKey: "9.9.9-active" });
   assert.equal(readFileSync(join(adoptCacheRoot, "1.2.3-1.2.3", "personal.txt"), "utf8"), "keep");
   assert.equal(readFileSync(join(adoptCacheRoot, "1.2.3-personal", "notes.txt"), "utf8"), "keep2");
   if (process.platform !== "win32") {
@@ -400,8 +400,8 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   mkdirSync(join(fakeUserData, "data"), { recursive: true });
   writeFileSync(join(fakeUserData, "data", "games.db"), "legacy");
   assert.equal(resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: {} }).legacyDataDir, join(fakeUserData, "data"));
-  mkdirSync(join(fakeHome, ".covel-v3"), { recursive: true });
-  writeFileSync(join(fakeHome, ".covel-v3", "games.db"), "new");
+  mkdirSync(join(fakeHome, ".covel"), { recursive: true });
+  writeFileSync(join(fakeHome, ".covel", "games.db"), "new");
   assert.equal(resolveDesktopPaths({ userData: fakeUserData, homeDir: fakeHome, argv: ["covel"], env: {} }).legacyDataDir, undefined);
 
   assert.equal(validateCustomUpdateUrl("https://updates.covel.cc/stable/"), "https://updates.covel.cc/stable");
@@ -505,8 +505,8 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   });
 
   const dataDir = join(root, "player-data");
-  const runtimeDir = join(root, "v3-runtime");
-  const compileCacheRoot = join(root, "v3-compile-cache");
+  const runtimeDir = join(root, "runtime");
+  const compileCacheRoot = join(root, "compile-cache");
   mkdirSync(join(dataDir, "packs", "my-world"), { recursive: true });
   // Use a REAL SQLite WAL database held open by a live writer to verify consistent online VACUUM INTO backups!
   const liveDb = new DatabaseSync(join(dataDir, "games.db"));

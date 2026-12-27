@@ -24,7 +24,7 @@ function subscribe(callback: () => void): () => void {
   };
 }
 
-/** Reactive subscription to V3 reading preferences stored in localStorage. */
+/** Reactive subscription to reading preferences stored in localStorage. */
 export function useReadingPrefs() {
   const prefs = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return { prefs, setReadingPref };

@@ -192,8 +192,8 @@ export function Prose({
 }
 
 /**
- * Renders a V3 ReadableBlock (text, card with unified MediaView & `<progress>` meters, choices, or form) while preserving
- * `[data-plugin="..."]`, `.card`, `.row`, `.choices`, and `data-slot` hooks for all V3 themes & worlds.
+ * Renders a ReadableBlock (text, card with unified MediaView & `<progress>` meters, choices, or form) while preserving
+ * `[data-plugin="..."]`, `.card`, `.row`, `.choices`, and `data-slot` hooks for all themes & worlds.
  */
 export function BlockView({
   block,

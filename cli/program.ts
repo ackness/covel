@@ -16,7 +16,7 @@ import { models } from "../plugins/models/index.ts";
 import { isPostgresUrl, storagePostgres } from "../plugins/storage-postgres/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
-const defaultHome = process.env.COVEL_HOME?.trim() ? resolve(process.env.COVEL_HOME.trim()) : join(homedir(), ".covel-v3");
+const defaultHome = process.env.COVEL_HOME?.trim() ? resolve(process.env.COVEL_HOME.trim()) : join(homedir(), ".covel");
 const defaultGames = join(defaultHome, "games.db");
 const defaultPacks = join(defaultHome, "packs");
 const defaultModels = join(defaultHome, "models.json");
@@ -130,7 +130,7 @@ export async function freshId(kernel: Kernel, world: string) {
 const savedStep = stepSchema.extend({ time: z.iso.datetime() });
 const savedGame = z.strictObject({ covel: z.literal(1), steps: z.array(savedStep).min(1) });
 
-/** Recognizes Covel V1 save/checkpoint/archive JSON files without false-positiving on V3 saves or arbitrary JSON. */
+/** Recognizes legacy Covel V1 save/checkpoint/archive JSON files without false-positiving on current saves or arbitrary JSON. */
 export function isV1Save(file: unknown): boolean {
   if (!file || typeof file !== "object" || Array.isArray(file) || "covel" in file) return false;
   const v = file as Record<string, unknown>;
@@ -155,7 +155,7 @@ export function isV1Save(file: unknown): boolean {
 }
 
 async function restoreGame(kernel: Kernel, packs: Packs, file: unknown, opts?: { id?: string; allowMissingWorld?: boolean }) {
-  if (isV1Save(file)) throw fail("v1_save", "This is a Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game in V3.");
+  if (isV1Save(file)) throw fail("v1_save", "This is a legacy Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game here.");
   let steps: Step[];
   let world: string;
   try {

@@ -305,7 +305,7 @@ function solveBalancedBudget(form: ReadableForm): FormValues | null {
 }
 
 /**
- * Interactive renderer for V3 `ReadableBlock` (`type: "form"`):
+ * Interactive renderer for `ReadableBlock` (`type: "form"`):
  * - Budgeted Point-Buy allocator (`character@1/allocate`: live remaining badge, progress bar, D&D modifiers,
  *   non-linear next-step cost hints, Reset, local balanced Auto-fill, single-flight submit).
  * - Compact 240px-safe inline forms (`sheet`, `items`, `checks`, `lore`, `plot`: NumberStepper, Select,

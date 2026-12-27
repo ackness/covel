@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Styled native `<progress>` preserving V3 theme and world CSS selectors
+ * Styled native `<progress>` preserving Covel theme and world CSS selectors
  * (e.g. `themes/book/theme.css` `progress` and `worlds/mistport/style.css` `.row:not(:has(progress))`).
  */
 export function Progress({

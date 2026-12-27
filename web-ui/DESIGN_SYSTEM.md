@@ -1,4 +1,4 @@
-# Covel V3 Web UI Design System
+# Covel Web UI Design System
 
 > **North Star**: **Clean, Efficient, Beautiful, Intuitive, Elegant, Animated**
 
@@ -6,9 +6,9 @@ This document is the shared architecture and UI contract for `web-ui/` (sharing 
 
 ## 1. Layered Surfaces, 5-Pack Theme Bridge & Hard Themeability Invariant
 
-All Tailwind v4 / shadcn tokens (`@theme inline` in `src/index.css`) bind one-way onto Covel V3's **5 handcrafted dual-mode (`dark`/`light`) structural Theme Packs** (`default`, `ink-mist`, `lantern-chronicle`, `midnight-dossier`, `breeze-stage`), external Theme Packs, declarative `theme.json` `settings` (`--theme-*` / `data-theme-*`), and **Global / This World / This Save** scoped overrides (`@custom-variant dark` bound to `html[data-mode="dark"]`):
+All Tailwind v4 / shadcn tokens (`@theme inline` in `src/index.css`) bind one-way onto Covel's **5 handcrafted dual-mode (`dark`/`light`) structural Theme Packs** (`default`, `ink-mist`, `lantern-chronicle`, `midnight-dossier`, `breeze-stage`), external Theme Packs, declarative `theme.json` `settings` (`--theme-*` / `data-theme-*`), and **Global / This World / This Save** scoped overrides (`@custom-variant dark` bound to `html[data-mode="dark"]`):
 
-- **4 Surface Levels**: `--ground` (`bg-background`) -> `--surface` (`bg-card`) -> `--raised` (`bg-secondary`) -> `--dialog-bg` (`bg-popover`, always opaque). Note: V3 `--muted` is foreground ink (`--color-muted-foreground`), never a background fill!
+- **4 Surface Levels**: `--ground` (`bg-background`) -> `--surface` (`bg-card`) -> `--raised` (`bg-secondary`) -> `--dialog-bg` (`bg-popover`, always opaque). Note: `--muted` is foreground ink (`--color-muted-foreground`), never a background fill!
 - **Gradients & Control Contrast**: Preserve full `background` values (`--page-bg`, `--accent-bg`, `--fill`) so theme gradients render intact. Control borders use `--line-strong` (`>= 3:1` WCAG 2.2 contrast on light and dark modes); `--line` is reserved for decorative dividers. Accent foreground `--on-accent` computes WCAG 2.2 contrast uniformly across `#hex`, `rgb()`, and `hsl()`.
 - **Hard Themeability Invariant**: Every primitive and feature container MUST carry a semantic `data-slot="..."` attribute (preserving `data-plugin="<id>"` on plugin-emitted blocks), use semantic tokens only (zero hardcoded hex/rgb, zero inline `style={{...}}` blocking CSS overrides), and rely on Tailwind `@layer utilities` / `@layer components` (including base Home layouts `cinema`/`editorial`/`workbench` on `home-backdrop`, `home-status`, `home-hero`, `home-hero-media`, `home-hero-body`, `home-worlds`, `home-saves`) so unlayered Theme Pack CSS overrides any visible element with **zero `!important`**. Keep native `<progress>` inside `Progress`/`MeterBar`, keep `.game` / `[data-plugin="..."]` hooks, use named Tailwind groups (`group/<name>`, never bare `.group`), and never add per-plugin or per-theme special-case UI branches (plugins emit strictly the 5-block `Block` protocol: `text|card|choices|form|sound`, with `card.media` rendered generically via `<MediaView />`).
 - **Strict Z-Index Ladder** (never use ad-hoc `z-[999]`):

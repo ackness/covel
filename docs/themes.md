@@ -1,6 +1,6 @@
 # Themes
 
-Covel V3 ships pure-data structural Theme Packs in `themes/<id>/` (and external packs under `~/.covel-v3/packs/`). Themes contain only JSON, CSS, fonts, and images—never scripts. Because theme stylesheets load **unlayered** after the app's Tailwind `@layer utilities`, any theme can restyle every visible surface, card, control, and layout cleanly with **zero `!important`**.
+Covel ships pure-data structural Theme Packs in `themes/<id>/` (and external packs under `~/.covel/packs/`). Themes contain only JSON, CSS, fonts, and images—never scripts. Because theme stylesheets load **unlayered** after the app's Tailwind `@layer utilities`, any theme can restyle every visible surface, card, control, and layout cleanly with **zero `!important`**.
 
 ## Built-in Theme Packs
 

@@ -25,7 +25,7 @@ export function isPortableLaunch(env: NodeJS.ProcessEnv = process.env): boolean 
   return Boolean(env.PORTABLE_EXECUTABLE_FILE?.trim());
 }
 
-/** Matches V3's Default (Studio) ground color so window creation and splash never flash white. */
+/** Matches Covel's Default (Studio) ground color so window creation and splash never flash white. */
 export function splashBackgroundColor(dark: boolean): string {
   return dark ? "#0d0f14" : "#f6f7f9";
 }
@@ -39,7 +39,7 @@ export function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-/** Builds a zero-script, strict-CSP startup splash page matching Covel V3's Default theme. */
+/** Builds a zero-script, strict-CSP startup splash page matching Covel's Default theme. */
 export function buildSplashHtml(options: SplashOptions): string {
   const lang = escapeHtml(options.locale);
   const title = escapeHtml(options.title);

@@ -352,7 +352,7 @@ function validateStagePack(stageDir: string, packsDir: string, slug: string, all
   const has = (name: string) => existsSync(join(stageDir, name));
   const hasWorld = has("world.json"), hasTheme = has("theme.json"), hasPlugin = has("plugin.json");
   if (!hasWorld && !hasTheme && !hasPlugin) {
-    if (isV1PackDir(stageDir)) throw fail("v1_pack", "This is a Covel V1 pack and cannot be installed in Covel V3.");
+    if (isV1PackDir(stageDir)) throw fail("v1_pack", "This is a legacy Covel V1 pack and cannot be installed in this version.");
     throw fail("invalid_input", "Pack must contain world.json, theme.json, or plugin.json");
   }
   const builtin = findPacks({}), slugLower = slug.toLowerCase();

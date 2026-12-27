@@ -49,9 +49,9 @@ test("isV1Save, program.restore, and private/public Web /restore classify V1 vs 
   for (const nonV1 of nonV1Inputs)
     await assert.rejects(() => restore(prog.kernel, prog.packs, nonV1), (err) => toFailure(err).code === "invalid_save");
 
-  // Valid V3 save restores cleanly.
+  // Valid current save restores cleanly.
   const world = await loadWorld(prog.packs.worlds.get("mistport")!.folder, "en");
-  const g = await prog.kernel.create({ id: "v3-orig", ...world.start });
+  const g = await prog.kernel.create({ id: "covel-orig", ...world.start });
   assert.equal((await restore(prog.kernel, prog.packs, await save(prog.kernel, g.id))).steps().length, g.steps().length);
 
   // Private & public HTTP POST /restore return 400 v1_save / invalid_save without leaking visitor sessions.

@@ -42,7 +42,7 @@ function assertNotV1Database(path: string): void {
     const rows = probe.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[];
     const names = new Set(rows.map((r) => r.name));
     if (!names.has("steps") && V1_TABLES.some((t) => names.has(t))) {
-      throw fail("v1_save", "This SQLite file is a Covel V1 database and cannot be converted. Play it in Covel V1, or start a new game in V3.");
+      throw fail("v1_save", "This SQLite file is a legacy Covel V1 database and cannot be converted. Play it in Covel V1, or start a new game here.");
     }
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "v1_save") throw error;

@@ -60,7 +60,7 @@ importCheck.stderr.on("data", (d) => { impErr += d; });
 await new Promise<void>((res, rej) => importCheck.once("exit", (code) => (code === 0 ? res() : rej(new Error(`Import check failed (${code}): ${impErr}`)))));
 console.log(`Packaged ${target} runtime:`, impOut.trim());
 
-// 2. Boot the staged V3 server via the packaged binary and verify auth, CSP, 404 HTML, worlds, SQLite game, Studio, and clean shutdown.
+// 2. Boot the staged Covel server via the packaged binary and verify auth, CSP, 404 HTML, worlds, SQLite game, Studio, and clean shutdown.
 const dataDir = mkdtempSync(join(tmpdir(), `covel-packaged-${target}-`));
 const rawGet = (baseUrl: string, path: string, headers: Record<string, string>) =>
   new Promise<{ status: number; contentType: string }>((res, rej) => {

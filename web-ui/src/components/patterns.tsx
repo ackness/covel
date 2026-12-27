@@ -72,7 +72,7 @@ export function PanelSection({
   );
 }
 
-/** Layered surface card honoring V3's surface/raised hierarchy and hairline borders. */
+/** Layered surface card honoring Covel's surface/raised hierarchy and hairline borders. */
 export function SurfaceCard({
   level = "surface",
   interactive = false,

@@ -1,16 +1,16 @@
 ---
-name: covel-v3-audit
-description: Run a read-only invariant, concurrency, and security audit of Covel V3 changes across kernel, plugins, storage, models, sandbox, CLI, web UI, and docs using the four promises and concrete probes. Use when auditing a branch, PR, release candidate, or subsystem before merge.
+name: covel-audit
+description: Run a read-only invariant, concurrency, and security audit of Covel changes across kernel, plugins, storage, models, sandbox, CLI, web UI, and docs using the four promises and concrete probes. Use when auditing a branch, PR, release candidate, or subsystem before merge.
 ---
 
-# Covel V3 Read-Only Invariant & Security Audit
+# Covel Read-Only Invariant & Security Audit
 
-Conduct an independent, read-only audit of Covel V3 code, docs, or tests. Ground every finding in exact `file:line` references and concrete reproduction or invariant evidence. Keep [`AGENTS.md`](../../../AGENTS.md) and [`dev/practices.md`](../../../dev/practices.md) as the normative rulebook.
+Conduct an independent, read-only audit of Covel code, docs, or tests. Ground every finding in exact `file:line` references and concrete reproduction or invariant evidence. Keep [`AGENTS.md`](../../../AGENTS.md) and [`dev/practices.md`](../../../dev/practices.md) as the normative rulebook.
 
 ## Guardrails
 
 - **Strictly read-only**: modify zero tracked repository files and leave the working tree clean. Write long reports only to a temporary path outside the repository when asked.
-- **Protect user data and secrets**: never read live `~/.covel-v3/games.db` directly (copy `games.db` together with any `-wal` and `-shm` sidecars to a temp directory outside the repo when probing live saves, and delete the temp directory afterward); never read, echo, or commit real API keys; never make paid model calls.
+- **Protect user data and secrets**: never read live `~/.covel/games.db` directly (copy `games.db` together with any `-wal` and `-shm` sidecars to a temp directory outside the repo when probing live saves, and delete the temp directory afterward); never read, echo, or commit real API keys; never make paid model calls.
 - **Evidence first**: empirically reproduce runtime bugs with isolated probes (temporary DBs, mocked providers, isolated Chromium) before elevating them to blockers.
 
 ## Workflow

@@ -65,11 +65,11 @@ async function waitForIdbText(page: Page, needle: string): Promise<void> {
           r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
         });
         try {
-          const list = await new Promise<Array<{ deleted?: boolean; save?: unknown }>>((res, rej) => {
+          const list = await new Promise<Array<{ id?: string; deleted?: boolean; save?: unknown }>>((res, rej) => {
             const q = db.transaction("saves", "readonly").objectStore("saves").getAll();
-            q.onsuccess = () => res(q.result as Array<{ deleted?: boolean; save?: unknown }>); q.onerror = () => rej(q.error);
+            q.onsuccess = () => res(q.result as Array<{ id?: string; deleted?: boolean; save?: unknown }>); q.onerror = () => rej(q.error);
           });
-          return list.some((r) => !r.deleted && JSON.stringify(r.save ?? "").includes(text));
+          return list.some((r) => !r.deleted && (r.id === text || JSON.stringify(r.save ?? "").includes(text)));
         } finally { db.close(); }
       }, needle),
     15_000,
@@ -549,9 +549,13 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   await a.page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
   await a.page.locator('[data-slot="fork-save-item"]').click();
   await a.page.locator('[data-slot="toast"]', { hasText: /Forked/i }).last().waitFor({ state: "visible" });
-  await waitForIdbText(a.page, "Survey the misty pier");
+  await a.page.waitForFunction(
+    (prev: string) => location.hash.startsWith("#/") && decodeURIComponent(location.hash.slice(2)) !== prev && document.documentElement.dataset.state === "idle",
+    game1Id,
+  );
   const game2Id = decodeURIComponent(a.page.url().split("#/")[1]!);
   assert.notEqual(game2Id, game1Id);
+  await waitForIdbText(a.page, game2Id);
 
   await a.page.goto(server.url, { waitUntil: "domcontentloaded" });
   await a.page.locator('[data-slot="world-selector"] button', { hasText: "Haruka Academy" }).click();

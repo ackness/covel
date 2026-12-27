@@ -1,6 +1,6 @@
-# Covel V3 Engineering Practices
+# Covel Engineering Practices
 
-Agent-agnostic workflow, audit protocol, trust-boundary discipline, and frontend standards for Covel V3. Architecture lives in [design.md](design.md) and [spec.md](spec.md); repository rules live in [AGENTS.md](../AGENTS.md).
+Agent-agnostic workflow, audit protocol, trust-boundary discipline, and frontend standards for Covel. Architecture lives in [design.md](design.md) and [spec.md](spec.md); repository rules live in [AGENTS.md](../AGENTS.md).
 
 ## 1. Parallel Slice Workflow & Pre-Task Gates
 
@@ -11,7 +11,7 @@ Run contributors or agents safely by isolating files, branches, processes, and s
 - **One task = one branch = one worktree = one port.** Create an isolated worktree per writer (`git worktree add <worktree-dir> -b <type/slug> <base>`). Never share `git stash`; assign distinct HTTP server ports and distinct temporary `--games` / `--packs` directories.
 - **Small commits, mechanical gates & advisory size alarms.** Keep each Conventional Commit focused (~200 changed code lines), passing `pnpm check` on every commit. `scripts/check.ts` hard-enforces structural and hygiene borders (`kernel <= 1500`, `plugins/* <= 500`, `all code <= 18600`, `web-ui <= 19500`, `AGENTS.md <= 90`, exact `data-slot` catalog parity, zero JSX inline `style={{`, zero banned theme CSS `!important`/`@import`/external `url(`, and anti-laziness test rules banning `*-fixes`/`*-regression` files and raw `createWeb()` outside `tests/http-harness.ts`). Test total lines/file counts (ref `14000 / 48` unit, `7300 / 14` browser), per-file size (`> 600` src / `> 700` test), and extra `cli/play.ts` spawns are **advisory alarms, not rigid clamps**: they exist to catch copy-paste bloat and lazy tests, and justified growth is welcome when explained concisely in the delivery/review. Treat all caps as alarms to look again rather than reasons to line-golf or detour.
 - **Flake triage without loosening gates.** When parallel worktrees trigger a host-contention timeout, reproduce the test solo in a clean run before concluding it is a flake. Never hide regressions by raising timeouts, skipping assertions, or weakening checks.
-- **Copied-DB live verification.** Never point tests or trial servers at a user's live `~/.covel-v3/games.db`. Copy `games.db` (plus `-wal`/`-shm` sidecars if present) into a temporary directory outside the repository, run `--games <temp>/games.db`, inspect real saves with zero console/HTTP/CSP errors, and delete the temporary directory afterward.
+- **Copied-DB live verification.** Never point tests or trial servers at a user's live `~/.covel/games.db`. Copy `games.db` (plus `-wal`/`-shm` sidecars if present) into a temporary directory outside the repository, run `--games <temp>/games.db`, inspect real saves with zero console/HTTP/CSP errors, and delete the temporary directory afterward.
 
 ## 2. Risk-Tiered Audit Loop & Right-Sized Effort
 
@@ -96,4 +96,4 @@ Reusable project-level workflows live under `.claude/skills/`:
 - `create-plugin`: author and validate QuickJS-sandboxed game plugins.
 - `covel-webui`: build and verify `web-ui/` features against `web-ui/DESIGN_SYSTEM.md`.
 - `defensive-audit`: run a read-only trust-boundary vs. over-defensive complexity scan.
-- `covel-v3-audit`: run a read-only invariant, concurrency, and security audit.
+- `covel-audit`: run a read-only invariant, concurrency, and security audit.

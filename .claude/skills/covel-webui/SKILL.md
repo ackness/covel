@@ -1,11 +1,11 @@
 ---
 name: covel-webui
-description: Build, modify, or verify Covel V3 React 19, shadcn/ui, and Tailwind v4 interfaces under web-ui/ while preserving strict per-request nonce CSP, the 5-pack dual-mode Theme Pack CSS bridge, data-slot themeability, 100% 4-locale i18n, and WCAG 2.2 AA accessibility. Use when creating or editing web-ui/ features, components, styles, or React Playwright tests.
+description: Build, modify, or verify Covel React 19, shadcn/ui, and Tailwind v4 interfaces under web-ui/ while preserving strict per-request nonce CSP, the 5-pack dual-mode Theme Pack CSS bridge, data-slot themeability, 100% 4-locale i18n, and WCAG 2.2 AA accessibility. Use when creating or editing web-ui/ features, components, styles, or React Playwright tests.
 ---
 
-# Covel V3 Web UI (`web-ui/`) Development
+# Covel Web UI (`web-ui/`) Development
 
-`web-ui/` (sharing pure headless logic from `web/shared/`) is the sole default Covel V3 web frontend. Keep [`web-ui/DESIGN_SYSTEM.md`](../../../web-ui/DESIGN_SYSTEM.md), [`web-ui/components.json`](../../../web-ui/components.json), and [`docs/themes.md`](../../../docs/themes.md) as the single source of truth—do not duplicate their token tables here.
+`web-ui/` (sharing pure headless logic from `web/shared/`) is the sole default Covel web frontend. Keep [`web-ui/DESIGN_SYSTEM.md`](../../../web-ui/DESIGN_SYSTEM.md), [`web-ui/components.json`](../../../web-ui/components.json), and [`docs/themes.md`](../../../docs/themes.md) as the single source of truth—do not duplicate their token tables here.
 
 ## Workflow
 
@@ -38,5 +38,5 @@ description: Build, modify, or verify Covel V3 React 19, shadcn/ui, and Tailwind
      ```
    - Assert `0` `securitypolicyviolation` CSP events, `0` `pageerror`, `0` `console.error`, and `0` unexpected `HTTP >= 400`.
    - Follow the 3-tier test pyramid (`dev/practices.md` §5): test headless `web/shared/*` and plugin logic in fast L1 `tests/*.test.ts`, add UI assertions to the matching existing domain spec using `tests/browser/harness.ts`, and never create standalone `*-fixes`/`*-regression` test files.
-   - Visually inspect real Chromium renders across desktop dark, desktop light, and 390px phone (`zh-CN` or long-label locale); copy `~/.covel-v3/games.db*` to a temporary folder outside the repo when testing real saves and delete the copy afterward.
+   - Visually inspect real Chromium renders across desktop dark, desktop light, and 390px phone (`zh-CN` or long-label locale); copy `~/.covel/games.db*` to a temporary folder outside the repo when testing real saves and delete the copy afterward.
    - *Done when*: all checks pass on clean HEAD and visual checks confirm crisp layout and contrast.

@@ -121,4 +121,4 @@ if (ciPubKey) {
   await writeFile(distKeyFile, `export const EMBEDDED_UPDATE_PUBLIC_KEY = ${JSON.stringify(ciPubKey)};\n`, "utf8");
 }
 
-console.log(`Staged V3 server runtime into ${STAGING_DIR} (v${version}${commit ? ` @ ${commit.slice(0, 7)}` : ""}, layers: code=${layers.code.id} deps=${layers.deps.id} worlds=${layers.worlds.id})`);
+console.log(`Staged Covel server runtime into ${STAGING_DIR} (v${version}${commit ? ` @ ${commit.slice(0, 7)}` : ""}, layers: code=${layers.code.id} deps=${layers.deps.id} worlds=${layers.worlds.id})`);

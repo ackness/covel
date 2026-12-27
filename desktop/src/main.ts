@@ -385,7 +385,7 @@ if (!app.requestSingleInstanceLock()) {
       const paths = resolveDesktopPaths({ userData: app.getPath("userData") });
       currentPaths = paths;
       if (paths.legacyDataDir) {
-        console.warn(`Detected legacy desktop data at ${paths.legacyDataDir}; unified V3 data dir is ${paths.dataDir}`);
+        console.warn(`Detected legacy desktop data at ${paths.legacyDataDir}; unified data dir is ${paths.dataDir}`);
       }
       const bundledRoot = resolveBundledServerRoot();
       currentBundledRoot = bundledRoot;

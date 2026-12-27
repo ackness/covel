@@ -1,11 +1,11 @@
 ---
 name: defensive-audit
-description: Run a read-only over-defensive complexity vs. trust-boundary audit on a Covel V3 diff, module, or codebase to identify provably safe simplifications without weakening security, atomicity, or consent invariants. Use when auditing defensive bloat, redundant validation, or duplicated wrappers before refactoring.
+description: Run a read-only over-defensive complexity vs. trust-boundary audit on a Covel diff, module, or codebase to identify provably safe simplifications without weakening security, atomicity, or consent invariants. Use when auditing defensive bloat, redundant validation, or duplicated wrappers before refactoring.
 ---
 
 # Over-Defensive Complexity vs. Trust-Boundary Audit
 
-Audit code read-only to separate **earned trust-boundary defenses** (must keep) from **redundant defensive complexity** (provably safe to simplify). Never weaken Covel V3's four promises in [`AGENTS.md`](../../../AGENTS.md) or the real trust boundaries cataloged in [`dev/practices.md`](../../../dev/practices.md).
+Audit code read-only to separate **earned trust-boundary defenses** (must keep) from **redundant defensive complexity** (provably safe to simplify). Never weaken Covel's four promises in [`AGENTS.md`](../../../AGENTS.md) or the real trust boundaries cataloged in [`dev/practices.md`](../../../dev/practices.md).
 
 ## Guardrails
 

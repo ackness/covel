@@ -23,9 +23,9 @@ One line each. Work out how to express it with the three concepts before startin
 - Additional model abilities (`embed` vectors and optional `attachments: assetId[]` multimodal vision input on `model@1/text` reading `assets@1` inside `official.models`) if playtesting proves they beat text input and keyword search (`decision@1` and `transcribe@1` are already shipped)
 - Optional structured RPG tables (`table@1` plugin emitting `view@1` cards and `form` blocks) if a world outgrows typed `official.sheet` values and `official.journal` blocks
 - Client-side notification history and single-task replay (layer on top of existing SSE `failed`/`step` notices and idempotent `request` IDs rather than adding a kernel job queue or fourth concept)
-- Offline SillyTavern character-card / worldbook converter (`cli/pack.ts import` turning foreign JSON/PNG cards into a validated pure-data V3 world pack)
+- Offline SillyTavern character-card / worldbook converter (`cli/pack.ts import` turning foreign JSON/PNG cards into a validated pure-data world pack)
 - Electron per-URL system proxy broker (`session.resolveProxy(url)` via local IPC rather than one global env var) and SOCKS5 proxy transport (HTTP/HTTPS proxy with NO_PROXY and secret scrubbing is already shipped)
-- One-click V3 catalog installs from `plugins.covel.cc` / `worlds.covel.cc` once a V3 catalog JSON feed is published (browse links, ZIP/GitHub installs, and V3 catalog URL support are already shipped)
+- One-click catalog installs from `plugins.covel.cc` / `worlds.covel.cc` once the catalog JSON feed is published (browse links, ZIP/GitHub installs, and catalog URL support are already shipped)
 - Depth-2 Act episode rollups, passive in-narrator recall, SQLite FTS5 derived search index, 1-hop relation graph expansion, and active model history-drilldown tools only if long-save playtesting proves immutable Depth-1 episodes + `history@1` player search fall short
 
 ## To measure

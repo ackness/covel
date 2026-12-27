@@ -27,7 +27,7 @@ function subscribe(callback: () => void): () => void {
   };
 }
 
-/** Reactive subscription to V3 sound toggle and volume preferences. */
+/** Reactive subscription to sound toggle and volume preferences. */
 export function useSoundPrefs() {
   const prefs = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return { ...prefs, setSoundEnabled, setSoundVolume };

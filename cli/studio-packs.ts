@@ -414,7 +414,7 @@ export function writeBlankThemeSnapshot(destDir: string, slug: string, lang: str
     },
   };
   const css = [
-    `/* ${title} - Pure-data Covel V3 Theme Pack (zero !important, zero @import) */`,
+    `/* ${title} - Pure-data Covel Theme Pack (zero !important, zero @import) */`,
     ":root {",
     "  color-scheme: dark;",
     "  --ground: #10131a; --surface: #171b24; --raised: #1f2533; --header-bg: #11151e;",

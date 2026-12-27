@@ -12,8 +12,8 @@ Start from [templates/world](../templates/world/world.json), or inspect the four
 
 ```sh
 pnpm install --frozen-lockfile
-mkdir -p ~/.covel-v3/packs
-cp -R templates/world ~/.covel-v3/packs/pass
+mkdir -p ~/.covel/packs
+cp -R templates/world ~/.covel/packs/pass
 ```
 
 Edit the copy's `world.json`. Set `title` and optional `summary` by language, e.g. `{"en":"The Pass","zh":"山口"}`. Both are public. Optional `cover` names a PNG, JPG or WebP file. See [themes](themes.md) for `theme`, `style`, and `themeSettings`.
@@ -119,10 +119,10 @@ Use the sheet if a model can judge when to change a value. Write a plugin for ex
 
 Do not leave a clock to the model alone. In a real game of 45 turns a method "time passes" was called four times and only a day and a half went by. Count the player's passages as below, and let a method only add to that.
 
-Copy [templates/plugin](../templates/plugin/) to `~/.covel-v3/packs/watch/` and inspect its five files (a world and a plugin can share a folder):
+Copy [templates/plugin](../templates/plugin/) to `~/.covel/packs/watch/` and inspect its five files (a world and a plugin can share a folder):
 
 ```sh
-cp -R templates/plugin ~/.covel-v3/packs/watch
+cp -R templates/plugin ~/.covel/packs/watch
 ```
 
 - [`world.json`](../templates/plugin/world.json): enables `ann.clock` beside `official.narrator` and `official.plot`, with a quest that completes when `day >= 2`.
@@ -166,7 +166,7 @@ Outside plugins may use only `kernel@1/handoff` from `kernel@1`. Set `to` to you
 ```sh
 node cli/pack.ts list
 node cli/pack.ts trust ann.clock
-node cli/pack.ts check ~/.covel-v3/packs/watch
+node cli/pack.ts check ~/.covel/packs/watch
 node cli/play.ts --demo --new --world watch --language zh
 ```
 
@@ -174,7 +174,7 @@ Enter an action and look for `第 2 天` and the completed goal. Try `/undo` and
 
 `check` is silent on success. It tries the opening and one player turn with fixed answers. The checker knows every stage declared on a sheet. A custom provider returns only the current stage, so play through later transitions as well. Test other choices and secrets yourself. Use `--help` on either command. For a separate collection pass the same `--packs <parent>` and `--games <database>` to both commands. Consent lives beside that database.
 
-Node strips types. To type-check separately, save this as `tsconfig.json` in the plugin folder. Replace `/path/to/covel` with the absolute repository path, then run `pnpm exec tsc -p ~/.covel-v3/packs/watch`.
+Node strips types. To type-check separately, save this as `tsconfig.json` in the plugin folder. Replace `/path/to/covel` with the absolute repository path, then run `pnpm exec tsc -p ~/.covel/packs/watch`.
 
 ```json
 { "compilerOptions": {
@@ -656,13 +656,13 @@ Include `official.music` alongside `official.scene` (or any plugin exposing `sce
 
 ## Creating, revising and translating a world pack by talking
 
-You can author, revise, and translate pure-data world packs inside your packs folder (`~/.covel-v3/packs/`) from either the command line or the web Home screen without writing code:
+You can author, revise, and translate pure-data world packs inside your packs folder (`~/.covel/packs/`) from either the command line or the web Home screen without writing code:
 
 ```sh
 node cli/pack.ts create "A brass observatory above a canyon of clouds" --id cloud-lens --gameplay chronicle --language en
 node cli/pack.ts revise cloud-lens "Add a cracked bronze telescope facing north"
 node cli/pack.ts translate cloud-lens zh
-node cli/pack.ts check ~/.covel-v3/packs/cloud-lens
+node cli/pack.ts check ~/.covel/packs/cloud-lens
 ```
 
 - **Pure data only, verified by `checkPack`**: `official.world-author` calls `model@1` (`purpose: "author"`) and writes only `world.json` plus `.md` and `.json` data files — never `.ts` or `.js` code. Every draft is staged in a temporary folder and validated with `cli/pack.ts check` (including bilingual structure/reference parity and a full demo opening + player turn) before being committed atomically; failed drafts write nothing and leave existing packs untouched.
@@ -693,19 +693,19 @@ Speech synthesis, voice transcription, and image generation are strictly opt-in�
 
 ## Installing packs
 
-Install, update, and remove V3 packs from local ZIP archives, GitHub repositories, or trusted V3 catalogs from the command line or **Settings -> Install packs**:
+Install, update, and remove Covel packs from local ZIP archives, GitHub repositories, or trusted catalogs from the command line or **Settings -> Install packs**:
 
 ```sh
 node cli/pack.ts install ./my-world.zip --id my-world
 node cli/pack.ts install covel-ai/example-pack@main
-node cli/pack.ts install https://worlds.covel.cc/v3/catalog.json --entry example-world
+node cli/pack.ts install https://worlds.covel.cc/catalog.json --entry example-world
 node cli/pack.ts update my-world
 node cli/pack.ts remove my-world
 node cli/pack.ts sources add github:author/*
 ```
 
-- **Trusted sources**: `github:covel-ai/*`, `https://api.covel.cc`, `https://plugins.covel.cc`, and `https://worlds.covel.cc` are trusted by default; other GitHub owners/repos or catalog origins must be explicitly added (`sources.json` beside `trusted.json`). The `https://worlds.covel.cc/v3/catalog.json` URL above illustrates the V3 catalog JSON format; browse the official directories from **Settings -> Install packs**, and paste a V3 catalog URL once published.
-- **V3 catalog JSON format**: a catalog returns JSON with an `entries` (or `packs`) array where each installable entry provides `id`, `title`, optional `summary`, and either a direct `archiveUrl` (optional `sha256`) or a `github` spec (`owner/repo[@ref][#subpath]`, with optional `ref` and `subpath`). Legacy V1 catalog exports without `archiveUrl` or `github` are shown as incompatible (`Not a V3 archive`) and cannot be installed:
+- **Trusted sources**: `github:covel-ai/*`, `https://api.covel.cc`, `https://plugins.covel.cc`, and `https://worlds.covel.cc` are trusted by default; other GitHub owners/repos or catalog origins must be explicitly added (`sources.json` beside `trusted.json`). The `https://worlds.covel.cc/catalog.json` URL above illustrates the catalog JSON format; browse the official directories from **Settings -> Install packs**, and paste a catalog URL once published.
+- **Catalog JSON format**: a catalog returns JSON with an `entries` (or `packs`) array where each installable entry provides `id`, `title`, optional `summary`, and either a direct `archiveUrl` (optional `sha256`) or a `github` spec (`owner/repo[@ref][#subpath]`, with optional `ref` and `subpath`). Legacy V1 catalog exports without `archiveUrl` or `github` are shown as incompatible (`Unsupported archive format`) and cannot be installed:
 
 ```json
 {

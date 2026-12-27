@@ -214,5 +214,5 @@ export function renderMarkdown(source: string, options: RenderOptions): Rendered
     out.push(`<p>${renderInline(paraLines.join(" "), options.resolveHref)}</p>`);
   }
 
-  return { title: title || "Covel V3", html: out.join("\n"), headings, anchors };
+  return { title: title || "Covel", html: out.join("\n"), headings, anchors };
 }

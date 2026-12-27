@@ -70,7 +70,7 @@ async function stopChild(child: ChildProcess, timeoutMs = 5000): Promise<void> {
   }
 }
 
-/** Spawns V3's web/serve.ts on 127.0.0.1 with an isolated data directory and per-run auth token. */
+/** Spawns web/serve.ts on 127.0.0.1 with an isolated data directory and per-run auth token. */
 export async function startCovelServer(options: StartServerOptions): Promise<RunningServer> {
   if (options.signal?.aborted) throw new Error("Covel server startup aborted");
   const serverRoot = resolve(options.serverRoot);

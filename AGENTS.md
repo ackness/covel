@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 32 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), pack installer, and world editor; external plugins run in QuickJS after consent (see `docs/authors.md`). **Read `progress/state.md` and `progress/README.md` in the main checkout before starting** (first path of `git worktree list`; local only—skip `progress/archive/`).
+Covel: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 32 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), pack installer, and world editor; external plugins run in QuickJS after consent (see `docs/authors.md`). **Read `progress/state.md` and `progress/README.md` in the main checkout before starting** (first path of `git worktree list`; local only—skip `progress/archive/`).
 
 ## Principles that matter most
 
@@ -18,7 +18,7 @@ When unsure, pick the simpler option and say what was given up.
 
 ## Commands
 
-Node 26 runs server and CLI TypeScript directly; `web-ui/` builds via Vite (`web-ui/dist/`). Models live in `~/.covel-v3/models.json`, see `README.md`; without it the answers are fixed. Only list commands here that were really run.
+Node 26 runs server and CLI TypeScript directly; `web-ui/` builds via Vite (`web-ui/dist/`). Models live in `~/.covel/models.json`, see `README.md`; without it the answers are fixed. Only list commands here that were really run.
 
 ```sh
 pnpm install --frozen-lockfile && pnpm --dir web-ui install --frozen-lockfile && pnpm --dir web-ui run build
