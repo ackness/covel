@@ -131,9 +131,14 @@ test("debug store records model & decision calls, sanitizes paths/purposes, enfo
   assert.deepEqual([...extractCodeDataSlots(['<div data-slot="shell" /><span data-slot={ok ? "a-1" : \'b-2\'} />'])].sort(), ["a-1", "b-2", "shell"]);
   assert.deepEqual([...(extractDocDataSlots('| Area | `data-slot` Hooks |\n| --- | --- |\n| **X** | `shell`, `a-1` |\n## Next\n`ignored`') ?? [])].sort(), ["a-1", "shell"]);
   assert.equal(extractDocDataSlots("# No table"), null);
-  const rawWeb = ["create", "Web({})"].join(""), rawPlay = ["cli", "play.ts"].join("/");
-  const hygiene = checkTestHygiene([{ path: "tests/foo-fixes.test.ts", src: "" }, { path: "tests/new.test.ts", src: `${rawWeb}; "${rawPlay}"` }, { path: "tests/http-harness.ts", src: rawWeb }]);
-  assert.deepEqual([hygiene.problems.length, hygiene.alarms.length], [2, 1]);
+  const rawWeb = ["create", "Web({})"].join(""), rawPlay = ["cli", "play.ts"].join("/"), rawAsyncWait = ["waitFor", "Function(async () => true)"].join("");
+  const hygiene = checkTestHygiene([
+    { path: "tests/foo-fixes.test.ts", src: "" },
+    { path: "tests/new.test.ts", src: `${rawWeb}; "${rawPlay}"` },
+    { path: "tests/http-harness.ts", src: rawWeb },
+    { path: "tests/browser/sample.spec.ts", src: rawAsyncWait },
+  ]);
+  assert.deepEqual([hygiene.problems.length, hygiene.alarms.length], [3, 1]);
   // Plugin/contract border predicates: reject cross-plugin imports (including ../models/index.ts), allow host cli shared modules only for host plugins.
   assert.equal(isAllowedPluginImport("../models/index.ts", true), false);
   assert.equal(isAllowedPluginImport("../models/index.ts", false), false);

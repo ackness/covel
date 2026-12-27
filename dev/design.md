@@ -95,7 +95,7 @@ Gameplay plugins know a single contract, `model@1`. They say which ability they 
 | `listen` | audio → text | hide the record button |
 | `embed` | text → vector | memory searches by keyword |
 
-Today `official.models` runs on the Vercel AI SDK across `openai`, `anthropic`, `google`, `vercel` (Vercel AI Gateway), and `openai-compatible` providers, implementing `model@1` (`text`), `decision@1` (`decide`), `speech@1` (`speak`), and `image@1` (`generate`, backed by `assets@1`). `listen` and `embed` remain unbuilt until proven necessary.
+Today `official.models` runs on the Vercel AI SDK across `openai`, `anthropic`, `google`, `vercel` (Vercel AI Gateway), and `openai-compatible` providers, implementing `model@1` (`text`) and `decision@1` (`decide`). A separate host plugin `official.media-models` implements `speech@1` (`speak`), `transcribe@1` (`transcribe` / `listen`), and `image@1` (`generate`, backed by `assets@1`) over a shared provider registry (`cli/model-shared.ts`). Only `embed` remains unbuilt until proven necessary.
 
 - The player keeps one table: purpose → model, for example "narration → A, judging → B". What is left empty uses the default for that ability.
 - Every call returns the result, the usage and the actual model. Images and audio will return only an asset id.

@@ -35,6 +35,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir web-ui install --frozen-lockfile
       - run: pnpm run check:ui
+      - run: pnpm run check:site
       - run: pnpm check
 
   browser:

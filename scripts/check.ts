@@ -84,6 +84,8 @@ export function checkTestHygiene(files: { path: string; src: string }[]): { prob
     if (!path.startsWith("tests/browser/")) {
       if (/\bcreateWeb\s*\(/.test(src) && !CREATE_WEB_ALLOW.has(path)) problems.push(`${path}: use startWeb() from tests/http-harness.ts instead of raw createWeb()`);
       if (/cli\/play\.ts/.test(src) && !CLI_PLAY_ALLOW.has(path)) alarms.push(`${path}: spawns cli/play.ts (justify or fold into tests/play.test.ts)`);
+    } else if (/\bwaitForFunction\s*\(\s*async\b/.test(src)) {
+      problems.push(`${path}: avoid async page.waitForFunction(); use waitUntil() from tests/browser/harness.ts`);
     }
   }
   return { problems, alarms };

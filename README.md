@@ -16,7 +16,7 @@ pnpm --dir web-ui install && pnpm --dir web-ui run build
 node web/serve.ts        # then open http://localhost:3300
 ```
 
-Without a model the answers are fixed, enough to try the program. To connect real models, configure providers and roles directly in **Settings → Models** (with connection testing, optional per-purpose parameters/prices, and optional HTTP/HTTPS proxy support in **Settings → Network**), or edit `~/.covel-v3/models.json`:
+Without a model the answers are fixed, enough to try the program. To connect real models, configure providers and roles directly in **Settings → Models** (with built-in presets including OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen/DashScope, Vercel AI Gateway, and Ollama; one-click **Fetch models** discovery; connection testing; optional per-purpose parameters/prices; and optional HTTP/HTTPS proxy support in **Settings → Network**), or edit `~/.covel-v3/models.json`:
 
 ```json
 {
@@ -27,7 +27,7 @@ Without a model the answers are fixed, enough to try the program. To connect rea
 }
 ```
 
-Supported provider types are `openai`, `anthropic`, `google`, `vercel` (Vercel AI Gateway), and `openai-compatible` (default). `key` is the *name* of the environment variable holding your API key (never the key itself), or keys saved from the web UI live in a restricted sidecar file beside `models.json`. Text roles include `narrate`, `judge`, `suggest`, `compact`, `plan`, `actor`, and `author`, with omitted text roles falling back to `default`. Optional `decision` (`decision@1/decide`), `speech` (on-request **Listen**), and `image` (on-request **Illustrate**) tasks never fall back to `default` and run only when explicitly invoked.
+Supported provider types are `openai`, `anthropic`, `google`, `vercel` (Vercel AI Gateway), and `openai-compatible` (default). `key` is the *name* of the environment variable holding your API key (never the key itself), or keys saved from the web UI live in a restricted sidecar file beside `models.json`. Text roles include `narrate`, `judge`, `suggest`, `compact`, `plan`, `actor`, and `author`, with omitted text roles falling back to `default`. Optional `decision` (`decision@1/decide`), `speech` (on-request **Listen**), `transcribe` (on-request composer voice input), and `image` (on-request **Illustrate**, persisted inline per turn and preserved across reloads and forks) tasks never fall back to `default` and run only when explicitly invoked.
 
 ## Bundled worlds, reading views, and play modes
 
@@ -38,7 +38,7 @@ Four differentiated bilingual worlds ship under `worlds/`, each paired with its 
 - **`last-train`** (*Last Train Under Calder*, `midnight-dossier` theme): survival thriller with world time, failure clocks, escalating check difficulty, faction relations, quest deadlines, tunnel scenes, and ambient transit audio.
 - **`haruka-academy`** (*Haruka Academy: Sea Breeze Festival*, `breeze-stage` theme): visual-novel campus story with dialogue narration (`official.narrator-dialogue`), day/night stage backdrops, affinity levels, hidden choices, light keepsake items, and coastal twilight audio.
 
-Play any world in two clicks, or expand **Customize gameplay & plugins** on the home screen (or pass `--gameplay`, `--plugins`, and `--without` in the CLI) to choose one of eight pure-data gameplay packs (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`, `minimal`, `ensemble`, `gm`, `spectator`) or switch between the five official narrator plugins (`official.narrator`, `official.narrator-dialogue`, `official.narrator-cast`, `official.narrator-gm`, and `official.narrator-spectator`). During play, switch seamlessly between **Read** (safe GFM Markdown, reasoning disclosure, alternate replies, image lightbox, and smooth BGM fading/ducking) and **Stage** (with immersive fullscreen) views, open the `Ctrl/Cmd+K` command palette, resize or undock the **Side Panel** (with zoom/pan Relations graph), export readable Markdown transcripts, and use plugin-driven one-shot interactive forms.
+Play any world in two clicks (filtering by title or summary automatically when more than four worlds are installed), or expand **Customize gameplay & plugins** on the home screen (or pass `--gameplay`, `--plugins`, and `--without` in the CLI) to choose one of eight pure-data gameplay packs (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`, `minimal`, `ensemble`, `gm`, `spectator`) or switch between the five official narrator plugins (`official.narrator`, `official.narrator-dialogue`, `official.narrator-cast`, `official.narrator-gm`, and `official.narrator-spectator`). During play, switch seamlessly between **Read** (safe GFM Markdown, reasoning disclosure, alternate replies, persistent inline illustrations with lightbox, and smooth BGM fading/ducking) and **Stage** (with immersive fullscreen) views, search long-story history across immutable episode summaries (`history@1`, topbar Search or `Ctrl/Cmd+K`), resize or undock the **Side Panel** (with zoom/pan Relations graph), export readable Markdown transcripts, and use plugin-driven one-shot interactive forms.
 
 ## Saves, branching, forking, and live adjustments
 
@@ -72,17 +72,22 @@ docker run --rm -p 127.0.0.1:3300:3300 \
   covel-v3
 ```
 
-The default `CMD` enables `--trust-proxy` for deployments behind a trusted reverse proxy (Cloudflare, Caddy, nginx). When exposing the container directly without a reverse proxy, override `CMD` without `--trust-proxy` (for example, `docker run --rm -p 3300:3300 covel-v3 --port 3300`).
+The default `CMD` enables `--trust-proxy` for deployments behind a trusted reverse proxy (Cloudflare, Caddy, nginx), which can also handle gzip/brotli response compression while Covel serves immutable `/ui/*` assets and nonce-protected `/`. When exposing the container directly without a reverse proxy, override `CMD` without `--trust-proxy` (for example, `docker run --rm -p 3300:3300 covel-v3 --port 3300`). For a private self-hosted container with persistent saves, override the entrypoint to drop `--public`, mount a volume, bind loopback, and set `COVEL_PASSWORD`:
+
+```sh
+docker run --rm -p 127.0.0.1:3300:3300 -v covel-data:/data -e COVEL_PASSWORD=... \
+  --entrypoint node covel-v3 web/serve.ts --host 0.0.0.0 --games /data/games.db --models /data/models.json --packs /data/packs
+```
 
 ## Command line
 
-`node cli/play.ts` needs no browser. Type what you say or do, or enter a number when choices appear. Built-in commands: `/undo`, `/retry`, `/fork [step]`, `/form <n> [key=value ... | auto]` (supports quoted keys/values for plugin forms), `/set` (player plugin settings), `/time` (when `official.time` is active), `/roll` and `/check` (when `official.checks` is active), `/auto [count]` (spectator mode), and `/quit`. Run `node cli/play.ts --help` for all flags.
+`node cli/play.ts` needs no browser. Type what you say or do, or enter a number when choices appear. Built-in commands: `/undo`, `/retry`, `/fork [step]`, `/search <query>` and `/expand <from> <to>` (full-history search across compacted episodes), `/form <n> [key=value ... | auto]` (supports quoted keys/values for plugin forms), `/set` (player plugin settings), `/time` (when `official.time` is active), `/roll` and `/check` (when `official.checks` is active), `/auto [count]` (spectator mode), and `/quit`. Run `node cli/play.ts --help` for all flags.
 
 ## Languages, worlds, packs, and plugins
 
 Four bundled languages ship across the UI, plugins, and themes: English (`en`), Simplified Chinese (`zh`), Japanese (`ja`), and Russian (`ru`). Menus and notices switch immediately while stories remain in their starting language; adding a language needs only a new `texts/<tag>/` folder.
 
-[Turn a story into a playable world](docs/authors.md), starting from [`templates/world/`](templates/world/) or [`templates/plugin/`](templates/plugin/). Author, revise, edit, or install pure-data packs from the web UI (private mode, **Settings → Packs**) or `cli/pack.ts`:
+[Turn a story into a playable world](docs/authors.md), starting from [`templates/world/`](templates/world/) or [`templates/plugin/`](templates/plugin/). In private mode, open **Pack Studio** from the home screen to create, remix, live-preview, validate, and save worlds, themes, or sandboxed plugins conversationally (with atomic saves and explicit consent before executing newly saved plugins), edit or delete pure-data world packs directly, or manage packs via **Settings → Packs** and `cli/pack.ts`:
 
 ```sh
 node cli/pack.ts list

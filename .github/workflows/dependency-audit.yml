@@ -36,4 +36,6 @@ jobs:
           node-version-file: mise.toml
 
       - name: Audit dependencies
-        run: pnpm audit --audit-level=high
+        run: |
+          pnpm audit --audit-level=high
+          pnpm --dir web-ui audit --audit-level=high
