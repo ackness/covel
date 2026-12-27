@@ -354,7 +354,7 @@ test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/share
   assert.deepEqual(gmTurn.narrateMessages.slice(0, gm0.length), gm0);
   assert.match(gmTurn.narrateMessages.at(-1)!.text, /^\[gm\] A cold draft whistles/);
   assert.match(gm.asked.findLast((r) => r.purpose === "narrate")!.last, /^\[event\] .*"reason":"check".*"Pick lock"/);
-  assert.match(JSON.stringify(await gm.viewsOf(gm.game, "en", "panel")), /Afternoon/);
+  assert.match(JSON.stringify(await gm.viewsOf(gm.game, "en", "status")), /Afternoon/);
 
   const sp = await createPluginHarness(
     { "official.narrator-spectator": { world: "Quiet harbor." } },
@@ -365,9 +365,9 @@ test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/share
   const sp1 = await sp.turn("Continue the story.", 'Su Yao: "Tide turns."');
   assert.deepEqual(sp1.narrateMessages.slice(0, sp0.length), sp0);
   assert.match(sp1.narrateMessages.at(-1)!.text, /^\[spectator\] Continue the story\./);
-  assert.match(JSON.stringify(await sp.viewsOf(sp.game, "en", "panel")), /Afternoon/);
+  assert.match(JSON.stringify(await sp.viewsOf(sp.game, "en", "status")), /Afternoon/);
   assert.ok((await sp.game.call("kernel@1/undo", null)).ok);
-  assert.match(JSON.stringify(await sp.viewsOf(sp.game, "en", "panel")), /Morning/);
+  assert.match(JSON.stringify(await sp.viewsOf(sp.game, "en", "status")), /Morning/);
 
   // Dialogue narrator behind main@1 with scene+time+plot coexistence, cache-safe prefix, undo/restore, and zh rules.
   const dlg = await createPluginHarness(
@@ -627,7 +627,7 @@ test("seeded openings work across narrators with zero-LLM start, focus picker, u
   await single.resume();
   assert.equal(calls.length, 0);
   assert.deepEqual(single.render(single.steps().at(-1)!.shows[0]!, "en"), { type: "text", text: "Cold salt fog clings to the pier." });
-  assert.match(JSON.stringify(await viewsBy(single, "panel")), /Morning/);
+  assert.match(JSON.stringify(await viewsBy(single, "status")), /Morning/);
   assert.ok((await single.call("main@1/respond", { text: "Check the mooring." })).ok);
   assert.equal(calls.length, 1);
   const t1Msgs = calls[0]!.messages;
@@ -875,6 +875,18 @@ test("review@1 partial failures clear Guide stale ideas without rollback and sur
   viewShouldFail = false;
   assert.deepEqual(await ideas(), []);
   assert.equal(hookErrors().length, 1);
+
+  // 7. Bookkeeper pass-1 deduplicates identical duplicate tool calls in a single reply.
+  const dedup = await createPluginHarness(
+    { "official.sheet": { values: [{ id: "trust", name: "Trust", start: 0, min: 0, max: 10, rule: "T." }] } },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.sheet"] },
+  );
+  await dedup.turn(
+    "Help twice", "She thanks you once.",
+    { name: "sheet@1/change", input: { id: "trust", by: 2 } },
+    { name: "sheet@1/change", input: { id: "trust", by: 2 } },
+  );
+  assert.match(JSON.stringify(await dedup.viewsOf(dedup.game, "en", "status")), /"2\/10"/);
 });
 
 test("repeat: true continue option matches manual vs CLI /auto input across UI languages and works with custom plugin IDs", async (t) => {

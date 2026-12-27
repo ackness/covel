@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { definePlugin, every, fail, kernel, main, view, type Ctx, type Text } from "#kernel";
+import { activity } from "#contracts/activity";
 import { combat } from "#contracts/combat";
 import { health } from "#contracts/health";
 
@@ -90,6 +91,9 @@ export default definePlugin({ id: ID, uses, state })
       if (fight) await ctx.show({ type: "text", text: { key: "begins", values: { enemy: fight.enemy } } });
       return null;
     },
+  })
+  .provide(activity, {
+    locked: async (_, ctx) => ((await ctx.state.get("fight")) ? { locked: true, reason: "Finish the fight first" } : { locked: false }),
   })
   .provide(view, {
     async show(_, ctx) {

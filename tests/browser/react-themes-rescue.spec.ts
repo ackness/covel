@@ -38,6 +38,14 @@ async function startCustomServer(t: TestContext, opts?: { packsDir?: string }) {
   return { url: `http://localhost:${(srv.address() as AddressInfo).port}`, dir };
 }
 
+async function createStoryGame(url: string, world = "mistport"): Promise<{ id: string }> {
+  return (await (await fetch(`${url}/games`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world, language: "en", gameplay: "story" }),
+  })).json()) as { id: string };
+}
+
 test("5 themes declarative SchemaForm settings, typography preservation, legacy fallback notice, and Global/World/Save scope isolation", async (t) => {
   const srv = await startCustomServer(t);
   const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
@@ -121,16 +129,8 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
   await dialog.waitFor({ state: "detached" });
 
   // 3. Global / This World / This Save scope isolation & delta-saving cascade across two saves in mistport.
-  const g1 = (await (await fetch(`${srv.url}/games`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story" }),
-  })).json()) as { id: string };
-  const g2 = (await (await fetch(`${srv.url}/games`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story" }),
-  })).json()) as { id: string };
+  const g1 = await createStoryGame(srv.url);
+  const g2 = await createStoryGame(srv.url);
 
   await page.goto(`${srv.url}/#/${encodeURIComponent(g1.id)}`);
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
@@ -212,6 +212,71 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
   await assertNoOverflow(page, "scoped themes desktop");
   assert.deepEqual(await getCsp(), []);
   assertNoErrors();
+
+  // 4. WCAG AA (>= 4.5:1) computed-style contrast guard across all 5 built-in themes x dark/light modes + optional accent variants.
+  const themeGroups: { theme: string; attrs: ([string, string] | null)[] }[] = [
+    { theme: "default", attrs: [null, ["data-theme-accent", "ocean"], ["data-theme-accent", "emerald"], ["data-theme-accent", "amber"]] },
+    { theme: "ink-mist", attrs: [null, ["data-theme-ink", "slate"], ["data-theme-ink", "sepia"]] },
+    { theme: "breeze-stage", attrs: [null] },
+    { theme: "lantern-chronicle", attrs: [null, ["data-theme-tone", "oak"], ["data-theme-tone", "moss"]] },
+    { theme: "midnight-dossier", attrs: [null, ["data-theme-signal", "cyan"], ["data-theme-signal", "crimson"]] },
+  ];
+  const contrastFailures: string[] = [];
+  for (const group of themeGroups) {
+    await page.evaluate((theme) => {
+      localStorage.setItem("theme", theme);
+      localStorage.setItem("mode", "dark");
+      localStorage.removeItem("appearance");
+      localStorage.removeItem("appearanceWorld:mistport");
+      localStorage.removeItem("appearanceWorld:lantern-barrow");
+    }, group.theme);
+    await page.reload();
+    await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, group.theme);
+    const failures = await page.evaluate(({ theme, attrs }) => {
+      const el = document.documentElement;
+      const probe = document.createElement("div");
+      document.body.appendChild(probe);
+      const toRgb = (expr: string): [number, number, number] => {
+        probe.style.color = "";
+        probe.style.color = expr;
+        const m = getComputedStyle(probe).color.match(/[\d.]+/g);
+        return m ? [Number(m[0]), Number(m[1]), Number(m[2])] : [0, 0, 0];
+      };
+      const lum = ([r, g, b]: [number, number, number]) => {
+        const f = (c: number) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      const ratio = (a: string, b: string) => {
+        const la = lum(toRgb(a)), lb = lum(toRgb(b));
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+      };
+      const bad: string[] = [];
+      try {
+        for (const mode of ["dark", "light"] as const) {
+          el.dataset.mode = mode;
+          for (const attr of attrs) {
+            for (const a of ["data-theme-accent", "data-theme-ink", "data-theme-tone", "data-theme-signal"]) el.removeAttribute(a);
+            if (attr) el.setAttribute(attr[0], attr[1]);
+            const checks = {
+              good: ratio("var(--good)", "var(--dialog-bg)"),
+              warn: ratio("var(--warn)", "var(--dialog-bg)"),
+              danger: ratio("var(--danger)", "var(--dialog-bg)"),
+              primaryBtn: ratio("var(--on-accent)", "var(--accent)"),
+            };
+            const tag = `${theme}/${mode}${attr ? `[${attr[1]}]` : ""}`;
+            for (const [k, r] of Object.entries(checks)) if (r < 4.5) bad.push(`${tag}.${k}=${r.toFixed(2)}`);
+          }
+        }
+      } finally {
+        probe.remove();
+      }
+      return bad;
+    }, group);
+    contrastFailures.push(...failures);
+  }
+  assert.deepEqual(contrastFailures, [], `WCAG AA (>=4.5:1) contrast failures: ${contrastFailures.join(", ")}`);
+  assert.deepEqual(await getCsp(), []);
+  assertNoErrors();
 });
 
 test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external trial keep/auto-revert, and 300ms hidden-UI sentinel", async (t) => {
@@ -290,11 +355,7 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   assert.equal(await page.evaluate(() => localStorage.getItem("appearance")), null);
 
   // Layer 2: 5x quick Escape outside text inputs triggers Safe Mode; 5x Escape inside a textarea does NOT!
-  const game = (await (await fetch(`${srv.url}/games`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story" }),
-  })).json()) as { id: string };
+  const game = await createStoryGame(srv.url);
   await page.goto(`${srv.url}/#/${encodeURIComponent(game.id)}`);
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
 
@@ -580,11 +641,7 @@ test("Settings dirty close/tab guards, SecretInput visibility toggle, DataTab re
   await dialog.waitFor({ state: "detached" });
 
   // 3. GameSettingsSheet: stays open after plugin toggle, survives background SSE views.seen tick, and prompts on dirty close!
-  const game = (await (await fetch(`${srv.url}/games`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story" }),
-  })).json()) as { id: string };
+  const game = await createStoryGame(srv.url);
   await page.goto(`${srv.url}/#/${encodeURIComponent(game.id)}`);
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
 
@@ -703,11 +760,7 @@ test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), s
     await styleGate;
     await route.continue();
   }, { times: 1 });
-  const haruka = (await (await fetch(`${srv.url}/games`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "haruka-academy", language: "en", gameplay: "story" }),
-  })).json()) as { id: string };
+  const haruka = await createStoryGame(srv.url, "haruka-academy");
   await page.goto("about:blank");
   await page.goto(`${srv.url}/#/${encodeURIComponent(haruka.id)}`, { waitUntil: "domcontentloaded" });
   await styleSeen;
@@ -726,16 +779,8 @@ test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), s
   );
 
   // #4: GameSettingsSheet dirty leave guard covers BOTH save switch and branch switch.
-  const s1 = (await (await fetch(`${srv.url}/games`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story" }),
-  })).json()) as { id: string };
-  const s2 = (await (await fetch(`${srv.url}/games`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story" }),
-  })).json()) as { id: string };
+  const s1 = await createStoryGame(srv.url);
+  const s2 = await createStoryGame(srv.url);
   await fetch(`${srv.url}/games/${encodeURIComponent(s1.id)}/call`, {
     method: "POST",
     headers: { "content-type": "application/json" },

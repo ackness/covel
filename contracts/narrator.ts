@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, main, view, type BlockInput, type Ctx, type Place } from "#kernel";
+import { activity } from "./activity.ts";
 import { after } from "./after.ts";
 import { buildCompactedMessages, compactAtSchema, maybeCompactTalk, summaryPanelBlocks, summarySchema } from "./compaction.ts";
 import { diffFacts, facts } from "./facts.ts";
@@ -8,6 +9,14 @@ import { messageSchema, model, type Message } from "./model.ts";
 import { handleOpeningPick, handleOpeningRespond, handleOpeningTakeOver, opening, openingFocusIfAwaiting, openingsSchema, seedProseOpening, type Opening } from "./opening.ts";
 import { plot } from "./plot.ts";
 import { review, runTurnHooks } from "./review.ts";
+
+export const standardStyleFields = {
+  openings: openingsSchema,
+  perspective: z.enum(["default", "first", "second", "third", "omniscient"]).default("default").describe("Narrative point of view; default keeps the world's own style").meta({ player: true }),
+  length: z.enum(["short", "medium", "long"]).default("medium").describe("Preferred length of each story passage").meta({ player: true }),
+  note: z.string().max(400).default("").describe("Optional author's note guiding tone or focus for upcoming passages").meta({ player: true }),
+  compactAt: compactAtSchema,
+};
 
 export const standardNarratorUses = {
   model,
@@ -128,6 +137,9 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
     })
     .provide(opening, {
       pick: ({ id }, ctx) => handleOpeningPick(openCtx(ctx), id, (o) => seedProseOpening(ctx, systemOf(ctx), o, (n) => learn(ctx, n, ""))),
+    })
+    .provide(activity, {
+      locked: async (_, ctx) => ((await ctx.state.get("awaitingOpening")) ? { locked: true, reason: "Choose an opening first" } : { locked: false }),
     })
     .provide(history, talkHistoryMethods())
     .provide(view, {

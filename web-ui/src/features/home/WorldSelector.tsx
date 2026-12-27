@@ -62,14 +62,14 @@ export function WorldSelector({
                 data-world-id={item.id}
                 onClick={() => onSelect(item.id)}
                 className={cn(
-                  "covel-world-card group/card flex cursor-pointer flex-col gap-2 text-start transition-[transform,opacity] duration-[var(--dur-fast)] ease-[var(--ease-out)] active:scale-[0.985]",
+                  "covel-world-card group/card relative flex cursor-pointer flex-col gap-1.5 text-start transition-[transform,opacity] duration-[var(--dur-fast)] ease-[var(--ease-out)] active:scale-[0.985]",
                   !selected && "opacity-85 hover:opacity-100",
                 )}
               >
                 <div
                   data-slot="world-card-media"
                   className={cn(
-                    "relative aspect-[16/10] w-full overflow-hidden rounded-md bg-secondary transition-[box-shadow,border-color] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+                    "relative aspect-[16/9] w-full overflow-hidden rounded-[var(--radius)] bg-secondary transition-[box-shadow,border-color] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
                     selected
                       ? "ring-2 ring-primary ring-offset-2 ring-offset-background shadow-[var(--shadow-md)]"
                       : "ring-1 ring-border/75 group-hover/card:ring-input",
@@ -90,6 +90,7 @@ export function WorldSelector({
                       <span className="covel-tabular text-xs font-medium text-muted-foreground">{item.id}</span>
                     </div>
                   )}
+                  <div aria-hidden="true" className="covel-world-card-scrim pointer-events-none absolute inset-x-0 bottom-0 h-3/5" />
                   <div className="absolute end-2 top-2 flex items-center gap-1">
                     {item.editable ? (
                       <Badge variant="secondary" className="bg-popover/90 backdrop-blur-xs">
@@ -116,7 +117,7 @@ export function WorldSelector({
                   data-slot="world-card-label"
                   className={cn(
                     "line-clamp-1 px-0.5 text-sm tracking-tight transition-colors",
-                    selected ? "font-semibold text-foreground" : "font-medium text-muted-foreground group-hover/card:text-foreground",
+                    selected ? "font-semibold" : "font-medium",
                   )}
                 >
                   {item.title}

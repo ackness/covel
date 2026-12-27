@@ -118,6 +118,8 @@
       {
         "id": "force-chain-bar",
         "label": "用员工钥匙顶住门缝，合力撬脱施工铁链",
+        "if": { "walkers": ["抵达渡线室"] },
+        "needsItem": "staff-key",
         "tell": "你和同伴借着员工钥匙发力，把施工铁链从外推杆上别脱；铁门推开，干冷的街面夜风迎面扑来。",
         "rewards": [
           { "value": "evacuation", "to": "脱困上街" },

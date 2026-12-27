@@ -40,19 +40,33 @@ export function assertRealPacksDir(packsDir: string, create = false): string {
   return root;
 }
 
-/** True iff folder is a user-owned pure-data world pack inside packsDir whose every file can be saved losslessly. */
-export function isEditableWorldPack(folder: string, packsDir?: string): boolean {
-  if (!packsDir) return false;
+/** True iff folder is a non-symlink direct child directory inside non-symlink packsDir. */
+export function isRegularPackSubdir(folder: string, packsDir?: string): string | null {
+  if (!packsDir) return null;
   try {
     const root = resolve(packsDir), full = resolve(folder);
-    if (dirname(full) !== root || lstatSync(root).isSymbolicLink() || lstatSync(full).isSymbolicLink() || !lstatSync(full).isDirectory()) return false;
+    return dirname(full) === root && !lstatSync(root).isSymbolicLink() && !lstatSync(full).isSymbolicLink() && lstatSync(full).isDirectory() ? full : null;
+  } catch { return null; }
+}
+
+/** True iff every entry in a flat pack directory is a regular non-symlink file accepted by allow(). */
+export function isFlatPackFiles(dir: string, entries: readonly string[], allow: (name: string) => boolean): boolean {
+  for (const name of entries) {
+    if (!allow(name)) return false;
+    const st = lstatSync(join(dir, name));
+    if (st.isSymbolicLink() || !st.isFile()) return false;
+  }
+  return true;
+}
+
+/** True iff folder is a user-owned pure-data world pack inside packsDir whose every file can be saved losslessly. */
+export function isEditableWorldPack(folder: string, packsDir?: string): boolean {
+  const full = isRegularPackSubdir(folder, packsDir);
+  if (!full) return false;
+  try {
     const entries = readdirSync(full);
     if (!entries.includes("world.json") || entries.includes("plugin.json")) return false;
-    for (const name of entries) {
-      if (CODE_FILE.test(name) || (name !== "world.json" && !DATA_FILE.test(name) && !SAFE_STATIC.test(name))) return false;
-      const st = lstatSync(join(full, name));
-      if (st.isSymbolicLink() || !st.isFile()) return false;
-    }
+    if (!isFlatPackFiles(full, entries, (n) => !CODE_FILE.test(n) && (n === "world.json" || DATA_FILE.test(n) || SAFE_STATIC.test(n)))) return false;
     return !("extends" in parseJson(readFileSync(join(full, "world.json"), "utf8"), "world.json"));
   } catch { return false; }
 }

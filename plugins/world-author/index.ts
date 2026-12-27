@@ -15,6 +15,7 @@ export const worldManifestSchema = z.strictObject({
   theme: slugSchema.optional(),
   themeSettings: z.record(z.string(), z.union([z.boolean(), z.number().finite(), z.string()])).optional(),
   cover: z.string().regex(/^[\w-]+(?:\.[\w-]+)*\.(?:webp|png|jpg)$/).optional(),
+  cast: z.array(z.strictObject({ name: z.record(z.string().min(1), z.string().min(1)), image: z.string().regex(/^[\w-]+(?:\.[\w-]+)*\.(?:webp|png|jpg)$/) })).max(8).optional(),
   style: z.string().regex(/^[\w-]+(?:\.[\w-]+)*\.css$/).optional(),
   main: z.string().min(1),
   first: z.string().min(1).optional(),

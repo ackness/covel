@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { postApi, statusOf, withLanguage, type Start, type WorldEditorState, type WorldInfo } from "@/api/client.ts";
 import { ActionBar } from "@/components/ActionBar.tsx";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
+import { ExtraPluginList } from "@/components/patterns.tsx";
 import { SchemaForm } from "@/components/SchemaForm.tsx";
 import type { SchemaFormHandle } from "@/components/schema-form-types.ts";
 import { SegmentedControl } from "@/components/SegmentedControl.tsx";
@@ -17,7 +18,6 @@ import {
 import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { SelectField } from "@/components/ui/select.tsx";
-import { Switch } from "@/components/ui/switch.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
 import { cn } from "@/lib/utils";
@@ -611,36 +611,14 @@ export default function WorldEditorDialog({
                   ))}
                 </div>
 
-                {extraPlugins.length > 0 ? (
-                  <fieldset className="space-y-2 border-0 p-0">
-                    <legend className="text-xs font-medium text-muted-foreground">{t("extra_plugins")}</legend>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {extraPlugins.map((plugin) => {
-                        const enabled = chosenPlugins.has(plugin.id);
-                        return (
-                          <label
-                            key={plugin.id}
-                            title={plugin.summary}
-                            className={cn(
-                              "flex cursor-pointer items-center justify-between gap-2 rounded-sm border px-3 py-2 text-xs transition-colors",
-                              enabled
-                                ? "border-primary/40 bg-primary/8 text-foreground"
-                                : "border-border bg-secondary/40 text-muted-foreground hover:border-input hover:text-foreground",
-                            )}
-                          >
-                            <span className="truncate font-medium">{plugin.title}</span>
-                            <Switch
-                              checked={enabled}
-                              disabled={busyAction !== null}
-                              onCheckedChange={(v) => handleExtraToggle(plugin.id, v)}
-                              aria-label={plugin.title}
-                            />
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </fieldset>
-                ) : null}
+                <ExtraPluginList
+                  legend={t("extra_plugins")}
+                  plugins={extraPlugins}
+                  selected={chosenPlugins}
+                  disabled={busyAction !== null}
+                  onToggle={handleExtraToggle}
+                  gridClassName="sm:grid-cols-2 lg:grid-cols-3"
+                />
               </TabsContent>
 
               <TabsContent value="plugins" forceMount className={cn("mt-0 space-y-3", tab !== "plugins" && "hidden")}>

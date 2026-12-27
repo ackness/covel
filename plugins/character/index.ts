@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { definePlugin, every, fail, kernel, main, view, type BlockInput, type Ctx } from "#kernel";
+import { activity } from "#contracts/activity";
 import { changes } from "#contracts/changes";
 import { character } from "#contracts/character";
 import { facts } from "#contracts/facts";
@@ -15,7 +16,7 @@ const optionSchema = z.strictObject({
   tell: z.string().default("").describe("More, only for the narrator"),
   items: z.array(z.strictObject({ name: z.string(), about: z.string().default(""), count: z.int().min(1).default(1) })).default([]).describe("Belongings gained when chosen"),
 });
-const questionSchema = z.strictObject({ id: z.string(), title: z.string(), options: z.array(optionSchema).min(1) });
+const questionSchema = z.strictObject({ id: z.string(), title: z.string(), options: z.array(optionSchema).min(1).max(100) });
 const safeFieldId = z.string().min(1).max(32).refine((k) => !(k in {}) && k !== "prototype", "unsafe field id");
 const profileFieldSchema = z.strictObject({
   id: safeFieldId,
@@ -189,6 +190,14 @@ export default definePlugin({ id: "official.character", uses, state, settings })
     attributes: async (_, ctx) => {
       const { attributes, scores } = await current(ctx);
       return attributes.map((a) => ({ id: a.id, name: a.name, value: scores[a.id]!, mod: attributeMod(a, scores[a.id]!), min: a.min, max: a.max, kinds: a.kinds }));
+    },
+  })
+  .provide(activity, {
+    async locked(_, ctx) {
+      const { asked, open, buying, words } = await current(ctx);
+      return asked && (open || buying || words === null)
+        ? { locked: true, reason: "Finish character creation first" }
+        : { locked: false };
     },
   })
   .provide(values, {

@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { definePlugin, every, fail, kernel, main, view, type Block, type Ctx, type Text } from "#kernel";
+import { activity, requireUnlocked } from "#contracts/activity";
 import { character } from "#contracts/character";
 import { combat, conditionSchema, encounter, onHitSchema } from "#contracts/combat";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
 import { diceSchema, items, parseDice } from "#contracts/items";
 import { time } from "#contracts/time";
+import { readValues, values } from "#contracts/values";
 
 const ID = "official.combat-dnd";
 const PLAYER_HP = 20;
@@ -24,6 +26,8 @@ const settings = z.strictObject({
   parleyAttr: z.string().trim().min(1).default("presence"),
   hitDie: diceSchema.default("1d8"), hitDice: z.int().min(1).max(20).default(2),
   proficiency: z.int().min(0).max(6).default(2), downed: z.string().default(""),
+  shortRestParts: z.int().min(0).max(4).default(0).describe("Optional time parts advanced by a short rest"),
+  restPlaces: z.array(z.string().trim().min(1)).default([]).describe("Optional scene place ids where a player long rest is allowed"),
 });
 
 const activeFoeSchema = z.object({
@@ -38,7 +42,7 @@ const fightSchema = z.object({
   conditions: z.array(z.object({ name: conditionSchema, rounds: z.int().min(1) })).default([]),
 });
 
-const uses = { kernel, health: every(health), items: every(items), character: every(character), time: every(time) };
+const uses = { kernel, health: every(health), items: every(items), character: every(character), time: every(time), providers: every(values), activities: every(activity) };
 const state = {
   fight: fightSchema.nullable().default(null),
   hitDice: z.int().min(0).nullable().default(null),
@@ -190,8 +194,24 @@ async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", ta
   return null;
 }
 
+async function canLongRestHere(ctx: C): Promise<boolean> {
+  if (ctx.settings.restPlaces.length === 0) return true;
+  const place = (await readValues(ctx.use.providers)).get("place");
+  return typeof place === "string" && ctx.settings.restPlaces.some((p) => same(p, place));
+}
+
+async function advanceParts(ctx: C, count: number): Promise<void> {
+  const clock = ctx.use.time[0];
+  if (!clock || count <= 0) return;
+  const now = await clock.now(null);
+  if (now.parts.length === 0) return;
+  const target = Math.max(0, now.parts.findIndex((p) => same(p, now.part))) + count;
+  await clock.skip({ to: now.parts[target % now.parts.length]!, days: Math.floor(target / now.parts.length) });
+}
+
 async function takeRest(ctx: C, kind: "short" | "long"): Promise<null> {
   if (await ctx.state.get("fight")) throw fail("conflict", "Cannot rest during a fight");
+  if (ctx.caller === "player") await requireUnlocked(ctx.use.activities);
   const maxDice = ctx.settings.hitDice;
   const dice = (await ctx.state.get("hitDice")) ?? maxDice;
   const healthSvc = ctx.use.health[0];
@@ -207,9 +227,12 @@ async function takeRest(ctx: C, kind: "short" | "long"): Promise<null> {
     if (kept) await healthSvc!.set({ now: hpNow + healed });
     await ctx.state.set("hitDice", dice - 1);
     if (cleared.length > 0) await ctx.state.set("conditions", conds.filter((c) => c === "poisoned"));
+    await advanceParts(ctx, ctx.settings.shortRestParts);
     await ctx.show({ type: "text", text: { key: "short_rest", values: { healed, dice: dice - 1, maxDice } } });
     return null;
   }
+  if (ctx.caller === "player" && !(await canLongRestHere(ctx))) throw fail("not_allowed", "Cannot take a long rest here");
+  if ((!kept || hpNow >= kept.max) && dice >= maxDice && conds.length === 0) throw fail("not_allowed", "Nothing to recover");
   const nextDice = Math.min(maxDice, dice + Math.max(1, Math.floor(maxDice / 2)));
   if (kept) await healthSvc!.set({ now: kept.max });
   await ctx.state.set("hitDice", nextDice);
@@ -276,6 +299,9 @@ export default definePlugin({ id: ID, uses, state, settings })
       return null;
     },
   })
+  .provide(activity, {
+    locked: async (_, ctx) => ((await ctx.state.get("fight")) ? { locked: true, reason: "Finish the fight first" } : { locked: false }),
+  })
   .provide(view, {
     async show(_, ctx) {
       const { fight, kept } = await liveFight(ctx);
@@ -311,13 +337,14 @@ export default definePlugin({ id: ID, uses, state, settings })
         { name: { key: "hit_dice" }, value: `${dice}/${ctx.settings.hitDice} (${ctx.settings.hitDie})`, share: dice / ctx.settings.hitDice },
         ...(conds.length > 0 ? [{ name: { key: "conditions" }, value: fmtConds(ctx, conds) }] : []),
       ];
+      const allowLong = await canLongRestHere(ctx);
       const options = [
         ...(dice > 0 && (wounded || conds.some((c) => c !== "poisoned")) ? [{ label: { key: "short_rest_btn" }, call: "encounter@1/rest", input: { kind: "short" } }] : []),
-        { label: { key: "long_rest_btn" }, call: "encounter@1/rest", input: { kind: "long" } },
+        ...(allowLong ? [{ label: { key: "long_rest_btn" }, call: "encounter@1/rest", input: { kind: "long" } }] : []),
       ];
       return [
         { place: "panel" as const, block: { type: "card" as const, title: { key: "recovery" }, rows } },
-        { place: "panel" as const, block: { type: "choices" as const, options } },
+        ...(options.length > 0 ? [{ place: "panel" as const, block: { type: "choices" as const, options } }] : []),
       ];
     },
   });

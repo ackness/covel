@@ -43,6 +43,16 @@ export function characterPluginConflict(plugins: Iterable<string>): string | und
   return undefined;
 }
 
+/** Returns a validation error when mutually exclusive narrator, combat, or character plugins are enabled together. */
+export function pluginSetConflict(plugins: Iterable<string>): string | undefined {
+  const unique = [...new Set(plugins)];
+  const mains = unique.filter((id) => EXCLUSIVE_SLOTS.main.includes(id));
+  if (mains.length > 1) return `Choose only one narrator plugin (${mains.join(", ")})`;
+  const combats = unique.filter((id) => EXCLUSIVE_SLOTS.combat.includes(id));
+  if (combats.length > 1) return `Choose only one combat plugin (${combats.join(", ")})`;
+  return characterPluginConflict(unique);
+}
+
 /** True when enabling `id` conflicts with another already-active player character plugin. */
 export function conflictsWithCharacter(id: string, active: ReadonlySet<string>): boolean {
   return (CHARACTER_PLUGINS as readonly string[]).includes(id) && CHARACTER_PLUGINS.some((other) => other !== id && active.has(other));
@@ -67,12 +77,8 @@ function validatePluginSet(plugins: string[], mainId: string, worldMain: string,
   if (!plugins.includes(mainId)) throw fail("invalid_input", `Main plugin ${mainId} must be enabled`);
   if (mainId !== worldMain && !EXCLUSIVE_SLOTS.main.includes(mainId))
     throw fail("invalid_input", `Unsupported main plugin ${mainId}`);
-  const mains = plugins.filter((id) => EXCLUSIVE_SLOTS.main.includes(id));
-  if (mains.length > 1) throw fail("invalid_input", `Choose only one narrator plugin (${mains.join(", ")})`);
-  const combats = plugins.filter((id) => EXCLUSIVE_SLOTS.combat.includes(id));
-  if (combats.length > 1) throw fail("invalid_input", `Choose only one combat plugin (${combats.join(", ")})`);
-  const charConflict = characterPluginConflict(plugins);
-  if (charConflict) throw fail("invalid_input", charConflict);
+  const conflict = pluginSetConflict(plugins);
+  if (conflict) throw fail("invalid_input", conflict);
   const problem = missing(packs, plugins);
   if (problem) throw fail("not_allowed", problem);
 }

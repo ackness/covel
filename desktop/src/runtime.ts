@@ -598,18 +598,6 @@ export async function stageRuntimeUpdate(options: {
   }
 }
 
-/** Back-compat alias for staging an incremental update. */
-export async function stageIncrementalRuntime(options: {
-  manifest: RuntimeManifest;
-  layerBuffers: Partial<Record<RuntimeLayerName, Buffer>>;
-  reuseSources: Partial<Record<RuntimeLayerName, string>>;
-  runtimeDir: string;
-  repository?: string;
-}): Promise<string> {
-  const slot = await stageRuntimeUpdate({ mode: "incremental", ...options });
-  return join(options.runtimeDir, slot.dir);
-}
-
 /** Safely removes an unused updater-managed slot directory (never symlinks, unmanaged folders, or anything overlapping dataDir). */
 function removeManagedSlotDir(runtimeDir: string, dirName: string, dataDir?: string): void {
   const full = join(runtimeDir, dirName);

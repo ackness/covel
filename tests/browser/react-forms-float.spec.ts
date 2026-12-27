@@ -88,42 +88,39 @@ test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, R
   const asideBox = await aside.boundingBox();
   assert.ok(asideBox && asideBox.width <= 245, `expected narrow 240px sidebar, got ${asideBox?.width}`);
 
-  // Test inline lore SearchField form, hotkey isolation (typing "1" inside form does not fire shortcuts), & Clear button at 240px width.
+  // Codex, Values & Rules, and Checks stay clean & read-only by default at 240px width (zero filter/sheet/check forms).
   await aside.getByRole("tab", { name: "Codex" }).click();
-  const loreForm = aside.locator("[data-slot='form-block'][data-plugin='official.lore']");
-  await loreForm.waitFor({ state: "visible" });
-  const searchInput = loreForm.locator("[data-slot='search-field'] input");
-  await searchInput.click();
-  await page.keyboard.type("Greyreed 1");
-  assert.equal(await searchInput.inputValue(), "Greyreed 1", "typing digits inside form input must not trigger choice hotkeys");
-  await searchInput.fill("Greyreed");
-  await loreForm.locator("[data-slot='form-submit']").click();
-  await waitForState(page, "idle");
-  await assertNoOverflow(page, "lantern-barrow 240px lore filter");
-  await loreForm.locator("[data-slot='form-clear']").click();
-  await waitForState(page, "idle");
+  assert.equal(await aside.locator("[data-slot='form-block'][data-plugin='official.lore']").count(), 0);
+  await assertNoOverflow(page, "lantern-barrow 240px codex");
 
-  // Test sheet value inline form dirty check & checks inline form at 240px width.
-  await aside.getByRole("tab", { name: "State" }).click();
-  const sheetForm = aside.locator("[data-slot='form-block'][data-plugin='official.sheet']").first();
-  if ((await sheetForm.count()) > 0) {
-    assert.equal(await sheetForm.locator("[data-slot='form-submit']").isDisabled(), true, "unchanged sheet form disables Apply");
-    await sheetForm.locator("[data-slot='number-stepper'] button").last().click();
-    assert.equal(await sheetForm.locator("[data-slot='form-submit']").isDisabled(), false);
-  }
+  await aside.getByRole("tab", { name: "Values & Rules" }).click();
+  assert.equal(await aside.locator("[data-slot='form-block'][data-plugin='official.sheet']").count(), 0);
+
   await aside.getByRole("tab", { name: "Checks" }).click();
-  await aside.locator("[data-slot='form-block'][data-plugin='official.checks']").first().waitFor({ state: "visible" });
-  await assertNoOverflow(page, "lantern-barrow 240px checks forms");
+  await aside.getByRole("heading", { name: "Check rules" }).waitFor({ state: "visible" });
+  assert.equal(await aside.locator("[data-slot='form-block'][data-plugin='official.checks']").count(), 0);
+  assert.equal(await aside.locator(".side-body button").count(), 0);
+  await assertNoOverflow(page, "lantern-barrow 240px checks");
 
-  // Regression #5: typing a draft in Custom check Action survives SSE prepending the first Check log card.
-  const actionInput = aside.locator("[data-slot='form-block'][data-plugin='official.checks'] [data-field='what'] input");
-  await actionInput.fill("Force the bronze lock");
-  await aside.getByRole("button", { name: "Roll 1d20" }).click();
+  // Test compact Bag inline forms, hotkey isolation, & Regression #5 (draft survives SSE prepending Equipped card).
+  await aside.getByRole("tab", { name: "Bag" }).click();
+  await aside.locator("[data-slot='form-block'][data-plugin='official.items']").first().waitFor({ state: "visible" });
+  await assertNoOverflow(page, "lantern-barrow 240px bag forms");
+  for (let i = 0; i < 3; i++) {
+    await aside.getByRole("button", { name: /^Unequip / }).first().click();
+    await waitForState(page, "idle");
+  }
+  assert.equal(await aside.getByRole("heading", { name: "Equipped" }).count(), 0);
+  const buyCount = aside.locator("[data-slot='form-block'][data-plugin='official.items']").last().locator("input[type='number']");
+  await buyCount.click();
+  await buyCount.fill("7");
+  assert.equal(await buyCount.inputValue(), "7", "typing digits inside form input must not trigger choice hotkeys");
+  await aside.getByRole("button", { name: "Equip Shortsword" }).click();
   await waitForState(page, "idle");
-  await aside.getByRole("heading", { name: "Check log (1)" }).waitFor({ state: "visible" });
+  await aside.getByRole("heading", { name: "Equipped" }).waitFor({ state: "visible" });
   assert.equal(
-    await actionInput.inputValue(),
-    "Force the bronze lock",
+    await buyCount.inputValue(),
+    "7",
     "SSE prepending a card must not shift FormBlock keys and wipe an in-progress draft",
   );
 

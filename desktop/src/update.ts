@@ -1,9 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname } from "node:path";
 import {
   normalizeUpdateChannelConfig,
   readUpdateChannelConfig,
@@ -48,78 +46,6 @@ const MAX_MANIFEST_BYTES = 256 * 1024;
 const MAX_SIG_BYTES = 4 * 1024;
 const MAX_REDIRECTS = 5;
 
-export function shouldNotifyUpdate(currentVersion: string, latestVersion: string, ignoredVersion: unknown): boolean {
-  const latest = normalizeVersion(latestVersion);
-  const current = normalizeVersion(currentVersion);
-  if (!latest || !current) return false;
-  if (typeof ignoredVersion === "string" && normalizeVersion(ignoredVersion) === latest) return false;
-  return compareVersions(latest, current) === 1;
-}
-
-export function readIgnoredVersion(stateFile: string): string | null {
-  if (!existsSync(stateFile)) return null;
-  try {
-    const data = JSON.parse(readFileSync(stateFile, "utf8")) as { ignoredVersion?: unknown };
-    return typeof data.ignoredVersion === "string" ? data.ignoredVersion : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeIgnoredVersion(stateFile: string, version: string): void {
-  const normalized = normalizeVersion(version);
-  if (!normalized) return;
-  mkdirSync(dirname(stateFile), { recursive: true });
-  writeFileSync(stateFile, JSON.stringify({ ignoredVersion: normalized }, null, 2) + "\n", "utf8");
-}
-
-export type UpdateNotice = {
-  version: string;
-  url: string;
-};
-
-export type CheckUpdateOptions = {
-  currentVersion: string;
-  stateFile: string;
-  fetchImpl?: typeof fetch;
-  env?: NodeJS.ProcessEnv;
-  timeoutMs?: number;
-};
-
-/** Best-effort check against GitHub Releases. Never throws and never downloads binaries. */
-export async function checkForUpdate(options: CheckUpdateOptions): Promise<UpdateNotice | null> {
-  const env = options.env ?? process.env;
-  if (env.COVEL_NO_UPDATE_CHECK === "1") return null;
-
-  const fetcher = options.fetchImpl ?? fetch;
-  try {
-    const response = await fetcher(RELEASES_API_URL, {
-      headers: { accept: "application/vnd.github+json", "user-agent": `Covel/${options.currentVersion}` },
-      signal: AbortSignal.timeout(options.timeoutMs ?? 5000),
-    });
-    if (!response.ok) return null;
-    const payload = (await response.json()) as {
-      tag_name?: unknown;
-      html_url?: unknown;
-      draft?: unknown;
-      prerelease?: unknown;
-    };
-    if (payload.draft === true || payload.prerelease === true) return null;
-    if (typeof payload.tag_name !== "string") return null;
-    const version = normalizeVersion(payload.tag_name);
-    if (!version) return null;
-
-    const ignored = readIgnoredVersion(options.stateFile);
-    if (!shouldNotifyUpdate(options.currentVersion, version, ignored)) return null;
-
-    const rawUrl = typeof payload.html_url === "string" ? payload.html_url : "";
-    const url = rawUrl.startsWith(ALLOWED_RELEASE_PREFIX) ? rawUrl : RELEASES_PAGE_URL;
-    return { version, url };
-  } catch {
-    return null;
-  }
-}
-
 export type DesktopUpdateStatus = {
   channel: UpdateSource;
   customUrl?: string;
@@ -135,6 +61,7 @@ export type DesktopUpdateStatus = {
   canApplyFull?: boolean;
   requiresShellUpgrade?: boolean;
   downloadBytes?: number;
+  downloadedBytes?: number;
   fullBytes?: number;
   reusedLayers?: RuntimeLayerName[];
   appliedMode?: RuntimeUpdateMode;
@@ -173,7 +100,7 @@ export type DesktopUpdaterOptions = {
   timeoutMs?: number;
 };
 
-async function readBoundedBytes(response: Response, maxBytes: number): Promise<Buffer> {
+async function readBoundedBytes(response: Response, maxBytes: number, progress?: (bytes: number) => void): Promise<Buffer> {
   const lenHeader = response.headers.get("content-length");
   if (lenHeader && /^\d+$/.test(lenHeader) && Number(lenHeader) > maxBytes) {
     throw new Error(`Download exceeds maximum allowed size (${maxBytes} bytes)`);
@@ -189,6 +116,7 @@ async function readBoundedBytes(response: Response, maxBytes: number): Promise<B
       if (!value) continue;
       total += value.byteLength;
       if (total > maxBytes) throw new Error(`Download exceeds maximum allowed size (${maxBytes} bytes)`);
+      progress?.(value.byteLength);
       chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
     }
   } finally {
@@ -205,6 +133,7 @@ async function fetchVerifiedAsset(
     fetcher: typeof fetch;
     userAgent: string;
     maxBytes: number;
+    progress?: (bytes: number) => void;
     timeoutMs: number;
     allowedAssetPrefix: string;
     allowedRedirectHosts: ReadonlySet<string>;
@@ -241,7 +170,7 @@ async function fetchVerifiedAsset(
       continue;
     }
     if (!res.ok) throw new Error(`Release asset download failed (HTTP ${res.status})`);
-    return readBoundedBytes(res, options.maxBytes);
+    return readBoundedBytes(res, options.maxBytes, options.progress);
   }
   throw new Error("Release asset download exceeded redirect limit");
 }
@@ -425,6 +354,36 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
     current = { ...prev, channel: myChannel.source, ...(myChannel.customUrl ? { customUrl: myChannel.customUrl } : {}), state: "checking", error: undefined };
     const checkedAt = new Date().toISOString();
 
+    const finalizeCheck = (
+      latestVersion: string,
+      latestCommit: string | undefined,
+      releaseUrl: string,
+      checkedResult: { verified?: VerifiedUpdatePlan; requiresShellUpgrade?: boolean; error?: string },
+      keepStagedWhenCurrent: boolean,
+    ): DesktopUpdateStatus => {
+      const newer = isNewerBuild(latestVersion, latestCommit, active.version, active.commit);
+      const allowTarget = isAllowedRuntimeTarget(latestVersion, active.version);
+      const plan = allowTarget ? (checkedResult.verified ?? null) : null;
+      const canInc = Boolean(newer && plan && plan.plan.missingLayers.every((l) => Boolean(plan.assetUrls[l])));
+      const canFull = Boolean(allowTarget && plan && (plan.fullAssetUrl || RUNTIME_LAYERS.every((l) => Boolean(plan.assetUrls[l]))));
+      if (!newer && keepStagedWhenCurrent) {
+        if (myEpoch !== epoch) return current;
+        if (syncStagedIfReady()) return current;
+        return commitIfCurrent({
+          ...baseStatus(), state: "up_to_date", latestVersion, ...(latestCommit ? { latestCommit } : {}), releaseUrl,
+          canApply: false, canApplyFull: canFull, ...(plan ? { fullBytes: plan.plan.fullBytes } : {}), checkedAt,
+        }, plan);
+      }
+      return commitIfCurrent({
+        ...baseStatus(), state: newer ? "available" : "up_to_date", latestVersion, ...(latestCommit ? { latestCommit } : {}), releaseUrl,
+        canApply: canInc, canApplyFull: canFull,
+        ...(checkedResult.requiresShellUpgrade ? { requiresShellUpgrade: true } : {}),
+        ...(plan ? { downloadBytes: plan.plan.downloadBytes, fullBytes: plan.plan.fullBytes, reusedLayers: plan.plan.reusedLayers } : {}),
+        ...(checkedResult.error ? { error: checkedResult.error } : {}),
+        checkedAt,
+      }, plan);
+    };
+
     try {
       if (myChannel.source === "custom") {
         const baseUrl = myChannel.customUrl;
@@ -487,25 +446,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
         ) {
           return commitIfCurrent({ ...baseStatus(), state: "ready", latestVersion: manifest.version, latestCommit: manifest.commit, releaseUrl, checkedAt }, null);
         }
-
-        const newer = isNewerBuild(manifest.version, manifest.commit, active.version, active.commit);
-        const allowTarget = isAllowedRuntimeTarget(manifest.version, active.version);
-        const plan = allowTarget ? (checked.verified ?? null) : null;
-        const canInc = Boolean(newer && plan && plan.plan.missingLayers.every((l) => Boolean(plan.assetUrls[l])));
-        const canFull = Boolean(allowTarget && plan && (plan.fullAssetUrl || RUNTIME_LAYERS.every((l) => Boolean(plan.assetUrls[l]))));
-        return commitIfCurrent({
-          ...baseStatus(),
-          state: newer ? "available" : "up_to_date",
-          latestVersion: manifest.version,
-          latestCommit: manifest.commit,
-          releaseUrl,
-          canApply: canInc,
-          canApplyFull: canFull,
-          ...(checked.requiresShellUpgrade ? { requiresShellUpgrade: true } : {}),
-          ...(plan ? { downloadBytes: plan.plan.downloadBytes, fullBytes: plan.plan.fullBytes, reusedLayers: plan.plan.reusedLayers } : {}),
-          ...(checked.error ? { error: checked.error } : {}),
-          checkedAt,
-        }, plan);
+        return finalizeCheck(manifest.version, manifest.commit, releaseUrl, checked, false);
       }
 
       // GitHub Releases channel
@@ -576,43 +517,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
         return commitIfCurrent({ ...baseStatus(), state: "ready", latestVersion, ...(latestCommit ? { latestCommit } : {}), releaseUrl, checkedAt }, null);
       }
 
-      const newer = isNewerBuild(latestVersion, latestCommit, active.version, active.commit);
-      const allowTarget = isAllowedRuntimeTarget(latestVersion, active.version);
-      const plan = allowTarget ? (checked.verified ?? null) : null;
-      const canInc = Boolean(newer && plan && plan.plan.missingLayers.every((l) => Boolean(plan.assetUrls[l])));
-      const canFull = Boolean(allowTarget && plan && (plan.fullAssetUrl || RUNTIME_LAYERS.every((l) => Boolean(plan.assetUrls[l]))));
-
-      if (!newer) {
-        if (myEpoch !== epoch) return current;
-        if (!syncStagedIfReady()) {
-          return commitIfCurrent({
-            ...baseStatus(),
-            state: "up_to_date",
-            latestVersion,
-            ...(latestCommit ? { latestCommit } : {}),
-            releaseUrl,
-            canApply: false,
-            canApplyFull: canFull,
-            ...(plan ? { fullBytes: plan.plan.fullBytes } : {}),
-            checkedAt,
-          }, plan);
-        }
-        return current;
-      }
-
-      return commitIfCurrent({
-        ...baseStatus(),
-        state: "available",
-        latestVersion,
-        ...(latestCommit ? { latestCommit } : {}),
-        releaseUrl,
-        canApply: canInc,
-        canApplyFull: canFull,
-        ...(checked.requiresShellUpgrade ? { requiresShellUpgrade: true } : {}),
-        ...(plan ? { downloadBytes: plan.plan.downloadBytes, fullBytes: plan.plan.fullBytes, reusedLayers: plan.plan.reusedLayers } : {}),
-        ...(checked.error ? { error: checked.error } : {}),
-        checkedAt,
-      }, plan);
+      return finalizeCheck(latestVersion, latestCommit, releaseUrl, checked, true);
     } catch (error) {
       if (myEpoch !== epoch) return current;
       current = {
@@ -630,7 +535,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
       return { ...current, state: "error", error: "No verified update is available to apply." };
     }
     const planSnapshot = verifiedPlan;
-    current = { ...current, state: "downloading", appliedMode: mode, error: undefined };
+    current = { ...current, state: "downloading", downloadedBytes: 0, appliedMode: mode, error: undefined };
 
     try {
       if (!verifyManifestSignature(planSnapshot.manifestBytes, planSnapshot.sigText, publicKey)) {
@@ -640,6 +545,7 @@ export function createDesktopUpdater(options: DesktopUpdaterOptions): DesktopUpd
         fetcher,
         userAgent: `Covel/${active.version}`,
         timeoutMs: Math.max(timeoutMs, 60_000),
+        progress: (bytes: number) => { current.downloadedBytes = (current.downloadedBytes ?? 0) + bytes; },
         allowedAssetPrefix: planSnapshot.allowedAssetPrefix,
         allowedRedirectHosts: planSnapshot.allowedRedirectHosts,
         pinRedirectOrigin: planSnapshot.pinRedirectOrigin,

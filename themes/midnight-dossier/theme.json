@@ -38,7 +38,7 @@
         "ja": "背景キャンバスに控えめな方眼グリッドを重ねます。",
         "ru": "Накладывает тонкую техническую сетку на фон."
       },
-      "default": true,
+      "default": false,
       "attr": "data-theme-grid"
     },
     "cornerStyle": {

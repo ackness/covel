@@ -7,5 +7,5 @@
   { "id": "mirelle-voss", "name": "Mirelle Voss", "kind": "person", "aliases": ["Mirelle"], "about": "Innkeeper of the Crooked Antler." },
   { "id": "aldous-penn", "name": "Reeve Aldous Penn", "kind": "person", "aliases": ["Penn"], "about": "Greyreed's anxious village reeve." },
   { "id": "keeper-ysolde", "name": "Lampkeeper Ysolde", "kind": "person", "aliases": ["Ysolde"], "about": "Missing keeper of the hilltop beacon." },
-  { "id": "corvin-ashe", "name": "Corvin Ashe", "kind": "person", "aliases": ["Corvin"], "about": "Capital scholar who secretly unsealed the barrow.", "hidden": true }
+  { "id": "corvin-ashe", "name": "Corvin Ashe", "kind": "person", "aliases": ["Corvin"], "about": "Capital scholar who quietly checked out of the Crooked Antler three days ago.", "hidden": true }
 ]

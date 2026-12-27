@@ -2,6 +2,7 @@ import type { Json } from "#kernel";
 import { ChevronDown, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { Start, WorldInfo } from "@/api/client.ts";
+import { ExtraPluginList } from "@/components/patterns.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
@@ -297,35 +298,13 @@ export function GettingReady({
             </fieldset>
           ) : null}
 
-          {extraPlugins.length > 0 ? (
-            <fieldset className="space-y-2 border-0 p-0">
-              <legend className="text-xs font-medium text-muted-foreground">{t("extra_plugins")}</legend>
-              <div className="grid grid-cols-1 gap-2 @sm/ready:grid-cols-2 @2xl/ready:grid-cols-3">
-                {extraPlugins.map((plugin) => {
-                  const enabled = chosenPlugins.has(plugin.id);
-                  return (
-                    <label
-                      key={plugin.id}
-                      title={plugin.summary}
-                      className={cn(
-                        "flex cursor-pointer items-center justify-between gap-2 rounded-sm border px-3 py-2 text-xs transition-colors",
-                        enabled
-                          ? "border-primary/40 bg-primary/8 text-foreground"
-                          : "border-border bg-secondary/40 text-muted-foreground hover:border-input hover:text-foreground",
-                      )}
-                    >
-                      <span className="truncate font-medium">{plugin.title}</span>
-                      <Switch
-                        checked={enabled}
-                        onCheckedChange={(v) => handleExtraToggle(plugin.id, v)}
-                        aria-label={plugin.title}
-                      />
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
-          ) : null}
+          <ExtraPluginList
+            legend={t("extra_plugins")}
+            plugins={extraPlugins}
+            selected={chosenPlugins}
+            onToggle={handleExtraToggle}
+            gridClassName="@sm/ready:grid-cols-2 @2xl/ready:grid-cols-3"
+          />
 
           {hasAnyChange ? (
             <div className="flex justify-end pt-1">

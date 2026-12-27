@@ -229,6 +229,7 @@ jobs:
             "Covel-electron-${version}-win-x64-portable.exe"
             "Covel-electron-${version}-win-x64.exe"
             "Covel-electron-${version}-win-x64.zip"
+            "covel-changelog.json"
             "covel-runtime-manifest.json"
             "covel-runtime-code-${version}.tar.gz"
             "covel-runtime-full-${version}.tar.gz"
@@ -239,7 +240,7 @@ jobs:
           (
             cd release-electron
             shopt -s nullglob
-            sum_files=(*.dmg *.zip *.exe covel-runtime-*.tar.gz covel-runtime-manifest.json)
+            sum_files=(*.dmg *.zip *.exe covel-runtime-*.tar.gz covel-runtime-manifest.json covel-changelog.json)
             if [[ -f covel-runtime-manifest.json.sig ]]; then
               sum_files+=(covel-runtime-manifest.json.sig)
             fi
@@ -255,6 +256,7 @@ jobs:
             release-electron/*.zip
             release-electron/*.exe
             release-electron/covel-runtime-*.tar.gz
+            release-electron/covel-changelog.json
             release-electron/covel-runtime-manifest.json
             release-electron/covel-runtime-manifest.json.sig
             release-electron/SHA256SUMS.txt
@@ -333,6 +335,7 @@ jobs:
             echo "release/electron/*.zip"
             echo "release/electron/*.exe"
             echo "release/electron/covel-runtime-*.tar.gz"
+            echo "release/electron/covel-changelog.json"
             echo "release/electron/covel-runtime-manifest.json"
             if [[ -f release/electron/covel-runtime-manifest.json.sig ]]; then
               echo "release/electron/covel-runtime-manifest.json.sig"

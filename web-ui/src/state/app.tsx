@@ -91,7 +91,8 @@ function useAppValue() {
   const updateInitRef = useRef(false);
   const updateSeqRef = useRef(0);
   const updateActionBusyRef = useRef(0);
-  const updateToastedRef = useRef("");
+  const [installBusy, setInstallBusy] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
 
   const loadSeq = useRef(0);
   const handoffRef = useRef<OpenHandoff | undefined>(undefined);
@@ -580,13 +581,6 @@ function useAppValue() {
   const applyUpdateStatus = useCallback((next: UpdateStatusView | null, seq?: number) => {
     if (!next || (seq !== undefined && seq !== updateSeqRef.current)) return;
     setUpdateStatus(next);
-    if ((next.state === "available" || next.state === "ready") && next.latestVersion) {
-      const key = `${next.channel}:${next.state}:${next.latestVersion}:${next.latestCommit ?? ""}`;
-      if (updateToastedRef.current !== key) {
-        updateToastedRef.current = key;
-        emitAppToast(next.state === "ready" ? "update_ready" : "update_available", { values: { names: next.latestVersion }, variant: "default" });
-      }
-    }
   }, []);
 
   useEffect(() => {
@@ -666,7 +660,7 @@ function useAppValue() {
   return useMemo(() => ({
     info, loading: info === null, offline, language, theme, activeTheme, mode, activeMode, dualMode,
     safeMode, themeTrial, appearanceRev, readingWidth, activeWorld, encodedGameId, gameId, isStudio, notFound, badPath,
-    modelLost, settingsOpen, settingsTab, gameSettingsOpen, openOverlays, activeGame, updateStatus,
+    modelLost, settingsOpen, settingsTab, gameSettingsOpen, openOverlays, activeGame, updateStatus, notesOpen, setNotesOpen, installBusy, setInstallBusy,
     t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth, setLookingAt,
     reapplyAppearance, enterSafeMode, exitSafeMode, resetAppearanceSafe, startThemeTrial,
     updateThemeTrialOverrides, updateThemeTrialSettings, clearThemeTrialSettings, keepThemeTrial,
@@ -675,7 +669,7 @@ function useAppValue() {
   }), [
     info, offline, language, theme, activeTheme, mode, activeMode, dualMode, safeMode, themeTrial,
     appearanceRev, readingWidth, activeWorld, encodedGameId, gameId, isStudio, notFound, badPath, modelLost, settingsOpen, settingsTab,
-    gameSettingsOpen, openOverlays, activeGame, updateStatus, t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth,
+    gameSettingsOpen, openOverlays, activeGame, updateStatus, notesOpen, setNotesOpen, installBusy, setInstallBusy, t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth,
     setLookingAt, reapplyAppearance, enterSafeMode, exitSafeMode, resetAppearanceSafe, startThemeTrial,
     updateThemeTrialOverrides, updateThemeTrialSettings, clearThemeTrialSettings, keepThemeTrial, cancelThemeTrial,
     revertThemeTrial, refreshStart, openSettings,

@@ -9,14 +9,6 @@ export function Sheet({ ...props }: ComponentProps<typeof DialogPrimitive.Root>)
   return <DialogPrimitive.Root data-slot="sheet" {...props} />;
 }
 
-export function SheetTrigger({ ...props }: ComponentProps<typeof DialogPrimitive.Trigger>) {
-  return <DialogPrimitive.Trigger data-slot="sheet-trigger" {...props} />;
-}
-
-export function SheetClose({ ...props }: ComponentProps<typeof DialogPrimitive.Close>) {
-  return <DialogPrimitive.Close data-slot="sheet-close" {...props} />;
-}
-
 export const SheetPortal = DialogPrimitive.Portal;
 
 export function SheetOverlay({ className, ...props }: ComponentProps<typeof DialogPrimitive.Overlay>) {
@@ -75,10 +67,6 @@ export function SheetContent({
 
 export function SheetHeader({ className, ...props }: ComponentProps<"div">) {
   return <div data-slot="sheet-header" className={cn("flex flex-col gap-1 border-b border-border px-4 py-3.5 pe-12", className)} {...props} />;
-}
-
-export function SheetFooter({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="sheet-footer" className={cn("flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3", className)} {...props} />;
 }
 
 export function SheetTitle({ className, ...props }: ComponentProps<typeof DialogPrimitive.Title>) {

@@ -2,7 +2,7 @@ import {
   ArrowDown, Brain, ChevronDown, ChevronLeft, ChevronRight, Columns2, GitBranch, ImagePlus, Loader2, Pencil, RotateCcw, Sparkles, Square, Volume2,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ShownStep } from "@/api/client.ts";
+import type { ShownStep, ViewBlock } from "@/api/client.ts";
 import { withLanguage } from "@/api/client.ts";
 import { AssetImage } from "@/components/AssetImage.tsx";
 import { openLightboxFromElement } from "@/components/MediaLightbox.tsx";
@@ -56,6 +56,9 @@ export type StoryViewProps = {
   editingSeq?: number;
   forkingSeq?: number | null;
   cast: readonly CastMember[];
+  scene?: readonly ViewBlock[];
+  status?: readonly ViewBlock[];
+  sideOpen?: boolean;
   onEdit: (step: ShownStep) => void;
   onRewind?: (parent: number) => void;
   onFork?: (step: number) => void;
@@ -82,6 +85,9 @@ export function StoryView({
   editingSeq,
   forkingSeq = null,
   cast,
+  scene = [],
+  status = [],
+  sideOpen = true,
   onEdit,
   onRewind,
   onFork,
@@ -390,6 +396,26 @@ export function StoryView({
   const hasImage = !isStudio && Boolean(info?.hasImage);
   const loadingLabel = t("asset_loading");
   const failedLabel = t("asset_failed");
+  const blockProps = { disabled: busy, onChoose, loadingLabel, failedLabel };
+  const placeCard = useMemo(() => {
+    for (const item of scene) if (item.block.type === "card" && item.block.image) return item.block;
+    return undefined;
+  }, [scene]);
+  const fgRef = placeCard?.media?.kind === "image" ? placeCard.media.src : undefined;
+  const placeMeta = placeCard?.rows.map((r) => r.value).filter(Boolean).join(" / ");
+  const compactStatus = useMemo(() => {
+    if (sideOpen || isStudio || status.length === 0) return [];
+    const pills: { label: string; value: string }[] = [];
+    for (const item of status) {
+      if (item.block.type === "card") {
+        for (const r of item.block.rows) if (r.value) pills.push({ label: r.name || item.block.title, value: r.value });
+      } else if (item.block.type === "text" && item.block.text.trim()) {
+        pills.push({ label: "", value: item.block.text.trim() });
+      }
+      if (pills.length >= 3) break;
+    }
+    return pills.slice(0, 3);
+  }, [sideOpen, isStudio, status]);
 
   return (
     <div className="story-wrap relative flex min-h-0 flex-1 flex-col">
@@ -402,7 +428,30 @@ export function StoryView({
         data-slot="story-feed"
         className="story covel-scroll min-h-0 flex-1"
       >
-        <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-5 px-4 py-6 sm:px-6">
+        {placeCard?.image ? (
+          <div data-slot="reading-scene" className="covel-reading-scene relative isolate overflow-hidden">
+            <AssetImage key={`scene:${placeCard.image}`} assetRef={placeCard.image} alt="" loadingLabel="" failedLabel="" className="covel-reading-scene-img anim-backdrop size-full object-cover" />
+            {fgRef ? (
+              <AssetImage key={`scene-fg:${fgRef}`} assetRef={fgRef} alt="" data-slot="scene-foreground" loadingLabel="" failedLabel="" className="pointer-events-none absolute inset-0 size-full object-cover opacity-80" />
+            ) : null}
+            <div aria-hidden="true" className="covel-reading-scene-scrim pointer-events-none absolute inset-0" />
+            <div className="covel-reading-scene-caption relative z-10 mx-auto flex w-full max-w-[var(--measure)] flex-col justify-end px-4 pb-4 pt-12 sm:px-6">
+              {placeMeta ? <span className="covel-reading-scene-meta text-[11px] font-semibold uppercase tracking-[0.14em]">{placeMeta}</span> : null}
+              {placeCard.title ? <h2 className="covel-reading-scene-title mt-1 font-display text-2xl font-semibold tracking-tight sm:text-3xl">{placeCard.title}</h2> : null}
+            </div>
+          </div>
+        ) : null}
+        {compactStatus.length > 0 ? (
+          <div data-slot="status-summary" className="covel-status-summary mx-auto flex w-full max-w-[var(--measure)] flex-wrap items-center gap-2 px-4 pt-3 sm:px-6">
+            {compactStatus.map((pill, i) => (
+              <span key={i} className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--radius-sm)] border border-border/80 bg-card/85 px-2.5 py-1 text-xs backdrop-blur-sm">
+                {pill.label ? <span className="text-muted-foreground">{pill.label}</span> : null}
+                <span className="truncate font-medium text-foreground">{pill.value}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <div className="covel-story-stream mx-auto flex w-full max-w-[var(--measure)] flex-col gap-5 px-4 py-6 sm:px-6">
           {hidden > 0 ? (
             <div className="flex justify-center">
               <Button variant="outline" size="sm" onClick={handleShowEarlier} className="show-earlier rounded-full px-4">
@@ -486,15 +535,7 @@ export function StoryView({
 
                           return (
                             <div key={sIdx} className="space-y-2.5">
-                              <BlockView
-                                block={item.block}
-                                isStory
-                                cast={cast}
-                                disabled={busy}
-                                onChoose={onChoose}
-                                loadingLabel={loadingLabel}
-                                failedLabel={failedLabel}
-                              />
+                              <BlockView block={item.block} isStory cast={cast} {...blockProps} />
 
                               {showProseActions || showTurnActions ? (
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -700,14 +741,7 @@ export function StoryView({
                         <CollapsibleContent>
                           <div className="turn-updates-body space-y-2.5 border-t border-border/70 px-3 py-2.5">
                             {updateShows.map((u, ui) => (
-                              <BlockView
-                                key={ui}
-                                block={u.block}
-                                disabled={busy}
-                                onChoose={onChoose}
-                                loadingLabel={loadingLabel}
-                                failedLabel={failedLabel}
-                              />
+                              <BlockView key={ui} block={u.block} {...blockProps} />
                             ))}
                           </div>
                         </CollapsibleContent>
@@ -717,16 +751,7 @@ export function StoryView({
                 ) : (
                   <div className="space-y-2.5">
                     {visible.map((item, vi) => (
-                      <BlockView
-                        key={vi}
-                        block={item.block}
-                        isStory={item.story}
-                        cast={cast}
-                        disabled={busy}
-                        onChoose={onChoose}
-                        loadingLabel={loadingLabel}
-                        failedLabel={failedLabel}
-                      />
+                      <BlockView key={vi} block={item.block} isStory={item.story} cast={cast} {...blockProps} />
                     ))}
                   </div>
                 )}

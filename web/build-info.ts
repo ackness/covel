@@ -1,3 +1,5 @@
+import { readBodyBuffer } from "../cli/host-io.ts";
+import { changelog, cmpSemver, markdownNotes, parseSemver, selectNotes } from "./changelog.ts";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -6,7 +8,6 @@ import { fail } from "#kernel";
 import type { BuildInfo, UpdateStatusView } from "./messages.ts";
 
 const COMMIT_RE = /^[0-9a-f]{7,40}$/i;
-const SEMVER_RE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const DEFAULT_REPO = "https://github.com/ackness/covel";
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
@@ -42,33 +43,6 @@ function readJsonObj(path: string): Record<string, unknown> | undefined {
     const data = JSON.parse(readFileSync(path, "utf8"));
     return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : undefined;
   } catch { return undefined; }
-}
-
-function parseSemver(raw: string) {
-  const m = SEMVER_RE.exec(raw.trim());
-  if (!m) return null;
-  const pre = m[4]?.split(".") ?? [];
-  if (pre.some((p) => /^\d+$/.test(p) && /^0\d+/.test(p))) return null;
-  return { parts: [m[1]!, m[2]!, m[3]!] as const, pre, text: pre.length ? `${m[1]}.${m[2]}.${m[3]}-${pre.join(".")}` : `${m[1]}.${m[2]}.${m[3]}` };
-}
-
-function cmpSemver(left: string, right: string): number | null {
-  const a = parseSemver(left), b = parseSemver(right);
-  if (!a || !b) return null;
-  const num = (x: string, y: string) => (x.length !== y.length ? (x.length < y.length ? -1 : 1) : x === y ? 0 : x < y ? -1 : 1);
-  for (let i = 0; i < 3; i++) { const d = num(a.parts[i]!, b.parts[i]!); if (d !== 0) return d; }
-  if (!a.pre.length && !b.pre.length) return 0;
-  if (!a.pre.length) return 1;
-  if (!b.pre.length) return -1;
-  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
-    const x = a.pre[i], y = b.pre[i];
-    if (x === undefined) return -1;
-    if (y === undefined) return 1;
-    if (x === y) continue;
-    const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
-    return xn && yn ? num(x, y) : xn !== yn ? (xn ? -1 : 1) : x < y ? -1 : 1;
-  }
-  return 0;
 }
 
 /** Resolves version, commit hash, repository, and desktop runtime metadata from build-info.json, env, package.json, or git. */
@@ -112,6 +86,7 @@ function githubApiLatestUrl(repository: string): string {
 }
 
 export type UpdateAction =
+  | { action: "dismiss"; version: string }
   | { action: "check" }
   | { action: "apply"; mode?: "incremental" | "full" }
   | { action: "restart" }
@@ -130,6 +105,8 @@ export function createUpdateService(options: {
   const releasePrefix = `${options.build.repository.replace(/\/+$/, "")}/releases/`;
   const fallbackReleaseUrl = `${options.build.repository.replace(/\/+$/, "")}/releases/latest`;
   const configFile = options.dataDir ? join(options.dataDir, "update.json") : undefined;
+  // Desktop restarts on a new loopback port, so browser storage alone cannot remember dismissal.
+  const ignoredFile = hasDesktopControl && options.dataDir ? join(options.dataDir, "ignored-update.json") : undefined;
   const allowHttp = Boolean(options.allowHttpCustom);
 
   const readChannel = (): { source: "github" | "custom"; customUrl?: string } => {
@@ -163,46 +140,43 @@ export function createUpdateService(options: {
         signal: AbortSignal.timeout(20_000),
       });
       const data = await res.json().catch(() => ({ ok: false, error: `Desktop control returned HTTP ${res.status}` }));
-      if (data && typeof data === "object" && "channel" in data) (data as UpdateStatusView).canConfigureChannel = true;
+      if (data && typeof data === "object" && "channel" in data) {
+        const ignored = ignoredFile && readJsonObj(ignoredFile)?.version;
+        Object.assign(data, { canConfigureChannel: true }, typeof ignored === "string" && { ignoredVersion: ignored });
+      }
       return { status: res.status, body: data };
     } catch (error) {
       throw fail("unavailable", error instanceof Error ? error.message : "Desktop updater unavailable", { retryable: true });
     }
   }
 
-  async function fetchSameOriginJson(startUrl: string): Promise<Record<string, unknown>> {
+  async function fetchUpdateJson(startUrl: string, githubAsset = false): Promise<Record<string, unknown>> {
     const origin = new URL(startUrl).origin;
+    const signal = AbortSignal.timeout(8000);
     let cur = startUrl;
     for (let hop = 0; hop <= 5; hop++) {
-      const res = await options.getFetch()(cur, { headers: { accept: "application/json", "user-agent": `Covel/${options.build.version}` }, redirect: "manual", signal: AbortSignal.timeout(8000) });
+      const res = await options.getFetch()(cur, { headers: { accept: "application/json", "user-agent": `Covel/${options.build.version}` }, redirect: "manual", signal });
       if (res.status >= 300 && res.status < 400) {
         try { await res.body?.cancel(); } catch {}
         const loc = res.headers.get("location");
         if (!loc || hop === 5) throw new Error("Too many redirects");
         const next = new URL(loc, cur);
-        if (next.origin !== origin) throw new Error("Blocked cross-origin redirect on custom update source");
+        const trusted = githubAsset && ["https://objects.githubusercontent.com", "https://release-assets.githubusercontent.com"].includes(next.origin);
+        if (next.username || next.password || (next.origin !== origin && !trusted)) throw new Error("Blocked cross-origin redirect on custom update source");
         cur = next.toString();
         continue;
       }
-      if (!res.ok) throw new Error(`Update server returned HTTP ${res.status}`);
-      const len = res.headers.get("content-length");
-      if (len && /^\d+$/.test(len) && Number(len) > 256 * 1024) throw new Error("Manifest too large");
-      const reader = res.body?.getReader();
-      const chunks: Buffer[] = [];
-      let total = 0;
-      if (reader) {
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!value) continue;
-            total += value.byteLength;
-            if (total > 256 * 1024) throw new Error("Manifest too large");
-            chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
-          }
-        } finally { try { await reader.cancel(); } catch {} }
+      if (githubAsset && res.status === 404) {
+        await res.body?.cancel();
+        return { schema: 1, releases: markdownNotes(await fetchUpdateJson(apiUrl.replace(/\/latest$/, "?per_page=40"))) };
       }
-      return JSON.parse(Buffer.concat(chunks, total).toString("utf8")) as Record<string, unknown>;
+      const len = res.headers.get("content-length");
+      if (!res.ok || (len && Number(len) > 256 * 1024)) {
+        await res.body?.cancel();
+        throw new Error(res.ok ? "Manifest too large" : `Update server returned HTTP ${res.status}`);
+      }
+      const buf = (await readBodyBuffer(res.body, 256 * 1024, { onLimit: () => new Error("Manifest too large"), signal })) ?? Buffer.alloc(0);
+      return JSON.parse(buf.toString("utf8")) as Record<string, unknown>;
     }
     throw new Error("Too many redirects");
   }
@@ -219,7 +193,7 @@ export function createUpdateService(options: {
         let latestVersion: string | null = null, latestCommit: string | undefined, releaseUrl = fallbackReleaseUrl;
         if (myChannel.source === "custom") {
           if (!myChannel.customUrl) throw new Error("Custom update URL is not configured");
-          const manifest = await fetchSameOriginJson(`${myChannel.customUrl}/covel-runtime-manifest.json`);
+          const manifest = await fetchUpdateJson(`${myChannel.customUrl}/covel-runtime-manifest.json`);
           latestVersion = typeof manifest.version === "string" ? parseSemver(manifest.version)?.text ?? null : null;
           latestCommit = typeof manifest.commit === "string" && COMMIT_RE.test(manifest.commit) ? manifest.commit.toLowerCase() : undefined;
           const rawUrl = typeof manifest.releaseUrl === "string" ? manifest.releaseUrl.trim() : "";
@@ -256,6 +230,24 @@ export function createUpdateService(options: {
   }
 
   return {
+    async notes(language: string) {
+      const requestedEpoch = epoch;
+      const status = hasDesktopControl ? await this.getStatus().catch(() => baseStatus()) : cached?.status ?? baseStatus();
+      const { currentVersion, latestVersion = currentVersion } = status;
+      const cmp = cmpSemver(latestVersion, currentVersion);
+      if (cmp === 0 && status.latestCommit && status.currentCommit && status.latestCommit !== status.currentCommit) return { total: 0, versions: [], items: [] };
+      const local = changelog.safeParse(readJsonObj(join(import.meta.dirname, "covel-changelog.json")));
+      const bundled = selectNotes(local.data?.releases ?? [], currentVersion, latestVersion, language);
+      if (cmp !== 1 || requestedEpoch !== epoch) return bundled;
+      try {
+        const github = status.channel === "github";
+        const base = github ? fallbackReleaseUrl + "/download" : cleanCustomUrl(status.customUrl, allowHttp);
+        if (!base || (github && new URL(base).origin !== "https://github.com")) return bundled;
+        const data = await fetchUpdateJson(`${base}/covel-changelog.json`, github);
+        if (requestedEpoch === epoch) return selectNotes(changelog.parse(data).releases, currentVersion, latestVersion, language);
+      } catch { /* Missing or malformed release notes must never block updates. */ }
+      return bundled;
+    },
     async getStatus(): Promise<UpdateStatusView> {
       if (hasDesktopControl) {
         const res = await proxyDesktop("GET", "/status");
@@ -266,6 +258,13 @@ export function createUpdateService(options: {
     },
     async runAction(input: UpdateAction): Promise<{ status: number; body: unknown }> {
       if (hasDesktopControl) {
+        if (input.action === "dismiss") {
+          const parts = input.version.split("@");
+          const valid = parts.length <= 2 && Boolean(parseSemver(parts[0] ?? "")) && (parts.length === 1 || COMMIT_RE.test(parts[1] ?? ""));
+          if (ignoredFile && valid) try { mkdirSync(dirname(ignoredFile), { recursive: true }); writeFileSync(ignoredFile, JSON.stringify({ version: input.version })); } catch {}
+          return { status: 200, body: { ok: true } };
+        }
+        if (input.action === "channel") epoch++;
         if (input.action === "check") return proxyDesktop("POST", "/check");
         if (input.action === "apply") return proxyDesktop("POST", "/apply", { mode: input.mode ?? "incremental" });
         if (input.action === "restart") return proxyDesktop("POST", "/restart");

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { definePlugin, every, fail, view, type Ctx, type Text } from "#kernel";
+import { activity, requireUnlocked } from "#contracts/activity";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
@@ -52,12 +53,15 @@ type Value = z.infer<typeof valueSchema>;
 const settings = z.strictObject({
   values: z.array(valueSchema).default([]).meta({ description: "Numbers and staged values tracked for this world", grows: true }),
   rules: z.array(ruleSchema).default([]).meta({ description: "Rules, laws and customs that hold for the whole world", grows: true }),
-}).refine(({ values }) => {
-  const ids = new Set(values.map((v) => v.id));
-  return values.every((v) => "stages" in v || (!v.person && !v.levels) || !ids.has(`${v.id}.level`));
-}, "value id collides with a generated .level value");
+  manualCorrection: z.boolean().default(false).describe("Allow manual value corrections in the panel to fix mistaken bookkeeper updates").meta({ player: true }),
+})
+  .refine(({ values }) => new Set(values.map((v) => v.id)).size === values.length, "two values have the same id")
+  .refine(({ values }) => {
+    const ids = new Set(values.map((v) => v.id));
+    return values.every((v) => "stages" in v || (!v.person && !v.levels) || !ids.has(`${v.id}.level`));
+  }, "value id collides with a generated .level value");
 
-const uses = { listeners: every(changes) };
+const uses = { listeners: every(changes), activities: every(activity) };
 const state = {
   /** By id; a stage is stored as its position. Only what has changed since the start. */
   now: z.record(z.string(), z.int()).default({}),
@@ -228,6 +232,8 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
       return put(ctx, value, now, next);
     },
     async set({ id, value: target }, ctx) {
+      if (!ctx.settings.manualCorrection) throw fail("not_allowed", "Enable manual correction in plugin settings to adjust values");
+      await requireUnlocked(ctx.use.activities);
       const { value, now } = await find(ctx, id);
       if (value.hidden) throw fail("not_found", `No visible value ${id}`);
       let next: number;
@@ -307,7 +313,7 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
       const statusRows = visible.filter((v) => !v.world && !v.person).map(row);
       const worldValues = visible.filter((v) => v.world && !v.person), people = visible.filter((v) => v.person);
       const ruleRows = ctx.settings.rules.map((r) => ({ name: r.category ? { key: "rule_titled", values: { category: r.category, name: r.name } } : r.name, value: r.text }));
-      const forms = worldValues.map((v) => {
+      const forms = ctx.settings.manualCorrection ? worldValues.map((v) => {
         const at = now[v.id] ?? v.start;
         const field = "stages" in v
           ? v.stages.length <= 100
@@ -315,7 +321,7 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
             : { kind: "text" as const, name: "value", label: v.name, value: v.stages[at]! }
           : { kind: "number" as const, name: "value", label: v.name, value: at, min: v.min, max: v.max };
         return { place: "panel" as const, block: { type: "form" as const, inline: true, call: "sheet@1/set", input: { id: v.id }, fields: [field], submit: { key: "apply" } } };
-      });
+      }) : [];
       const cards = <R extends { name: Text; value: Text; share?: number }>(place: "status" | "panel", key: string, rows: R[]) =>
         rows.length ? chunk(rows).map((part) => ({ place, block: { type: "card" as const, title: { key }, rows: part } })) : [];
       return [

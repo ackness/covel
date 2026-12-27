@@ -158,16 +158,16 @@ export function Prose({
         }
         const { speaker, avatar, lines: speeches } = chunk;
         return (
-          <div key={i} className="dialogue-line flex items-start gap-3 rounded-md border border-border/70 bg-card/65 px-3.5 py-2.5 shadow-[var(--card-shadow)]">
+          <div key={i} className="dialogue-line flex items-start gap-3.5 rounded-e-[var(--radius-sm)] border-s-2 border-primary/80 bg-card/55 px-3.5 py-2.5">
             {avatar !== undefined ? (
-              <button type="button" data-slot="lightbox-trigger" aria-label={speaker || undefined} onClick={(e) => openLightboxFromElement(e.currentTarget, speaker ?? "")} className="mt-0.5 shrink-0 cursor-zoom-in rounded-full p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <button type="button" data-slot="lightbox-trigger" aria-label={speaker || undefined} onClick={(e) => openLightboxFromElement(e.currentTarget, speaker ?? "")} className="mt-0.5 shrink-0 cursor-zoom-in rounded-[var(--radius-sm)] p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <AssetImage
                   assetRef={avatar}
                   alt={speaker ?? ""}
                   loadingLabel={loadingLabel}
                   failedLabel={failedLabel}
-                  className="dialogue-avatar size-10 rounded-full border border-border object-cover object-[50%_18%]"
-                  fallback={<div aria-hidden="true" className="flex size-10 items-center justify-center rounded-full border border-border bg-secondary text-xs font-semibold text-muted-foreground">{(speaker ?? "?").slice(0, 1).toUpperCase()}</div>}
+                  className="dialogue-avatar h-12 w-10 rounded-[var(--radius-sm)] border border-border/80 object-cover object-[50%_15%]"
+                  fallback={<div aria-hidden="true" className="flex h-12 w-10 items-center justify-center rounded-[var(--radius-sm)] border border-border bg-secondary text-xs font-semibold text-muted-foreground">{(speaker ?? "?").slice(0, 1).toUpperCase()}</div>}
                 />
               </button>
             ) : null}

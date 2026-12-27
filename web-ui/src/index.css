@@ -65,9 +65,9 @@
   --accent: light-dark(#6a55d8, #9b87f5);
   --accent-2: light-dark(#2f6fc0, #6fb2f2);
   --em-color: light-dark(#523eb8, #c4b5fd);
-  --good: light-dark(#2c7d57, #7ad6a6);
-  --warn: light-dark(#b4690e, #f0b45a);
-  --danger: light-dark(#c23e37, #f0706a);
+  --good: light-dark(#1e7049, #7ad6a6);
+  --warn: light-dark(#9a5408, #f0b45a);
+  --danger: light-dark(#b8322c, #f0726c);
   --on-accent: light-dark(#ffffff, #0d0e12);
   --accent-bg: var(--accent);
   --said-bg: light-dark(#ece9fb, #221f3a);
@@ -129,7 +129,7 @@
   --stage-speaker-text: var(--on-accent);
 
   /* 3 Typography roles */
-  --sans: "Geist", "Inter", system-ui, sans-serif;
+  --sans: "Geist", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   --serif: "Newsreader", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif, ui-serif;
   --display: var(--sans);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -258,29 +258,43 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
   .covel-home-backdrop {
     position: absolute;
     inset: 0 0 auto 0;
-    height: min(68dvh, 36rem);
+    height: min(88dvh, 48rem);
     overflow: hidden;
     z-index: 0;
-    -webkit-mask-image: linear-gradient(180deg, rgb(0 0 0 / 0.62) 0%, rgb(0 0 0 / 0.36) 52%, transparent 100%);
-    mask-image: linear-gradient(180deg, rgb(0 0 0 / 0.62) 0%, rgb(0 0 0 / 0.36) 52%, transparent 100%);
+    -webkit-mask-image: linear-gradient(180deg, rgb(0 0 0 / 0.96) 0%, rgb(0 0 0 / 0.82) 64%, transparent 100%);
+    mask-image: linear-gradient(180deg, rgb(0 0 0 / 0.96) 0%, rgb(0 0 0 / 0.82) 64%, transparent 100%);
   }
   .covel-home-backdrop-scrim {
     position: absolute;
     inset: 0;
-    background: linear-gradient(
-      95deg,
-      color-mix(in srgb, var(--ground) 78%, transparent) 0%,
-      color-mix(in srgb, var(--ground) 38%, transparent) 52%,
-      transparent 100%
-    );
+    background:
+      linear-gradient(
+        92deg,
+        color-mix(in srgb, var(--ground) 92%, transparent) 0%,
+        color-mix(in srgb, var(--ground) 58%, transparent) 44%,
+        color-mix(in srgb, var(--ground) 8%, transparent) 78%
+      ),
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--ground) 36%, transparent) 0%,
+        transparent 34%,
+        var(--ground) 100%
+      );
   }
   html[data-mode="light"] .covel-home-backdrop-scrim {
-    background: linear-gradient(
-      95deg,
-      color-mix(in srgb, var(--ground) 90%, transparent) 0%,
-      color-mix(in srgb, var(--ground) 58%, transparent) 58%,
-      color-mix(in srgb, var(--ground) 14%, transparent) 100%
-    );
+    background:
+      linear-gradient(
+        92deg,
+        color-mix(in srgb, var(--ground) 95%, transparent) 0%,
+        color-mix(in srgb, var(--ground) 72%, transparent) 46%,
+        color-mix(in srgb, var(--ground) 14%, transparent) 78%
+      ),
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--ground) 56%, transparent) 0%,
+        transparent 34%,
+        var(--ground) 100%
+      );
   }
   .covel-home-view {
     position: relative;
@@ -288,10 +302,10 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
     margin-inline: auto;
     display: flex;
     width: 100%;
-    max-width: 66rem;
+    max-width: 72rem;
     flex-direction: column;
-    gap: clamp(1.5rem, 3.2vw, 2.5rem);
-    padding: clamp(1rem, 2.5vw, 1.75rem) clamp(1rem, 3.5vw, 2.5rem) clamp(2.5rem, 5vw, 4rem);
+    gap: clamp(1.5rem, 3vw, 2.5rem);
+    padding: clamp(1rem, 2.5vw, 1.75rem) clamp(1rem, 3.5vw, 2.75rem) clamp(2.5rem, 5vw, 4rem);
   }
   .covel-home-status {
     display: flex;
@@ -308,7 +322,7 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
     gap: 0.45rem 0.75rem;
     border-radius: var(--radius);
     border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-    background: color-mix(in srgb, var(--surface) 76%, transparent);
+    background: color-mix(in srgb, var(--surface) 80%, transparent);
     padding: 0.35rem 0.75rem;
     backdrop-filter: blur(12px);
   }
@@ -317,7 +331,7 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
     flex-direction: column;
     gap: 1.5rem;
     border-radius: var(--radius-lg);
-    padding-block: clamp(1.25rem, 4vw, 3rem) clamp(0.5rem, 1.5vw, 1rem);
+    padding-block: clamp(1.75rem, 5vw, 4rem) clamp(0.75rem, 2vw, 1.5rem);
   }
   .covel-home-hero-media {
     display: none;
@@ -331,7 +345,7 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
     display: flex;
     min-width: 0;
     flex-direction: column;
-    gap: 0.875rem;
+    gap: 1rem;
   }
   .covel-world-grid {
     display: grid;
@@ -343,6 +357,65 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 1rem;
     }
+  }
+  .covel-world-card-scrim {
+    background: linear-gradient(0deg, rgb(6 11 16 / 0.88) 0%, rgb(6 11 16 / 0.42) 56%, transparent 100%);
+  }
+  .covel-world-card [data-slot="world-card-label"] {
+    position: absolute;
+    inset-inline: 0.7rem;
+    bottom: 0.55rem;
+    color: rgb(244 247 249 / 0.88);
+    text-shadow: 0 1px 4px rgb(0 0 0 / 0.75);
+  }
+  .covel-world-card[aria-pressed="true"] [data-slot="world-card-label"],
+  .covel-world-card:hover [data-slot="world-card-label"] {
+    color: #ffffff;
+  }
+  html[data-theme-home-layout="editorial"] .covel-world-card [data-slot="world-card-label"] {
+    position: static;
+    color: var(--muted);
+    text-shadow: none;
+  }
+  html[data-theme-home-layout="editorial"] .covel-world-card[aria-pressed="true"] [data-slot="world-card-label"],
+  html[data-theme-home-layout="editorial"] .covel-world-card:hover [data-slot="world-card-label"] {
+    color: var(--text);
+  }
+
+  /* Cinematic Reading Scene Header (Direction A default; overridden per theme pack) */
+  .covel-reading-scene {
+    min-height: clamp(10.5rem, 26dvh, 17.5rem);
+    display: flex;
+    align-items: flex-end;
+  }
+  .covel-reading-scene-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .covel-reading-scene-scrim {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--ground) 14%, transparent) 0%,
+      color-mix(in srgb, var(--ground) 52%, transparent) 56%,
+      var(--ground) 98%
+    );
+  }
+  html[data-mode="light"] .covel-reading-scene-scrim {
+    background: linear-gradient(
+      180deg,
+      transparent 0%,
+      color-mix(in srgb, var(--ground) 56%, transparent) 52%,
+      var(--ground) 96%
+    );
+  }
+  .covel-reading-scene-meta {
+    color: var(--accent);
+  }
+  .covel-reading-scene-title {
+    color: var(--text);
   }
 
   /* Declarative Home layouts for default Studio (editorial 2-column & workbench flat showcase). */

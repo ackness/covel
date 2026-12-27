@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp } from "node:fs/promises";
-import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,14 +25,18 @@ export async function tempDir(tOrClean: TestContext | Cleaner, prefix = "covel-t
   return dir;
 }
 
-/** Starts createWeb() on 127.0.0.1:0 with LIFO closeHttp cleanup and JSON/SSE helpers. */
-export async function startWeb(tOrClean: TestContext | Cleaner, ...args: Parameters<typeof createWeb>) {
-  const server = createWeb(...args).listen(0, "127.0.0.1");
+async function listenLocal(tOrClean: TestContext | Cleaner, server: Server) {
+  server.listen(0, "127.0.0.1");
   server.keepAliveTimeout = 60_000;
   server.headersTimeout = 65_000;
   await once(server, "listening");
   asCleaner(tOrClean).add(() => closeHttp(server));
-  const { port } = server.address() as AddressInfo;
+  return { server, port: (server.address() as AddressInfo).port };
+}
+
+/** Starts createWeb() on 127.0.0.1:0 with LIFO closeHttp cleanup and JSON/SSE helpers. */
+export async function startWeb(tOrClean: TestContext | Cleaner, ...args: Parameters<typeof createWeb>) {
+  const { server, port } = await listenLocal(tOrClean, createWeb(...args));
   const base = `http://localhost:${port}`;
   return {
     server,
@@ -63,7 +67,7 @@ export async function startMockHttp(
   tOrClean: TestContext | Cleaner,
   handler: (req: IncomingMessage, res: ServerResponse, body: Buffer) => void | Promise<void>,
 ) {
-  const server = createServer(async (req, res) => {
+  const { server, port } = await listenLocal(tOrClean, createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
     try {
@@ -72,12 +76,7 @@ export async function startMockHttp(
       if (!res.headersSent) res.writeHead(500);
       res.end(String(err));
     }
-  }).listen(0, "127.0.0.1");
-  server.keepAliveTimeout = 60_000;
-  server.headersTimeout = 65_000;
-  await once(server, "listening");
-  asCleaner(tOrClean).add(() => closeHttp(server));
-  const { port } = server.address() as AddressInfo;
+  }));
   return { server, port, url: `http://127.0.0.1:${port}` };
 }
 
@@ -230,4 +229,17 @@ export async function runCli(args: string[], opts: { env?: NodeJS.ProcessEnv; cw
   } catch (err: any) {
     return { status: typeof err.code === "number" ? err.code : 1, stdout: String(err.stdout ?? ""), stderr: String(err.stderr ?? "") };
   }
+}
+
+/** Spawns Node with piped stdin/stdout/stderr for interactive CLI tests. */
+export async function runNodeStdin(args: string[], input = "", cwd?: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const proc = spawn(process.execPath, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+  let stdout = "", stderr = "";
+  proc.stdout.setEncoding("utf8");
+  proc.stderr.setEncoding("utf8");
+  proc.stdout.on("data", (d: string) => { stdout += d; });
+  proc.stderr.on("data", (d: string) => { stderr += d; });
+  proc.stdin.end(input);
+  const [status] = (await once(proc, "close")) as [number | null];
+  return { status, stdout, stderr };
 }

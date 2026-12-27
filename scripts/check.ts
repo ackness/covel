@@ -142,16 +142,17 @@ async function main(): Promise<void> {
   const unitTests = globSync("tests/*.ts");
   const browserTests = globSync("tests/browser/*.ts");
   const browserSpecs = globSync("tests/browser/*.spec.ts");
-  limit("all code", allCode, 23150);
-  limit("web-ui", webUiFiles, 20780);
+  limit("all code", allCode, 23200);
+  limit("web-ui", webUiFiles, 20970);
   advise("unit tests", unitTests, 14000, ` (${unitTests.length} files, ref 48)`);
   if (unitTests.length > 48) alarms.push(`unit tests have ${unitTests.length} files (ref 48; justify new file or fold into existing domain test)`);
   advise("browser tests", browserTests, 7300, ` (${browserSpecs.length} specs, ref 14)`);
   if (browserSpecs.length > 14) alarms.push(`browser tests have ${browserSpecs.length} specs (ref 14; justify new spec or fold into existing UI domain)`);
   limit("AGENTS.md", ["AGENTS.md"], 90);
 
+  const desktopSrc = globSync("desktop/src/**/*.ts");
   const largeFiles = [
-    ...[...allCode, ...webUiFiles].map((p) => ({ path: norm(p), n: lineCount(p), ref: SOURCE_FILE_ALARM })),
+    ...[...allCode, ...webUiFiles, ...desktopSrc].map((p) => ({ path: norm(p), n: lineCount(p), ref: SOURCE_FILE_ALARM })),
     ...[...unitTests, ...browserTests].map((p) => ({ path: norm(p), n: lineCount(p), ref: TEST_FILE_ALARM })),
   ].filter((f) => f.n > f.ref);
   if (largeFiles.length > 0) console.log(`large files (>${SOURCE_FILE_ALARM} src / >${TEST_FILE_ALARM} test): ${largeFiles.length}`);

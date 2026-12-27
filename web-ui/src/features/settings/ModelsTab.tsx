@@ -13,7 +13,7 @@ import { SelectField } from "@/components/ui/select.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import type { ModelParamsView, ModelPriceView, ProviderType, PublicModelsView, ReasoningEffort } from "../../../../web/messages.ts";
 import { emitModelsUpdated, PROVIDER_PRESETS } from "@/lib/model-presets.ts";
-import { applyPublicModel, clearPublicModel, hasRawStoredPublicModel, readStoredPublicModel, subscribeStoredPublicModel } from "@/lib/public-model-store.ts";
+import { applyPublicModel, clearPublicModel, clearPublicModelFeedback, hasRawStoredPublicModel, readStoredPublicModel, subscribeStoredPublicModel } from "@/lib/public-model-store.ts";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 import type { DirtyGuard } from "./index.tsx";
@@ -547,22 +547,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
             title={t("no_model_demo")}
             action={
               info.publicMode && hasRawStoredPublicModel() ? (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  onClick={async () => {
-                    const res = await clearPublicModel();
-                    if ("ok" in res && res.ok) {
-                      clearModelLost();
-                      await refreshStart();
-                      await emitModelsUpdated(false, true);
-                      const localOk = res.localCleared !== false;
-                      toast({ title: t(localOk ? "public_model_cleared" : "public_model_clear_local_failed"), variant: localOk ? "success" : "warning" });
-                    } else {
-                      toast({ title: res.error.message || t(res.error.code), variant: "destructive" });
-                    }
-                  }}
-                >
+                <Button variant="destructive" size="sm" onClick={() => void clearPublicModelFeedback({ clearModelLost, refreshStart, toast, t })}>
                   {t("public_model_clear")}
                 </Button>
               ) : undefined

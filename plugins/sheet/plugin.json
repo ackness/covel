@@ -1,10 +1,10 @@
 {
   "id": "official.sheet",
   "title": {
-    "en": "State",
-    "zh": "状态",
-    "ja": "ステータス",
-    "ru": "Состояние"
+    "en": "Values & Rules",
+    "zh": "数值与规则",
+    "ja": "数値とルール",
+    "ru": "Показатели и правила"
   },
   "summary": {
     "en": "Tracks values such as health and reputation.",

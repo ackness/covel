@@ -8,7 +8,6 @@ import type { Browser, Page } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
 import { createAssetStore } from "../../plugins/assets/index.ts";
 import {
-  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertInViewport,
   assertNoOverflow,
@@ -27,7 +26,7 @@ import {
   waitForState,
 } from "./harness.ts";
 
-describe("media-audio-assets", { concurrency: BROWSER_CONCURRENCY }, () => {
+describe("media-audio-assets", () => {
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
@@ -96,11 +95,12 @@ test("Music MIME/controls/stinger/pending auto-start/cancel + F2 sound-only sile
     title: { en: "F2 Browser World" }, main: "official.narrator", plugins: ["official.narrator", "ann.f2", "ann.bgm"],
     settings: { "official.narrator": { world: "Mist hangs over the harbour." } },
   }));
+  await writeFile(join(f2Dir!, "bg.png"), makeTestPng(8, 8));
   await writeFile(join(f2Dir!, "index.ts"), `import { definePlugin, view } from "#kernel"; import { review } from "#contracts/review"; import { z } from "zod";
     export default definePlugin({ id: "ann.f2", settings: z.strictObject({ tone: z.enum(["calm", "tense"]).default("calm").meta({ player: true }) }) })
       .provide(review, { async review(_, ctx) { await ctx.show({ type: "sound", asset: "f2probe/chime.ogg" }); return null; } })
       .provide(view, { show: async (_, ctx) => [
-        { place: "scene", block: { type: "card", title: "STAGE-BG", image: "f2probe/bg.webp" } },
+        { place: "scene", block: { type: "card", title: "STAGE-BG", image: "f2probe/bg.png" } },
         { place: "scene", block: { type: "sound", asset: "f2probe/bgm.ogg", loop: true } },
         { place: "focus", block: { type: "sound", asset: "f2probe/focus.ogg", loop: true } },
         { place: "ideas", block: { type: "choices", options: [{ label: "Listen closely", call: "main@1/respond", input: { text: "Listen closely" } }] } },
@@ -125,7 +125,7 @@ test("Music MIME/controls/stinger/pending auto-start/cancel + F2 sound-only sile
   page.on("request", (req) => {
     const p = new URL(req.url()).pathname;
     if (p.endsWith(".wav")) wavReqs.push(p);
-    if (/\.(ogg|mp3)$|\/f2probe\/bg\.webp/.test(p)) f2MediaReqs.push(p);
+    if (/\.(ogg|mp3)$/.test(p)) f2MediaReqs.push(p);
     if (p === `/assets/${pendingTrack.id}` || p === `/assets/${pendingStinger.id}` || p === `/assets/${pendingStepSfx.id}`) assetFetches.push(p);
   });
 
@@ -213,7 +213,8 @@ test("Music MIME/controls/stinger/pending auto-start/cancel + F2 sound-only sile
   assert.equal(await page.locator(".turn-updates").count(), 0);
   assert.equal(await page.locator('form[data-slot="composer"]').isVisible(), true);
   assert.equal(await page.locator(".focus.ideas button", { hasText: "Listen closely" }).isVisible(), true);
-  assert.doesNotMatch(await page.locator("body").innerText(), /STAGE-BG|chime\.ogg|bgm\.ogg|panel\.ogg|focus\.ogg/);
+  await page.locator('[data-slot="reading-scene"]', { hasText: "STAGE-BG" }).waitFor({ state: "visible" });
+  assert.doesNotMatch(await page.locator("body").innerText(), /chime\.ogg|bgm\.ogg|panel\.ogg|focus\.ogg/);
   await sendAnswer(page, "Listen closely");
   assert.equal(await page.locator(".turn-updates").count(), 0);
   await callMethod(page, "kernel@1/change", { set: { "ann.f2": { tone: "tense" } } });

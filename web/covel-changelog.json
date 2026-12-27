@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "releases": [{
+    "version": "0.1.0",
+    "date": "2026-12-27",
+    "items": [
+      {
+        "category": "features",
+        "area": {"en":"Studio","zh":"创作工坊","ja":"スタジオ","ru":"Студия"},
+        "summary": {"en":"Create packs in one place","zh":"在同一处创作内容包","ja":"パックの制作を一か所に集約","ru":"Создавайте пакеты в одной студии"},
+        "details": [{"en":"worlds, themes and plugins","zh":"世界、主题和插件","ja":"ワールド、テーマ、プラグイン","ru":"миры, темы и плагины"}]
+      },
+      {
+        "category": "improvements",
+        "area": {"en":"Desktop","zh":"桌面端","ja":"デスクトップ","ru":"Приложение"},
+        "summary": {"en":"Choose your update source","zh":"可切换更新来源","ja":"更新元を選択可能に","ru":"Выбирайте источник обновлений"},
+        "details": [{"en":"GitHub Releases or a custom CDN","zh":"GitHub Releases 或自定义 CDN","ja":"GitHub Releases または任意の CDN","ru":"GitHub Releases или своя CDN"}]
+      }
+    ]
+  }]
+}

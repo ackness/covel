@@ -93,6 +93,7 @@ export const pluginManifest = description.extend({ uses: z.array(z.string().rege
 const world = description.extend({
   extends: idName.optional(),
   cover: imageName.optional(),
+  cast: z.array(z.strictObject({ name: localized, image: imageName })).max(8).optional(),
   theme: themeId.optional(),
   style: fileName.regex(/\.css$/).optional(),
   themeSettings: worldThemeSettings.optional(),
@@ -216,6 +217,7 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
       if (w && worlds.has(id)) throw new Error(`Duplicate world or extension ${id}`);
       if (t && themes.has(id)) throw new Error(`Duplicate theme ${id}`);
       if (w && w.cover) packFile(folder, w.cover);
+      if (w) for (const member of w.cast ?? []) packFile(folder, member.image);
       if (w && w.style) packFile(folder, w.style);
       if (t) packFile(folder, "theme.css");
       if (p) {

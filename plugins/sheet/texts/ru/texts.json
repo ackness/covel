@@ -14,6 +14,7 @@
   "settings.rules.name": "Правило",
   "settings.rules.text": "Описание",
   "settings.rules.category": "Категория",
+  "settings.manualCorrection": "Разрешить ручную правку показателей",
   "title": "Состояние",
   "affinity": "Близость",
   "world_rules": "Правила мира",

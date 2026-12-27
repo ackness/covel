@@ -65,16 +65,6 @@ export const lore = defineContract("lore@1", {
       effect: "read",
       callers: ["player", "plugin"],
     },
-    filter: {
-      description: "Filter the almanac panel by category and/or search query; pass null to clear.",
-      input: z.object({
-        category: z.union([loreCategorySchema, z.literal("")]).nullable().optional(),
-        query: z.string().trim().max(100).nullable().optional(),
-      }),
-      output: z.null(),
-      effect: "write",
-      callers: ["player"],
-    },
     profiles: {
       description: "Read character profiles (including private secrets) for other plugins. Never callable by players or models.",
       input: z.object({ ids: z.array(z.string()).optional() }).default({}),

@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { dirname, extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, isNavigationCall, isNavigationStep, pick, resolveParents, resolveStep, toFailure, translate, type Failure, type Game, type Json, type Kernel, type Step } from "#kernel";
-import { applyGameplaySelection, characterPluginConflict, describeGameplayPacks, pluginSlot, shouldAutoEnablePersona } from "../cli/gameplay.ts";
+import { applyGameplaySelection, describeGameplayPacks, pluginSetConflict, pluginSlot, shouldAutoEnablePersona } from "../cli/gameplay.ts";
 import { readBodyBuffer, safeDecode } from "../cli/host-io.ts";
 import {
   DEFAULT_TRUSTED_SOURCES, addTrustedSource, commitPreparedPack, downloadCatalogPack, downloadGitHubPack, fetchCatalog,
@@ -88,6 +88,7 @@ const packSourceSchema = z.object({ action: z.enum(["add", "remove"]), source: z
 const packCatalogSchema = z.object({ url: z.string().min(1) });
 const renameGame = z.object({ title: z.string().max(120) });
 const updateActionSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("dismiss"), version: z.string().max(128) }),
   z.strictObject({ action: z.literal("check") }),
   z.strictObject({ action: z.literal("apply"), mode: z.enum(["incremental", "full"]).optional() }),
   z.strictObject({ action: z.literal("restart") }),
@@ -140,14 +141,18 @@ function playerDefaultsFor(given: Record<string, Record<string, Json>>, activePl
   return out;
 }
 
-/** Reads only player-editable settings of active plugins on the current branch, never exposing world secrets. */
-function activePlayerSettings(game: Game, activeIds: readonly string[], packs: Packs): Record<string, Record<string, Json>> | undefined {
-  let stored: Record<string, Record<string, Json>> = {};
+function storedSettings(game: Game): Record<string, Record<string, Json>> {
   const steps = game.steps();
   for (let i = steps.length - 1; i >= 0; i--) {
     const hit = steps[i]!.changes.find((c) => c.plugin === "kernel" && c.key === "settings");
-    if (hit) { stored = hit.value as Record<string, Record<string, Json>>; break; }
+    if (hit) return hit.value as Record<string, Record<string, Json>>;
   }
+  return {};
+}
+
+/** Reads only player-editable settings of active plugins on the current branch, never exposing world secrets. */
+function activePlayerSettings(game: Game, activeIds: readonly string[], packs: Packs): Record<string, Record<string, Json>> | undefined {
+  const stored = storedSettings(game);
   const out: Record<string, Record<string, Json>> = {};
   for (const id of activeIds) {
     const schema = packs.plugins.get(id)?.settings;
@@ -342,7 +347,9 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       const boundTheme = packs.themes.get(w.theme ?? "default");
       const themeSettings = w.themeSettings && boundTheme?.settings ? validateThemeSettings(boundTheme.settings, w.themeSettings).valid : undefined;
       return {
-        ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
+        ...choice(w), cover: w.cover && `${w.id}/${w.cover}`,
+        ...(w.cast?.length ? { cast: w.cast.map((m) => ({ name: pick(m.name, language) ?? m.name.en ?? "", image: `${w.id}/${m.image}` })) } : {}),
+        theme: w.theme, style: w.style,
         ...(themeSettings && Object.keys(themeSettings).length > 0 ? { themeSettings } : {}),
         main: w.main!, plugins: w.plugins, languages: Object.keys(w.title),
         ...(canAuthorWorlds && isEditableWorldPack(w.folder, packsDir) ? { editable: true } : {}),
@@ -477,7 +484,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         if (area === "packs" && id === undefined) { denyPublic(); return sendJson(response, { installed: installedViews(language), sources: readTrustedSources(gamesPath, false), canInstallPacks }); }
         if (area === "network" && id === undefined) { denyPublic(); return sendJson(response, modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {})); }
         if (area === "permissions" && id === undefined) { denyPublic(); return sendJson(response, { permissions: describePermissions(language), canEditPermissions }); }
-        if (area === "update" && id === undefined) { denyPublic(); return sendJson(response, await updateService!.getStatus()); }
+        if (area === "update" && id === undefined) { denyPublic(); return sendJson(response, url.searchParams.has("notes") ? await updateService!.notes(language) : await updateService!.getStatus()); }
         if (area === "studio" && id && action === "theme-preview") {
           const mgr = await getStudio();
           const nonce = randomBytes(16).toString("base64url");
@@ -867,8 +874,19 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             const nextOn = new Set(game.plugins().filter((p) => p.on).map((p) => p.id));
             if (Array.isArray(payload.off)) for (const id of payload.off) if (typeof id === "string") nextOn.delete(id);
             if (Array.isArray(payload.on)) for (const id of payload.on) if (typeof id === "string") nextOn.add(id);
-            const charConflict = characterPluginConflict(nextOn);
-            if (charConflict) throw fail("invalid_input", charConflict);
+            const conflict = pluginSetConflict(nextOn);
+            if (conflict) throw fail("invalid_input", conflict);
+            if (nextOn.has("official.sheet") && (nextOn.has("official.scene") || nextOn.has("official.time"))) {
+              const curVals = storedSettings(game)["official.sheet"]?.values;
+              const addVals = (payload.add as Record<string, Record<string, unknown>> | undefined)?.["official.sheet"]?.values;
+              const reserved = new Set<string>([
+                ...(nextOn.has("official.scene") ? ["place", "mood"] : []),
+                ...(nextOn.has("official.time") ? ["day", "part", "days", "elapsed", "weekday", "month", "year"] : []),
+              ]);
+              const clash = [...(Array.isArray(curVals) ? curVals : []), ...(Array.isArray(addVals) ? addVals : [])]
+                .find((v) => v && typeof v === "object" && typeof (v as { id?: unknown }).id === "string" && reserved.has((v as { id: string }).id));
+              if (clash) throw fail("conflict", `Several plugins provide value ${(clash as { id: string }).id}`);
+            }
           }
           if (!visitors) { await trustQueue; if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again"); }
           return sendJson(response, await game.call(method, payload, requestId, targetSeen));

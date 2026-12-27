@@ -175,6 +175,11 @@ test("scene updates cast/expressions/mood via bookkeeper, triggers plot, prefers
   assert.ok((await inv.game.call("kernel@1/goto", { step: roofSeq })).ok);
   assert.equal((await currentScene(inv.game)).place, "rooftop");
   assert.ok((await inv.game.call("kernel@1/goto", { step: startSeq })).ok);
+  assert.ok((await inv.game.call("kernel@1/change", { on: ["official.combat"] })).ok);
+  await inv.turn("Ambush", "Guard attacks!", { name: "combat@1/start", input: { enemy: "Guard", hp: 5, attack: 1 } });
+  const lockedMove = await inv.game.call("scene@1/move", { place: "library" });
+  assert.equal(!lockedMove.ok && lockedMove.error.code, "not_allowed");
+  assert.ok((await inv.game.call("kernel@1/undo", null)).ok);
   assert.ok((await inv.game.call("kernel@1/change", { off: ["official.scene"] })).ok);
   assert.equal((await inv.viewsOf(inv.game, "en", "scene")).length, 0);
 
@@ -243,9 +248,14 @@ test("music selects most specific track across scene and time, validates assets,
     createPluginHarness({ "official.music": { tracks: [{ asset: "port/a.ogg" }, { id: "track-1", asset: "port/b.ogg" }] } }, { plugins: ["official.narrator", "official.music"] }),
     { code: "invalid_input", message: /duplicate track id/ },
   );
-  const unnamed = await createPluginHarness({ "official.music": { tracks: [{ asset: "port/a.ogg" }] } }, { plugins: ["official.narrator", "official.music"] });
+  const unnamed = await createPluginHarness({ "official.scene": { places: [{ id: "a", name: "A" }, { id: "b", name: "B" }], start: { place: "a" } }, "official.music": { tracks: [{ place: "a", asset: "port/a.ogg" }, { place: "b", asset: "port/b.ogg" }] } }, { plugins: ["official.narrator", "official.scene", "official.music"] });
   assert.ok((await unnamed.game.call("music@1/register", { id: "track-1", asset: "asset-11223344", play: true })).ok);
   assert.deepEqual((await unnamed.game.views()).find((v) => v.block.type === "sound")?.block, { type: "sound", asset: "asset-11223344", loop: true });
+  // Player-registered looping track stays pinned across scene@1/move until music@1/auto.
+  assert.ok((await unnamed.game.call("scene@1/move", { place: "b" })).ok);
+  assert.deepEqual((await unnamed.game.views()).find((v) => v.block.type === "sound")?.block, { type: "sound", asset: "asset-11223344", loop: true });
+  assert.ok((await unnamed.game.call("music@1/auto", null)).ok);
+  assert.deepEqual((await unnamed.game.views()).find((v) => v.block.type === "sound")?.block, { type: "sound", asset: "port/b.ogg", loop: true });
 });
 
 test("music@1 supports agent/player manual switch, semantic tags, one-shot cues, silence, auto return, and exposes no volume tool", async () => {

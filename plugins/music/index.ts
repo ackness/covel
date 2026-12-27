@@ -133,7 +133,11 @@ export default definePlugin({ id: "official.music", uses, state, settings })
       await ctx.state.set("runtimeTracks", [...cur.filter((t) => !same(t.id, input.id)), parsed.data]);
       if (input.play && (ctx.caller === "player" || !(await ctx.state.get("pinned")))) {
         if (!parsed.data.loop) await ctx.show({ type: "sound", asset: parsed.data.asset, loop: false });
-        else { await ctx.state.set("mode", "manual"); await ctx.state.set("override", input.id); }
+        else {
+          await ctx.state.set("mode", "manual");
+          await ctx.state.set("override", input.id);
+          if (ctx.caller === "player") await ctx.state.set("pinned", true);
+        }
       }
       return null;
     },

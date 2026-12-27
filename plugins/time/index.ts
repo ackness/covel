@@ -197,14 +197,14 @@ export default definePlugin({ id: "official.time", uses, state, settings })
   .provide(view, {
     async show(_, ctx) {
       const snap = at(ctx, await ctx.state.get("elapsed"));
-      const partValue: Text = ctx.settings.clock.parts ? snap.part : { key: DEFAULT_PARTS[snap.partIndex]! };
-      const { rule } = ctx.settings.clock;
-      const rows: { name: Text; value: Text }[] = [
-        { name: { key: "date" }, value: dateText(ctx, snap) },
-        ...(snap.weekday !== undefined ? [{ name: { key: "weekday" }, value: snap.weekday }] : []),
-        { name: { key: "part" }, value: partValue },
-        ...(rule ? [{ name: { key: "rule" }, value: rule }] : []),
-      ];
-      return [{ place: "panel" as const, block: { type: "card" as const, title: { key: "title" }, rows } }];
+      const partText = ctx.settings.clock.parts ? snap.part : ctx.t(DEFAULT_PARTS[snap.partIndex]!);
+      return [{
+        place: "status" as const,
+        block: {
+          type: "card" as const,
+          title: { key: "title" },
+          rows: [{ name: dateText(ctx, snap), value: snap.weekday !== undefined ? { key: "date_part", values: { date: snap.weekday, part: partText } } : partText }],
+        },
+      }];
     },
   });

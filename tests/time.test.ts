@@ -49,14 +49,16 @@ test("after@1 runs sequentially after reviewers, clock wraps parts into days, ig
   assert.deepEqual(h.announced, [{ id: "part", before: "Dusk", now: "Night" }, { id: "elapsed", before: 0, now: 1 }]);
   await h.turn("Keep watch");
   assert.deepEqual(await h.read(), { day: 4, part: "Dawn", days: 1, elapsed: 2 });
-  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Watch \(2\/2\).*Day 4.*Dawn/);
+  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Watch \(2\/2\)/);
+  assert.equal((await h.viewsOf(h.game, "en", "panel")).some((v) => v.plugin === "official.time"), false);
+  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "status")), /Day 4.*Dawn/);
 
   // Defaults in zh-CN + non-player [event] handoff does not double-count + en/zh/ja localization + invalid settings refused.
   const def = await createPluginHarness({}, { language: "zh-CN", plugins: ["official.narrator", "official.bookkeeper", "official.checks", "official.time"], spy: true });
   assert.deepEqual(await def.read(), { day: 1, part: "\u65e9\u6668", days: 0, elapsed: 0 });
   await def.turn("Climb", "Reach ledge.", { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
   assert.deepEqual(await def.read(), { day: 1, part: "\u5348\u540e", days: 0, elapsed: 1 });
-  assert.equal(((await def.viewsOf(def.game, "ja", "panel")).find((v) => v.plugin === "official.time")!.block as { title: string }).title, "\u6642\u9593");
+  assert.equal(((await def.viewsOf(def.game, "ja", "status")).find((v) => v.plugin === "official.time")!.block as { title: string }).title, "\u6642\u9593");
 
   for (const badClock of [
     { parts: ["A", "B"], start: 2 },

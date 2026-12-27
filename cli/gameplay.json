@@ -2,7 +2,7 @@
   {
     "id": "story",
     "main": "official.narrator",
-    "plugins": ["official.narrator", "official.journal", "official.guide"]
+    "plugins": ["official.narrator", "official.guide"]
   },
   {
     "id": "tabletop-rpg",
@@ -11,6 +11,7 @@
       "official.narrator",
       "official.bookkeeper",
       "official.character",
+      "official.scene",
       "official.sheet",
       "official.items",
       "official.checks",

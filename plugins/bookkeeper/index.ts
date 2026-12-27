@@ -59,10 +59,12 @@ export default definePlugin({ id: "official.bookkeeper", uses: { model, kernel, 
       }
     }
     for (const call of calls) {
+      const key = callKey(call);
+      if (acceptedKeys.has(key)) continue;
       try {
         await ctx.use.kernel.useTool(call);
         accepted.push(call);
-        acceptedKeys.add(callKey(call));
+        acceptedKeys.add(key);
       } catch (error) {
         if (isAbort(error)) throw error;
         refused.push({ ...call, error: error instanceof Error ? error.message : String(error) });

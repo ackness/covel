@@ -299,9 +299,11 @@ test("failure costs settle by specificity, advance clocks and stages, fall throu
   assert.doesNotMatch(failSec.narrations[1]!, /Secret:/);
   const held = await sec.game.call("items@1/list", null);
   assert.ok(held.ok && (held.value as { count: number }[])[0]!.count === 1);
-  const quick = (await sec.viewsOf()).flatMap((v) => (v.block.type === "choices" ? v.block.options : [])).find((o) => o.call === "check@1/start");
-  assert.ok(quick && (quick.input as { what: string }).what === "stealth");
-  assert.ok((await sec.game.call(quick.call, quick.input)).ok);
+  const secCheckViews = (await sec.viewsOf()).filter((v) => v.plugin === "official.checks");
+  assert.equal(secCheckViews.some((v) => v.block.type === "choices" || v.block.type === "form"), false);
+  assert.ok(secCheckViews.some((v) => v.block.type === "card" && v.block.title === "Check rules"));
+  const goneStart = await sec.game.call("check@1/start", { what: "stealth", difficulty: "normal" });
+  assert.equal(!goneStart.ok && goneStart.error.code, "not_found");
   assert.ok((await game.call("kernel@1/change", { off: ["official.checks"] })).ok);
   assert.ok((await game.call("main@1/respond", { text: "Walk on" })).ok);
   assert.ok((await viewsOf()).length >= 0);
@@ -408,6 +410,7 @@ test("point-buy attributes, modifiers@1 across all 3 check systems, affinity pen
   // Low sheet affinity makes checks harder via modifiers@1, keeps hidden affinity secret, and reverts on undo.
   const aff = await checkHarness({
     "official.sheet": {
+      manualCorrection: true,
       values: [
         { id: "graham", name: "Graham Pike", start: -30, min: -100, max: 100, person: true, rule: "Trust." },
         { id: "mara", name: "Mara", start: -80, min: -100, max: 100, person: true, rule: "Trust." },
@@ -428,6 +431,7 @@ test("point-buy attributes, modifiers@1 across all 3 check systems, affinity pen
   assert.match(checkPointBuySetup(makeAttrs(41), { budget: 10, exact: true }) ?? "", /at most 40/);
   const k = createKernel({ plugins: [storageMemory(), modelDemo(), ...official.plugins], texts: official.texts });
   await assert.rejects(k.create({ id: "t41", main: "official.narrator", first: "official.character", plugins: ["official.character", "official.narrator"], settings: { "official.character": { attributes: makeAttrs(41), pointBuy: { budget: 10 } } } }), /at most 40/);
+  await assert.rejects(k.create({ id: "q101", main: "official.narrator", first: "official.character", plugins: ["official.character", "official.narrator"], settings: { "official.character": { questions: [{ id: "q", title: "Q", options: Array.from({ length: 101 }, (_, i) => ({ id: `o${i}`, name: `O${i}` })) }] } } }), { code: "invalid_input" });
   const g40 = await k.create({ id: "ok40", main: "official.narrator", first: "official.character", plugins: ["official.character", "official.narrator"], settings: { "official.character": { attributes: makeAttrs(40), pointBuy: { budget: 10 } } } });
   await g40.resume();
   const pbForm = (await g40.views()).find((v) => v.block.type === "form")!;
@@ -438,6 +442,7 @@ test("point-buy attributes, modifiers@1 across all 3 check systems, affinity pen
     id: "big-stages", main: "official.narrator", plugins: ["official.narrator", "official.sheet"],
     settings: {
       "official.sheet": {
+        manualCorrection: true,
         values: [
           { id: "s100", name: "Hundred", start: 0, stages: Array.from({ length: 100 }, (_, i) => `Stage ${i}`), world: true, rule: "Moves." },
           { id: "s101", name: "HundredOne", start: 0, stages: Array.from({ length: 101 }, (_, i) => `Stage ${i}`), world: true, rule: "Moves." },
@@ -454,7 +459,7 @@ test("point-buy attributes, modifiers@1 across all 3 check systems, affinity pen
   assert.ok((await restoredSheet.views()).some((v) => v.block.type === "form" && v.block.fields[0]?.kind === "text" && v.block.fields[0].value === "Stage 100"));
 });
 
-test("check@1/roll and check@1/start log rolls, notify narrator once, cap at 12 rows, apply modifiers, and undo/restore cleanly", async () => {
+test("check@1/roll is stateless read-only, check@1/start is gone, and read-only checks panel shows log (capped at 12), penalties, and rules", async () => {
   const requests: Request[] = [];
   const make = (rolls: number[], settings: Record<string, Record<string, Json>> = {}, plugins = ["official.narrator", "official.sheet", "official.checks"]) => {
     let idx = 0;
@@ -466,59 +471,56 @@ test("check@1/roll and check@1/start log rolls, notify narrator once, cap at 12 
     return { kernel, create: () => kernel.create({ id: "g1", language: "en", main: "official.narrator", plugins, settings: { "official.narrator": { world: "Stone dock." }, ...settings } }) };
   };
 
-  // Quiet before roll, invalid dice refused, valid keep-highest roll + narrator newest-message fact + undo.
+  // Quiet before checks when unconfigured; invalid dice refused; check@1/roll is stateless (0 steps, 0 narrator facts, never pollutes undo).
   const { create } = make([0.0, 0.99, 0.5]);
   const g = await create();
   assert.equal((await g.views()).some((v) => v.plugin === "official.checks"), false);
   assert.equal((await g.call("check@1/roll", { dice: "999d20" })).ok, false);
+  const stepsBeforeRoll = g.steps().length;
   const r1 = await g.call("check@1/roll", { dice: "2d20kh1+3", label: "Climb check" });
   assert.ok(r1.ok && (r1.value as { total: number }).total === 23);
-  const views = (await g.views()).filter((v) => v.plugin === "official.checks");
-  assert.equal(views.length, 4);
-  assert.match((g.render(views[0]!, "en") as { title: string }).title, /Check log \(1\)/);
-  assert.match((g.render(views[0]!, "zh") as { title: string }).title, /\(1\)|\uff081\uff09/);
-
-  await g.call("main@1/respond", { text: "I pull onto the wall." });
-  assert.match(requests.findLast((r) => r.purpose === "narrate")!.messages.at(-1)!.text, /\[#1\].*Climb check.*23/);
-  await g.call("main@1/respond", { text: "I scan the rooftop." });
-  assert.equal(requests.findLast((r) => r.purpose === "narrate")!.messages.at(-1)!.text.includes("Climb check"), false);
-  assert.ok((await g.call("check@1/roll", { dice: "1d20", label: "Balance" })).ok);
-  await g.call("main@1/respond", { text: "I step onto the beam." });
-  assert.match(requests.findLast((r) => r.purpose === "narrate")!.messages.at(-1)!.text, /\[#2\].*Balance/);
-  for (let i = 0; i < 5; i++) assert.ok((await g.call("kernel@1/undo", null)).ok);
+  assert.equal(g.steps().length, stepsBeforeRoll);
   assert.equal((await g.views()).some((v) => v.plugin === "official.checks"), false);
+  await g.call("main@1/respond", { text: "I pull onto the wall." });
+  assert.equal(requests.findLast((r) => r.purpose === "narrate")!.messages.at(-1)!.text.includes("Climb check"), false);
 
-  // check@1/start runs world system + costs + en/zh/ja log + undo/restore/branch + character modifiers@1.
-  const c = make([0.9, 0.1], {
-    "official.checks": { system: { kind: "percentile", base: 50, partial: 10 }, kinds: [{ id: "stealth", about: "Slip past" }], costs: [{ id: "alarm", kind: "stealth", value: "alert", by: 1, text: "Alert +1." }] },
+  // Read-only panel displays active penalties, rules, and localized check@1/attempt log (en/zh/ja), capped to latest 12 rows.
+  const c = await checkHarness({
+    "official.checks": {
+      system: { kind: "percentile", base: 50, partial: 10 },
+      kinds: [{ id: "stealth", label: "Stealth", about: "Slip past" }],
+      harder: [{ id: "alarmed", if: { alert: { min: 1 } }, kinds: ["stealth"], reason: "Guards alerted" }],
+      costs: [{ id: "alarm", kind: "stealth", value: "alert", by: 1, text: "Alert +1." }],
+    },
     "official.sheet": { values: [{ id: "alert", name: "Alert", start: 0, min: 0, max: 3, forward: true, rule: "Alert." }] },
   });
-  const gc = await c.create();
-  const started = await gc.call("check@1/start", { what: "Slip past gate", kind: "stealth", difficulty: "normal" });
-  assert.ok(started.ok);
-  assert.deepEqual(started.value, { outcome: "failure", dice: "91", target: 50, cost: "Alert +1." });
-  const logView = (await gc.views()).filter((v) => v.plugin === "official.checks")[0]!;
-  assert.match((gc.render(logView, "zh") as { rows: { value: string }[] }).rows[0]!.value, /91.*\u5931\u8d25/);
-  assert.match((gc.render(logView, "ja") as { rows: { value: string }[] }).rows[0]!.value, /91.*\u5931\u6557/);
-  const restored = await c.kernel.restore("g2", await c.kernel.save("g1"));
+  const initViews = (await c.viewsOf()).filter((v) => v.plugin === "official.checks");
+  assert.deepEqual(initViews.map((v) => v.block.type), ["card"]);
+  assert.equal((initViews[0]!.block as { title: string }).title, "Check rules");
+  await c.attempt({ what: "Slip past gate", kind: "stealth", difficulty: "normal" }, 0.9);
+  const afterViews = (await c.viewsOf()).filter((v) => v.plugin === "official.checks");
+  assert.deepEqual(afterViews.map((v) => (v.block.type === "card" ? v.block.title : v.block.type)), ["Check log (1)", "Active penalties", "Check rules"]);
+  const zhLog = (await c.viewsOf(c.game, "zh", "panel")).find((v) => v.plugin === "official.checks")!;
+  assert.match((zhLog.block as { rows: { value: string }[] }).rows[0]!.value, /91.*\u5931\u8d25/);
+  const jaLog = (await c.viewsOf(c.game, "ja", "panel")).find((v) => v.plugin === "official.checks")!;
+  assert.match((jaLog.block as { rows: { value: string }[] }).rows[0]!.value, /91.*\u5931\u6557/);
+  const restored = await c.roundTrip("g2");
   assert.ok((await restored.call("kernel@1/undo", null)).ok);
-  assert.equal((restored.render((await restored.views()).find((v) => v.plugin === "official.sheet")!, "en") as { rows: { value: string }[] }).rows[0]!.value, "0/3");
-  const branch = await restored.call("check@1/start", { what: "Slip past gate", kind: "stealth", difficulty: "normal" });
-  assert.ok(branch.ok && (branch.value as { outcome: string }).outcome === "success");
+  assert.equal(((await c.viewsOf(restored, "en", "status")).find((v) => v.plugin === "official.sheet")!.block as { rows: { value: string }[] }).rows[0]!.value, "0/3");
 
-  const withChar = make([0.65], {
-    "official.checks": { system: { kind: "percentile", base: 50, partial: 10 }, kinds: [{ id: "stealth", about: "Sneak" }] },
-    "official.character": { attributes: [{ id: "agility", name: "Agility", base: 70, min: 10, max: 90, formula: "value", kinds: ["stealth"] }] },
-  }, ["official.narrator", "official.character", "official.checks"]);
-  const modRes = await (await withChar.create()).call("check@1/start", { what: "Cross yard", kind: "stealth", difficulty: "normal" });
-  assert.ok(modRes.ok);
-  assert.deepEqual(modRes.value, { outcome: "success", dice: "66", target: 70 });
+  // Log caps visible rows to latest 12 via check@1/attempt; plugin-off refuses check@1/roll cleanly.
+  const cap = await checkHarness({});
+  for (let i = 1; i <= 15; i++) await cap.attempt({ what: `Try ${i}`, difficulty: "normal" }, 0.5);
+  const capCard = (await cap.viewsOf()).find((v) => v.plugin === "official.checks")?.block;
+  assert.ok(capCard?.type === "card" && capCard.title === "Check log (15)" && capCard.rows.length === 12 && capCard.rows[0]!.name === "Try 15" && capCard.rows[11]!.name === "Try 4");
 
-  // Log caps visible rows to latest 12; plugin-off refuses check@1/roll cleanly.
-  const cap = await make([0.5]).create();
-  for (let i = 1; i <= 15; i++) assert.ok((await cap.call("check@1/roll", { dice: "1d20", label: `Roll ${i}` })).ok);
-  const capCard = cap.render((await cap.views()).filter((v) => v.plugin === "official.checks")[0]!, "en");
-  assert.ok(capCard.type === "card" && capCard.title === "Check log (15)" && capCard.rows.length === 12 && capCard.rows[0]!.name === "Roll 15" && capCard.rows[11]!.name === "Roll 4");
+  // 101 active penalties chunk cleanly across 2 cards (100 + 1) without blowing card row cap.
+  const manyPen = await checkHarness({
+    "official.sheet": { values: [{ id: "flag", name: "Flag", start: 1, min: 0, max: 1, rule: "F." }] },
+    "official.checks": { harder: Array.from({ length: 101 }, (_, i) => ({ id: `h${i}`, if: { flag: { min: 1 } }, reason: `Penalty ${i + 1}` })) },
+  });
+  const penCards = (await manyPen.viewsOf()).filter((v) => v.plugin === "official.checks" && v.block.type === "card" && v.block.title === "Active penalties");
+  assert.deepEqual(penCards.map((v) => (v.block.type === "card" ? v.block.rows.length : 0)), [100, 1]);
 
   const off = await make([0.5], {}, ["official.narrator"]).create();
   assert.equal((await off.call("check@1/roll", { dice: "1d20" })).ok, false);

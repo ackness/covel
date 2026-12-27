@@ -100,7 +100,7 @@ docker run --rm -p 127.0.0.1:3300:3300 -v covel-data:/data -e COVEL_PASSWORD=...
 
 ## Command line
 
-`node cli/play.ts` needs no browser. Type what you say or do, or enter a number when choices appear. Built-in commands: `/undo`, `/retry`, `/fork [step]`, `/search <query>` and `/expand <from> <to>` (full-history search across compacted episodes), `/form <n> [key=value ... | auto]` (supports quoted keys/values for plugin forms), `/set` (player plugin settings), `/time` (when `official.time` is active), `/roll` and `/check` (when `official.checks` is active), `/auto [count]` (spectator mode), and `/quit`. Run `node cli/play.ts --help` for all flags.
+`node cli/play.ts` needs no browser. Type what you say or do, or enter a number when choices appear. Built-in commands: `/undo`, `/retry`, `/fork [step]`, `/search <query>` and `/expand <from> <to>` (full-history search across compacted episodes), `/form <n> [key=value ... | auto]` (supports quoted keys/values for plugin forms), `/set` (player plugin settings), `/time` (when `official.time` is active), `/roll` (stateless dice utility when `official.checks` is active), `/auto [count]` (spectator mode), and `/quit`. Run `node cli/play.ts --help` for all flags.
 
 ## Languages, worlds, packs, and plugins
 
@@ -127,7 +127,7 @@ External and custom themes are protected by a **4-layer zero-code Safe Mode**: `
 
 ## Desktop app and documentation site
 
-- **Desktop shell (`desktop/`):** optional Electron wrapper outside the root workspace that bundles `web-ui/dist/` and boots the local server on `127.0.0.1` with a per-run auth token, instant startup splash, and unified `~/.covel/` player data folder (keeping distinct filenames from legacy V1 files and separate from app-managed runtime updates in Electron `userData/runtime/`). Supports switchable **GitHub Releases** or **Custom CDN / Cloudflare R2** channels and both **incremental** (3-layer `code`/`deps`/`worlds` reuse) and **full-overwrite** signed runtime updates with automatic crash rollback (`pnpm --dir desktop run runtime:keygen` generates the Ed25519 signing keypair for `COVEL_UPDATE_PRIVATE_KEY` / `COVEL_UPDATE_PUBLIC_KEY`).
+- **Desktop shell (`desktop/`):** optional Electron wrapper outside the root workspace that bundles `web-ui/dist/` and boots the local server on `127.0.0.1` with a per-run auth token, instant startup splash, and unified `~/.covel/` player data folder (keeping distinct filenames from legacy V1 files and separate from app-managed runtime updates in Electron `userData/runtime/`). [Release notes and publishing](docs/updates.md). Supports switchable **GitHub Releases** or **Custom CDN / Cloudflare R2** channels and both **incremental** (3-layer `code`/`deps`/`worlds` reuse) and **full-overwrite** signed runtime updates with automatic crash rollback (`pnpm --dir desktop run runtime:keygen` generates the Ed25519 signing keypair for `COVEL_UPDATE_PRIVATE_KEY` / `COVEL_UPDATE_PUBLIC_KEY`).
 - **Documentation site (`site/`):** builds static English and Chinese docs from `README*.md` and `docs/*.md` (`pnpm --dir site run check`, `build`, `preview`).
 
 Architecture, interfaces, and engineering practices live in [dev/design.md](dev/design.md), [dev/spec.md](dev/spec.md), [dev/practices.md](dev/practices.md), and [dev/later.md](dev/later.md).

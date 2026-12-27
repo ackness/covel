@@ -437,10 +437,10 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
         </div>
       </div>
 
-      {/* Tall Visual-Novel Cast Lineup Anchored Cleanly Along the Dialogue Frame (single-row responsive scaling) */}
+      {/* Tall Visual-Novel Cast Lineup Anchored to Full Stage Height Behind Dialogue Frame */}
       <div
         data-slot="stage-cast"
-        className="stage-cast relative z-10 mb-1 flex min-h-0 flex-1 flex-nowrap items-end justify-center gap-2 overflow-hidden px-3 pt-2 @sm/stage:gap-4 @md/stage:gap-8"
+        className="stage-cast pointer-events-none absolute inset-x-0 bottom-0 top-10 z-10 flex flex-nowrap items-end justify-center gap-2 overflow-hidden px-3 @sm/stage:gap-5 @md/stage:gap-10"
       >
         {roster.map(({ card, leaving }) => {
           const key = norm(card.title);
@@ -449,7 +449,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
           const monogram = (
             <div
               aria-hidden="true"
-              className="stage-monogram flex aspect-[3/4] max-h-full h-[clamp(6.5rem,26vh,19rem)] sm:h-[clamp(10rem,30vh,19rem)] max-w-full items-center justify-center rounded-[var(--radius)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-3xl font-semibold text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)]"
+              className="stage-monogram flex aspect-[3/4] max-h-full h-[clamp(10rem,50%,22rem)] max-w-full items-center justify-center rounded-[var(--radius)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-3xl font-semibold text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)]"
             >
               {card.title.slice(0, 1).toUpperCase()}
             </div>
@@ -469,7 +469,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
                   ? "pointer-events-none scale-95 opacity-0"
                   : cn(
                       "stage-actor anim-portrait",
-                      speakerState === "active" && "z-10 scale-[1.04] opacity-100",
+                      speakerState === "active" && "z-10 scale-[1.03] opacity-100",
                       speakerState === "dim" && "scale-[0.95] opacity-60 brightness-75",
                       speakerState === "idle" && "opacity-95",
                     ),
@@ -482,7 +482,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
                   data-slot="stage-portrait"
                   loadingLabel={loadingLabel}
                   failedLabel={failedLabel}
-                  className="stage-portrait min-h-0 max-h-full h-[clamp(7rem,32vh,25rem)] sm:h-[clamp(12rem,40vh,25rem)] w-auto max-w-full object-contain object-bottom"
+                  className="stage-portrait min-h-0 max-h-full h-[clamp(14rem,82%,46rem)] w-auto max-w-full object-contain object-bottom"
                   fallback={monogram}
                 />
               ) : (
@@ -491,7 +491,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
               <figcaption
                 data-slot="stage-nameplate"
                 className={cn(
-                  "stage-actor-tag relative z-10 -mt-5 mb-2.5 flex max-w-full shrink-0 items-center gap-1.5 truncate rounded-[var(--radius-sm)] border px-2.5 py-0.5 text-[11px] [backdrop-filter:var(--stage-hud-blur)]",
+                  "stage-actor-tag absolute bottom-[clamp(9.25rem,30%,13.5rem)] z-10 flex max-w-full shrink-0 items-center gap-1.5 truncate rounded-[var(--radius-sm)] border px-2.5 py-0.5 text-[11px] [backdrop-filter:var(--stage-hud-blur)]",
                   speakerState === "active"
                     ? "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)] shadow-[var(--shadow-sm)]"
                     : "border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-[var(--stage-hud-text)]",
@@ -513,10 +513,10 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
       ) : null}
 
       {/* Theme-Driven Visual-Novel Dialogue Box & Controls */}
-      <div className="stage-reader relative z-20 px-3 pb-3 pt-2 sm:px-5 sm:pb-4">
+      <div className="stage-reader relative z-20 mt-auto px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
         <div
           data-slot="stage-dialogue"
-          className="stage-box mx-auto w-full max-w-4xl rounded-[var(--stage-box-radius)] border border-[var(--stage-box-border)] [background:var(--stage-box-bg)] px-4 py-3.5 text-[var(--stage-box-text)] shadow-[var(--stage-box-shadow)] [backdrop-filter:var(--stage-box-blur)] sm:px-5 sm:py-4"
+          className="stage-box mx-auto w-full max-w-3xl rounded-[var(--stage-box-radius)] border border-[var(--stage-box-border)] [background:var(--stage-box-bg)] px-4 py-3.5 text-[var(--stage-box-text)] shadow-[var(--stage-box-shadow)] [backdrop-filter:var(--stage-box-blur)] sm:px-6 sm:py-4"
         >
           <div
             ref={advanceRef}

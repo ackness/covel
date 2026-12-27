@@ -561,27 +561,21 @@ export function FormBlock({
     }
 
     const longText = !block.inline && (field.name === "look" || field.name === "note" || String(field.value ?? "").length > 28);
+    const shared = {
+      value: strVal,
+      disabled: disabled || submitting,
+      placeholder: field.placeholder,
+      "aria-label": field.label,
+      onChange: (e: { target: { value: string } }) => setFieldValue(field.name, e.target.value),
+    };
     return (
       <div key={field.name} data-slot="form-field" data-field={field.name} className="min-w-0 space-y-1">
         <span className="block truncate text-[11px] font-medium text-muted-foreground">{field.label}</span>
         {longText ? (
-          <Textarea
-            autoGrow
-            rows={2}
-            value={strVal}
-            disabled={disabled || submitting}
-            placeholder={field.placeholder}
-            aria-label={field.label}
-            onChange={(e) => setFieldValue(field.name, e.target.value)}
-            className="min-h-[3.25rem] w-full min-w-0 px-2.5 py-1.5 text-xs"
-          />
+          <Textarea autoGrow rows={2} {...shared} className="min-h-[3.25rem] w-full min-w-0 px-2.5 py-1.5 text-xs" />
         ) : (
           <Input
-            value={strVal}
-            disabled={disabled || submitting}
-            placeholder={field.placeholder}
-            aria-label={field.label}
-            onChange={(e) => setFieldValue(field.name, e.target.value)}
+            {...shared}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                 event.preventDefault();

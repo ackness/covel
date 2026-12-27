@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import type { Browser } from "playwright";
+import type { Browser, Page } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
 import { networkKeysPathOf, networkPathOf } from "../../cli/proxy.ts";
 import { createWeb } from "../../web/server.ts";
@@ -24,6 +24,19 @@ import {
   startServer,
   waitUntil,
 } from "./harness.ts";
+
+const readRovingFocus = (page: Page) =>
+  page.evaluate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    const panel = document.querySelector('[role="tabpanel"]');
+    return {
+      activeText: active?.textContent?.trim(),
+      activeSelected: active?.getAttribute("aria-selected"),
+      activeTabIndex: active?.tabIndex,
+      controlsMatches: Boolean(active?.getAttribute("aria-controls") && active.getAttribute("aria-controls") === panel?.id),
+      labelledByMatches: Boolean(active?.id && panel?.getAttribute("aria-labelledby") === active.id),
+    };
+  });
 
 describe("react-settings", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
@@ -81,18 +94,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   const generalTabBtn = desktopTabs.getByRole("tab", { name: "General" });
   await generalTabBtn.focus();
   await page.keyboard.press("ArrowDown");
-  const desktopRoving = await page.evaluate(() => {
-    const active = document.activeElement as HTMLElement | null;
-    const panel = document.querySelector('[role="tabpanel"]');
-    return {
-      activeText: active?.textContent?.trim(),
-      activeSelected: active?.getAttribute("aria-selected"),
-      activeTabIndex: active?.tabIndex,
-      controlsMatches: Boolean(active?.getAttribute("aria-controls") && active.getAttribute("aria-controls") === panel?.id),
-      labelledByMatches: Boolean(active?.id && panel?.getAttribute("aria-labelledby") === active.id),
-    };
-  });
-  assert.deepEqual(desktopRoving, {
+  assert.deepEqual(await readRovingFocus(page), {
     activeText: "Appearance",
     activeSelected: "true",
     activeTabIndex: 0,
@@ -616,18 +618,7 @@ test("phone 390x844 & zh-CN: localized tabbed Settings modal and Game Settings S
   // Phone horizontal tablist: ArrowRight moves BOTH selection and DOM focus with aria-controls/aria-labelledby linked!
   await mobileTabs.getByRole("tab", { name: "\u901a\u7528" }).focus();
   await page.keyboard.press("ArrowRight");
-  const phoneRoving = await page.evaluate(() => {
-    const active = document.activeElement as HTMLElement | null;
-    const panel = document.querySelector('[role="tabpanel"]');
-    return {
-      activeText: active?.textContent?.trim(),
-      activeSelected: active?.getAttribute("aria-selected"),
-      activeTabIndex: active?.tabIndex,
-      controlsMatches: Boolean(active?.getAttribute("aria-controls") && active.getAttribute("aria-controls") === panel?.id),
-      labelledByMatches: Boolean(active?.id && panel?.getAttribute("aria-labelledby") === active.id),
-    };
-  });
-  assert.deepEqual(phoneRoving, {
+  assert.deepEqual(await readRovingFocus(page), {
     activeText: "\u5916\u89c2",
     activeSelected: "true",
     activeTabIndex: 0,

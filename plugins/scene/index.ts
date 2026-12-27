@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { definePlugin, every, fail, view, type Ctx, type Text } from "#kernel";
+import { activity, requireUnlocked } from "#contracts/activity";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { scene, type PresentPerson, type SceneState } from "#contracts/scene";
@@ -50,7 +51,7 @@ const settings = z.strictObject({
 
 type PlaceDef = z.infer<typeof placeSchema>;
 type Stored = { place: string | null; present: string[]; expressions: Record<string, string>; mood: string | null; timeOfDay: string | null };
-const uses = { providers: every(values), listeners: every(changes) };
+const uses = { providers: every(values), listeners: every(changes), activities: every(activity) };
 const placeMediaSchema = z.object({ backdrop: z.string().optional(), foreground: z.string().nullable().optional() });
 const castMediaSchema = z.object({ image: z.string().optional(), expressions: z.record(z.string(), z.string()).default({}) });
 const state = {
@@ -192,6 +193,7 @@ export default definePlugin({ id: "official.scene", uses, state, settings })
   .provide(scene, {
     current: async (_, ctx) => (await resolveScene(ctx)).state,
     async move({ place, mood, timeOfDay, present }, ctx) {
+      if (ctx.caller === "player") await requireUnlocked(ctx.use.activities);
       const before = await readStored(ctx);
       const { places } = ctx.settings;
       const found = places.length ? matchEntry(places, place) : undefined;

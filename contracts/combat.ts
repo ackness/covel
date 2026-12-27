@@ -67,7 +67,7 @@ export const encounter = defineContract("encounter@1", {
       input: z.object({ kind: z.enum(["short", "long"]) }),
       output: z.null(),
       effect: "write",
-      callers: ["player"],
+      callers: ["player", "model", "plugin"],
     },
   },
 });

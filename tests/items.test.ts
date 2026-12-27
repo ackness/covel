@@ -40,6 +40,7 @@ test("equip/unequip, use, drop, validation, missing providers, and undo work ato
     [{ start: [{ name: "First" }, { id: "item-1", name: "Second" }] }, /same id/],
     [{ start: [{ id: "gem", name: "Ruby", price: 9 }], shop: [{ id: "gem", name: "Pebble", price: 1 }] }, /different starting item/],
     [{ start: [{ name: "Ruby", price: 9 }], shop: [{ id: "item-1", name: "Pebble", price: 1 }] }, /different starting item/],
+    [{ start: [{ id: "torch", name: "Torch" }], shop: [{ name: "Torch", price: 2 }, { id: "torch", name: "Torch", price: 8 }] }, /same id/],
   ] as [Record<string, Json>, RegExp][]) {
     await assert.rejects(itemHarness({ "official.items": bad }), { code: "invalid_input", message: re });
   }
@@ -109,6 +110,11 @@ test("equip/unequip, use, drop, validation, missing providers, and undo work ato
   assert.deepEqual(await us.game.call("items@1/use", { id: "ration", count: 2 }), { ok: true, value: { name: "Rations" } });
   assert.equal((await us.game.call("items@1/use", { id: "dagger" })).ok, false);
   assert.equal((await us.game.call("items@1/use", { id: "potion", count: 5 })).ok, false);
+  // Pure-heal item refused at full HP; non-equippable item refused by equip.
+  assert.equal((await us.game.call("items@1/equip", { id: "ration" })).ok, false);
+  assert.ok((await us.game.call("items@1/use", { id: "potion", count: 1 })).ok);
+  assert.equal((await us.game.call("items@1/use", { id: "potion", count: 1 })).ok, false);
+  assert.ok((await us.game.call("kernel@1/undo", null)).ok);
   assert.ok((await us.game.call("kernel@1/undo", null)).ok);
   assert.equal((await us.list()).find((i) => i.id === "ration")?.count, 2);
 
@@ -198,14 +204,39 @@ test("trading enforces currency bounds, secrecy, price integrity, id reuse, item
   assert.equal((await mkt.game.call("items@1/sell", { id: "charm" })).ok, false);
   assert.equal((await mkt.game.call("items@1/buy", { name: "Potion", price: 1 })).ok, false);
   assert.equal((await mkt.game.call("items@1/sell", { id: "charm", price: 100 })).ok, false);
-  // Nameless shop entry reuses start id "torch" so re-bought torch pays check failure cost!
+  // Nameless shop entry reuses start id "torch" so re-bought torch pays check failure cost; unlisted buy refused for player.
+  assert.equal((await mkt.game.call("items@1/buy", { name: "Ghost blade", price: 1 })).ok, false);
   assert.ok((await mkt.game.call("items@1/drop", { id: "torch", count: 1 })).ok);
   assert.ok((await mkt.game.call("items@1/buy", { name: "Torch", price: 2 })).ok);
   assert.equal((await mkt.list()).find((i) => i.name === "Torch")?.id, "torch");
-  assert.ok((await mkt.game.call("check@1/start", { what: "Cross ledge", difficulty: "normal" })).ok);
+  await mkt.turn("Cross ledge", "You slip.", { name: "check@1/attempt", input: { what: "Cross ledge", difficulty: "normal" } });
   assert.equal((await mkt.list()).find((i) => i.id === "torch"), undefined);
 
-  // 3. Item currency matches configured id strictly (not same-named ore), blocks self-trade, restores empty stack, and hides Buy when unconfigured.
+  // shopPlaces hides shop & blocks player buy/sell away from allowed places; active combat locks player item mutations; unpriced item cannot be sold by player.
+  const loc = await itemHarness({
+    "official.sheet": { values: [{ id: "gold", name: "Gold", start: 20, min: 0, max: 100, rule: "G." }] },
+    "official.scene": { places: [{ id: "tavern", name: "Tavern" }, { id: "crypt", name: "Crypt" }], start: { place: "crypt" } },
+    "official.items": {
+      currency: { value: "gold" },
+      shopPlaces: ["tavern"],
+      start: [{ id: "key", name: "Rusty key" }, { id: "sword", name: "Sword", slot: "weapon", price: 5 }],
+      shop: [{ id: "rope", name: "Rope", price: 3 }],
+    },
+  }, { include: ["official.scene", "official.combat"] });
+  assert.equal((await loc.panel()).some((b) => b.type === "card" && b.title === "Shop"), false);
+  assert.equal((await loc.game.call("items@1/buy", { name: "Rope", price: 3 })).ok, false);
+  assert.equal((await loc.game.call("items@1/sell", { id: "sword", price: 5 })).ok, false);
+  assert.ok((await loc.game.call("scene@1/move", { place: "tavern" })).ok);
+  assert.ok((await loc.panel()).some((b) => b.type === "card" && b.title === "Shop"));
+  assert.equal((await loc.game.call("items@1/sell", { id: "key", price: 5 })).ok, false);
+  assert.ok((await loc.game.call("items@1/buy", { name: "Rope", price: 3 })).ok);
+  await loc.turn("Fight!", "Guard draws steel!", { name: "combat@1/start", input: { enemy: "Guard", hp: 8, attack: 2 } });
+  for (const [m, inp] of [["items@1/equip", { id: "sword" }], ["items@1/drop", { id: "key", count: 1 }], ["items@1/buy", { name: "Rope", price: 3 }], ["items@1/sell", { id: "sword" }]] as [string, Json][]) {
+    const r = await loc.game.call(m, inp);
+    assert.equal(!r.ok && r.error.code, "not_allowed", m);
+  }
+
+  // 3. Item currency matches configured id strictly (not same-named ore), blocks self-trade/drop, restores empty stack, and hides Buy when unconfigured.
   const ic = await itemHarness({
     "official.items": {
       currency: { item: "coin", name: "Silver" },
@@ -214,6 +245,7 @@ test("trading enforces currency bounds, secrecy, price integrity, id reuse, item
     },
   });
   assert.equal((await ic.game.call("items@1/equip", { id: "coin" })).ok, false);
+  assert.equal((await ic.game.call("items@1/drop", { id: "coin", count: 1 })).ok, false);
   assert.equal((await ic.game.call("items@1/buy", { name: "Silver coin", price: 1 })).ok, false);
   assert.equal((await ic.game.call("items@1/sell", { id: "coin", price: 1 })).ok, false);
   assert.equal((await ic.game.call("items@1/buy", { name: "Lantern", price: 10, count: 2 })).ok, false);
@@ -227,16 +259,54 @@ test("trading enforces currency bounds, secrecy, price integrity, id reuse, item
   assert.equal((await noCur.game.call("items@1/buy", { name: "Bread", price: 2 })).ok, false);
   assert.equal((await noCur.panel()).some((b) => b.type === "choices" && b.options.some((o) => o.call === "items@1/buy")), false);
 
+  // Duplicate-named shop entries disambiguate by id and reject ambiguous name; unpriced start item never borrows another id's shop price; 101 items chunk cleanly.
+  const dupShop = await itemHarness({
+    "official.sheet": { values: [{ id: "gold", name: "Gold", start: 20, min: 0, max: 100, rule: "G." }] },
+    "official.items": {
+      currency: { value: "gold" },
+      shop: [{ id: "torch-cheap", name: "Torch", price: 2 }, { id: "torch-fine", name: "Torch", price: 8 }],
+      start: [{ id: "old-torch", name: "Torch" }, ...Array.from({ length: 100 }, (_, i) => ({ id: `it-${i + 1}`, name: `Item ${i + 1}`, usable: true, price: 1 }))],
+    },
+  });
+  const ambig = await dupShop.game.call("items@1/buy", { name: "Torch" });
+  assert.equal(!ambig.ok && ambig.error.code, "conflict");
+  assert.equal((await dupShop.game.call("items@1/sell", { id: "old-torch" })).ok, false);
+  assert.ok((await dupShop.game.call("items@1/buy", { name: "torch-fine" })).ok);
+  assert.equal((await dupShop.list()).find((i) => i.id === "torch-fine")?.price, 8);
+  assert.match(JSON.stringify(await dupShop.status()), /"12\/100"/);
+  const dropForms = (await dupShop.panel()).filter((b) => b.type === "form" && b.call === "items@1/drop");
+  assert.equal(dropForms.length, 2);
+  assert.equal(dropForms[1]?.type === "form" && dropForms[1].fields[0]?.kind === "select" && dropForms[1].fields[0].options.some((o) => o.value === "it-100"), true);
+
+  // droppable: false blocks player drop & sell and hides item from drop/sell forms while still allowing narrative items@1/lose.
+  const keyBag = await itemHarness({
+    "official.sheet": { values: [{ id: "gold", name: "Gold", start: 10, min: 0, max: 100, rule: "G." }] },
+    "official.items": {
+      currency: { value: "gold" },
+      start: [{ id: "master-key", name: "Master key", droppable: false, price: 5 }, { id: "apple", name: "Apple", price: 1 }],
+    },
+  });
+  const badDrop = await keyBag.game.call("items@1/drop", { id: "master-key", count: 1 });
+  const badSell = await keyBag.game.call("items@1/sell", { id: "master-key", count: 1 });
+  assert.equal(!badDrop.ok && badDrop.error.code, "not_allowed");
+  assert.equal(!badSell.ok && badSell.error.code, "not_allowed");
+  const keyForms = (await keyBag.panel()).filter((b) => b.type === "form" && (b.call === "items@1/drop" || b.call === "items@1/sell"));
+  assert.equal(keyForms.some((f) => f.type === "form" && f.fields[0]?.kind === "select" && f.fields[0].options.some((o) => o.value === "master-key")), false);
+  await keyBag.turn("Confiscated", "Guard takes the key.", { name: "items@1/lose", input: { id: "master-key", count: 1 } });
+  assert.equal((await keyBag.list()).some((i) => i.id === "master-key"), false);
+  await keyBag.turn("Recovered", "You find the key again.", { name: "items@1/gain", input: { name: "Master key" } });
+  assert.equal((await keyBag.game.call("items@1/drop", { id: "master-key", count: 1 })).ok, false);
+
   // 4. Equipped effects.check applies via modifiers@1 and disappears on unequip.
   const gc = await itemHarness({
     "official.character": { attributes: [{ id: "str", name: "Strength", base: 10, min: 8, max: 18, formula: "score" }] },
     "official.items": { start: [{ id: "gauntlets", name: "Ogre Gauntlets", slot: "hands", equipped: true, effects: { check: { attribute: "str", modifier: 6 } } }] },
   }, { include: ["official.character", "official.checks"], randoms: [5 / 20, 5 / 20] });
-  const r1 = await gc.game.call("check@1/start", { what: "lift gate", kind: "str", difficulty: "normal" });
-  assert.ok(r1.ok && (r1.value as { outcome: string }).outcome === "success");
+  const r1 = await gc.turn("Lift gate", "You strain.", { name: "check@1/attempt", input: { what: "lift gate", kind: "str", difficulty: "normal" } });
+  assert.match(JSON.stringify(r1.added[1]!.call.input), /"outcome":"success"/);
   assert.ok((await gc.game.call("items@1/unequip", { id: "gauntlets" })).ok);
-  const r2 = await gc.game.call("check@1/start", { what: "lift gate", kind: "str", difficulty: "normal" });
-  assert.ok(r2.ok && (r2.value as { outcome: string }).outcome === "failure");
+  const r2 = await gc.turn("Lift gate again", "Heavy.", { name: "check@1/attempt", input: { what: "lift gate", kind: "str", difficulty: "normal" } });
+  assert.match(JSON.stringify(r2.added[1]!.call.input), /"outcome":"failure"/);
 });
 
 test("same-step plot item rewards survive use/buy/sell/rebate with undo and restore, and simple worlds degrade cleanly", async () => {

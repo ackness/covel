@@ -86,6 +86,50 @@ test("hidden events stay secret until unlocked, expose localized hidden choices,
   await solo.turn("Wait", "Bell tolls.", { name: "plot@1/happened", input: { id: "s" } });
   assert.ok((await solo.game.call("plot@1/choose", { id: "c1" })).ok);
   assert.deepEqual(await solo.viewsOf(solo.game, "en", "ideas"), []);
+
+  // Choice-level if/needsItem gates, sibling mutual exclusion, and active combat lock.
+  const gated = await createPluginHarness(
+    {
+      "official.sheet": { values: sampleValues },
+      "official.items": { start: [] },
+      "official.plot": {
+        points: [{
+          id: "fork", stage: "Fork",
+          choices: [
+            { id: "key-door", label: "Unlock chain", if: { trust: { min: 5 } }, needsItem: "key-1", tell: "Unlocked." },
+            { id: "alt-path", label: "Turn back", tell: "Turned back." },
+          ],
+        }],
+      },
+    },
+    { plugins: [...PLOT_PLUGINS, "official.combat"] },
+  );
+  assert.equal((await gated.game.call("plot@1/choose", { id: "key-door" })).ok, false);
+  assert.doesNotMatch(JSON.stringify(await gated.viewsOf(gated.game, "en", "ideas")), /Unlock chain/);
+  await gated.turn("Prepare", "Ready.", { name: "sheet@1/change", input: { id: "trust", by: 3 } }, { name: "items@1/gain", input: { name: "key-1" } });
+  assert.match(JSON.stringify(await gated.viewsOf(gated.game, "en", "ideas")), /Unlock chain/);
+  await gated.turn("Ambush", "Bandit!", { name: "combat@1/start", input: { enemy: "Bandit", hp: 5, attack: 1 } });
+  const lockedChoice = await gated.game.call("plot@1/choose", { id: "key-door" });
+  assert.equal(!lockedChoice.ok && lockedChoice.error.code, "not_allowed");
+  assert.ok((await gated.game.call("kernel@1/undo", null)).ok);
+  assert.ok((await gated.game.call("plot@1/choose", { id: "key-door" })).ok);
+  assert.equal((await gated.game.call("plot@1/choose", { id: "alt-path" })).ok, false);
+  assert.deepEqual(await gated.viewsOf(gated.game, "en", "ideas"), []);
+
+  // exclusiveChoices: false lets sibling choices on the same point be claimed independently (once each).
+  const multi = await createPluginHarness({
+    "official.plot": {
+      points: [{
+        id: "cache", stage: "Supply Cache", exclusiveChoices: false,
+        choices: [{ id: "take-a", label: "Take lantern" }, { id: "take-b", label: "Take map" }],
+      }],
+    },
+  });
+  assert.ok((await multi.game.call("plot@1/choose", { id: "take-a" })).ok);
+  assert.equal((await multi.game.call("plot@1/choose", { id: "take-a" })).ok, false);
+  assert.match(JSON.stringify(await multi.viewsOf(multi.game, "en", "ideas")), /Take map/);
+  assert.ok((await multi.game.call("plot@1/choose", { id: "take-b" })).ok);
+  assert.deepEqual(await multi.viewsOf(multi.game, "en", "ideas"), []);
 });
 
 test("planner stays off by default, schedules if-gated events concurrently with bookkeeper, preserves prefix, and handles faults", async () => {
@@ -339,20 +383,16 @@ test("quests render giver/reward/deadlines, expire via official.time, support se
   assert.match(t3.narrator, /Tower went dark\./);
   assert.doesNotMatch(JSON.stringify((await h.viewsOf(h.game, "en", "panel")).filter((v) => v.plugin === "official.items")), /Signal Whistle/);
 
-  // Filter form (en/zh-CN/ja), no-op zero step, empty state, restore, undo, and second-route timely completion.
+  // Read-only Tasks panel (no filter write method or inline form); read-only plot@1/search filters without adding steps; restore & branch completion.
   const plotBlocks = async (target = h.game, lang = "en") => (await h.viewsOf(target, lang, "panel")).filter((v) => v.plugin === "official.plot").map((v) => v.block);
-  const zhForm = (await plotBlocks(h.game, "zh-CN"))[0]!;
-  assert.ok(zhForm.type === "form" && zhForm.fields.some((f) => f.kind === "select" && f.options[0]!.label.startsWith("\u5168\u90e8")));
-  assert.ok((await h.game.call("plot@1/filter", { status: "missed" })).ok);
-  const afterFilterSteps = h.game.steps().length;
-  assert.ok((await h.game.call("plot@1/filter", { status: "missed" })).ok);
-  assert.equal(h.game.steps().length, afterFilterSteps);
-  assert.deepEqual((await plotBlocks()).filter((b) => b.type === "card").map((b) => b.title), ["Lantern Run (0/1)", "Smuggler (0/1)"]);
-  assert.ok((await h.game.call("plot@1/filter", { query: "nonexistent" })).ok);
-  assert.equal((await plotBlocks()).filter((b) => b.type === "card")[0]?.title, "No matching quests");
-  assert.equal((await plotBlocks(await h.roundTrip("q-copy"))).filter((b) => b.type === "card")[0]?.title, "No matching quests");
-  assert.ok((await h.game.call("kernel@1/undo", null)).ok);
-  assert.equal((await plotBlocks()).filter((b) => b.type === "card").length, 2);
+  assert.equal((await plotBlocks()).some((b) => b.type === "form"), false);
+  const badPlotFilter = await h.game.call("plot@1/filter", { status: "missed" });
+  assert.equal(!badPlotFilter.ok && badPlotFilter.error.code, "not_found");
+  const beforeMissedSearch = h.game.steps().length;
+  assert.deepEqual(await search({ status: "missed" }), ["Lantern Run", "Smuggler"]);
+  assert.deepEqual(await search({ query: "nonexistent" }), []);
+  assert.equal(h.game.steps().length, beforeMissedSearch);
+  assert.ok((await plotBlocks(await h.roundTrip("q-copy"))).some((b) => b.type === "card" && b.title === "Lantern Run (0/1)"));
 
   // Branch back before Day 2 and finish Lantern Run in time -> earns Signal Whistle + 2 Reputation.
   assert.ok((await h.game.call("kernel@1/goto", { step: beforeExpire })).ok);

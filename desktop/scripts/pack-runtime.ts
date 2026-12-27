@@ -1,3 +1,4 @@
+import { changelog } from "../../web/changelog.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -41,6 +42,12 @@ if (!commit) {
   process.exit(1);
 }
 
+const notes = changelog.parse(JSON.parse(await readFile(join(REPO_ROOT, "web/covel-changelog.json"), "utf8")));
+const asset = JSON.stringify(notes) + "\n";
+if (notes.releases[0]?.version !== version || Buffer.byteLength(asset) > 256 * 1024) {
+  throw new Error(`Expected changelog for ${version} within 256 KiB`);
+}
+
 const { manifest, manifestBytes } = await packRuntimeLayers({
   stageDir,
   outDir,
@@ -49,6 +56,8 @@ const { manifest, manifestBytes } = await packRuntimeLayers({
   minShellVersion,
   releaseUrl: `https://github.com/ackness/covel/releases/tag/v${version}`,
 });
+
+await writeFile(join(outDir, "covel-changelog.json"), asset);
 
 const privateKey = process.env.COVEL_UPDATE_PRIVATE_KEY?.trim();
 let signed = false;

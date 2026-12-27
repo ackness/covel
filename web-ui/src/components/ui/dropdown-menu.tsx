@@ -1,4 +1,3 @@
-import { Check } from "lucide-react";
 import { DropdownMenu as DropdownPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
@@ -10,10 +9,6 @@ export function DropdownMenu({ ...props }: ComponentProps<typeof DropdownPrimiti
 
 export function DropdownMenuTrigger({ ...props }: ComponentProps<typeof DropdownPrimitive.Trigger>) {
   return <DropdownPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />;
-}
-
-export function DropdownMenuGroup({ ...props }: ComponentProps<typeof DropdownPrimitive.Group>) {
-  return <DropdownPrimitive.Group data-slot="dropdown-menu-group" {...props} />;
 }
 
 export function DropdownMenuContent({
@@ -56,34 +51,6 @@ export function DropdownMenuItem({
       {...props}
     />
   );
-}
-
-export function DropdownMenuCheckboxItem({
-  className,
-  children,
-  ...props
-}: ComponentProps<typeof DropdownPrimitive.CheckboxItem>) {
-  return (
-    <DropdownPrimitive.CheckboxItem
-      data-slot="dropdown-menu-checkbox-item"
-      className={cn(
-        "relative flex cursor-pointer select-none items-center rounded-sm py-1.5 ps-7 pe-2.5 text-sm outline-none data-[highlighted]:bg-accent data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-        className,
-      )}
-      {...props}
-    >
-      <span className="absolute start-2 flex size-3.5 items-center justify-center" aria-hidden="true">
-        <DropdownPrimitive.ItemIndicator>
-          <Check className="size-3.5 text-primary" aria-hidden="true" />
-        </DropdownPrimitive.ItemIndicator>
-      </span>
-      {children}
-    </DropdownPrimitive.CheckboxItem>
-  );
-}
-
-export function DropdownMenuLabel({ className, ...props }: ComponentProps<typeof DropdownPrimitive.Label>) {
-  return <DropdownPrimitive.Label data-slot="dropdown-menu-label" className={cn("px-2.5 py-1 text-xs font-medium text-muted-foreground", className)} {...props} />;
 }
 
 export function DropdownMenuSeparator({ className, ...props }: ComponentProps<typeof DropdownPrimitive.Separator>) {

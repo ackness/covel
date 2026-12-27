@@ -8,6 +8,13 @@
     "zh": "灰苇村的孩子都知道：天黑别上山，灯灭了要去叫大人。三天前，山巅古灯熄了。守灯人伊索德提着油灯走进青铜墓门，再没回来。磨坊主的女儿说，这几夜有人在地底唱歌，唱的正是她亡故祖父的名字。"
   },
   "cover": "cover.webp",
+  "cast": [
+    { "name": { "en": "Sister Wren", "zh": "雷恩修女" }, "image": "sister-wren.webp" },
+    { "name": { "en": "Brannoc Hale", "zh": "布兰诺克" }, "image": "brannoc-hale.webp" },
+    { "name": { "en": "Mirelle Voss", "zh": "梅瑞尔" }, "image": "mirelle-voss.webp" },
+    { "name": { "en": "Aldous Penn", "zh": "潘恩村长" }, "image": "aldous-penn.webp" },
+    { "name": { "en": "Keeper Ysolde", "zh": "守灯人伊索德" }, "image": "keeper-ysolde.webp" }
+  ],
   "theme": "lantern-chronicle",
   "style": "style.css",
   "main": "official.narrator",
@@ -52,7 +59,8 @@
     "official.items": {
       "start": { "file": { "en": "items.en.json", "zh": "items.zh.json" } },
       "currency": { "value": "silver" },
-      "shop": { "file": { "en": "shop.en.json", "zh": "shop.zh.json" } }
+      "shop": { "file": { "en": "shop.en.json", "zh": "shop.zh.json" } },
+      "shopPlaces": ["crooked-antler"]
     },
     "official.time": {
       "clock": { "file": { "en": "time.en.json", "zh": "time.zh.json" } }
@@ -98,6 +106,8 @@
       "hitDie": "1d8",
       "hitDice": 2,
       "proficiency": 2,
+      "shortRestParts": 1,
+      "restPlaces": ["crooked-antler"],
       "downed": { "file": { "en": "downed.en.txt", "zh": "downed.zh.txt" } },
       "foes": { "file": { "en": "foes.en.json", "zh": "foes.zh.json" } }
     }

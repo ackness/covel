@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Progress } from "@/components/ui/progress.tsx";
+import { Switch } from "@/components/ui/switch.tsx";
 import { cn } from "@/lib/utils";
 
 /** Labeled setting row: title + optional description on the left, control aligned right (stacks cleanly on phone). */
@@ -178,5 +179,49 @@ export function MeterBar({
         <Progress value={share} trend={trend} aria-label={label} />
       ) : null}
     </div>
+  );
+}
+
+/** Shared toggle grid for optional extra plugins in both GettingReady and WorldEditor. */
+export function ExtraPluginList({
+  legend,
+  plugins,
+  selected,
+  onToggle,
+  disabled,
+  gridClassName,
+}: {
+  legend: string;
+  plugins: readonly { id: string; title: string; summary?: string }[];
+  selected: ReadonlySet<string>;
+  onToggle: (id: string, on: boolean) => void;
+  disabled?: boolean;
+  gridClassName: string;
+}) {
+  if (plugins.length === 0) return null;
+  return (
+    <fieldset className="space-y-2 border-0 p-0">
+      <legend className="text-xs font-medium text-muted-foreground">{legend}</legend>
+      <div className={cn("grid grid-cols-1 gap-2", gridClassName)}>
+        {plugins.map((plugin) => {
+          const enabled = selected.has(plugin.id);
+          return (
+            <label
+              key={plugin.id}
+              title={plugin.summary}
+              className={cn(
+                "flex cursor-pointer items-center justify-between gap-2 rounded-sm border px-3 py-2 text-xs transition-colors",
+                enabled
+                  ? "border-primary/40 bg-primary/8 text-foreground"
+                  : "border-border bg-secondary/40 text-muted-foreground hover:border-input hover:text-foreground",
+              )}
+            >
+              <span className="truncate font-medium">{plugin.title}</span>
+              <Switch checked={enabled} disabled={disabled} onCheckedChange={(v) => onToggle(plugin.id, v)} aria-label={plugin.title} />
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }

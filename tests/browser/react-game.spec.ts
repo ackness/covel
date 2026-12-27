@@ -280,7 +280,7 @@ test("Concurrent ordinary rewrite stale-head conflict, same-game language switch
   const adjustSheet = pub.page.getByRole("dialog", { name: "Adjust this game" });
   await adjustSheet.waitFor({ state: "visible" });
   await pub.context.clearCookies();
-  await adjustSheet.getByRole("switch").first().click();
+  await adjustSheet.locator('[id^="game-plugin-"]').first().click();
   await pub.page.waitForFunction((u) => location.href !== u && document.documentElement.dataset.state === "idle", urlBefore);
   await pub.page.locator(".game .editing").waitFor({ state: "visible" });
   assert.equal(await pubForm.getByRole("textbox").inputValue(), "Edit preserved across adjust");
@@ -356,7 +356,7 @@ test("Offline Game chunk auto-retry, synchronous onEdit selection [0, 5] preserv
   assert.ok(breeze.blur.includes("blur") && breeze.asideW === 280);
 
   const aside = page.locator('[data-slot="side-panel"]');
-  await aside.getByRole("tab", { name: "State" }).click();
+  await aside.getByRole("tab", { name: "Values & Rules" }).click();
   const stacked = await aside.evaluate((el) => {
     const body = el.querySelector(".side-body")!;
     const rows = [...el.querySelectorAll('[data-row-layout="stacked"]')];
@@ -446,7 +446,7 @@ test("Play modes: spectator bounded auto-advance, Stop, cross-tab goto cancel, n
   await page.locator(".game header .back-link").click();
   await startDemoGame(page, { world: "A Letter for the Lighthouse" });
   const mhId = decodeURIComponent(new URL(page.url()).hash.replace(/^#\/?/, ""));
-  assert.equal((await fetch(`${server.url}/games/${encodeURIComponent(mhId)}/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "kernel@1/change", input: { on: ["official.narrator-spectator"] }, request: "enable-spec" }) })).status, 200);
+  assert.equal((await fetch(`${server.url}/games/${encodeURIComponent(mhId)}/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "kernel@1/change", input: { on: ["official.narrator-spectator"] }, request: "enable-spec" }) })).status, 400);
   await waitForState(page, "idle");
   assert.equal(await page.locator(".auto-bar").isVisible(), false);
   await assertClean();

@@ -59,7 +59,3 @@ export function Alert({ className, variant = "info", title, action, hideIcon = f
 export function AlertTitle({ className, ...props }: ComponentProps<"div">) {
   return <div data-slot="alert-title" className={cn("font-medium text-foreground", className)} {...props} />;
 }
-
-export function AlertDescription({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="alert-description" className={cn("text-xs leading-relaxed text-muted-foreground", className)} {...props} />;
-}

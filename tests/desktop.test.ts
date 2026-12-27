@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { createUpdateService } from "../web/build-info.ts";
+import { changelog, selectNotes } from "../web/changelog.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -20,10 +23,7 @@ import { basicAuthHeader, isAllowedExternalUrl, isAppUrl } from "../desktop/src/
 import { MAX_STARTUP_LOG_BYTES, appendBoundedLog, startCovelServer, type ServerExitInfo } from "../desktop/src/server.ts";
 import { buildSplashHtml, isPortableLaunch, pickDesktopLocale, splashBackgroundColor, splashDataUrl } from "../desktop/src/splash.ts";
 import { extractTarGz, packTarGz } from "../desktop/src/tar.ts";
-import {
-  RELEASES_PAGE_URL, checkForUpdate, compareVersions, createDesktopControlServer, createDesktopUpdater,
-  readIgnoredVersion, shouldNotifyUpdate, writeIgnoredVersion,
-} from "../desktop/src/update.ts";
+import { RELEASES_PAGE_URL, compareVersions, createDesktopControlServer, createDesktopUpdater } from "../desktop/src/update.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 import { cleanup } from "./cleanup.ts";
 import { startMockHttp, startProgramWeb, startWeb } from "./http-harness.ts";
@@ -53,37 +53,40 @@ test("desktop security, semver, update check, and packaging config enforce origi
   assert.equal(compareVersions("1.0.0-alpha.1", "1.0.0-beta.1"), -1);
   assert.equal(compareVersions("1.0.0-01", "1.0.0"), null);
   assert.equal(compareVersions("not-semver", "1.0.0"), null);
-  assert.equal(shouldNotifyUpdate("0.1.0", "v0.2.0", null), true);
-  assert.equal(shouldNotifyUpdate("0.2.0", "0.2.0", null), false);
-  assert.equal(shouldNotifyUpdate("0.3.0", "0.2.0", null), false);
-  assert.equal(shouldNotifyUpdate("0.1.0", "v0.2.0", "0.2.0"), false);
 
   const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-desktop-upd-"));
   clean.dir(dir);
-  const stateFile = join(dir, "update-state.json");
   const jsonFetch = (body: unknown, status = 200): typeof fetch =>
     (async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })) as typeof fetch;
+  const checkGithub = (fetchImpl: typeof fetch, env: NodeJS.ProcessEnv = {}, force = true) =>
+    createDesktopUpdater({
+      active: { source: "bundled", version: "0.1.0", serverRoot: dir, pending: false },
+      bundledRoot: dir,
+      runtimeDir: join(dir, "rt"),
+      dataDir: dir,
+      updateConfigFile: join(dir, "update.json"),
+      shellVersion: "0.1.0",
+      publicKey: "",
+      fetchImpl,
+      env,
+    }).check(force);
 
-  assert.deepEqual(
-    await checkForUpdate({ currentVersion: "0.1.0", stateFile, env: {}, fetchImpl: jsonFetch({ tag_name: "v0.2.0", html_url: "https://github.com/ackness/covel/releases/tag/v0.2.0" }) }),
-    { version: "0.2.0", url: "https://github.com/ackness/covel/releases/tag/v0.2.0" },
-  );
-  assert.deepEqual(
-    await checkForUpdate({ currentVersion: "0.1.0", stateFile, env: {}, fetchImpl: jsonFetch({ tag_name: "v0.2.0", html_url: "https://evil.example/payload.exe" }) }),
-    { version: "0.2.0", url: RELEASES_PAGE_URL },
-  );
-  writeIgnoredVersion(stateFile, "v0.2.0");
-  assert.equal(readIgnoredVersion(stateFile), "0.2.0");
-  assert.equal(await checkForUpdate({ currentVersion: "0.1.0", stateFile, env: {}, fetchImpl: jsonFetch({ tag_name: "v0.2.0" }) }), null);
-  assert.deepEqual(await checkForUpdate({ currentVersion: "0.1.0", stateFile, env: {}, fetchImpl: jsonFetch({ tag_name: "v0.3.0" }) }), { version: "0.3.0", url: RELEASES_PAGE_URL });
-  assert.equal(await checkForUpdate({ currentVersion: "0.1.0", stateFile, env: {}, fetchImpl: jsonFetch({ tag_name: "v0.4.0", draft: true }) }), null);
-  assert.equal(await checkForUpdate({ currentVersion: "0.1.0", stateFile, env: {}, fetchImpl: jsonFetch({ tag_name: "v0.4.0-rc.1", prerelease: true }) }), null);
+  const okUpd = await checkGithub(jsonFetch({ tag_name: "v0.2.0", html_url: "https://github.com/ackness/covel/releases/tag/v0.2.0" }));
+  assert.equal(okUpd.state, "available");
+  assert.equal(okUpd.latestVersion, "0.2.0");
+  assert.equal(okUpd.releaseUrl, "https://github.com/ackness/covel/releases/tag/v0.2.0");
+  const evilUrl = await checkGithub(jsonFetch({ tag_name: "v0.2.0", html_url: "https://evil.example/payload.exe" }));
+  assert.equal(evilUrl.state, "available");
+  assert.equal(evilUrl.releaseUrl, RELEASES_PAGE_URL);
+  assert.equal((await checkGithub(jsonFetch({ tag_name: "v0.1.0" }))).state, "up_to_date");
+  assert.equal((await checkGithub(jsonFetch({ tag_name: "v0.4.0", draft: true }))).state, "up_to_date");
+  assert.equal((await checkGithub(jsonFetch({ tag_name: "v0.4.0-rc.1", prerelease: true }))).state, "up_to_date");
   let called = false;
-  assert.equal(await checkForUpdate({ currentVersion: "0.1.0", stateFile, env: { COVEL_NO_UPDATE_CHECK: "1" }, fetchImpl: (async () => { called = true; throw new Error("nope"); }) as typeof fetch }), null);
+  assert.equal((await checkGithub((async () => { called = true; throw new Error("nope"); }) as typeof fetch, { COVEL_NO_UPDATE_CHECK: "1" }, false)).state, "idle");
   assert.equal(called, false);
-  assert.equal(await checkForUpdate({ currentVersion: "0.1.0", stateFile, env: {}, fetchImpl: (async () => { throw new Error("offline"); }) as typeof fetch }), null);
-  assert.equal(await checkForUpdate({ currentVersion: "0.1.0", stateFile, env: {}, fetchImpl: jsonFetch({}, 503) }), null);
+  assert.equal((await checkGithub((async () => { throw new Error("offline"); }) as typeof fetch)).state, "error");
+  assert.equal((await checkGithub(jsonFetch({}, 503))).state, "error");
 
   // Packaging & staging invariants
   const builderCfg = readFileSync(resolve(REPO_ROOT, "desktop/electron-builder.yml"), "utf8");
@@ -431,31 +434,28 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   };
   const bundledRoot = join(root, "bundled");
   await makeRuntimeDir(bundledRoot, "0.1.0", "console.log('v0.1.0');\n");
+  const out = join(root, "pack-notes");
+  execFileSync(process.execPath, ["desktop/scripts/pack-runtime.ts", "--stage", bundledRoot, "--out", out,
+    "--commit", "1".repeat(40)], { cwd: REPO_ROOT, env: { ...process.env, COVEL_UPDATE_PRIVATE_KEY: "" } });
+  assert.deepEqual(JSON.parse(readFileSync(join(out, "covel-changelog.json"), "utf8")),
+    JSON.parse(readFileSync(join(REPO_ROOT, "web/covel-changelog.json"), "utf8")));
   const bundledLayers = await collectRuntimeLayers(bundledRoot);
   await writeFile(join(bundledRoot, "build-info.json"), JSON.stringify({
     version: "0.1.0", commit: "1111111111111111111111111111111111111111", repository: "https://github.com/ackness/covel",
     layers: { code: bundledLayers.code.id, deps: bundledLayers.deps.id, worlds: bundledLayers.worlds.id },
   }));
 
-  const v020Stage = join(root, "stage-0.2.0");
-  await makeRuntimeDir(v020Stage, "0.2.0", "console.log('v0.2.0');\n");
-  const v020Out = join(root, "out-0.2.0");
-  const v020Pack = await packRuntimeLayers({ stageDir: v020Stage, outDir: v020Out, version: "0.2.0", commit: "2222222222222222222222222222222222222222", minShellVersion: "0.1.0" });
-
-  const v021Stage = join(root, "stage-0.2.1");
-  await makeRuntimeDir(v021Stage, "0.2.1", "console.log('v0.2.1');\n");
-  const v021Out = join(root, "out-0.2.1");
-  const v021Pack = await packRuntimeLayers({ stageDir: v021Stage, outDir: v021Out, version: "0.2.1", commit: "3333333333333333333333333333333333333333", minShellVersion: "0.1.0", releaseUrl: "https://github.com/ackness/covel/releases/tag/v0.2.1" });
-
-  const v030Stage = join(root, "stage-0.3.0");
-  await makeRuntimeDir(v030Stage, "0.3.0", "console.log('v0.3.0');\n");
-  const v030Out = join(root, "out-0.3.0");
-  const v030Pack = await packRuntimeLayers({ stageDir: v030Stage, outDir: v030Out, version: "0.3.0", commit: "4444444444444444444444444444444444444444", minShellVersion: "0.3.0" });
-
   const keys = generateSigningKeyPair();
-  const sig020 = signManifestBytes(v020Pack.manifestBytes, keys.privateKey);
-  const sig021 = signManifestBytes(v021Pack.manifestBytes, keys.privateKey);
-  const sig030 = signManifestBytes(v030Pack.manifestBytes, keys.privateKey);
+  const buildPackedRelease = async (version: string, commitDigit: string, minShellVersion: string, releaseUrl?: string) => {
+    const stageDir = join(root, `stage-${version}`);
+    const outDir = join(root, `out-${version}`);
+    await makeRuntimeDir(stageDir, version, `console.log('v${version}');\n`);
+    const pack = await packRuntimeLayers({ stageDir, outDir, version, commit: commitDigit.repeat(40), minShellVersion, ...(releaseUrl ? { releaseUrl } : {}) });
+    return { outDir, pack, sig: signManifestBytes(pack.manifestBytes, keys.privateKey) };
+  };
+  const { outDir: v020Out, pack: v020Pack, sig: sig020 } = await buildPackedRelease("0.2.0", "2", "0.1.0");
+  const { outDir: v021Out, pack: v021Pack, sig: sig021 } = await buildPackedRelease("0.2.1", "3", "0.1.0", "https://github.com/ackness/covel/releases/tag/v0.2.1");
+  const { outDir: v030Out, pack: v030Pack, sig: sig030 } = await buildPackedRelease("0.3.0", "4", "0.3.0");
 
   let tamperSig = false;
   let ghTag: "0.2.0" | "0.3.0" = "0.2.0";
@@ -526,20 +526,23 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   assert.equal(initialActive.source, "bundled");
   assert.equal(initialActive.version, "0.1.0");
 
-  const updater = createDesktopUpdater({
-    active: initialActive,
-    bundledRoot,
-    runtimeDir,
-    dataDir,
-    updateConfigFile: join(dataDir, "update.json"),
-    shellVersion: "0.1.0",
-    publicKey: keys.publicKey,
-    apiUrl: `${mockOrigin.url}/gh/latest`,
-    allowedAssetPrefix: `${mockOrigin.url}/gh/dl/`,
-    allowedRedirectHosts: new Set(["127.0.0.1"]),
-    allowHttpForTests: true,
-    env: {},
-  });
+  const makeUpdater = (overrides: Partial<Parameters<typeof createDesktopUpdater>[0]> = {}) =>
+    createDesktopUpdater({
+      active: initialActive,
+      bundledRoot,
+      runtimeDir,
+      dataDir,
+      updateConfigFile: join(dataDir, "update.json"),
+      shellVersion: "0.1.0",
+      publicKey: keys.publicKey,
+      apiUrl: `${mockOrigin.url}/gh/latest`,
+      allowedAssetPrefix: `${mockOrigin.url}/gh/dl/`,
+      allowedRedirectHosts: new Set(["127.0.0.1"]),
+      allowHttpForTests: true,
+      env: {},
+      ...overrides,
+    });
+  const updater = makeUpdater();
 
   // 3a. Tampered Ed25519 signature MUST fail closed (never allow apply).
   tamperSig = true;
@@ -775,20 +778,7 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   // Failed update.json persistence after clearing staged must still clear in-memory "ready" state (no stale restart target).
   const badCfgDir = join(root, "unwritable-cfg-dir");
   mkdirSync(badCfgDir, { recursive: true });
-  const badCfgUpdater = createDesktopUpdater({
-    active: initialActive,
-    bundledRoot,
-    runtimeDir: join(root, "rt-bad-cfg"),
-    dataDir,
-    updateConfigFile: badCfgDir,
-    shellVersion: "0.1.0",
-    publicKey: keys.publicKey,
-    apiUrl: `${mockOrigin.url}/gh/latest`,
-    allowedAssetPrefix: `${mockOrigin.url}/gh/dl/`,
-    allowedRedirectHosts: new Set(["127.0.0.1"]),
-    allowHttpForTests: true,
-    env: {},
-  });
+  const badCfgUpdater = makeUpdater({ runtimeDir: join(root, "rt-bad-cfg"), updateConfigFile: badCfgDir });
   await badCfgUpdater.check(true);
   assert.equal((await badCfgUpdater.apply("incremental")).state, "ready");
   await assert.rejects(badCfgUpdater.setChannel({ source: "custom", customUrl: `${mockOrigin.url}/r2/stable` }));
@@ -850,6 +840,15 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   assert.equal(dUpd.status, 200);
   assert.equal(dUpd.body.channel, "custom");
   assert.equal(dUpd.body.canConfigureChannel, true);
+  assert.equal((await desktopWeb.post("/update", { action: "dismiss", version: "0.2.0" })).status, 200);
+  assert.equal((await desktopWeb.get("/update")).body.ignoredVersion, "0.2.0");
+  assert.equal((await desktopWeb.post("/update", { action: "dismiss", version: "0.2.0@abcdef1" })).status, 200);
+  assert.equal((await desktopWeb.get("/update")).body.ignoredVersion, "0.2.0@abcdef1");
+  // Malformed dismiss tokens must not overwrite a valid persisted dismissal.
+  for (const bad of ["0.2.0@", "0.2.0@abcdef1@extra", "not-semver"]) {
+    assert.equal((await desktopWeb.post("/update", { action: "dismiss", version: bad })).status, 200);
+    assert.equal((await desktopWeb.get("/update")).body.ignoredVersion, "0.2.0@abcdef1");
+  }
   const dOpen = await desktopWeb.post("/update", { action: "open_data_dir" });
   assert.equal(dOpen.status, 200);
   assert.equal(openedDataDir, 1);
@@ -910,7 +909,80 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   assert.equal(pStart.body.build.commit, "deadbeef1234567");
   assert.equal(pStart.body.build.dataDir, undefined);
   assert.equal(pStart.body.canCheckUpdates, undefined);
+  assert.equal((await pubWeb.get("/update?notes")).status, 403);
   assert.equal((await pubWeb.get("/update")).status, 403);
   assert.equal((await pubWeb.post("/update", { action: "check" })).status, 403);
+});
+
+test("Release notes validate translations, bound history and isolate channel failures", async () => {
+  const item = { category: "features", area: { en: "Studio" }, summary: { en: "Create", zh: "创建" }, details: [{ en: "Themes" }] };
+  const releases = Array.from({ length: 45 }, (_, i) => ({ version: "0.1." + i, items: [item] }));
+  const data = changelog.parse({ schema: 1, releases });
+  assert.throws(() => changelog.parse({ ...data, releases: [releases[0], releases[0]] }));
+  const view = selectNotes(data.releases, "0.1.1", "0.1.43", "zh-CN");
+  assert.equal(view.total, 42);
+  assert.equal(view.versions.length, 40);
+  assert.equal(view.versions.at(-1), "0.1.4");
+  assert.equal(view.items[0]?.summary, "创建");
+  assert.deepEqual(view.items[0]?.details, ["Themes"]);
+  assert.equal(selectNotes(data.releases, "0.1.1", "0.1.1", "ja").items[0]?.summary, "Create");
+
+  const urls: string[] = [];
+  let asset: () => Response | Promise<Response> = () => Response.json(data);
+  const service = createUpdateService({
+    build: { version: "0.1.0", repository: "https://github.com/ackness/covel" }, env: {},
+    getFetch: () => (async (input, init) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.endsWith("/latest")) return Response.json({ tag_name: "v0.1.3" });
+      assert.equal(init?.redirect, "manual");
+      assert.ok(init?.signal);
+      if (url.endsWith("manifest.json")) return Response.json({ version: "0.1.3" });
+      if (url.endsWith("?per_page=40")) return Response.json([
+        { tag_name: "v0.1.3", body: "## fixes\n### Studio\n- Save offline (#42)" },
+        { tag_name: "v0.1.2", draft: true, body: "## features\n- Hidden" },
+      ]);
+      return asset();
+    }) as typeof fetch,
+  });
+  assert.equal((await service.notes("ru")).versions[0], "0.1.0");
+  assert.equal(urls.length, 0);
+  await service.getStatus();
+  assert.equal((await service.notes("ru")).total, 3);
+  assert.equal(urls.at(-1), "https://github.com/ackness/covel/releases/latest/download/covel-changelog.json");
+  asset = () => new Response(null, { status: 404 });
+  assert.deepEqual((await service.notes("ja")).items, [
+    { category: "fixes", area: "Studio", summary: "Save offline", version: "0.1.3", details: [], pr: 42 },
+  ]);
+  assert.equal(urls.at(-1), "https://api.github.com/repos/ackness/covel/releases?per_page=40");
+  await service.runAction({ action: "channel", source: "custom", customUrl: "https://cdn.example.org/stable" });
+  asset = () => Response.json(data);
+  assert.equal((await service.notes("zh")).total, 3);
+  assert.equal(urls.at(-1), "https://cdn.example.org/stable/covel-changelog.json");
+  for (const bad of [Response.redirect("https://127.0.0.1"), Response.redirect("http://cdn.example.org"),
+    Response.json(data, { headers: { "content-length": "300000" } }), new Response(" ".repeat(300000) + JSON.stringify(data))]) {
+    const before: number = urls.length;
+    asset = () => bad;
+    assert.equal((await service.notes("en")).total, 0);
+    assert.equal(urls.length, before + 1);
+    assert.equal((await service.getStatus()).state, "available");
+  }
+  const pending = Promise.withResolvers<Response>();
+  asset = () => pending.promise;
+  const old = service.notes("en");
+  await service.runAction({ action: "channel", source: "github" });
+  pending.resolve(Response.json(data));
+  assert.equal((await old).total, 0);
+  asset = () => Response.redirect("https://cdn.example.org/untrusted");
+  assert.equal((await service.notes("en")).total, 0);
+
+  // Same SemVer with a different commit must return empty notes rather than mislabeling old bundled notes as the new build.
+  const sameVerSvc = createUpdateService({
+    build: { version: "0.1.0", commit: "1111111", repository: "https://github.com/ackness/covel" },
+    env: { COVEL_UPDATE_SOURCE: "custom", COVEL_UPDATE_URL: "https://cdn.example.org/stable" },
+    getFetch: () => (async () => Response.json({ version: "0.1.0", commit: "2222222" })) as typeof fetch,
+  });
+  assert.equal((await sameVerSvc.getStatus()).state, "available");
+  assert.deepEqual(await sameVerSvc.notes("en"), { total: 0, versions: [], items: [] });
 });
 });

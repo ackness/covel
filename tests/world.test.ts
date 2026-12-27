@@ -366,5 +366,6 @@ test("theme.json declarative settings, gameplay packs, and 100% Russian i18n cov
   const cliDb = join(root, "cli-gp.db");
   const cliOk = spawnSync(process.execPath, ["cli/play.ts", "--demo", "--games", cliDb, "--world", "mistport", "--game", "g-rpg", "--language", "en", "--gameplay", "tabletop-rpg", "--without", "official.guide"], { input: "/roll 1d20\n/undo\n/quit\n", encoding: "utf8" });
   assert.equal(cliOk.status, 0, cliOk.stderr);
-  assert.match(cliOk.stdout, /\[Roll 1d20\]/);
+  assert.match(cliOk.stdout, /\[1d20\] \d+/);
+  assert.match(cliOk.stdout, /Nothing to undo\./);
 });

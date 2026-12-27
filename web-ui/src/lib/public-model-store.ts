@@ -1,6 +1,7 @@
 import type { ModelParamsView, ProviderType, PublicModelsView } from "../../../web/messages.ts";
 import { fetchStart, postApi, syncPublicModelFlag } from "@/api/client.ts";
 import { broadcastPublicModel, subscribeBrowserSaves, withSaveLock } from "@/lib/headless.ts";
+import { emitModelsUpdated } from "@/lib/model-presets.ts";
 
 const STORAGE_KEY = "covel:publicModel";
 const VALID_TYPES = new Set<ProviderType>(["openai-compatible", "openai", "anthropic", "google", "vercel"]);
@@ -134,6 +135,28 @@ export function clearPublicModel(): Promise<PublicModelResponse> {
     }
     return res;
   });
+}
+
+/** Shared clear-and-notify flow for public-mode fallback buttons on Home and read-only Models tab. */
+export async function clearPublicModelFeedback(deps: {
+  clearModelLost: () => void;
+  refreshStart: () => Promise<unknown>;
+  toast: (opts: { title: string; variant: "success" | "warning" | "destructive" }) => void;
+  t: (key: string) => string;
+  isMounted?: () => boolean;
+}): Promise<void> {
+  const res = await clearPublicModel();
+  if (deps.isMounted && !deps.isMounted()) return;
+  if ("ok" in res && res.ok) {
+    deps.clearModelLost();
+    await deps.refreshStart();
+    if (deps.isMounted && !deps.isMounted()) return;
+    await emitModelsUpdated(false, true);
+    const localOk = res.localCleared !== false;
+    deps.toast({ title: deps.t(localOk ? "public_model_cleared" : "public_model_clear_local_failed"), variant: localOk ? "success" : "warning" });
+  } else {
+    deps.toast({ title: res.error.message || deps.t(res.error.code), variant: "destructive" });
+  }
 }
 
 /**

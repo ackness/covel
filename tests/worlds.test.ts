@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,6 +14,7 @@ import type { SceneState } from "../contracts/scene.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { cleanup } from "./cleanup.ts";
+import { runNodeStdin } from "./http-harness.ts";
 import { faces, official } from "./plugin-harness.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -32,17 +31,7 @@ async function viewJson(game: Game, language?: string): Promise<string> {
   return JSON.stringify((await game.views()).map((v) => game.render(v, language)));
 }
 
-async function runNode(args: string[], input = ""): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  const proc = spawn(process.execPath, args, { cwd: REPO_ROOT, stdio: ["pipe", "pipe", "pipe"] });
-  let stdout = "", stderr = "";
-  proc.stdout.setEncoding("utf8");
-  proc.stderr.setEncoding("utf8");
-  proc.stdout.on("data", (d: string) => { stdout += d; });
-  proc.stderr.on("data", (d: string) => { stderr += d; });
-  proc.stdin.end(input);
-  const [status] = (await once(proc, "close")) as [number | null];
-  return { status, stdout, stderr };
-}
+const runNode = (args: string[], input = "") => runNodeStdin(args, input, REPO_ROOT);
 
 describe("worlds", { concurrency: true }, () => {
 test("all 4 official worlds pass bilingual checkPack, have zero V1 leftovers, and reference 100% of disk images", async () => {
@@ -128,6 +117,8 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   assert.equal((await readScene(game)).backdrop, "haruka-academy/literature-clubroom-night.webp");
   assert.equal((await readScene(game)).foreground, "haruka-academy/fg-twilight-glow.webp");
 
+  assert.equal((await game.call("sheet@1/set", { id: "kamishiro-mio", value: 15 })).ok, false);
+  assert.ok((await game.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
   assert.ok((await game.call("sheet@1/set", { id: "kamishiro-mio", value: 15 })).ok);
   assert.ok(JSON.stringify(game.steps().at(-1)!.shows.map((s) => game.render(s, "en"))).includes("Familiar"));
   assert.ok((await game.views()).flatMap((v) => (v.block.type === "choices" ? v.block.options : [])).some((o) => o.call === "plot@1/choose" && (o.input as { id?: string }).id === "read-mio-tucked-draft"));
@@ -166,6 +157,7 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   const zhDusk = await readScene(zhGame);
   assert.equal(zhDusk.timeOfDay, "\u9ec4\u660f");
   assert.equal(zhDusk.backdrop, "haruka-academy/classroom-2b-night.webp");
+  assert.ok((await zhGame.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
   assert.ok((await zhGame.call("sheet@1/set", { id: "kamishiro-mio", value: 15 })).ok);
   assert.ok(JSON.stringify(zhGame.steps().at(-1)!.shows.map((s) => zhGame.render(s, "zh"))).includes("\u719f\u7edc"));
   assert.ok((await zhGame.call("plot@1/choose", { id: "read-mio-tucked-draft" })).ok);
@@ -198,6 +190,7 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
   for (const needle of ["Greyreed Entry", "Find the Lampkeeper", "The Missing Lantern Heart", "Brannoc Hale", "Whetstone", "Day 1"]) {
     assert.ok(bInit.includes(needle), `missing ${needle}`);
   }
+  assert.doesNotMatch(bInit, /kept the heart|in disguise|steal the heart/i);
   assert.ok((await bg.call("items@1/equip", { id: "rope" })).ok);
   assert.ok((await bg.call("items@1/equip", { id: "chalk" })).ok);
   assert.ok((await bg.call("items@1/buy", { name: "Torch", price: 2, count: 1 })).ok);
@@ -205,22 +198,29 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
   const shopIds = ((bStart.settings as Record<string, Record<string, unknown>>)["official.items"]!.shop as { id: string }[]).map((s) => s.id);
   assert.ok(shopIds.includes("torch") && shopIds.includes("chalk"));
 
+  const beforeRollSteps = bg.steps().length;
   assert.ok((await bg.call("check@1/roll", { dice: "2d20kh1+3", label: "Scan the mist" })).ok);
-  queue.push(...faces(20, 2));
-  assert.ok((await bg.call("check@1/start", { what: "spot the tripwire", difficulty: "normal", kind: "insight" })).ok);
-  assert.match(JSON.stringify(bg.steps().at(-1)!.shows.map((s) => bg.render(s))), /snuffs your flame/);
+  assert.equal(bg.steps().length, beforeRollSteps);
+  assert.equal((await bg.call("check@1/start", { what: "spot the tripwire", difficulty: "normal", kind: "insight" })).ok, false);
 
   queue.push(...faces(20, 15, 5));
   assert.ok((await bg.call("main@1/respond", { text: "fight" })).ok);
   const fightCard = bg.render((await bg.views()).find((v) => v.place === "focus" && v.block.type === "card")!);
   assert.ok(fightCard.type === "card" && fightCard.title === "Encounter (Round 1)" && fightCard.rows[0]?.value === "16/16 (AC 13)");
+  assert.equal((await bg.call("items@1/buy", { name: "Torch", price: 2, count: 1 })).ok, false);
   queue.push(...faces(20, 15), ...faces(6, 6));
   assert.ok((await bg.call("combat@1/attack", null)).ok);
   assert.equal((await bg.views()).some((v) => v.place === "focus"), false);
 
+  assert.ok((await bg.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
   assert.ok((await bg.call("sheet@1/set", { id: "hp", value: 8 })).ok);
+  // Outside the Crooked Antler, shop & player long rest are unavailable while short rest advances 1 time part.
+  assert.ok((await bg.call("scene@1/move", { place: "bronze-doors" })).ok);
+  assert.equal((await bg.call("items@1/buy", { name: "Torch", price: 2, count: 1 })).ok, false);
+  assert.equal((await bg.call("encounter@1/rest", { kind: "long" })).ok, false);
   queue.push(...faces(8, 3));
   assert.ok((await bg.call("encounter@1/rest", { kind: "short" })).ok);
+  assert.ok((await bg.call("scene@1/move", { place: "crooked-antler" })).ok);
   assert.ok((await bg.call("encounter@1/rest", { kind: "long" })).ok);
   assert.match(await viewJson(bg), /Day 2/);
 
@@ -245,6 +245,8 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
   assert.ok((await bZh.call("character@1/choose", { option: "order-letter" })).ok);
   assert.ok((await bZh.call("character@1/allocate", { scores: { might: 10, agility: 14, endurance: 14, wits: 15, insight: 10, presence: 8 } })).ok);
   assert.ok((await bZh.call("main@1/respond", { text: "\u6211\u8d70\u8fdb\u6b6a\u89d2\u9e7f\u9152\u9986\u3002" })).ok);
+  assert.doesNotMatch(await viewJson(bZh, "zh"), /\u4f2a\u88c5|\u62ff\u8d70\u4e86\u706f\u82af/);
+  assert.ok((await bZh.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
   assert.ok((await bZh.call("sheet@1/set", { id: "lantern_heart", value: "\u5df2\u5f52\u4f4d\u91cd\u71c3" })).ok);
   assert.match(await viewJson(bZh), /\u53e4\u706f\u7684\u5f52\u5904/);
 
@@ -267,21 +269,16 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
   }
   assert.match(await viewJson(tg), /00:51/);
   assert.match(JSON.stringify(tg.steps().at(-1)!.shows.map((s) => tg.render(s))), /missed|Get word to Theo/i);
-
-  queue.push(...faces(20, 3));
-  assert.ok((await tg.call("check@1/start", { what: "mark cross-passage two", difficulty: "normal", kind: "wayfinding" })).ok);
-  assert.match(JSON.stringify(tg.steps().at(-1)!.shows.map((s) => tg.render(s))), /stick of track chalk is worn/);
-  for (let i = 0; i < 4; i++) {
-    queue.push(...faces(20, 2));
-    assert.ok((await tg.call("check@1/start", { what: "wade cold water", difficulty: "hard", kind: "stamina" })).ok);
-  }
-  queue.push(...faces(20, 4));
-  assert.ok((await tg.call("check@1/start", { what: "reset the seat breaker", difficulty: "normal", kind: "mechanics" })).ok);
-  assert.match(JSON.stringify(tg.steps().at(-1)!.shows.map((s) => tg.render(s))), /Cold and wet hands have gone clumsy and stiff/);
-
+  // force-chain-bar requires walkers at crossover AND staff-key in bag.
+  assert.equal((await tg.call("plot@1/choose", { id: "force-chain-bar" })).ok, false);
+  assert.ok((await tg.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
+  assert.ok((await tg.call("sheet@1/set", { id: "exposure", value: 4 })).ok);
+  assert.match(await viewJson(tg), /Cold and wet hands have gone clumsy and stiff/);
   assert.ok((await tg.call("sheet@1/set", { id: "messages_state", value: "Truth told" })).ok);
   assert.ok((await tg.call("sheet@1/set", { id: "walkers", value: "At crossover" })).ok);
   assert.match(await viewJson(tg), /Wedge the staff key and lever the contractor's chain free/);
+  const dropKey = await tg.call("items@1/drop", { id: "staff-key", count: 1 });
+  assert.equal(!dropKey.ok && dropKey.error.code, "not_allowed");
   assert.ok((await tg.call("plot@1/choose", { id: "force-chain-bar" })).ok);
   assert.match(await viewJson(tg), /The Last Exit/);
   assert.ok((await tg.call("kernel@1/undo", null)).ok);
@@ -300,6 +297,7 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
   assert.ok((await tZh.call("character@1/choose", { option: "plain-spoken" })).ok);
   assert.ok((await tZh.call("character@1/allocate", { scores: { stamina: 2, mechanics: 2, wayfinding: 2, insight: 2, rapport: 2 } })).ok);
   assert.ok((await tZh.call("main@1/respond", { text: "\u6211\u8d70\u5411\u9a7e\u9a76\u5ba4\u3002" })).ok);
+  assert.ok((await tZh.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
   assert.ok((await tZh.call("sheet@1/set", { id: "walkers", value: "\u62b5\u8fbe\u6e21\u7ebf\u5ba4" })).ok);
   assert.ok((await tZh.call("plot@1/choose", { id: "force-chain-bar" })).ok);
   assert.match(await viewJson(tZh), /\u6700\u540e\u7684\u51fa\u53e3/);

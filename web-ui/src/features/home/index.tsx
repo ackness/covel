@@ -9,8 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
 import { worldHasLanguage } from "@/lib/headless.ts";
-import { emitModelsUpdated } from "@/lib/model-presets.ts";
-import { clearPublicModel, hasRawStoredPublicModel, rehydratePublicModel } from "@/lib/public-model-store.ts";
+import { clearPublicModelFeedback, hasRawStoredPublicModel, rehydratePublicModel } from "@/lib/public-model-store.ts";
 import type { AuthorMode } from "@/features/world-author/index.tsx";
 import { useApp } from "@/state/app.tsx";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
@@ -286,20 +285,7 @@ export default function HomeView() {
                     <Button
                       variant="ghost"
                       size="xs"
-                      onClick={async () => {
-                        const res = await clearPublicModel();
-                        if (!mountedRef.current) return;
-                        if ("ok" in res && res.ok) {
-                          clearModelLost();
-                          await refreshStart();
-                          if (!mountedRef.current) return;
-                          await emitModelsUpdated(false, true);
-                          const localOk = res.localCleared !== false;
-                          toast({ title: t(localOk ? "public_model_cleared" : "public_model_clear_local_failed"), variant: localOk ? "success" : "warning" });
-                        } else {
-                          toast({ title: res.error.message || t(res.error.code), variant: "destructive" });
-                        }
-                      }}
+                      onClick={() => void clearPublicModelFeedback({ clearModelLost, refreshStart, toast, t, isMounted: () => mountedRef.current })}
                     >
                       {t("public_model_clear")}
                     </Button>
@@ -365,19 +351,39 @@ export default function HomeView() {
             ) : null}
 
             <div data-slot="home-hero-body" className="covel-home-hero-body">
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 <h1
                   id="home-world-heading"
-                  className="font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl"
+                  className="font-display text-4xl font-semibold tracking-tight text-foreground sm:text-5xl lg:text-[3.5rem] lg:leading-[1.12]"
                 >
                   {world.title}
                 </h1>
                 {world.summary ? (
-                  <p className="max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-[0.95rem]">
+                  <p className="line-clamp-3 max-w-xl text-sm leading-relaxed text-foreground/80 sm:text-[0.98rem]">
                     {world.summary}
                   </p>
                 ) : null}
               </div>
+
+              {world.cast && world.cast.length > 0 ? (
+                <div data-slot="home-cast" className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {world.cast.slice(0, 5).map((member) => (
+                    <div
+                      key={member.image}
+                      data-slot="home-cast-item"
+                      title={member.name}
+                      className="group/cast relative h-14 w-12 overflow-hidden rounded-[var(--radius-sm)] border border-border/80 bg-secondary shadow-[var(--shadow-sm)]"
+                    >
+                      <img
+                        src={`/worlds/${member.image}`}
+                        alt={member.name}
+                        loading="lazy"
+                        className="size-full object-cover object-[50%_15%] transition-transform duration-[var(--dur-base)] ease-[var(--ease-out)] group-hover/cast:scale-105"
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : null}
 
               {world.problem ? (
                 <Alert

@@ -97,18 +97,20 @@ function printForm(block: ReadableForm, idx: number, isFocus: boolean): void {
   out(`\n[F${idx}] ${block.title ? `[${block.title}] ` : ""}${budget}${desc} -> ${block.submit}${isFocus ? ` (${block.budget ? "auto | " : ""}key=val | Enter)` : ""}\n`);
 }
 
-function print(game: Game, shown: Shown): void {
+function print(game: Game, shown: Shown, silent = false): void {
   const block = game.render(shown, args.language);
+  if (block.type === "choices") {
+    const taken = options.length; // Several lists can be open at once.
+    options.push(...block.options);
+    if (!silent) out(`${block.options.map((option, index) => `${taken + index + 1}. ${option.label}`).join("\n")}\n`);
+    return;
+  }
+  if (silent) return;
   if (block.type === "text") out(`\n${block.text}\n`);
   else if (block.type === "card") {
     const m = block.media;
     const mediaNote = m ? `[${m.kind}: ${m.title ?? m.alt ?? m.src}${m.kind === "web" && (m.title || m.alt) ? ` (${m.src})` : ""}]` : "";
     out(`\n[${block.title}] ${[...(block.text ? [block.text] : []), ...(mediaNote ? [mediaNote] : []), ...block.rows.map(({ name, value }) => `${name} ${value}`)].join(" | ")}\n`);
-  }
-  else if (block.type === "choices") {
-    const taken = options.length; // Several lists can be open at once.
-    options.push(...block.options);
-    out(`${block.options.map((option, index) => `${taken + index + 1}. ${option.label}`).join("\n")}\n`);
   }
 }
 
@@ -120,15 +122,17 @@ async function printViews(game: Game): Promise<void> {
   const views = await game.views();
   const before = panel;
   const side = (place: string) => place === "status" || place === "panel";
-  panel = JSON.stringify(views.filter((view) => side(view.place) && view.block.type !== "sound"));
+  const offsets = views.map((v, i) => (v.block.type === "choices" ? `${i}:${v.place}:${v.block.options.length}` : v.block.type === "form" ? `f${i}:${v.place}` : "")).filter(Boolean).join(",");
+  panel = `${offsets}|${JSON.stringify(views.filter((view) => side(view.place) && view.block.type !== "sound"))}`;
   for (const shown of views) {
     if (shown.place === "scene") continue;
+    const showNow = !side(shown.place) || panel !== before;
     if (shown.block.type === "form") {
       const rendered = game.render(shown, args.language) as ReadableForm;
       forms.push(rendered);
       if (shown.place === "focus" && !focusForm) focusForm = rendered;
-      if (!side(shown.place) || panel !== before) printForm(rendered, forms.length, shown.place === "focus");
-    } else if (!side(shown.place) || panel !== before) print(game, shown);
+      if (showNow) printForm(rendered, forms.length, shown.place === "focus");
+    } else print(game, shown, !showNow);
   }
   out("\n> ");
 }
@@ -289,11 +293,13 @@ for await (const raw of createInterface({ input: process.stdin })) {
   } else if (/^\/(?:roll|r)(?:\s|$)/.test(line)) {
     const rest = line.replace(/^\/(?:roll|r)\b/, "").trim();
     const match = rest ? /^(\S+)(?:\s+(.+))?$/.exec(rest) : undefined;
-    await call("check@1/roll", { dice: match?.[1] ?? "1d20", label: match?.[2]?.trim() ?? "" });
-  } else if (line === "/check" || line.startsWith("/check ")) {
-    const match = /^\/check\s+(?:(easy|normal|hard|extreme)\s+)?(.+)$/i.exec(line);
-    if (!match) out(`${t("invalid_input")}\n`);
-    else await call("check@1/start", { what: match[2]!.trim(), difficulty: (match[1]?.toLowerCase() ?? "normal") as Json });
+    const dice = match?.[1] ?? "1d20";
+    const label = match?.[2]?.trim() ?? "";
+    const res = await game.call("check@1/roll", { dice, label });
+    if (res.ok) {
+      const r = res.value as { dice: string; rolls: number[]; kept: number[]; total: number };
+      out(`\n[${label || r.dice}] ${r.total} (${r.rolls.join(", ")})\n`);
+    } else report(res);
   } else if (line === "/time") {
     const res = await game.call("time@1/now", null);
     if (res.ok) {

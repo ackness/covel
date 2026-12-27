@@ -15,6 +15,8 @@ export const choiceSchema = z.strictObject({
   id: z.string().min(1),
   label: z.string().trim().min(1).max(160).describe("Hidden action shown to the player once unlocked"),
   tell: z.string().min(1).optional().describe("What the narrator brings into the next passage once chosen"),
+  if: conditionSchema.default({}).describe("Current value conditions required while this choice remains available"),
+  needsItem: z.string().trim().min(1).optional().describe("Item id or name the player must currently carry to take this choice"),
   rewards: z.array(rewardSchema).default([]).describe("Items or value changes granted when chosen"),
 });
 
@@ -39,6 +41,7 @@ export const pointSchema = z
     about: z.string().optional().describe("What the player knows about the quest or stage; one point is enough"),
     tell: z.string().optional().describe("What the narrator brings into the next passage once this has happened"),
     choices: z.array(choiceSchema).default([]).describe("Hidden choices unlocked for the player once this point is reached"),
+    exclusiveChoices: z.boolean().default(true).describe("When true, picking one choice on this point closes its sibling choices"),
     rewards: z.array(rewardSchema).default([]).describe("Items or value changes granted when this point is reached"),
     after: z.array(z.string()).default([]).describe("Points that must have happened before"),
     cancels: z.array(z.string()).default([]).describe("Points that can no longer happen afterwards"),

@@ -1,83 +1,87 @@
-/* Midnight Dossier: subway dispatch terminal & noir thriller dossier with timeline track, switches, and signal pulse. */
+/* Midnight Dossier: modern urban editorial transit dossier with wide scene banner, hairline timeline, and crisp dark/light modes. */
 :root {
-  --ground: #080b0f; --surface: #10151c; --raised: #171f29; --dialog-bg: #121821;
-  --rail-bg: #0a0e13; --header-bg: #0c1117; --input-bg: #0d1219; --hover-bg: rgb(232 197 71 / 0.14);
-  --text: #e8eef5; --muted: #8c9bad; --accent: #e8c547; --accent-2: #68b8cf; --em-color: #f6dc7a;
-  --good: #5fd19a; --warn: #f0b14b; --danger: #f06e6a; --on-accent: #0b0f14; --accent-bg: var(--accent);
-  --said-bg: #151f2a; --said-line: #32465c; --track: #1f2935;
-  --fill: linear-gradient(90deg, #b89432, #e8c547 72%, #f5df86); --line: #222e3c; --line-strong: #465b72;
-  --page-bg: var(--ground); --card-shadow: 0 2px 10px -4px rgb(0 0 0 / 0.6); --hero-shadow: 0 6px 20px -10px rgb(232 197 71 / 0.42);
-  --radius-sm: 0.125rem; --radius: 0.15rem; --radius-lg: 0.2rem; --story-width: 46rem; --panel-width: 21rem;
-  --display: var(--sans); --serif: "Newsreader", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif, ui-serif;
-  --stage-radius: 0.15rem; --stage-border: var(--line-strong); --stage-box-radius: 0.15rem;
-  --stage-box-bg: rgb(12 17 24 / 0.94); --stage-box-border: var(--line-strong); --stage-box-blur: blur(12px);
-  --stage-hud-bg: rgb(12 17 24 / 0.9); --stage-hud-border: var(--line-strong);
-  --stage-speaker-bg: var(--accent); --stage-speaker-text: var(--on-accent);
+  --ground: #0b0f13; --surface: #12181f; --raised: #19222b; --dialog-bg: #131a22;
+  --rail-bg: #090d11; --header-bg: #0b0f13; --input-bg: #10161d; --hover-bg: rgb(240 109 61 / 0.12);
+  --text: #ebf0f4; --muted: #8b9ba9; --accent: #f06d3d; --accent-2: #58b8ad; --em-color: #ff9c78; --on-accent: #0b0f13; --accent-bg: var(--accent);
+  --said-bg: #151f27; --said-line: #2d404f; --track: #1f2933; --fill: var(--accent);
+  --line: #202a34; --line-strong: #3e5061;
+  --page-bg: var(--ground); --card-shadow: none; --hero-shadow: 0 8px 22px -10px rgb(240 109 61 / 0.36);
+  --radius-sm: 0.15rem; --radius: 0.25rem; --radius-lg: 0.3rem; --story-width: 46rem; --panel-width: 21rem;
+  --display: var(--sans); --serif: "Newsreader", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+  --stage-radius: 0.25rem; --stage-border: var(--line-strong); --stage-box-radius: 0.25rem;
+  --stage-box-bg: rgb(12 17 22 / 0.92); --stage-box-border: var(--line-strong); --stage-box-blur: blur(12px);
+  --stage-hud-bg: rgb(12 17 22 / 0.88); --stage-hud-border: var(--line-strong); --stage-speaker-bg: var(--accent);
 }
 
 html[data-mode="light"] {
   color-scheme: light;
-  --ground: #eef2f6; --surface: #ffffff; --raised: #e4eaf1; --dialog-bg: #ffffff;
-  --rail-bg: #e5ecf3; --header-bg: #eef2f6; --input-bg: #ffffff; --hover-bg: rgb(180 105 14 / 0.1);
-  --text: #131a23; --muted: #4d5d6f; --accent: #b4690e; --accent-2: #0d748c; --em-color: #8f5208; --on-accent: #ffffff;
-  --said-bg: #e5eef7; --said-line: #b4c8de; --track: #d5dfe9; --fill: var(--accent);
-  --line: #cbd6e2; --line-strong: #7b8fa6; --card-shadow: 0 1px 2px rgb(19 26 35 / 0.08);
+  --ground: #f6f6f2; --surface: #ffffff; --raised: #eaeee9; --dialog-bg: #ffffff;
+  --rail-bg: #f0f1ec; --header-bg: #f6f6f2; --input-bg: #ffffff; --hover-bg: rgb(221 87 40 / 0.08);
+  --text: #141c21; --muted: #52616a; --accent: #be4218; --accent-2: #1f6b64; --em-color: #9e3512; --on-accent: #ffffff;
+  --said-bg: #edf2ee; --said-line: #cbd6cf; --track: #dde2dc; --fill: var(--accent);
+  --line: #dde1da; --line-strong: #9ca8a4; --card-shadow: none;
   --stage-box-bg: rgb(255 255 255 / 0.94); --stage-hud-bg: rgb(255 255 255 / 0.9);
 }
 
-/* Declarative settings: signal lamp color, drafting grid & corner geometry */
-html[data-theme-signal="cyan"] { --accent: #58c7e8; --accent-2: #85b8f5; --em-color: #9ce0f5; --fill: var(--accent); }
-html[data-mode="light"][data-theme-signal="cyan"] { --accent: #0e6e8f; --accent-2: #1565ad; --em-color: #0a546e; --fill: var(--accent); }
-html[data-theme-signal="crimson"] { --accent: #f26d78; --accent-2: #e8b85c; --em-color: #ffa3ab; --fill: var(--accent); }
-html[data-mode="light"][data-theme-signal="crimson"] { --accent: #b52b38; --accent-2: #9a5e18; --em-color: #8f1f2a; --fill: var(--accent); }
-html:not([data-theme-grid="false"]) [data-slot="shell"] {
-  background: linear-gradient(to right, color-mix(in srgb, var(--line) 36%, transparent) 1px, transparent 1px) 0 0 / 24px 24px,
-    linear-gradient(to bottom, color-mix(in srgb, var(--line) 36%, transparent) 1px, transparent 1px) 0 0 / 24px 24px, var(--ground);
+/* Declarative settings: signal lamp color, subtle drafting grid & corner geometry */
+html[data-theme-signal="cyan"] { --accent: #4ec4e6; --accent-2: #7db4f2; --em-color: #9ce0f5; }
+html[data-mode="light"][data-theme-signal="cyan"] { --accent: #0e6e8f; --accent-2: #1565ad; --em-color: #0a546e; }
+html[data-theme-signal="crimson"] { --accent: #f06570; --accent-2: #e8b85c; --em-color: #ffa3ab; }
+html[data-mode="light"][data-theme-signal="crimson"] { --accent: #b52b38; --accent-2: #9a5e18; --em-color: #8f1f2a; }
+html[data-theme-grid="true"] [data-slot="shell"] {
+  background: linear-gradient(to right, color-mix(in srgb, var(--line) 32%, transparent) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(to bottom, color-mix(in srgb, var(--line) 32%, transparent) 1px, transparent 1px) 0 0 / 28px 28px, var(--ground);
 }
 html[data-theme-corners="crisp"] { --radius-sm: 0.25rem; --radius: 0.35rem; --radius-lg: 0.45rem; }
 html[data-theme-corners="soft"] { --radius-sm: 0.45rem; --radius: 0.65rem; --radius-lg: 0.85rem; }
 
-/* Subway dispatch topbar & ambient emergency tunnel signal pulse */
-@keyframes signal-pulse { 0%, 100% { opacity: 0.42; } 50% { opacity: 0.95; } }
-[data-slot="topbar"] { border-bottom: 2px solid color-mix(in srgb, var(--accent) 68%, var(--line)); background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 10%, var(--header-bg)), var(--header-bg) 32%); }
-[data-slot="topbar"]::after { content: ""; position: absolute; inset-inline: 0; bottom: -2px; height: 2px; pointer-events: none; background: linear-gradient(90deg, var(--accent), transparent 45%, var(--accent-2) 78%, transparent); animation: signal-pulse 5s ease-in-out infinite; }
-
-/* Dispatch Workbench Home + vertical subway timeline track along story feed */
-body:has(.game) [data-slot="backdrop"], [data-slot="home-backdrop"] { display: none; }
-body:not(:has(.game)) .covel-backdrop-img { opacity: 0.1; }
-[data-slot="home-status"] { border-bottom: 1px solid var(--line); padding-bottom: 0.5rem; font-family: var(--mono); font-size: 0.78rem; }
-[data-slot="home-hero-media"] { display: block; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
-[data-slot="home-hero"] { background: color-mix(in srgb, var(--surface) 78%, transparent); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: none; padding-inline: 1.25rem; }
-@media (min-width: 64rem) {
-  [data-slot="home-hero"]:has([data-slot="home-hero-media"]) { flex-direction: row-reverse; align-items: center; gap: 2rem; }
-  [data-slot="home-hero-media"] { width: 24rem; flex-shrink: 0; }
+/* Editorial Transit Header Banner (high-contrast white text over photographic banner in both modes) */
+body:has(.game) [data-slot="backdrop"] { display: none; }
+[data-slot="home-hero"] { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; padding-inline: 0; }
+[data-slot="reading-scene"] { min-height: clamp(11rem, 26dvh, 16rem); border-bottom: 1px solid var(--line); }
+[data-slot="reading-scene"] .covel-reading-scene-scrim {
+  background: linear-gradient(90deg, rgb(8 12 16 / 0.82) 0%, rgb(8 12 16 / 0.28) 58%, transparent 100%),
+    linear-gradient(0deg, rgb(8 12 16 / 0.84) 0%, transparent 62%);
 }
-[data-slot="home-worlds"] [data-slot="world-card"] { border: 1px solid var(--line); border-inline-start: 2px solid var(--line-strong); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--surface) 78%, transparent); padding: 0.45rem; }
-[data-slot="home-worlds"] [data-slot="world-card"][aria-pressed="true"] { border-inline-start-color: var(--accent); }
-[data-slot="home-saves"] [data-slot="save-row"] { border-inline-start: 2px solid var(--accent-2); border-radius: var(--radius-sm); }
-[data-slot="story-feed"] > div { position: relative; padding-inline-start: 1.75rem; border-inline-start: 2px solid color-mix(in srgb, var(--line-strong) 70%, transparent); }
+[data-slot="reading-scene"] .covel-reading-scene-meta {
+  display: inline-block; width: fit-content; background: var(--accent); color: var(--on-accent);
+  padding: 0.15rem 0.5rem; font-family: var(--mono); letter-spacing: 0.1em;
+}
+[data-slot="reading-scene"] .covel-reading-scene-title { color: #f6f8f7; text-shadow: 0 2px 12px rgb(0 0 0 / 0.5); }
+
+/* Clean hairline timeline along story stream + borderless editorial 70:30 dossier rail */
+.covel-story-stream { position: relative; padding-inline-start: 2rem; }
+.covel-story-stream::before { content: ""; position: absolute; inset-block: 1.5rem; inset-inline-start: 0.9rem; width: 1px; background: var(--line); }
 [data-slot="prose-block"], [data-slot="said-block"] { position: relative; }
-[data-slot="said-block"] { width: 100%; max-width: none; justify-content: space-between; border-inline-start: 3px solid var(--accent); border-radius: var(--radius-sm); }
-[data-slot="prose-block"]::before, [data-slot="said-block"]::before { content: ""; position: absolute; inset-inline-start: -2.06rem; top: 0.65rem; width: 0.5rem; height: 0.5rem; border: 1.5px solid var(--accent); background: var(--ground); }
-[data-slot="said-block"]::before { inset-inline-start: -2.25rem; background: var(--accent); }
-
-/* Dossier headers, terminal composer, dispatch switch choices & transit-window Stage */
-[data-slot="home-hero"], [data-slot="side-card"], [data-slot="relations-graph"], [data-slot="form-block"] { border-inline-start: 2px solid var(--accent); }
-[data-slot="side-card"] h2, [data-slot="relations-graph"] h2 { font-family: var(--mono); font-size: 0.76rem; letter-spacing: 0.09em; text-transform: uppercase; }
-[data-slot="composer"] { border-inline-start: 3px solid var(--accent); border-radius: var(--radius); transition: box-shadow var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
-[data-slot="composer"]:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 0 20px -6px color-mix(in srgb, var(--accent) 45%, transparent); }
-[data-slot="choice-btn"], [data-slot="ideas-bar"] .choices button {
-  border: 1px solid var(--line-strong); border-inline-start: 3px solid var(--accent); border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--raised) 88%, transparent); letter-spacing: 0.01em;
-  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+[data-slot="prose-block"]::before, [data-slot="said-block"]::before {
+  content: ""; position: absolute; inset-inline-start: -1.42rem; top: 0.55rem; width: 0.55rem; height: 0.55rem;
+  border-radius: 999px; border: 1.5px solid var(--accent); background: var(--ground);
 }
-[data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover { border-inline-start-color: var(--accent-2); background: var(--hover-bg); transform: translateX(2px); }
-[data-slot="keycap"] { border-radius: var(--radius-sm); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent); }
-[data-slot="stage-viewport"] { border-block: 3px solid var(--line-strong); border-inline: 1px solid var(--line); border-radius: var(--radius); }
-[data-slot="stage-dialogue"] { border-inline-start: 3px solid var(--accent); border-top: 1px solid var(--line-strong); box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.72); }
-[data-slot="stage-speaker"] { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; border-radius: var(--radius-sm); }
+[data-slot="said-block"] { width: 100%; max-width: none; justify-content: space-between; border: 0; border-inline-start: 2px solid var(--accent-2); border-radius: 0; background: var(--said-bg); }
+[data-slot="said-block"]::before { inset-inline-start: -1.48rem; background: var(--accent); }
+.dialogue-line { border-inline-start-color: var(--accent-2); background: var(--said-bg); border-radius: 0; }
+.dialogue-name { color: var(--accent-2); }
+
+[data-slot="side-panel"] { background: var(--ground); border-inline-start: 1px solid var(--line); }
+[data-slot="side-panel"] [data-slot="side-card"],
+[data-slot="side-panel"] [data-slot="relations-graph"] {
+  background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding-inline: 0.25rem; box-shadow: none;
+}
+[data-slot="side-card"] h2, [data-slot="relations-graph"] h2 {
+  font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent);
+}
+[data-slot="composer-dock"] { background: var(--ground); border-top: 1px solid var(--line); }
+[data-slot="composer"] { border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--input-bg); }
+[data-slot="composer"]:focus-within { border-color: var(--accent); }
+[data-slot="choice-btn"], [data-slot="ideas-bar"] .choices button {
+  border: 1px solid var(--line); border-inline-start: 2.5px solid var(--accent); border-radius: var(--radius-sm);
+  background: var(--surface); transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+[data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover { border-color: var(--accent); background: var(--hover-bg); transform: translateX(2px); }
+[data-slot="stage-viewport"] { border: 1px solid var(--line-strong); border-radius: var(--radius); }
+[data-slot="stage-dialogue"] { border-inline-start: 3px solid var(--accent); border-top: 1px solid var(--line-strong); }
+[data-slot="stage-speaker"] { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; border-radius: var(--radius-sm); }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-slot="topbar"]::after { animation: none; }
   [data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover { transform: none; }
 }

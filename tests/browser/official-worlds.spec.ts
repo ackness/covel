@@ -44,11 +44,12 @@ test("desktop dark & light: all 4 official worlds play end-to-end with loaded ar
   );
   assert.ok((await page.locator(".dialogue-line").count()) >= 2);
   assert.ok((await page.locator(".dialogue-avatar").count()) >= 2);
-  await page.getByRole("tab", { name: "Time" }).click();
-  await page.locator(".side-body").getByText("Campus Year 1, April").waitFor({ state: "visible" });
-  await page.getByRole("tab", { name: "State" }).click();
+  assert.equal(await page.getByRole("tab", { name: "Time" }).count(), 0);
+  await page.locator(".side-status").getByText("Campus Year 1, April").waitFor({ state: "visible" });
+  await page.getByRole("tab", { name: "Values & Rules" }).click();
   await page.locator(".side-body").getByRole("heading", { name: "Affinity" }).waitFor({ state: "visible" });
   await page.locator(".side-body").getByRole("heading", { name: "World rules" }).waitFor({ state: "visible" });
+  assert.equal(await page.locator('.side-body [data-slot="form-block"][data-plugin="official.sheet"]').count(), 0);
   await page.getByRole("tab", { name: "Relations" }).click();
   await page.locator(".side-body svg.rel-graph").waitFor({ state: "visible" });
   await page.getByRole("tab", { name: "Tasks" }).click();
@@ -108,8 +109,8 @@ test("desktop dark & light: all 4 official worlds play end-to-end with loaded ar
   await sendAnswer(page, "I pull my staff jacket tighter.");
   await page.locator(".side-status").getByText("Train battery").waitFor({ state: "visible" });
   await page.locator(".side-status").getByText("Panic in the car").waitFor({ state: "visible" });
-  await page.getByRole("tab", { name: "Time" }).click();
-  await page.locator(".side-body").getByText("00:06").waitFor({ state: "visible" });
+  assert.equal(await page.getByRole("tab", { name: "Time" }).count(), 0);
+  await page.locator(".side-status").getByText("00:06").waitFor({ state: "visible" });
   await page.getByRole("tab", { name: "Tasks" }).click();
   await page.locator(".side-body").getByText("Choose Which Message to Trust").waitFor({ state: "visible" });
   await page.getByRole("tab", { name: "Relations" }).click();
@@ -119,14 +120,16 @@ test("desktop dark & light: all 4 official worlds play end-to-end with loaded ar
   await assertAllImagesLoaded(page, "last-train stage");
   await assertNoOverflow(page, "last-train stage");
 
-  // 4. Mistport: Tide Clock, Relations, Checks tab & Stage toggle.
+  // 4. Mistport: Tide Clock in status, Relations, read-only Checks tab & Stage toggle.
   await page.goto(server.url, { waitUntil: "domcontentloaded" });
   await startDemoGame(page, { world: "Mistport: Quiet Fog" });
-  await page.getByRole("tab", { name: "Time" }).click();
+  assert.equal(await page.getByRole("tab", { name: "Time" }).count(), 0);
   await page.getByRole("tab", { name: "Relations" }).click();
   await page.locator(".side-body svg.rel-graph").waitFor({ state: "visible" });
   await page.getByRole("tab", { name: "Checks" }).click();
-  await page.locator('.side-body [data-slot="form-block"][data-plugin="official.checks"]').first().waitFor({ state: "visible" });
+  await page.locator(".side-body").getByRole("heading", { name: "Check rules" }).waitFor({ state: "visible" });
+  assert.equal(await page.locator('.side-body [data-slot="form-block"][data-plugin="official.checks"]').count(), 0);
+  assert.equal(await page.locator(".side-body button").count(), 0);
   await assertAllImagesLoaded(page, "mistport desktop");
   await assertClean();
 });
@@ -145,7 +148,7 @@ test("phone 390px zh-CN: localized worlds & drawers fit with 0px overflow; plain
   await page.locator("button.panel-toggle").click();
   const drawer = page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
-  await drawer.getByRole("tab", { name: "\u72b6\u6001" }).click();
+  await drawer.getByRole("tab", { name: "\u6570\u503c\u4e0e\u89c4\u5219" }).click();
   await drawer.getByRole("heading", { name: "\u597d\u611f" }).waitFor({ state: "visible" });
   await assertNoOverflow(page, "phone zh-CN haruka drawer");
   await drawer.getByRole("button", { name: "\u5173\u95ed" }).click();
@@ -165,7 +168,7 @@ test("phone 390px zh-CN: localized worlds & drawers fit with 0px overflow; plain
   await page.locator("button.panel-toggle").click();
   await drawer.waitFor({ state: "visible" });
   await drawer.getByText("\u8f66\u53a2\u6050\u614c").waitFor({ state: "visible" });
-  await drawer.getByRole("tab", { name: "\u65f6\u95f4" }).click();
+  assert.equal(await drawer.getByRole("tab", { name: "\u65f6\u95f4" }).count(), 0);
   await drawer.getByText("00:06").waitFor({ state: "visible" });
   await assertNoOverflow(page, "phone zh-CN last-train drawer");
   await assertClean();

@@ -67,13 +67,6 @@ export const plot = defineContract("plot@1", {
       effect: "read",
       callers: ["player", "plugin"],
     },
-    filter: {
-      description: "Filter the quests shown in the plot panel by status, giver, or text.",
-      input: questQuery,
-      output: z.null(),
-      effect: "write",
-      callers: ["player"],
-    },
     settle: {
       description: "Settle automatic plot points and deadlines before reading facts.",
       input: z.null(),

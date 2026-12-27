@@ -953,6 +953,9 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                   editingSeq={snap.editing?.seq}
                   forkingSeq={forkingSeq}
                   cast={snap.cast}
+                  scene={snap.views?.scene ?? []}
+                  status={snap.views?.status ?? []}
+                  sideOpen={desktopSideOpen}
                   onEdit={enterEdit}
                   onRewind={rewindTo}
                   onFork={(step) => void handleFork(step)}
@@ -967,7 +970,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
             </div>
 
             {/* Persistent Dock: Alerts + Focus/Ideas + Edit Banner + Spectator Auto + Composer */}
-            <div className="composer-dock shrink-0 border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
+            <div data-slot="composer-dock" className="composer-dock shrink-0 border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
               <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3">
               {isStudio && studioSavedBanner ? (
                 <Alert

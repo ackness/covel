@@ -14,6 +14,7 @@
   "settings.rules.name": "ルール",
   "settings.rules.text": "説明",
   "settings.rules.category": "分類",
+  "settings.manualCorrection": "数値の手動修正を許可",
   "title": "状態",
   "affinity": "好感度",
   "world_rules": "世界のルール",

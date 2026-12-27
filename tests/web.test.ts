@@ -743,6 +743,23 @@ test("SSE views expose plugin-declared repeat action across locales and contract
   const dualViews = (await dualStream(UNTIL_DONE)).at(-1)!;
   assert.equal(dualViews.type, "views");
   assert.equal(dualViews.canSearchHistory, false);
+
+  // 4. Runtime kernel@1/change blocks mutually exclusive combat plugins and sheet/scene/time value-id collisions.
+  await kernel.create({
+    id: "guard-change", main: "official.narrator", plugins: ["official.narrator", "official.combat", "official.scene", "official.sheet"], language: "en",
+    settings: { "official.narrator": { world: "Harbor." }, "official.scene": { places: [{ id: "dock", name: "Dock" }], start: { place: "dock" } }, "official.sheet": { values: [] } },
+  });
+  const dualCombat = await web.post("/games/guard-change/call", { name: "kernel@1/change", input: { on: ["official.combat-dnd"] }, request: "dual-combat" });
+  assert.equal(dualCombat.status, 400);
+  assert.match(String((dualCombat.body as { error?: { message?: string } }).error?.message ?? ""), /one combat/i);
+  const clashSheet = await web.post("/games/guard-change/call", { name: "kernel@1/change", input: { add: { "official.sheet": { values: [{ id: "place", name: "Place", start: 0, min: 0, max: 5, rule: "Clash." }] } } }, request: "clash-sheet" });
+  assert.equal(clashSheet.status, 409);
+  assert.match(String((clashSheet.body as { error?: { message?: string } }).error?.message ?? ""), /Several plugins provide value place/);
+  // Re-enabling official.time after adding a conflicting "day" value on sheet is also rejected before views() can break.
+  assert.equal((await web.post("/games/guard-change/call", { name: "kernel@1/change", input: { add: { "official.sheet": { values: [{ id: "day", name: "Day", start: 1, min: 1, max: 9, rule: "D." }] } } }, request: "add-day-ok" })).status, 200);
+  const reenableTime = await web.post("/games/guard-change/call", { name: "kernel@1/change", input: { on: ["official.time"] }, request: "time-clash" });
+  assert.equal(reenableTime.status, 409);
+  assert.match(String((reenableTime.body as { error?: { message?: string } }).error?.message ?? ""), /Several plugins provide value day/);
 });
 
 test("streaming stop and upstream failure refresh all SSE watchers via step_aborted without committing a step", async (t) => {

@@ -1,4 +1,6 @@
-import { Download, ExternalLink, FolderOpen, Moon, RefreshCw, RotateCw, Sun } from "lucide-react";
+import type { UpdateStatusView } from "../../../../web/messages.ts";
+import { UpdateButtons, formatBytes } from "./ReleaseDialog.tsx";
+import { FolderOpen, Moon, RefreshCw, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { GITHUB_URL, GitHubMark, sourceUrlOf } from "@/components/ExternalLinks.tsx";
 import { PanelSection, SettingRow, SurfaceCard } from "@/components/patterns.tsx";
@@ -31,6 +33,17 @@ export function languageDisplayName(code: string): string {
   }
 }
 
+function formatUpdateSummary(st: UpdateStatusView, t: (key: string, params?: Record<string, string | number>) => string): string {
+  if (st.state === "ready" && st.latestVersion) return t("update_ready", { names: st.latestVersion });
+  if (st.state === "available" && st.latestVersion) {
+    const size = st.downloadBytes ? ` \u00b7 ${t("update_incremental_size", { names: formatBytes(st.downloadBytes) })}` : "";
+    return `${t("update_available", { names: st.latestVersion })}${size}`;
+  }
+  if (st.state === "up_to_date") return t("up_to_date");
+  if (st.state === "downloading") return t("update_downloading");
+  return "";
+}
+
 export function GeneralTab({
   developerMode,
   onDeveloperChange,
@@ -43,10 +56,9 @@ export function GeneralTab({
   const {
     info, language, theme, activeMode, dualMode, readingWidth, activeWorld, themeTrial, updateStatus,
     setLanguage, setTheme, setEffectiveMode, setReadingWidth, reapplyAppearance,
-    startThemeTrial, cancelThemeTrial, runUpdateAction, t,
+    startThemeTrial, cancelThemeTrial, runUpdateAction, setNotesOpen, installBusy, t,
   } = useApp();
   const { toast } = useToast();
-  const [restarting, setRestarting] = useState(false);
   const [channelSource, setChannelSource] = useState<"github" | "custom">(() => updateStatus?.channel ?? "github");
   const [customUrl, setCustomUrl] = useState(() => updateStatus?.customUrl ?? "");
   useEffect(() => {
@@ -74,9 +86,7 @@ export function GeneralTab({
   const notifySaved = () => toast({ title: t("saved"), variant: "success", durationMs: 2200 });
   const build = info.build;
   const repoHref = sourceUrlOf(build.repository || GITHUB_URL, build.commit);
-  const formatBytes = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-  const busyUpdate = updateStatus?.state === "checking" || updateStatus?.state === "downloading" || restarting;
-  const releaseHref = updateStatus?.releaseUrl || `${(build.repository || GITHUB_URL).replace(/\/+$/, "")}/releases/latest`;
+  const busyUpdate = installBusy || updateStatus?.state === "checking" || updateStatus?.state === "downloading";
 
   return (
     <div className="space-y-6">
@@ -210,31 +220,8 @@ export function GeneralTab({
 
           {info.canCheckUpdates ? (
             <div className="flex flex-wrap items-center gap-2">
-              {updateStatus?.state === "ready" ? (
-                <Button
-                  variant="primary"
-                  size="xs"
-                  loading={restarting}
-                  onClick={() => { setRestarting(true); void runUpdateAction({ action: "restart" }).then((ok) => { if (!ok) setRestarting(false); }); }}
-                >
-                  <RotateCw aria-hidden="true" />
-                  {restarting ? t("update_restarting") : t("update_restart")}
-                </Button>
-              ) : (
-                <>
-                  {updateStatus?.state === "available" && updateStatus.canApply ? (
-                    <Button variant="primary" size="xs" disabled={busyUpdate} onClick={() => void runUpdateAction({ action: "apply", mode: "incremental" })}>
-                      <Download aria-hidden="true" />
-                      {t("update_download")}
-                    </Button>
-                  ) : null}
-                  {updateStatus?.canApplyFull && updateStatus.fullBytes ? (
-                    <Button variant="outline" size="xs" disabled={busyUpdate} onClick={() => void runUpdateAction({ action: "apply", mode: "full" })}>
-                      {t("update_full_download", { names: formatBytes(updateStatus.fullBytes) })}
-                    </Button>
-                  ) : null}
-                </>
-              )}
+              <Button variant="outline" size="xs" onClick={() => setNotesOpen(true)}>{t("update_open_release")}</Button>
+              <UpdateButtons />
               <Button variant="secondary" size="xs" loading={updateStatus?.state === "checking" || updateStatus?.state === "downloading"} disabled={busyUpdate} onClick={() => void runUpdateAction({ action: "check" })}>
                 <RefreshCw aria-hidden="true" />
                 {updateStatus?.state === "downloading" ? t("update_downloading") : updateStatus?.state === "checking" ? t("checking_updates") : t("check_updates")}
@@ -245,23 +232,7 @@ export function GeneralTab({
 
         {info.canCheckUpdates && updateStatus ? (
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>
-              {updateStatus.state === "ready" && updateStatus.latestVersion
-                ? t("update_ready", { names: updateStatus.latestVersion })
-                : updateStatus.state === "available" && updateStatus.latestVersion
-                  ? `${t("update_available", { names: updateStatus.latestVersion })}${updateStatus.downloadBytes ? ` \u00b7 ${t("update_incremental_size", { names: formatBytes(updateStatus.downloadBytes) })}` : ""}`
-                  : updateStatus.state === "up_to_date"
-                    ? t("up_to_date")
-                    : updateStatus.state === "downloading"
-                      ? t("update_downloading")
-                      : ""}
-            </span>
-            {updateStatus.state === "available" || updateStatus.state === "ready" ? (
-              <a href={releaseHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
-                <span>{t("update_open_release")}</span>
-                <ExternalLink className="size-3" aria-hidden="true" />
-              </a>
-            ) : null}
+            <span>{formatUpdateSummary(updateStatus, t)}</span>
           </div>
         ) : null}
 

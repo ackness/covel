@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, main, view, type Ctx } from "#kernel";
 import { after } from "#contracts/after";
+import { activity } from "#contracts/activity";
 import { buildCompactedMessages, compactAtSchema, compactBacklog, episodeSummarySchema, maybeCompactTalk } from "#contracts/compaction";
 import { decision } from "#contracts/decision";
 import { diffFacts, facts } from "#contracts/facts";
@@ -108,6 +109,9 @@ export default definePlugin({ id: "official.narrator-cast", uses, state, setting
       ),
   })
   .provide(opening, { pick: ({ id }, ctx) => handleOpeningPick(ctx, id, (o) => seedOpening(ctx, o)) })
+  .provide(activity, {
+    locked: async (_, ctx) => ((await ctx.state.get("awaitingOpening")) ? { locked: true, reason: "Choose an opening first" } : { locked: false }),
+  })
   .provide(history, {
     async search(input, ctx) {
       // Per-actor and fallback summaries use local streams rather than global log indices; expose full global log search cleanly.

@@ -19,6 +19,7 @@ test("affinity thresholds, custom levels, validation, unified Affinity panel, se
   const h = await createPluginHarness(
     {
       "official.sheet": {
+        manualCorrection: true,
         values: [
           { id: "haruka", name: "Haruka", person: true, start: 0, min: -100, max: 100, rule: "Routine +1..5." },
           { id: "graham", name: "Graham Pike", person: true, start: -20, min: -100, max: 100, rule: "Drops on distrust." },
@@ -84,11 +85,12 @@ test("affinity thresholds, custom levels, validation, unified Affinity panel, se
     [{ id: "a", name: "A", person: true, start: 0, min: 0, max: 10, levels: [{ min: 0, name: "A" }, { min: 11, name: "B" }], rule: "r" }],
     [{ id: "a", name: "A", person: true, start: 0, min: 0, max: 10, levels: [{ min: 0, name: "Same" }, { min: 5, name: "Same" }], rule: "r" }],
     [{ id: "a", name: "A", person: true, start: 0, min: 0, max: 10, rule: "r" }, { id: "a.level", name: "Clash", start: 0, min: 0, max: 10, rule: "r" }],
+    [{ id: "dup", name: "A", start: 0, min: 0, max: 10, rule: "r" }, { id: "dup", name: "B", start: 0, min: 0, max: 10, rule: "r" }],
   ] as Json[]) {
     await assert.rejects(createPluginHarness({ "official.sheet": { values: bad } }), { code: "invalid_input" });
   }
 
-  // Unified Affinity panel, en/zh-CN/ja notices, hidden spy silence, sheet@1/set corrected_level, and mid-game add/undo.
+  // Unified Affinity panel, en/zh-CN/ja notices, hidden spy silence, default read-only sheet@1/set gate, corrected_level, and mid-game add/undo.
   const ui = await createPluginHarness({
     "official.sheet": {
       values: [
@@ -99,6 +101,9 @@ test("affinity thresholds, custom levels, validation, unified Affinity panel, se
       ],
     },
   });
+  assert.equal((await ui.viewsOf(ui.game, "en", "panel")).some((v) => v.block.type === "form"), false);
+  const blockedSet = await ui.game.call("sheet@1/set", { id: "haruka", value: 60 });
+  assert.equal(!blockedSet.ok && blockedSet.error.code, "not_allowed");
   assert.equal((await ui.viewsOf(ui.game, "zh-CN", "panel"))[0]!.block.type === "card" && ((await ui.viewsOf(ui.game, "zh-CN", "panel"))[0]!.block as { title: string }).title, "\u597d\u611f");
   assert.equal((await ui.viewsOf(ui.game, "ja", "panel"))[0]!.block.type === "card" && ((await ui.viewsOf(ui.game, "ja", "panel"))[0]!.block as { title: string }).title, "\u597d\u611f\u5ea6");
   assert.doesNotMatch(JSON.stringify(await ui.viewsOf(ui.game, "en", "panel")), /Secret Informant/);
@@ -106,6 +111,7 @@ test("affinity thresholds, custom levels, validation, unified Affinity panel, se
   assert.deepEqual(same.messages, ["Affinity \u00b7 Haruka +3 (18, Neutral)"]);
   const up = await ui.turn("Help", "Thanks.", { name: "sheet@1/change", input: { id: "haruka", by: 7 } }, { name: "sheet@1/move", input: { id: "mio", to: "Friend" } });
   assert.deepEqual(up.messages, ["Affinity \u00b7 Haruka +7 (Neutral \u2192 Friendly)", "Affinity \u00b7 Mio: Acquaintance \u2192 Friend"]);
+  assert.ok((await ui.game.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
   assert.equal((await ui.game.call("sheet@1/set", { id: "spy", value: 10 })).ok, false);
   assert.ok((await ui.game.call("sheet@1/set", { id: "haruka", value: 60 })).ok);
   assert.deepEqual(ui.game.render(ui.game.steps().at(-1)!.shows[0]!, "en"), { type: "text", text: "Corrected Haruka: Close (60, -100..100) (Friendly \u2192 Close)" });
@@ -123,7 +129,7 @@ test("reentrant plot rewards preserve changes@1 write order, >100 rows chunk cle
   const g = await k.create({
     id: "reentrant", main: "official.narrator", plugins: ["official.narrator", "official.sheet", "official.plot", "test.change-spy"],
     settings: {
-      "official.sheet": { values: [{ id: "haruka", name: "Haruka", person: true, start: 0, min: 0, max: 100, levels: [{ min: 0, name: "Neutral" }, { min: 25, name: "Friendly" }, { min: 60, name: "Close" }], rule: "Affinity." }] },
+      "official.sheet": { manualCorrection: true, values: [{ id: "haruka", name: "Haruka", person: true, start: 0, min: 0, max: 100, levels: [{ min: 0, name: "Neutral" }, { min: 25, name: "Friendly" }, { min: 60, name: "Close" }], rule: "Affinity." }] },
       "official.plot": { points: [{ id: "bonus", hidden: true, if: { haruka: { min: 30 } }, rewards: [{ value: "haruka", by: 40 }] }] },
     },
   });
@@ -160,7 +166,7 @@ test("reentrant plot rewards preserve changes@1 write order, >100 rows chunk cle
   const gRb = await kRb.create({
     id: "rb", main: "official.narrator", plugins: ["official.narrator", "official.sheet", "official.plot", "test.sub-boom", "test.catcher", "test.watch"],
     settings: {
-      "official.sheet": { values: [{ id: "x", name: "X", start: 0, min: 0, max: 10, rule: "X." }, { id: "y", name: "Y", start: 0, min: 0, max: 10, rule: "Y." }] },
+      "official.sheet": { manualCorrection: true, values: [{ id: "x", name: "X", start: 0, min: 0, max: 10, rule: "X." }, { id: "y", name: "Y", start: 0, min: 0, max: 10, rule: "Y." }] },
       "official.plot": { points: [{ id: "y-hit", quest: "Secret", goal: "Hit Y", if: { y: { min: 1 } } }] },
     },
   });
@@ -179,7 +185,7 @@ test("reentrant plot rewards preserve changes@1 write order, >100 rows chunk cle
   const kLoop = createKernel({ plugins: [storageMemory(), modelDemo(), ...official.plugins, looper], texts: official.texts });
   const gLoop = await kLoop.create({
     id: "loop", main: "official.narrator", plugins: ["official.narrator", "official.sheet", "test.loop"],
-    settings: { "official.sheet": { values: [{ id: "score", name: "Score", start: 0, min: 0, max: 10, rule: "S." }] } },
+    settings: { "official.sheet": { manualCorrection: true, values: [{ id: "score", name: "Score", start: 0, min: 0, max: 10, rule: "S." }] } },
   });
   await gLoop.resume();
   const stepsBefore = gLoop.steps().length;
@@ -193,6 +199,7 @@ test("reentrant plot rewards preserve changes@1 write order, >100 rows chunk cle
 test("sheet@1/set validation, world rules/values panels, and main-line stages work across undo/branch/restore/disable", async () => {
   const h = await createPluginHarness({
     "official.sheet": {
+      manualCorrection: true,
       values: [
         ...sampleValues as Json[],
         { id: "council", name: "Council", start: -1, min: -1, max: 1, world: true, rule: "Standing." },
@@ -259,12 +266,17 @@ test("sheet@1/set validation, world rules/values panels, and main-line stages wo
   assert.match(t3.narrator, /Current main-line stage: The Deep-Ebb Window/);
   assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Main line \(3\/3\)/);
 
-  // Restore, undo, branch, disable official.sheet / official.plot, and quiet checks when unused.
+  // Restore, undo, branch, combat activity@1 lock on sheet@1/set, disable official.sheet / official.plot, and quiet checks when unused.
   assert.match(JSON.stringify(await h.viewsOf(await h.roundTrip("ml-copy"), "en", "panel")), /Expose the Truth/);
   assert.ok((await h.game.call("kernel@1/undo", null)).ok);
   assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Main line \(2\/4\)/);
   assert.ok((await h.game.call("kernel@1/goto", { step: beforeAct2 })).ok);
   assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Main line \(1\/4\)/);
+  assert.ok((await h.game.call("kernel@1/change", { on: ["official.combat"] })).ok);
+  await h.turn("Ambush", "Guard strikes!", { name: "combat@1/start", input: { enemy: "Guard", hp: 8, attack: 2 } });
+  const duringFight = await h.game.call("sheet@1/set", { id: "hp", value: 19 });
+  assert.equal(!duringFight.ok && duringFight.error.code, "not_allowed");
+  assert.ok((await h.game.call("kernel@1/undo", null)).ok);
   assert.ok((await h.game.call("kernel@1/change", { off: ["official.sheet", "official.plot"] })).ok);
   assert.deepEqual(await h.viewsOf(h.game, "en", "status", "panel"), []);
   assert.match((await h.turn("Continue", "Still going.")).narrator, /No longer true:/);

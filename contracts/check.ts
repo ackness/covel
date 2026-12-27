@@ -23,15 +23,8 @@ export const check = defineContract("check@1", {
       effect: "write",
       callers: ["plugin", "model"],
     },
-    start: {
-      description: "Starts a check directly as the player under the world's rules, modifiers, and failure costs.",
-      input: checkInput.extend({ difficulty: difficulty.default("normal") }),
-      output: z.strictObject({ outcome, dice: z.string(), target: z.int(), cost: z.string().optional() }),
-      effect: "write",
-      callers: ["player"],
-    },
     roll: {
-      description: "Rolls a dice expression directly as the player and records it in the check log.",
+      description: "Stateless dice roll utility returning the rolled values without modifying game state or narrative context.",
       input: z.object({
         dice: z.string().trim().min(1).max(32),
         label: z.string().trim().max(80).default(""),
@@ -42,7 +35,7 @@ export const check = defineContract("check@1", {
         kept: z.array(z.int()),
         total: z.int(),
       }),
-      effect: "write",
+      effect: "read",
       callers: ["player", "plugin"],
     },
   },

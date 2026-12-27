@@ -311,7 +311,7 @@ test("model loss across idle eviction, server restart, reconnect, rewrite/edit p
   const adjustSheet = page.getByRole("dialog", { name: "Adjust this game" });
   await adjustSheet.waitFor({ state: "visible" });
   await context.clearCookies();
-  await adjustSheet.getByRole("switch").first().click();
+  await adjustSheet.locator('[id^="game-plugin-"]').first().click();
   await page.waitForFunction((oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle", idBeforeAdjust);
   if (await adjustSheet.isVisible()) {
     await adjustSheet.getByRole("button", { name: "Close" }).click();

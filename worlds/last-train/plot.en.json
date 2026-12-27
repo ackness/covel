@@ -118,6 +118,8 @@
       {
         "id": "force-chain-bar",
         "label": "Wedge the staff key and lever the contractor's chain free",
+        "if": { "walkers": ["At crossover"] },
+        "needsItem": "staff-key",
         "tell": "With leverage and grit you work the contractor's chain past the bar; the stair door opens onto cold, dry night air.",
         "rewards": [
           { "value": "evacuation", "to": "Reached street" },

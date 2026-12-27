@@ -1,3 +1,4 @@
+import { ReleaseDialog } from "@/features/settings/ReleaseDialog.tsx";
 import { Suspense, useEffect, useState } from "react";
 import { CommandPalette } from "@/components/CommandPalette.tsx";
 import { ConfirmProvider } from "@/components/ConfirmDialog.tsx";
@@ -106,6 +107,7 @@ function AppWorkspace() {
       <PreloadErrorListener />
       <ConfirmProvider>
         <CommandPalette />
+        {info.canCheckUpdates ? <ReleaseDialog /> : null}
         <OnboardingDialog open={onboardingOpen} onOpenChange={setOnboardingOpen} />
         {!settingsOpen && !gameSettingsOpen ? <ThemeRescueBanners /> : null}
         <Shell>

@@ -14,7 +14,7 @@ import { consent, digestFileTable } from "./plugins.ts";
 import { limit } from "./sandbox/limits.ts";
 import { readTexts } from "./texts.ts";
 import { SENSITIVE_CONTRACTS } from "./trust.ts";
-import { assertRealPacksDir, CODE_FILE, type CommitWrap } from "./world-author.ts";
+import { assertRealPacksDir, CODE_FILE, isFlatPackFiles, isRegularPackSubdir, type CommitWrap } from "./world-author.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "..");
 const MAX_CSS_BYTES = 256 * 1024;
@@ -152,33 +152,25 @@ export function slugifyTheme(raw: string): string {
 
 /** True iff folder is a user-owned standalone theme pack inside packsDir. */
 export function isEditableThemePack(folder: string, packsDir?: string): boolean {
-  if (!packsDir) return false;
+  const full = isRegularPackSubdir(folder, packsDir);
+  if (!full) return false;
   try {
-    const root = resolve(packsDir), full = resolve(folder);
-    if (dirname(full) !== root || lstatSync(root).isSymbolicLink() || lstatSync(full).isSymbolicLink() || !lstatSync(full).isDirectory()) return false;
     const entries = readdirSync(full);
     if (!entries.includes("theme.json") || !entries.includes("theme.css") || entries.includes("plugin.json") || entries.includes("world.json")) return false;
-    for (const name of entries) {
-      if (CODE_FILE.test(name) || (name !== "theme.json" && name !== "theme.css" && !SAFE_THEME_ASSET.test(name))) return false;
-      const st = lstatSync(join(full, name));
-      if (st.isSymbolicLink() || !st.isFile()) return false;
-    }
-    return true;
+    return isFlatPackFiles(full, entries, (n) => !CODE_FILE.test(n) && (n === "theme.json" || n === "theme.css" || SAFE_THEME_ASSET.test(n)));
   } catch { return false; }
 }
 
 /** True iff folder is a user-owned standalone plugin pack inside packsDir whose every file can round-trip losslessly. */
 export function isEditablePluginPack(folder: string, packsDir?: string): boolean {
-  if (!packsDir) return false;
+  const full = isRegularPackSubdir(folder, packsDir);
+  if (!full) return false;
   try {
-    const root = resolve(packsDir), full = resolve(folder);
-    if (dirname(full) !== root || lstatSync(root).isSymbolicLink() || lstatSync(full).isSymbolicLink() || !lstatSync(full).isDirectory()) return false;
     if (!existsSync(join(full, "plugin.json")) || !existsSync(join(full, "index.ts")) || existsSync(join(full, "theme.json"))) return false;
     for (const ent of readdirSync(full, { recursive: true, withFileTypes: true })) {
       if (ent.isSymbolicLink()) return false;
       if (!ent.isFile()) continue;
-      const rel = relative(full, join(ent.parentPath, ent.name)).split(sep).join("/");
-      if (!isAllowedPluginDraftPath(rel)) return false;
+      if (!isAllowedPluginDraftPath(relative(full, join(ent.parentPath, ent.name)).split(sep).join("/"))) return false;
     }
     return true;
   } catch { return false; }

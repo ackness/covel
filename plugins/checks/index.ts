@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, kernel, toFailure, view, type Block, type BlockInput, type Ctx, type Text } from "#kernel";
+import { appendOnly, definePlugin, every, fail, kernel, toFailure, view, type BlockInput, type Ctx, type Text } from "#kernel";
 import { check } from "#contracts/check";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 import { modifiers } from "#contracts/modifiers";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
-import { DEFAULT_SYSTEM, DIFFICULTIES, formatRoll, parseDice, resolveCheck, rollDice, stepDifficulty, systemSchema, type CheckSystem, type Difficulty, type Edge, type Outcome } from "./rules.ts";
+import { DEFAULT_SYSTEM, DIFFICULTIES, parseDice, resolveCheck, rollDice, stepDifficulty, systemSchema, type CheckSystem, type Difficulty, type Edge, type Outcome } from "./rules.ts";
 
 const SKIP = new Set(["not_found", "not_allowed", "invalid_input"]);
 const LOG_VIEW_LIMIT = 12;
@@ -126,7 +126,7 @@ const targetText = (system: CheckSystem, needed: number): Text =>
 
 type CheckArgs = { what: string; difficulty: Difficulty; kind: string; person: string; edge: Edge; helps: string; hinders: string };
 
-async function runCheck({ what, difficulty, kind, person, edge, helps, hinders }: CheckArgs, ctx: C, by: "check" | "player") {
+async function runCheck({ what, difficulty, kind, person, edge, helps, hinders }: CheckArgs, ctx: C) {
   const system = ctx.settings.system ?? DEFAULT_SYSTEM;
   const raised = await activeHarder(ctx, kind);
   const mods = (await Promise.all(ctx.use.modifiers.map((m) => m.forCheck({ kind, what, person, system: system.kind })))).flat();
@@ -160,7 +160,7 @@ async function runCheck({ what, difficulty, kind, person, edge, helps, hinders }
   ];
   await ctx.show({ type: "card", title: { key: "title", values: { what } }, rows });
   await ctx.state.append("log", {
-    entry: "check", by, what, kind, difficulty: effective, outcome: result.outcome,
+    entry: "check", by: "check", what, kind, difficulty: effective, outcome: result.outcome,
     dice: result.diceText, target: result.target, ...(settled && { cost: settled.text }),
   });
   return { result, settled, reasons, modReasons, isHarder };
@@ -175,20 +175,12 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
         `dice/harder/${rule.id}`,
         rule.kinds.length > 0 ? ctx.t("harder_kinds", { reason: rule.reason, kinds: rule.kinds.join(", ") }) : ctx.t("harder_all", { reason: rule.reason }),
       ]);
-      const log = await ctx.state.get("log");
-      const lastIdx = log.findLastIndex((e) => e.by === "player"), last = lastIdx >= 0 ? log[lastIdx] : undefined;
-      const playerFact: Record<string, string> = !last ? {} : {
-        "dice/player": `[#${lastIdx + 1}] ${last.entry === "roll"
-          ? ctx.t("player_roll_fact", { label: last.label || last.dice, dice: last.dice, summary: last.summary })
-          : last.cost ? ctx.t("player_check_cost_fact", { what: last.what, dice: last.dice, outcome: last.outcome, cost: last.cost })
-            : ctx.t("player_check_fact", { what: last.what, dice: last.dice, outcome: last.outcome })}`,
-      };
       const crit = ctx.settings.system?.critical;
       return {
         dice: ctx.t("rules"),
         ...(crit && (crit.success !== undefined || crit.failure !== undefined) && { "dice/critical": ctx.t("critical_rules") }),
         ...((ctx.settings.costs.length > 0 || ctx.settings.harder.length > 0) && { "dice/costs": ctx.t("cost_rules") }),
-        ...Object.fromEntries(active), ...playerFact,
+        ...Object.fromEntries(active),
       };
     },
     check: async (_, ctx) => { const list = kindList(ctx); return list.length === 0 ? "" : { rules: [ctx.t("kinds"), ...list].join("\n"), current: "" }; },
@@ -197,7 +189,7 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
     async attempt(input, ctx) {
       if (!(await ctx.state.get("open"))) throw fail("not_allowed", "Only what the player tries is rolled for, once");
       await ctx.state.set("open", false);
-      const { result, settled, reasons, modReasons, isHarder } = await runCheck(input, ctx, "check");
+      const { result, settled, reasons, modReasons, isHarder } = await runCheck(input, ctx);
       await ctx.use.kernel.handoff({
         data: {
           reason: "check", tried: input.what, outcome: result.outcome,
@@ -207,62 +199,28 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
       });
       return null;
     },
-    async start(input, ctx) {
-      await ctx.state.set("open", false);
-      const { result, settled } = await runCheck(input, ctx, "player");
-      return { outcome: result.outcome, dice: result.diceText, target: result.target, ...(settled && { cost: settled.text }) };
-    },
-    async roll({ dice, label }, ctx) {
+    async roll({ dice }, ctx) {
       const spec = parseDice(dice);
       if (!spec) throw fail("invalid_input", `Invalid dice notation: ${dice}`);
       const rolled = rollDice(spec, ctx.random);
-      const keptText = formatRoll(rolled.kept, rolled.total, spec.bonus, 0);
-      const summary = spec.keep ? `${keptText} [${rolled.rolls.join(", ")}]` : keptText;
-      const title: Text = label ? { key: "roll_title", values: { label } } : { key: "roll_plain", values: { dice } };
-      await ctx.show({ type: "card", title, rows: [{ name: { key: "rolled", values: { dice: summary } }, value: String(rolled.total) }] });
-      await ctx.state.append("log", { entry: "roll", by: "player", dice, label, summary, total: rolled.total });
       return { dice, rolls: rolled.rolls, kept: rolled.kept, total: rolled.total };
     },
   })
   .provide(view, {
     async show(_, ctx) {
-      const log = await ctx.state.get("log");
-      const { system, kinds, costs, harder } = ctx.settings;
-      if (log.length === 0 && !system && kinds.length === 0 && costs.length === 0 && harder.length === 0) return [];
+      const log = (await ctx.state.get("log")).filter((e) => e.entry === "check");
+      const { system, kinds } = ctx.settings;
+      const raised = await activeHarder(ctx);
+      if (log.length === 0 && raised.length === 0 && kinds.length === 0 && !system) return [];
       const blocks: { place: "panel"; block: BlockInput }[] = [];
-      if (log.length > 0) {
-        blocks.push({
-          place: "panel",
-          block: {
-            type: "card", title: { key: "log_title", values: { count: log.length } },
-            rows: log.slice(-LOG_VIEW_LIMIT).reverse().map((e) => e.entry === "roll"
-              ? { name: e.label || e.dice, value: e.summary }
-              : { name: e.what, value: { key: "log_check", values: { dice: e.dice, outcome: e.outcome.replace("-", "_") } } }),
-          },
-        });
-      }
-      const def = defaultDice(system ?? DEFAULT_SYSTEM);
-      const options: Extract<Block, { type: "choices" }>["options"] = [
-        { label: { key: "quick_roll", values: { dice: def } }, call: "check@1/roll", input: { dice: def } },
-        ...(kinds.length > 0
-          ? kinds.slice(0, 4).map((k) => { const about = k.about.trim(), shown = k.label || k.id; return { label: { key: "quick_check_kind", values: { kind: shown } }, call: "check@1/start", input: { what: about && about.length <= 80 ? about : shown, kind: k.id, difficulty: "normal" } }; })
-          : [{ label: { key: "quick_check" }, call: "check@1/start", input: { what: ctx.t("quick_check_what"), difficulty: "normal" } }]),
-      ];
-      const rollForm: BlockInput = {
-        type: "form", title: { key: "custom_roll_title" }, inline: true, call: "check@1/roll", submit: { key: "roll_submit" },
-        fields: [
-          { kind: "text", name: "dice", label: { key: "field_dice" }, value: def, placeholder: def },
-          { kind: "text", name: "label", label: { key: "field_label" }, value: "", placeholder: { key: "field_label_hint" } },
-        ],
+      const pushCards = (title: Text, rows: { name: Text; value: Text }[]) => {
+        for (let i = 0; i < rows.length; i += 100) blocks.push({ place: "panel", block: { type: "card", title, rows: rows.slice(i, i + 100) } });
       };
-      const checkForm: BlockInput = {
-        type: "form", title: { key: "custom_check_title" }, inline: true, call: "check@1/start", submit: { key: "check_submit" },
-        fields: [
-          { kind: "text", name: "what", label: { key: "field_what" }, value: "", placeholder: { key: "field_what_hint" } },
-          ...(kinds.length > 0 ? [{ kind: "select" as const, name: "kind", label: { key: "field_kind" }, value: "", options: [{ value: "", label: { key: "kind_any" } }, ...kinds.slice(0, 99).map((k) => { const shown = k.label || k.id; return { value: k.id, label: k.about.trim() ? `${shown} (${k.about.trim().slice(0, 32)})` : shown }; })] }] : []),
-          { kind: "select", name: "difficulty", label: { key: "field_difficulty" }, value: "normal", options: DIFFICULTIES.map((d) => ({ value: d, label: { key: d } })) },
-        ],
-      };
-      return [...blocks, { place: "panel" as const, block: { type: "choices" as const, options } }, { place: "panel" as const, block: rollForm }, { place: "panel" as const, block: checkForm }];
+      if (log.length > 0)
+        pushCards({ key: "log_title", values: { count: log.length } }, log.slice(-LOG_VIEW_LIMIT).reverse().map((e) => ({ name: e.what, value: { key: "log_check", values: { dice: e.dice, outcome: e.outcome.replace("-", "_") } } })));
+      if (raised.length > 0)
+        pushCards({ key: "penalties_title" }, raised.map((r) => ({ name: r.reason, value: r.kinds.length > 0 ? r.kinds.map((id) => kinds.find((k) => same(k.id, id))?.label ?? id).join(", ") : { key: "all_checks" } })));
+      pushCards({ key: "rules_title" }, [{ name: { key: "system_label" }, value: defaultDice(system ?? DEFAULT_SYSTEM) }, ...kinds.map((k) => ({ name: k.label || k.id, value: k.about.trim() || k.id }))]);
+      return blocks;
     },
   });

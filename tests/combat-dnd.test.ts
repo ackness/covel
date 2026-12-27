@@ -173,6 +173,24 @@ test("short/long rests, 0-HP downed, zh localization, undo/branch/restore, and a
   assert.match(JSON.stringify(await rest.viewsOf()), /Day 2/);
   assert.ok((await rest.game.call("encounter@1/rest", { kind: "long" })).ok);
   assert.equal((await rest.viewsOf()).some((v) => v.plugin === "official.combat-dnd"), false);
+  // Nothing left to recover -> long rest refused; shortRestParts + restPlaces + model-callable long rest.
+  assert.equal((await rest.game.call("encounter@1/rest", { kind: "long" })).ok, false);
+
+  const camped = await dndHarness(
+    {
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 10, min: 0, max: 20, health: true, rule: "HP." }] },
+      "official.time": { clock: { parts: ["morning", "afternoon", "night"] } },
+      "official.scene": { places: [{ id: "inn", name: "Inn" }, { id: "wilds", name: "Wilds" }], start: { place: "wilds" } },
+      "official.combat-dnd": { hitDie: "1d8", hitDice: 2, shortRestParts: 1, restPlaces: ["inn"] },
+    },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.sheet", "official.time", "official.scene", "official.combat-dnd"] },
+  );
+  assert.equal((await camped.game.call("encounter@1/rest", { kind: "long" })).ok, false);
+  camped.queue.push(face(8, 2));
+  assert.ok((await camped.game.call("encounter@1/rest", { kind: "short" })).ok);
+  assert.match(JSON.stringify(await camped.viewsOf(camped.game, "en", "status")), /afternoon/);
+  await camped.turn("Make camp", "You pitch camp.", { name: "encounter@1/rest", input: { kind: "long" } });
+  assert.match(JSON.stringify(await camped.viewsOf(camped.game, "en", "status")), /"20\/20".*Day 2/);
 
   // zh-CN focus localization + undo/goto/restore.
   const zh = await dndHarness(

@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
@@ -12,7 +10,7 @@ import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 import { loadWorld, solveForm, trySolveForm, type ReadableForm } from "../cli/program.ts";
 import { cleanup } from "./cleanup.ts";
 import { fixtureWorlds, mistHarbourFolder } from "./fixtures.ts";
-import { tempDir } from "./http-harness.ts";
+import { runNodeStdin, tempDir } from "./http-harness.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -50,17 +48,7 @@ const fighting = async (game: Game) => (await game.views()).some((shown) => show
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const texts = (game: Game, language = "en") =>
   game.steps().flatMap((s) => s.shows.map((shown) => game.render(shown, language))).map((b) => (b.type === "text" ? b.text : b.type));
-async function runPlay(args: string[], input = ""): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  const proc = spawn(process.execPath, ["cli/play.ts", "--demo", ...args], { stdio: ["pipe", "pipe", "pipe"] });
-  let stdout = "", stderr = "";
-  proc.stdout.setEncoding("utf8");
-  proc.stderr.setEncoding("utf8");
-  proc.stdout.on("data", (d: string) => { stdout += d; });
-  proc.stderr.on("data", (d: string) => { stderr += d; });
-  proc.stdin.end(input);
-  const [status] = (await once(proc, "close")) as [number | null];
-  return { status, stdout, stderr };
-}
+const runPlay = (args: string[], input = "") => runNodeStdin(["cli/play.ts", "--demo", ...args], input);
 
 describe("play", { concurrency: true }, () => {
 test("story-fight-story preserves cache prefix, survives restart/goto/flee, and handles bookkeeper off or down", async (t) => {
@@ -364,14 +352,15 @@ test("CLI /roll, /r, /time, budgeted focus form auto & /auto pause, and solveFor
   const [rollRes, timeRes, barrow] = await Promise.all([
     runPlay(
       ["--games", join(root, "r.db"), "--language", "en", "--world", mistHarbourFolder, "--plugins", "official.narrator,official.checks", "--game", "r"],
-      "/roll\n/r\n/r 2d6+1 Stealth\n/time\n/quit\n",
+      "/roll\n/r\n/r 2d6+1 Stealth\n/undo\n/time\n/quit\n",
     ),
     runPlay(["--games", join(root, "t1.db"), "--language", "en", "--world", "last-train", "--game", "t1"], "/time\n/quit\n"),
     runPlay(["--games", join(root, "b1.db"), "--language", "en", "--world", "lantern-barrow", "--game", "b1"], "1\n1\n/auto 2\nauto\nI am Rowan.\n/quit\n"),
   ]);
   assert.equal(rollRes.status, 0, rollRes.stderr);
-  assert.equal((rollRes.stdout.match(/\[Roll 1d20\]/g) ?? []).length, 2);
-  assert.match(rollRes.stdout, /\[Roll: Stealth\] Rolled \d+ \(\d+\+\d+\+1\)/);
+  assert.equal((rollRes.stdout.match(/\[1d20\] \d+/g) ?? []).length, 2);
+  assert.match(rollRes.stdout, /\[Stealth\] \d+ \(\d+, \d+\)/);
+  assert.match(rollRes.stdout, /Nothing to undo\./);
   assert.match(rollRes.stdout, /Nothing provides time@1\/now/);
 
   assert.equal(timeRes.status, 0, timeRes.stderr);

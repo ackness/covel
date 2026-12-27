@@ -442,6 +442,7 @@ test("Settings General displays version, commit hash GitHub link, update dot, in
     await route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify(reply) });
   });
 
+  await page.route("**/update?notes*", route => route.fulfill({ json: { versions: ["0.2.0"], total: 1, items: [] } }));
   // Trigger fresh load so passive GET /update starts in "checking" and polls cleanly to "available".
   await page.reload();
   await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
@@ -450,9 +451,16 @@ test("Settings General displays version, commit hash GitHub link, update dot, in
   await page.waitForFunction(() => (document.querySelector('[data-slot="desktop-rail"] [data-slot="settings-trigger"]')?.getAttribute("aria-label") ?? "").includes("0.2.0"));
   assert.ok(getCount >= 2, "UI must poll GET /update when startup check is still in checking state");
 
+  const notes = page.locator('[data-slot="release-notes"]');
+  await notes.getByText("No release notes available.").waitFor();
+  await notes.getByRole("button", { name: "Later" }).click();
   await settingsBtn.click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "Release notes" }).click();
+  await notes.getByRole("button", { name: "Install update" }).waitFor();
+  await notes.getByText("No release notes available.").waitFor();
+  await page.keyboard.press("Escape");
   await dialog.getByText("Version & updates").waitFor({ state: "visible" });
   await dialog.getByText(/^v\d+\.\d+\.\d+/).waitFor({ state: "visible" });
   await dialog.getByText("Update v0.2.0 available").waitFor({ state: "visible" });
@@ -484,6 +492,116 @@ test("Settings General displays version, commit hash GitHub link, update dot, in
   await dialog.getByText("Up to date").waitFor({ state: "visible" });
   assert.deepEqual(actions[3], { action: "channel", source: "custom", customUrl: "https://updates.covel.cc/stable" });
 
+  await assertClean();
+});
+
+test("Release notes remember dismissal, follow new versions and stay readable across themes", async t => {
+  const { page, assertClean } = await openApp(t, { browser });
+  let latestVersion = "0.3.0";
+  const notes = page.locator('[data-slot="release-notes"]');
+  await page.route("**/update", route => route.fulfill({ json: {
+    channel: "github", state: "available", currentVersion: "0.1.0", latestVersion, releaseUrl: "https://github.com/ackness/covel/releases/latest",
+  } }));
+  await page.route("**/update?notes*", route => {
+    const zh = route.request().url().includes("language=zh");
+    const items = Array.from({ length: 36 }, (_, i) => ({
+      category: i < 30 ? "features" : "fixes", area: i < 30 ? "Studio" : "Desktop",
+      summary: zh ? "更新内容" : "Updated <script> text", details: ["One", "Two"], version: i < 30 ? latestVersion : "0.2.0", pr: 123,
+    }));
+    return route.fulfill({ json: { total: 2, versions: [latestVersion, "0.2.0"], items } });
+  });
+  await page.reload();
+  await notes.getByText("Update to v0.3.0").waitFor();
+  await notes.getByText(/2 releases/).waitFor();
+  assert.equal(await notes.getByRole("link", { name: "Release page" }).getAttribute("href"), "https://github.com/ackness/covel/releases/latest");
+  await notes.getByRole("button", { name: "Desktop" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="release-body"]')!.scrollTop > 100);
+  assert.match(await notes.innerText(), /Updated <script> text.*One and Two.*#123/);
+  await page.keyboard.press("Escape");
+  await notes.waitFor({ state: "hidden" });
+  await page.reload();
+  await page.locator('[data-slot="desktop-rail"] [aria-label*="0.3.0"]').waitFor();
+  assert.equal(await notes.count(), 0);
+
+  // Regression P2 #2: even if localStorage.setItem throws on dismissal, in-session ref prevents immediate re-popup loops
+  // across overlay open/close transitions, while Settings -> Release notes still opens manually.
+  latestVersion = "0.3.1";
+  await page.addInitScript(() => {
+    const orig = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string) {
+      if (k.startsWith("covel:notes:")) throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      return orig.call(this, k, v);
+    };
+  });
+  await page.reload();
+  await notes.getByText("Update to v0.3.1").waitFor();
+  await notes.getByRole("button", { name: "Later" }).click();
+  await notes.waitFor({ state: "hidden" });
+  await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await dlg.waitFor({ state: "visible" });
+  await page.keyboard.press("Escape");
+  await dlg.waitFor({ state: "detached" });
+  assert.equal(await notes.count(), 0, "dismissed release notes must not re-open when localStorage.setItem fails");
+  await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
+  await dlg.waitFor({ state: "visible" });
+  await dlg.getByRole("button", { name: "Release notes" }).click();
+  await notes.getByText("Update to v0.3.1").waitFor();
+  await notes.getByText(/2 releases/).waitFor();
+  await page.keyboard.press("Escape");
+  await notes.waitFor({ state: "hidden" });
+  await dlg.waitFor({ state: "visible" });
+  await page.keyboard.press("Escape");
+  await dlg.waitFor({ state: "detached" });
+  await assertClean();
+  for (const [i, theme] of ["default", "ink-mist", "breeze-stage", "lantern-chronicle", "midnight-dossier"].entries()) {
+    latestVersion = "0.4." + i;
+    const mode = i % 2 ? "dark" : "light";
+    await page.evaluate(({ mode, theme }) => {
+      localStorage.setItem("language", "zh");
+      localStorage.setItem("mode", mode);
+      localStorage.setItem("theme", theme);
+    }, { mode, theme });
+    await page.setViewportSize(i % 2 ? VIEWPORTS.desktop : { width: 320, height: 640 });
+    await page.reload();
+    await notes.getByText("更新到 v" + latestVersion).waitFor();
+    await notes.getByText(/更新内容/).last().waitFor();
+    assert.equal(await page.locator("html").getAttribute("data-mode"), mode);
+    assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+    assert.ok(await notes.evaluate(el => [el, ...el.querySelectorAll("nav, [data-slot=release-body]")].every(e => e.scrollWidth <= e.clientWidth + 1)));
+    await assertNoOverflow(page, theme);
+    await page.mouse.click(2, 2);
+    await notes.waitFor({ state: "hidden" });
+    await assertClean();
+  }
+});
+
+test("Release notes keep install, download progress and restart usable without remote text", async t => {
+  const { page, assertClean } = await openApp(t, { browser });
+  const actions: unknown[] = [];
+  const status = { channel: "github", state: "available", currentVersion: "0.1.0", latestVersion: "0.2.0", canApply: true };
+  await page.route("**/update?notes*", route => route.fulfill({ json: { total: 0, items: [], versions: [] } }));
+  await page.route("**/update", async route => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      actions.push(body);
+      if (body.action === "restart") return route.fulfill({ json: { ok: true, restarting: true } });
+      status.state = "downloading";
+    }
+    return route.fulfill({ json: { ...status, downloadBytes: 200, downloadedBytes: 90 } });
+  });
+  await page.reload();
+  const notes = page.locator('[data-slot="release-notes"]');
+  await notes.getByRole("button", { name: "Install update" }).click();
+  await notes.getByText(/Downloading.*45%/).waitFor();
+  status.state = "ready";
+  const restarted = page.waitForResponse(r => r.url().endsWith("/update") && r.request().method() === "POST");
+  await notes.getByRole("button", { name: "Restart to apply" }).click();
+  await notes.getByText(/Restarting/).waitFor();
+  await restarted;
+  assert.deepEqual(actions, [{ action: "apply", mode: "incremental" }, { action: "restart" }]);
+  await notes.locator('[data-slot="dialog-close"]').click();
+  await notes.waitFor({ state: "hidden" });
   await assertClean();
 });
 });

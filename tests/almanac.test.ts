@@ -60,19 +60,15 @@ test("unlearned and hidden lore stay secret until unlocked, bookkeeper discovers
   assert.ok((await h.panel("zh")).some((b) => b.type === "card" && b.title === "\u5730\u70b9\uff082\uff09"));
   assert.ok((await h.panel("ja")).some((b) => b.type === "card" && b.title === "\u5834\u6240 (2)"));
 
-  // Category & query filters, "" normalization, no-op 0 steps, undo/goto/restore, disable.
-  const f0 = (await h.panel("en")).find((b) => b.type === "form");
-  assert.ok(f0?.type === "form" && f0.inline && f0.call === "lore@1/filter");
-  assert.ok((await h.game.call("lore@1/filter", { category: "place", query: "" })).ok);
-  const filtSeq = h.game.steps().at(-1)!.seq;
-  assert.deepEqual((await h.panel()).filter((b) => b.type === "card").map((b) => b.title), ["Places (2)"]);
-  const beforeNoop = h.game.steps().length;
-  assert.ok((await h.game.call("lore@1/filter", { category: "place", query: null })).ok);
-  assert.equal(h.game.steps().length, beforeNoop);
-  assert.ok((await h.game.call("lore@1/filter", { category: "", query: "nonexistent" })).ok);
-  assert.equal((await h.panel()).filter((b) => b.type === "card")[0]?.text, "No matching entries.");
-  assert.ok((await h.game.call("kernel@1/goto", { step: filtSeq })).ok);
-  assert.deepEqual((await h.panel("en", await h.roundTrip("lore-copy"))).filter((b) => b.type === "card").map((b) => b.title), ["Places (2)"]);
+  // Read-only Codex: no filter write method or inline form; lore@1/search handles filtering with 0 steps; undo/restore/disable stay clean.
+  assert.equal((await h.panel("en")).some((b) => b.type === "form"), false);
+  const badFilter = await h.game.call("lore@1/filter", { category: "place" });
+  assert.equal(!badFilter.ok && badFilter.error.code, "not_found");
+  const beforeSearch = h.game.steps().length;
+  assert.equal((await h.search({ category: "place" })).entries.length, 2);
+  assert.equal((await h.search({ query: "nonexistent" })).entries.length, 0);
+  assert.equal(h.game.steps().length, beforeSearch);
+  assert.ok((await h.panel("en", await h.roundTrip("lore-copy"))).some((b) => b.type === "card" && b.title === "Places (2)"));
   assert.ok((await h.game.call("kernel@1/change", { off: ["official.lore"] })).ok);
   assert.deepEqual(await h.panel(), []);
 
@@ -108,10 +104,9 @@ test("hidden lore requires exact id+category, dynamic ids stay isolated, >100 en
   await h.turn("Map berths", "Sketched.", ...calls98);
   assert.deepEqual((await h.panel()).filter((b) => b.type === "card" && b.title.startsWith("Places")).map((b) => (b.type === "card" ? b.rows.length : 0)), [100]);
   await h.turn("Berth 99", "Marked.", { name: "lore@1/learn", input: { name: "Berth 99", category: "place", about: "Berth 99." } });
-  assert.deepEqual((await h.panel()).filter((b) => b.type === "card" && b.title.startsWith("Places")).map((b) => (b.type === "card" ? b.rows.length : 0)), [100, 1]);
-  assert.ok((await h.game.call("lore@1/filter", { category: null, query: "e" })).ok);
-  const sCards = (await h.panel()).filter((b) => b.type === "card");
-  assert.ok(sCards.length >= 2 && sCards.every((b) => b.type === "card" && b.rows.length <= 100));
+  const sCards = (await h.panel()).filter((b) => b.type === "card" && b.title.startsWith("Places"));
+  assert.deepEqual(sCards.map((b) => (b.type === "card" ? b.rows.length : 0)), [100, 1]);
+  assert.ok((await h.search({ query: "e" })).entries.length >= 100);
 
   // 2. Dynamic entry stays isolated when a hidden preset later reuses the same id.
   const dyn = await loreHarness([]);
@@ -138,9 +133,9 @@ test("hidden lore requires exact id+category, dynamic ids stay isolated, >100 en
   assert.match(hit.narrator, /Solar Sigil: SIGIL_LORE[\s\S]*ARC: ARC_LORE/);
   assert.deepEqual((await adv.search({ query: "relic" })).entries.map((e) => e.id), ["sigil"]);
   assert.deepEqual((await adv.search({ query: "rare" })).entries.map((e) => e.id), ["sigil"]);
-  assert.ok((await adv.game.call("lore@1/filter", { category: null, query: "sun" })).ok);
-  assert.deepEqual((await adv.panel()).find((b) => b.type === "card" && b.title === "Search: sun"), {
-    type: "card", title: "Search: sun", rows: [{ name: "Solar Sigil", value: "Warm bronze disc. ([rare] #relic #sun)" }],
+  assert.deepEqual((await adv.search({ query: "sun" })).entries.map((e) => e.id), ["sigil"]);
+  assert.deepEqual((await adv.panel()).find((b) => b.type === "card" && b.title === "Items (1)"), {
+    type: "card", title: "Items (1)", rows: [{ name: "Solar Sigil", value: "Warm bronze disc. ([rare] #relic #sun)" }],
   });
   const burst = await adv.turn("trigger", "Relics respond.");
   assert.match(burst.narrator, /Crown: TOP_LORE/);
