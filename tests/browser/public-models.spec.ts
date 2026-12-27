@@ -25,6 +25,7 @@ before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
 const defer = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
+const RESTART_NET_ERROR = /Failed to load resource: net::ERR_(?:INCOMPLETE_CHUNKED_ENCODING|CONNECTION_RESET|CONNECTION_REFUSED|CONNECTION_CLOSED|EMPTY_RESPONSE)/;
 
 async function startPublicKeyFixture(t: TestContext) {
   const mock = await startMockAiServer(t, {
@@ -368,8 +369,8 @@ test("model loss across idle eviction, server restart, reconnect, rewrite/edit p
   await lostAlert.waitFor({ state: "visible" });
   await sendAnswer(page, "Continue in demo mode");
   assert.match((await page.locator(".story").textContent()) ?? "", /preview mode.*open source/is);
-  // Filter intentional socket-abort/rebind errors caused by restart()/dropConnections() before assertClean.
-  for (let i = errors.length - 1; i >= 0; i--) if (/ERR_INCOMPLETE_CHUNKED_ENCODING|ERR_CONNECTION_REFUSED/.test(errors[i]!)) errors.splice(i, 1);
+  // Filter intentional socket-teardown/rebind errors caused by restart()/dropConnections() before assertClean.
+  for (let i = errors.length - 1; i >= 0; i--) if (RESTART_NET_ERROR.test(errors[i]!)) errors.splice(i, 1);
   await assertClean();
 });
 
@@ -729,7 +730,7 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   assert.equal(await a.page.evaluate(() => localStorage.getItem("covel:publicModel")), null);
 
   for (const s of [a, b]) {
-    for (let i = s.errors.length - 1; i >= 0; i--) if (/ERR_INCOMPLETE_CHUNKED_ENCODING|ERR_CONNECTION_REFUSED/.test(s.errors[i]!)) s.errors.splice(i, 1);
+    for (let i = s.errors.length - 1; i >= 0; i--) if (RESTART_NET_ERROR.test(s.errors[i]!)) s.errors.splice(i, 1);
     await s.assertClean();
   }
 });
