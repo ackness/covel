@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import type { Browser, Page } from "playwright";
 import {
+  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertInViewport,
   assertNoOverflow,
@@ -20,6 +21,7 @@ import {
   waitUntil,
 } from "./harness.ts";
 
+describe("react-game", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
@@ -242,7 +244,8 @@ test("Concurrent ordinary rewrite stale-head conflict, same-game language switch
   await page.locator(".game .editing").waitFor({ state: "visible" });
   assert.equal(await textarea.inputValue(), "Rewritten after Japanese switch");
   await form.locator('button[type="submit"]').click();
-  await page.locator(".reply-versions .version-count", { hasText: "2 / 2" }).waitFor({ state: "visible" });
+  await page.locator(".story .said-text", { hasText: "Rewritten after Japanese switch" }).waitFor({ state: "visible" });
+  await page.locator(".reply-versions .version-count", { hasText: "2 / 2" }).last().waitFor({ state: "visible" });
   await assertClean();
 
   // Part C: Public-mode Adjust Sheet callDirect 404 restore preserves active edit target & draft.
@@ -522,4 +525,5 @@ test("Turn failure recovery: model auth failure opens Models settings + Retry, a
   await hDlg.getByText("No matching turns on this branch.").waitFor({ state: "visible" });
   await page.keyboard.press("Escape");
   await assertClean();
+});
 });

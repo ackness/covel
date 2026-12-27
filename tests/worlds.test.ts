@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { z } from "zod";
 import { createKernel, defineContract, definePlugin, type Game } from "#kernel";
 import { sheet } from "#contracts/sheet";
@@ -31,6 +32,19 @@ async function viewJson(game: Game, language?: string): Promise<string> {
   return JSON.stringify((await game.views()).map((v) => game.render(v, language)));
 }
 
+async function runNode(args: string[], input = ""): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const proc = spawn(process.execPath, args, { cwd: REPO_ROOT, stdio: ["pipe", "pipe", "pipe"] });
+  let stdout = "", stderr = "";
+  proc.stdout.setEncoding("utf8");
+  proc.stderr.setEncoding("utf8");
+  proc.stdout.on("data", (d: string) => { stdout += d; });
+  proc.stderr.on("data", (d: string) => { stderr += d; });
+  proc.stdin.end(input);
+  const [status] = (await once(proc, "close")) as [number | null];
+  return { status, stdout, stderr };
+}
+
+describe("worlds", { concurrency: true }, () => {
 test("all 4 official worlds pass bilingual checkPack, have zero V1 leftovers, and reference 100% of disk images", async () => {
   const packs = findPacks();
   assert.equal(packs.errors.size, 0);
@@ -338,18 +352,19 @@ test("world and plugin templates pass pack check, bilingual CLI play, trust, and
   const models = join(root, "models.json");
   const worldDir = resolve(REPO_ROOT, "templates/world");
 
-  const worldCheck = spawnSync(process.execPath, ["cli/pack.ts", "--packs", packs, "--games", games, "check", worldDir], { cwd: REPO_ROOT, encoding: "utf8" });
+  const langs = ["en", "zh"] as const;
+  const [worldCheck, ...plays] = await Promise.all([
+    runNode(["cli/pack.ts", "--packs", packs, "--games", games, "check", worldDir]),
+    ...langs.map((lang) =>
+      runNode(["cli/play.ts", "--packs", packs, "--games", join(root, `games-${lang}.db`), "--models", models, "--demo", "--new", "--world", worldDir, "--language", lang], "1\nAsh\nOpen the door\n/undo\n/quit\n"),
+    ),
+  ]);
   assert.equal(worldCheck.status, 0, worldCheck.stderr || worldCheck.stdout);
   assert.equal(worldCheck.stderr, "");
-
-  for (const lang of ["en", "zh"] as const) {
+  for (let i = 0; i < langs.length; i++) {
+    const lang = langs[i]!, play = plays[i]!;
     const expectedRole = (JSON.parse(readFileSync(join(worldDir, `character.${lang}.json`), "utf8")) as { options: { name: string }[] }[])[0]!.options[0]!.name;
     const expectedUndone = (JSON.parse(readFileSync(resolve(REPO_ROOT, `cli/texts/${lang}/texts.json`), "utf8")) as Record<string, string>).undone!;
-    const play = spawnSync(
-      process.execPath,
-      ["cli/play.ts", "--packs", packs, "--games", games, "--models", models, "--demo", "--new", "--world", worldDir, "--language", lang],
-      { cwd: REPO_ROOT, input: "1\nAsh\nOpen the door\n/undo\n/quit\n", encoding: "utf8" },
-    );
     assert.equal(play.status, 0, play.stderr);
     assert.doesNotMatch(play.stdout, /^\s*!/m, play.stdout);
     assert.ok(play.stdout.includes(expectedRole) && play.stdout.includes("Open the door") && play.stdout.includes(expectedUndone));
@@ -357,12 +372,6 @@ test("world and plugin templates pass pack check, bilingual CLI play, trust, and
 
   const pluginFolder = join(packs, "watch");
   await cp(resolve(REPO_ROOT, "templates/plugin"), pluginFolder, { recursive: true });
-  const trust = spawnSync(process.execPath, ["cli/pack.ts", "--packs", packs, "--games", games, "trust", "ann.clock"], { cwd: REPO_ROOT, input: "yes\n", encoding: "utf8" });
-  assert.equal(trust.status, 0, trust.stderr);
-  const plugCheck = spawnSync(process.execPath, ["cli/pack.ts", "--packs", packs, "--games", games, "check", pluginFolder], { cwd: REPO_ROOT, encoding: "utf8" });
-  assert.equal(plugCheck.status, 0, plugCheck.stderr || plugCheck.stdout);
-  assert.equal(plugCheck.stderr, "");
-
   await writeFile(join(pluginFolder, "tsconfig.json"), JSON.stringify({
     compilerOptions: {
       target: "es2024", module: "preserve", strict: true, skipLibCheck: true, allowImportingTsExtensions: true, noEmit: true, erasableSyntaxOnly: true,
@@ -370,6 +379,18 @@ test("world and plugin templates pass pack check, bilingual CLI play, trust, and
     },
     include: ["index.ts"],
   }, null, 2));
-  const tsc = spawnSync(process.execPath, [resolve(REPO_ROOT, "node_modules/typescript/bin/tsc"), "-p", pluginFolder], { cwd: REPO_ROOT, encoding: "utf8" });
+
+  const [tsc, plugChain] = await Promise.all([
+    runNode([resolve(REPO_ROOT, "node_modules/typescript/bin/tsc"), "-p", pluginFolder]),
+    (async () => {
+      const trust = await runNode(["cli/pack.ts", "--packs", packs, "--games", games, "trust", "ann.clock"], "yes\n");
+      const plugCheck = await runNode(["cli/pack.ts", "--packs", packs, "--games", games, "check", pluginFolder]);
+      return { trust, plugCheck };
+    })(),
+  ]);
+  assert.equal(plugChain.trust.status, 0, plugChain.trust.stderr);
+  assert.equal(plugChain.plugCheck.status, 0, plugChain.plugCheck.stderr || plugChain.plugCheck.stdout);
+  assert.equal(plugChain.plugCheck.stderr, "");
   assert.equal(tsc.status, 0, tsc.stderr || tsc.stdout);
+});
 });

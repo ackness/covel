@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { STUDIO_GUIDE_PATHS } from "../cli/studio-guides.ts";
 import { pathsOverlap, readUpdateChannelConfig, resolveDesktopPaths, validateCustomUpdateUrl, writeUpdateChannelConfig } from "../desktop/src/paths.ts";
@@ -30,6 +30,7 @@ import { startMockHttp, startProgramWeb, startWeb } from "./http-harness.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
+describe("desktop", { concurrency: true }, () => {
 test("desktop security, semver, update check, and packaging config enforce origin/URL/publish invariants", async (t) => {
   // Security helpers
   for (const [u, ok] of [
@@ -911,4 +912,5 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   assert.equal(pStart.body.canCheckUpdates, undefined);
   assert.equal((await pubWeb.get("/update")).status, 403);
   assert.equal((await pubWeb.post("/update", { action: "check" })).status, 403);
+});
 });

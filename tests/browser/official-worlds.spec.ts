@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import type { Browser } from "playwright";
 import {
+  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertAllImagesLoaded,
   assertNoOverflow,
@@ -15,6 +16,7 @@ import {
   waitForState,
 } from "./harness.ts";
 
+describe("official-worlds", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 
 before(async () => {
@@ -177,4 +179,5 @@ test("phone 390px zh-CN: localized worlds & drawers fit with 0px overflow; plain
   assert.equal(await simple.page.getByRole("tab", { name: "Relations" }).count(), 0);
   assert.equal(await simple.page.getByRole("tab", { name: "Encounter" }).count(), 0);
   await simple.assertClean();
+});
 });

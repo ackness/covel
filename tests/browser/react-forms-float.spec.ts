@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import type { Browser } from "playwright";
 import {
+  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertNoOverflow,
   createAndOpenGame,
@@ -11,6 +12,7 @@ import {
   waitForState,
 } from "./harness.ts";
 
+describe("react-forms-float", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 
 before(async () => {
@@ -580,7 +582,7 @@ test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 lar
   });
   const fillElapsedMs = Date.now() - tFill0;
   assert.equal(await pb.locator("[data-slot='form-submit']").isDisabled(), false);
-  assert.ok(fillElapsedMs < 500, `large-range auto-fill should finish fast, took ${fillElapsedMs}ms`);
+  assert.ok(fillElapsedMs < 2000, `large-range auto-fill should finish fast, took ${fillElapsedMs}ms`);
   const largeVals = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLInputElement>("[data-slot='point-buy'] input[type='number']")].map((el) => Number(el.value)),
   );
@@ -588,4 +590,5 @@ test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 lar
   await page.unroute("**/games/*/events*");
 
   await assertClean();
+});
 });

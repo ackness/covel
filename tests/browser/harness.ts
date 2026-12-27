@@ -4,12 +4,21 @@ import { once } from "node:events";
 import { copyFile, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
+import { createProgram } from "../../cli/program.ts";
+import { createWeb } from "../../web/server.ts";
+import { createPublicVisitors } from "../../web/visitors.ts";
 import { mistHarbourFolder } from "../fixtures.ts";
+
+/** Adaptive intra-file concurrency for browser specs (3 on multi-core dev boxes, 2 on 4-core CI runners). */
+export const BROWSER_CONCURRENCY = Math.max(
+  2,
+  Math.min(Number(process.env.COVEL_BROWSER_CONCURRENCY) || 3, Math.ceil(availableParallelism() / 2)),
+);
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
@@ -25,6 +34,8 @@ export type ServerOptions = {
   env?: Record<string, string | undefined>;
   gamesDb?: string;
   withMistHarbour?: boolean;
+  /** Force spawning a separate web/serve.ts child process instead of the fast in-process HTTP server. */
+  spawn?: boolean;
 };
 
 export type DemoServer = {
@@ -89,7 +100,39 @@ async function stopChild(child: ChildProcess): Promise<void> {
   }
 }
 
-/** Spawns web/serve.ts on a free port with an isolated temp DB, packs dir and no real models. */
+type ParsedServeArgs = {
+  games?: string;
+  models?: string;
+  packs?: string;
+  worlds?: string;
+  themes?: string;
+  public: boolean;
+  trustProxy: boolean;
+  allowedModels: string[];
+};
+
+function parseInProcessArgs(args: readonly string[] | undefined): ParsedServeArgs | null {
+  const out: ParsedServeArgs = { public: false, trustProxy: false, allowedModels: [] };
+  if (!args || args.length === 0) return out;
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i]!;
+    if (flag === "--public") { out.public = true; continue; }
+    if (flag === "--trust-proxy") { out.trustProxy = true; continue; }
+    const next = args[i + 1];
+    if (next === undefined) return null;
+    if (flag === "--games") { out.games = next; i++; continue; }
+    if (flag === "--models") { out.models = next; i++; continue; }
+    // Custom --packs may load untrusted/external QuickJS plugins; isolate in a child process so concurrent tests never contend on cli/sandbox.ts's singleton worker.
+    if (flag === "--packs") return null;
+    if (flag === "--worlds") { out.worlds = next; i++; continue; }
+    if (flag === "--themes") { out.themes = next; i++; continue; }
+    if (flag === "--allow-model") { out.allowedModels.push(next); i++; continue; }
+    return null;
+  }
+  return out;
+}
+
+/** Boots a real HTTP Covel server on 127.0.0.1 with an isolated temp DB/packs dir (in-process by default for high-concurrency speed). */
 export async function startServer(t: TestContext, options: ServerOptions = {}): Promise<DemoServer> {
   const dir = await mkdtemp(join(tmpdir(), "covel-browser-"));
   const gamesPath = join(dir, "games.db");
@@ -114,6 +157,59 @@ export async function startServer(t: TestContext, options: ServerOptions = {}): 
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
+  }
+
+  const parsed = !options.spawn && !options.env ? parseInProcessArgs(options.args) : null;
+  if (parsed) {
+    const actualGames = parsed.games ?? gamesPath;
+    const actualModels = parsed.models ?? modelsPath;
+    const actualPacks = parsed.packs ?? packsDir;
+    let closeResources: () => Promise<void> | void = () => {};
+    let srv: ReturnType<typeof createWeb> | undefined;
+    try {
+      if (parsed.public) {
+        const visitors = await createPublicVisitors({
+          worlds: parsed.worlds,
+          themes: parsed.themes,
+          trustProxy: parsed.trustProxy,
+          allowedModels: parsed.allowedModels,
+        });
+        closeResources = () => visitors.disposeAll();
+        srv = createWeb({ public: visitors }).listen(0, "127.0.0.1");
+      } else {
+        const prog = await createProgram({
+          games: actualGames,
+          models: actualModels,
+          packs: actualPacks,
+          worlds: parsed.worlds,
+          themes: parsed.themes,
+        });
+        closeResources = () => prog.close();
+        srv = createWeb({ ...prog, updateEnv: { COVEL_NO_UPDATE_CHECK: "1" } }).listen(0, "127.0.0.1");
+      }
+      await once(srv, "listening");
+    } catch (error) {
+      if (srv) {
+        srv.closeAllConnections();
+        await new Promise<void>((done) => srv!.close(() => done()));
+      }
+      await closeResources();
+      await rm(dir, { recursive: true, force: true });
+      throw error;
+    }
+    const listening = srv;
+    const { port } = listening.address() as AddressInfo;
+    let cleaned = false;
+    const stop = async () => {
+      if (cleaned) return;
+      cleaned = true;
+      listening.closeAllConnections();
+      await new Promise<void>((done) => listening.close(() => done()));
+      await closeResources();
+      await rm(dir, { recursive: true, force: true });
+    };
+    t.after(stop);
+    return { url: `http://127.0.0.1:${port}`, port, dir, gamesPath: actualGames, modelsPath: actualModels, packsDir: actualPacks, stop };
   }
 
   const env: NodeJS.ProcessEnv = { COVEL_NO_UPDATE_CHECK: "1", ...process.env, ...options.env };

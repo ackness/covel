@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import type { Browser, Page } from "playwright";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
 import {
+  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertNoOverflow,
   launchBrowser,
@@ -18,6 +19,7 @@ import {
   type DemoServer,
 } from "./harness.ts";
 
+describe("public-models", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
@@ -47,9 +49,11 @@ async function startPublicKeyFixture(t: TestContext) {
   const advanceAndSweep = (ms: number) => { clock += ms; return visitors.sweep(); };
   const restart = async (nextAllowed: string[] = [mock.baseUrl], nextCommit = buildCommit) => {
     buildCommit = nextCommit;
+    const nextVisitors = await createPublicVisitors({ allowedModels: nextAllowed, allowLoopback: true, idleTtlMs: 30 * 60_000, now: () => clock, random: () => 0.5, publicBuild: { commit: buildCommit } });
+    const nextWeb = createWeb({ public: nextVisitors });
     await new Promise<void>((res, rej) => { web.close((err) => (err ? rej(err) : res())); web.closeAllConnections(); });
-    visitors = await createPublicVisitors({ allowedModels: nextAllowed, allowLoopback: true, idleTtlMs: 30 * 60_000, now: () => clock, random: () => 0.5, publicBuild: { commit: buildCommit } });
-    web = createWeb({ public: visitors }).listen(port, "127.0.0.1");
+    visitors = nextVisitors;
+    web = nextWeb.listen(port, "127.0.0.1");
     await once(web, "listening");
   };
   return { server, mockUrl: mock.baseUrl, auths: mock.auths, stats: () => visitors.stats(), advanceAndSweep, restart, dropConnections: () => web.closeAllConnections() };
@@ -364,8 +368,8 @@ test("model loss across idle eviction, server restart, reconnect, rewrite/edit p
   await lostAlert.waitFor({ state: "visible" });
   await sendAnswer(page, "Continue in demo mode");
   assert.match((await page.locator(".story").textContent()) ?? "", /preview mode.*open source/is);
-  // Filter intentional socket-abort error caused by restart()/dropConnections() before assertClean.
-  for (let i = errors.length - 1; i >= 0; i--) if (errors[i]!.includes("ERR_INCOMPLETE_CHUNKED_ENCODING")) errors.splice(i, 1);
+  // Filter intentional socket-abort/rebind errors caused by restart()/dropConnections() before assertClean.
+  for (let i = errors.length - 1; i >= 0; i--) if (/ERR_INCOMPLETE_CHUNKED_ENCODING|ERR_CONNECTION_REFUSED/.test(errors[i]!)) errors.splice(i, 1);
   await assertClean();
 });
 
@@ -725,7 +729,8 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   assert.equal(await a.page.evaluate(() => localStorage.getItem("covel:publicModel")), null);
 
   for (const s of [a, b]) {
-    for (let i = s.errors.length - 1; i >= 0; i--) if (s.errors[i]!.includes("ERR_INCOMPLETE_CHUNKED_ENCODING")) s.errors.splice(i, 1);
+    for (let i = s.errors.length - 1; i >= 0; i--) if (/ERR_INCOMPLETE_CHUNKED_ENCODING|ERR_CONNECTION_REFUSED/.test(s.errors[i]!)) s.errors.splice(i, 1);
     await s.assertClean();
   }
+});
 });

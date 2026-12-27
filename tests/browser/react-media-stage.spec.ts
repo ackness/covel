@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import type { Browser, Page } from "playwright";
 import { createAssetStore } from "../../plugins/assets/index.ts";
 import {
+  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertNoOverflow,
   launchBrowser,
@@ -78,6 +79,7 @@ async function callGameMethod(page: Page, name: string, input: unknown): Promise
   assert.equal(ok, true, `${name} should succeed`);
 }
 
+describe("react-media-stage", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
@@ -645,6 +647,7 @@ test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Co
   await autoBtn.click();
   await callGameMethod(page, "kernel@1/undo", null);
   await waitForState(page, "idle");
+  await page.waitForFunction(() => document.querySelector('.stage-controls button[data-action="auto"]')?.getAttribute("aria-pressed") === "false");
   assert.equal(await autoBtn.getAttribute("aria-pressed"), "false");
   await page.waitForTimeout(1300);
   assert.equal(await page.locator(".stage-progress").textContent(), "1 / 2");
@@ -666,4 +669,5 @@ test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Co
   assert.equal(await page.locator(".version-compare .dialogue-name", { hasText: "Su Yao" }).count(), 0);
   assert.equal(await page.locator(".version-compare .dialogue-name", { hasText: "Old Ge" }).count(), 2);
   await assertClean();
+});
 });

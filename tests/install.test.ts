@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
 import {
   addTrustedSource,
@@ -90,6 +90,7 @@ function makeV3PluginPackZip(opts: { root?: string; id?: string; versionTag?: st
 const worldZip = (titleEn: string, titleZh = titleEn, prefix = "w") =>
   makeTestZip([{ name: `${prefix}/world.json`, data: JSON.stringify({ title: { en: titleEn, zh: titleZh }, summary: { en: titleEn }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: titleEn } } }), deflate: true }]);
 
+describe("install", { concurrency: true }, () => {
 test("ZIP parser & extractor enforce safety, strict headers, bombs, UTF-8, and non-empty target refusal", async (t) => {
   const dir = await tempDir(t, "covel-zip-");
   const out = join(dir, "out");
@@ -407,4 +408,5 @@ test("web /packs API: auth/CSRF, V1/size/untrusted refusals, A7 consent, non-blo
   clean.add(() => visitors.disposeAll());
   const pubWeb = await startWeb(clean, { public: visitors });
   assert.deepEqual([(await pubWeb.get<Start>("/start")).body.canInstallPacks, (await pubWeb.get("/packs")).status, (await pubWeb.post("/packs/remove", { slug: "x" })).status], [false, 403, 403]);
+});
 });

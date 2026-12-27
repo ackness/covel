@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import { createKernel, type Step } from "#kernel";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
@@ -63,6 +63,14 @@ async function runHealthcheck(env: Record<string, string | undefined>): Promise<
   return (await once(proc, "exit"))[0] as number | null;
 }
 
+async function spawnExitStatus(args: string[], env?: Record<string, string | undefined>): Promise<number | null> {
+  const merged = env ? { ...process.env } : process.env;
+  if (env) for (const [k, v] of Object.entries(env)) { if (v === undefined) delete merged[k]; else merged[k] = v; }
+  const proc = spawn(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), ...args], { cwd: REPO_ROOT, env: merged, stdio: "ignore" });
+  return (await once(proc, "exit"))[0] as number | null;
+}
+
+describe("health", { concurrency: true }, () => {
 test("/healthz works without auth/host/rate-limit cost in private and public modes while protecting other routes", async (t) => {
   const clean = cleanup(t);
   const dir = await tempDir(clean, "covel-health-priv-");
@@ -201,14 +209,16 @@ test("web/serve.ts honors PORT env, --port/--host/0/IPv6, --public ENTRYPOINT ar
   assert.equal(await runHealthcheck({ COVEL_HOST: "::1", PORT: m6[1]! }), 0);
   assert.equal(await v6.stop(), 0);
 
-  // Invalid host, blank COVEL_HOST, and invalid port reject fast with non-zero exit.
-  for (const badHost of ["", "   ", "[]", "[ ]", "[::1", "::1]", "[[::1]]"]) {
-    assert.throws(() => parseListenHost(badHost), badHost);
-    assert.notEqual(spawnSync(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), "--public", "--host", badHost], { cwd: REPO_ROOT, stdio: "ignore" }).status, 0);
-  }
-  assert.notEqual(spawnSync(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), "--public"], { cwd: REPO_ROOT, env: { ...process.env, COVEL_HOST: "   " }, stdio: "ignore" }).status, 0);
-  for (const badPort of ["0x10", "1e3", " 3300", "70000", "-1", "abc"])
-    assert.notEqual(spawnSync(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), "--public", "--port", badPort], { cwd: REPO_ROOT, stdio: "ignore" }).status, 0);
+  // Invalid host, blank COVEL_HOST, and invalid port reject fast with non-zero exit (checked in parallel).
+  const badHosts = ["", "   ", "[]", "[ ]", "[::1", "::1]", "[[::1]]"];
+  const badPorts = ["0x10", "1e3", " 3300", "70000", "-1", "abc"];
+  for (const badHost of badHosts) assert.throws(() => parseListenHost(badHost), badHost);
+  const badCodes = await Promise.all([
+    ...badHosts.map((badHost) => spawnExitStatus(["--public", "--host", badHost])),
+    spawnExitStatus(["--public"], { COVEL_HOST: "   " }),
+    ...badPorts.map((badPort) => spawnExitStatus(["--public", "--port", badPort])),
+  ]);
+  for (const code of badCodes) assert.notEqual(code, 0);
 });
 
 test("COVEL_HEALTH_FILE protects sentinels/symlinks/live owners, recovers stale markers, and probe rejects truncated HTTP", async (t) => {
@@ -230,7 +240,7 @@ test("COVEL_HEALTH_FILE protects sentinels/symlinks/live owners, recovers stale 
   const port1 = await freePort();
   const srv1 = await spawnServer(t, ["--public", "--host", "127.0.0.1", "--port", String(port1)], { PORT: undefined, COVEL_HEALTH_FILE: sharedHealth });
   assert.equal(await runHealthcheck({ COVEL_HEALTH_FILE: sharedHealth }), 0);
-  assert.notEqual(spawnSync(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), "--public", "--host", "127.0.0.1", "--port", String(port1)], { cwd: REPO_ROOT, env: { ...process.env, COVEL_HEALTH_FILE: sharedHealth }, stdio: "ignore" }).status, 0);
+  assert.notEqual(await spawnExitStatus(["--public", "--host", "127.0.0.1", "--port", String(port1)], { COVEL_HEALTH_FILE: sharedHealth }), 0);
   assert.equal(await runHealthcheck({ COVEL_HEALTH_FILE: sharedHealth }), 0);
 
   const srv2 = await spawnServer(t, ["--public", "--host", "127.0.0.1", "--port", "0"], { PORT: undefined, COVEL_HEALTH_FILE: sharedHealth });
@@ -357,4 +367,5 @@ test("graceful shutdown during multi-step PostgreSQL POST /restore completes ato
   assert.equal(events.filter((e) => e.startsWith("INSERT:")).length, exported.steps.length);
   const commitIdx = events.lastIndexOf("COMMIT");
   assert.ok(commitIdx > events.indexOf(`INSERT:${exported.steps.length}`) && events.indexOf("POOL_END") > commitIdx);
+});
 });

@@ -4,13 +4,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
 import { createProgram } from "../../cli/program.ts";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openPage, waitUntil } from "./harness.ts";
+import { BROWSER_CONCURRENCY, VIEWPORTS, assertNoOverflow, launchBrowser, openPage, waitUntil } from "./harness.ts";
 
+describe("react-themes-rescue", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 
 before(async () => {
@@ -859,4 +860,5 @@ test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), s
   assert.deepEqual(await pub.getCsp(), []);
   const unexpectedPubErrors = pub.errors.filter((e) => !e.includes("HTTP 404") || !e.includes(`/games/${encodeURIComponent(oldId)}/`));
   assert.deepEqual(unexpectedPubErrors, [], `unexpected public errors:\n${unexpectedPubErrors.join("\n")}`);
+});
 });

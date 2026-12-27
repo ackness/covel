@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { after, before, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, startMockAiServer } from "./harness.ts";
+import { BROWSER_CONCURRENCY, VIEWPORTS, assertNoOverflow, launchBrowser, openApp, startMockAiServer } from "./harness.ts";
 
+describe("react-shell-ux", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
@@ -484,4 +485,5 @@ test("Settings General displays version, commit hash GitHub link, update dot, in
   assert.deepEqual(actions[3], { action: "channel", source: "custom", customUrl: "https://updates.covel.cc/stable" });
 
   await assertClean();
+});
 });

@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import type { Browser } from "playwright";
 import { createProgram, loadWorld } from "../../cli/program.ts";
 import { mistHarbourFolder } from "../fixtures.ts";
 import {
+  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertNoOverflow,
   launchBrowser,
@@ -15,6 +16,7 @@ import {
   startServer,
 } from "./harness.ts";
 
+describe("react-home", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 
 before(async () => {
@@ -522,4 +524,5 @@ test("React Home: public mode hides authoring & shows no-model banner, corrupt m
   await lineage.waitFor({ state: "visible" });
   assert.match((await lineage.textContent()) ?? "", /Forked from Harbor Run.*step 4/);
   await forkApp.assertClean();
+});
 });

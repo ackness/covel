@@ -4,12 +4,13 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { stripTypeScriptTypes } from "node:module";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
 import {
+  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertNoOverflow,
   createAndOpenGame,
@@ -36,6 +37,7 @@ async function mountSavesMod(context: BrowserContext): Promise<void> {
   await context.route("**/__test/appearance.ts", (r) => r.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: APPEARANCE_JS }));
 }
 
+describe("browser-saves", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
@@ -721,4 +723,5 @@ test("public idle eviction (maxVisitors: 1), server restart auto-restore, missed
   // Filter intentional socket-abort error caused by web.closeAllConnections() before assertClean.
   for (let i = a.errors.length - 1; i >= 0; i--) if (a.errors[i]!.includes("ERR_INCOMPLETE_CHUNKED_ENCODING")) a.errors.splice(i, 1);
   await a.assertClean();
+});
 });

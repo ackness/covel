@@ -4,10 +4,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, openGlobalSettings, startDemoGame, startServer } from "./harness.ts";
+import { BROWSER_CONCURRENCY, VIEWPORTS, assertNoOverflow, launchBrowser, openApp, openGlobalSettings, startDemoGame, startServer } from "./harness.ts";
 
 function makeTestZip(entries: { name: string; data: string; deflate?: boolean }[]): Buffer {
   const locals: Buffer[] = [], centrals: Buffer[] = [];
@@ -69,6 +69,7 @@ export default definePlugin({ id: "ann.lantern", uses: { facts: every(facts), mo
   ]);
 }
 
+describe("packs-permissions", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 
 before(async () => {
@@ -233,4 +234,5 @@ test("phone 390px zh-CN: localized pack installer, permissions digest, trusted s
   await dialog.getByRole("button", { name: "\u5173\u95ed" }).click();
   await dialog.waitFor({ state: "hidden" });
   await assertClean();
+});
 });

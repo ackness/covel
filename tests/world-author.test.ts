@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { EventEmitter } from "node:events";
 import type { ServerResponse } from "node:http";
 import { createKernel, definePlugin, fail, type Json } from "#kernel";
@@ -36,6 +36,7 @@ function mockModel(replies: ({ name: string; input: Json }[])[], finalText = "")
   });
 }
 
+describe("world-author", { concurrency: true }, () => {
 test("author create/revise/translate: retry-on-invalid, bilingual checkPack, regional tags, partial merge, point-buy, and checkPack ref validation", async (t) => {
   const clean = cleanup(t);
   const dir = await tempDir(clean, "covel-g2-");
@@ -767,4 +768,5 @@ test("Studio cross-turn messages preserve byte-identical prompt prefix and exter
   });
   const castBlock = panels.find((p) => p.plugin === "official.scene" && (p.block as { title?: string }).title === "preview_scene_cast")?.block as { rows?: { value: string }[] } | undefined;
   assert.ok(castBlock?.rows?.some((r) => /[1-9]\d* exprs/.test(r.value)));
+});
 });

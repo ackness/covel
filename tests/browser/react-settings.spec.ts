@@ -5,13 +5,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import type { Browser } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
 import { networkKeysPathOf, networkPathOf } from "../../cli/proxy.ts";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
 import {
+  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertInViewport,
   assertNoOverflow,
@@ -24,6 +25,7 @@ import {
   waitUntil,
 } from "./harness.ts";
 
+describe("react-settings", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 
 before(async () => {
@@ -914,4 +916,5 @@ test("offline Settings & GameSettings overlay ErrorBoundary renders in viewport 
 
   assert.deepEqual(await getCsp(), [], "zero CSP violations allowed");
   assert.deepEqual(errors, [], `unexpected browser errors after recovery:\n${errors.join("\n")}`);
+});
 });

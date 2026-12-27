@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import { createKernel, type Game } from "#kernel";
 import bookkeeper from "../plugins/bookkeeper/index.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
@@ -49,9 +50,19 @@ const fighting = async (game: Game) => (await game.views()).some((shown) => show
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const texts = (game: Game, language = "en") =>
   game.steps().flatMap((s) => s.shows.map((shown) => game.render(shown, language))).map((b) => (b.type === "text" ? b.text : b.type));
-const runPlay = (args: string[], input = "") =>
-  spawnSync(process.execPath, ["cli/play.ts", "--demo", ...args], { input, encoding: "utf8" });
+async function runPlay(args: string[], input = ""): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const proc = spawn(process.execPath, ["cli/play.ts", "--demo", ...args], { stdio: ["pipe", "pipe", "pipe"] });
+  let stdout = "", stderr = "";
+  proc.stdout.setEncoding("utf8");
+  proc.stderr.setEncoding("utf8");
+  proc.stdout.on("data", (d: string) => { stdout += d; });
+  proc.stderr.on("data", (d: string) => { stderr += d; });
+  proc.stdin.end(input);
+  const [status] = (await once(proc, "close")) as [number | null];
+  return { status, stdout, stderr };
+}
 
+describe("play", { concurrency: true }, () => {
 test("story-fight-story preserves cache prefix, survives restart/goto/flee, and handles bookkeeper off or down", async (t) => {
   const { create, open, requests } = await setup(t);
   const game = await create();
@@ -133,16 +144,16 @@ test("CLI --save/--restore strips ANSI, never overwrites, rejects invalid/missin
   const file = join(directory, "g.json");
   const run = (...args: string[]) => runPlay(["--games", games, "--packs", fixtureWorlds, "--language", "zh", "--game", "g", ...args], "1\n/quit\n");
 
-  const saved = run("--save", file);
+  const saved = await run("--save", file);
   assert.equal(saved.status, 0, saved.stderr);
   assert.match(saved.stdout, /\u79d8\u5bc6/);
   const data = JSON.parse(await readFile(file, "utf8"));
   assert.deepEqual(data, { covel: 1, steps: plain(game.steps()) });
-  assert.notEqual(run("--save", file).status, 0);
+  assert.notEqual((await run("--save", file)).status, 0);
 
   data.steps.at(-1).shows.push({ plugin: "official.combat", block: { type: "text", text: "\x1b[31mWolf\x1b[0m" } });
   await writeFile(file, JSON.stringify(data));
-  const restored = run("--restore", file);
+  const restored = await run("--restore", file);
   assert.equal(restored.status, 0, restored.stderr);
   const id = /--game ([\w-]+)/.exec(restored.stdout)?.[1];
   assert.ok(id && id !== "g");
@@ -156,15 +167,15 @@ test("CLI --save/--restore strips ANSI, never overwrites, rejects invalid/missin
   const tampered = structuredClone(data);
   tampered.steps.at(-1).shows.push({ plugin: "official.character", block: { type: "form", submit: "Go", call: "character@1/allocate", fields: [{ kind: "text", name: "x", label: "X" }] } });
   await writeFile(file, JSON.stringify(tampered));
-  const badForm = runPlay(["--games", games, "--language", "en", "--restore", file]);
+  const badForm = await runPlay(["--games", games, "--language", "en", "--restore", file]);
   assert.notEqual(badForm.status, 0);
   assert.match(badForm.stderr, /valid Covel saved game/i);
 
   data.steps[0].call.input.world = "missing";
   await writeFile(file, JSON.stringify(data));
-  assert.match(run("--restore", file).stderr, /\u4e16\u754c/);
+  assert.match((await run("--restore", file)).stderr, /\u4e16\u754c/);
   await writeFile(file, "{");
-  const bad = run("--restore", file);
+  const bad = await run("--restore", file);
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /\u5b58\u6863/);
   assert.equal((await kernel.list()).length, 2);
@@ -291,7 +302,7 @@ test("CLI /set, refinements, tightened /undo, scene/sound ignore, card.media, an
   const run = (args: string[], input = "") => runPlay(["--games", games, "--packs", packs, "--language", "en", ...args], input);
 
   await writeTight(5);
-  const played = run(
+  const played = await run(
     ["--world", "combo", "--game", "g"],
     [
       "/set ann.combo fixed hack",
@@ -324,23 +335,23 @@ test("CLI /set, refinements, tightened /undo, scene/sound ignore, card.media, an
     ["calm/2/ok", "calm/3/ok", "calm/2/ok", "tense/2/ok", "calm/2/ok", "tense/2/ok"],
   );
 
-  assert.equal(run(["--game", "g", "--save", saveFile]).status, 0);
-  const restored = run(["--restore", saveFile], "/quit\n");
+  assert.equal((await run(["--game", "g", "--save", saveFile])).status, 0);
+  const restored = await run(["--restore", saveFile], "/quit\n");
   assert.equal(restored.status, 0, restored.stderr);
   assert.match(restored.stdout, /state=tense\/2\/ok/);
   assert.doesNotMatch(restored.stdout, /chime\.ogg|bgm\.ogg/);
 
   // Codex R2 #17: invalid select default blocks bare Enter, /form 1, and partial overrides until fixed.
-  const defRes = run(["--world", "baddefault", "--game", "bd"], "\n/form 1\n/form 1 note=hello\nnote=hello\n/form 1 q=first note=ok\n/quit\n");
+  const defRes = await run(["--world", "baddefault", "--game", "bd"], "\n/form 1\n/form 1 note=hello\nnote=hello\n/form 1 q=first note=ok\n/quit\n");
   assert.equal(defRes.status, 0, defRes.stderr);
   assert.equal((defRes.stdout.match(/SUBMITTED:/g) ?? []).length, 1);
   assert.match(defRes.stdout, /SUBMITTED:\{"q":"first","note":"ok"\}/);
 
   // Tightened plugin version rejects /undo onto historical level=4 cleanly and keeps game playable.
-  assert.equal(run(["--world", "tight", "--game", "tg"], "/set ann.tight level 4\n/set ann.tight level 3\n/quit\n").status, 0);
-  assert.equal(run(["--game", "tg", "--save", tightSave]).status, 0);
+  assert.equal((await run(["--world", "tight", "--game", "tg"], "/set ann.tight level 4\n/set ann.tight level 3\n/quit\n")).status, 0);
+  assert.equal((await run(["--game", "tg", "--save", tightSave])).status, 0);
   await writeTight(3);
-  const tightRes = run(["--restore", tightSave], "/undo\n/set ann.tight level 1\n/quit\n");
+  const tightRes = await run(["--restore", tightSave], "/undo\n/set ann.tight level 1\n/quit\n");
   assert.equal(tightRes.status, 0, tightRes.stderr);
   assert.match(tightRes.stdout, /level exceeds 3/);
   assert.deepEqual([...tightRes.stdout.matchAll(/cap=(\d+)/g)].map((m) => m[1]), ["3", "1"]);
@@ -348,26 +359,25 @@ test("CLI /set, refinements, tightened /undo, scene/sound ignore, card.media, an
 
 test("CLI /roll, /r, /time, budgeted focus form auto & /auto pause, and solveForm edge cases", async (t) => {
   const root = await tempDir(t, "covel-cli-cmds-");
-  const games = join(root, "games.db");
 
-  // Bare /roll, /r, /r 2d6+1 Stealth, and /time without official.time.
-  const rollRes = runPlay(
-    ["--games", games, "--language", "en", "--world", mistHarbourFolder, "--plugins", "official.narrator,official.checks", "--game", "r"],
-    "/roll\n/r\n/r 2d6+1 Stealth\n/time\n/quit\n",
-  );
+  // Run the 3 independent CLI sessions in parallel against isolated DB files.
+  const [rollRes, timeRes, barrow] = await Promise.all([
+    runPlay(
+      ["--games", join(root, "r.db"), "--language", "en", "--world", mistHarbourFolder, "--plugins", "official.narrator,official.checks", "--game", "r"],
+      "/roll\n/r\n/r 2d6+1 Stealth\n/time\n/quit\n",
+    ),
+    runPlay(["--games", join(root, "t1.db"), "--language", "en", "--world", "last-train", "--game", "t1"], "/time\n/quit\n"),
+    runPlay(["--games", join(root, "b1.db"), "--language", "en", "--world", "lantern-barrow", "--game", "b1"], "1\n1\n/auto 2\nauto\nI am Rowan.\n/quit\n"),
+  ]);
   assert.equal(rollRes.status, 0, rollRes.stderr);
   assert.equal((rollRes.stdout.match(/\[Roll 1d20\]/g) ?? []).length, 2);
   assert.match(rollRes.stdout, /\[Roll: Stealth\] Rolled \d+ \(\d+\+\d+\+1\)/);
   assert.match(rollRes.stdout, /Nothing provides time@1\/now/);
 
-  // /time with official.time active (last-train).
-  const timeRes = runPlay(["--games", games, "--language", "en", "--world", "last-train", "--game", "t1"], "/time\n/quit\n");
   assert.equal(timeRes.status, 0, timeRes.stderr);
   assert.doesNotMatch(timeRes.stdout, /^\s*!/m);
   assert.match(timeRes.stdout, /November 16, 2026 \(Monday\), 00:06 \| Each slot is fifteen minutes/);
 
-  // Lantern Barrow budgeted 27-point-buy focus form: /auto pauses, `auto` submits allocation cleanly.
-  const barrow = runPlay(["--games", games, "--language", "en", "--world", "lantern-barrow", "--game", "b1"], "1\n1\n/auto 2\nauto\nI am Rowan.\n/quit\n");
   assert.equal(barrow.status, 0, barrow.stderr);
   assert.match(barrow.stdout, /\[F1\] \[Attributes\] \[budget 27 exact\].*\(auto \| key=val \| Enter\)/);
   assert.match(barrow.stdout, /Attributes set:/);
@@ -412,4 +422,5 @@ test("CLI /roll, /r, /time, budgeted focus form auto & /auto pause, and solveFor
   }) as { a: number; b: number };
   assert.equal(huge.a + huge.b, 500);
   assert.ok(performance.now() - t0 < 200);
+});
 });

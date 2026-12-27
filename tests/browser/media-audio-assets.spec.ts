@@ -3,11 +3,12 @@ import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import type { Browser, Page } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
 import { createAssetStore } from "../../plugins/assets/index.ts";
 import {
+  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertInViewport,
   assertNoOverflow,
@@ -26,6 +27,7 @@ import {
   waitForState,
 } from "./harness.ts";
 
+describe("media-audio-assets", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
@@ -442,4 +444,5 @@ test("Assets: pending reserve -> assets@1/put swap, failed fallback, portrait up
   await (await openGameSettings(phone.page)).locator('[data-slot="surface-card"] img[data-state="ready"]').first().waitFor({ state: "visible" });
   await assertNoOverflow(phone.page, "phone zh-CN portrait drawer");
   await phone.assertClean();
+});
 });
