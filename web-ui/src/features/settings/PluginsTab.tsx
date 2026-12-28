@@ -69,13 +69,13 @@ export function PluginsTab({ syncRev }: { syncRev: number }) {
       {configurable.length > 0 ? <Separator /> : null}
 
       <PanelSection title={t("plugins")}>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="divide-y divide-border/70 border-t border-border/70">
           {info.plugins.map((p) => (
-            <SurfaceCard key={p.id} className="space-y-1 py-2.5">
+            <div key={p.id} className="space-y-1 py-2.5">
               <div className="text-sm font-medium text-foreground">{p.title}</div>
               {p.summary ? <p className="text-xs leading-relaxed text-muted-foreground">{p.summary}</p> : null}
               {p.problem ? <Alert variant="destructive" className="mt-1.5 py-1.5">{p.problem}</Alert> : null}
-            </SurfaceCard>
+            </div>
           ))}
         </div>
       </PanelSection>
@@ -84,13 +84,13 @@ export function PluginsTab({ syncRev }: { syncRev: number }) {
         <>
           <Separator />
           <PanelSection title={t("extensions")}>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="divide-y divide-border/70 border-t border-border/70">
               {allExtensions.map((ext) => (
-                <SurfaceCard key={`${ext.worldTitle}:${ext.id}`} className="space-y-1 py-2.5">
+                <div key={`${ext.worldTitle}:${ext.id}`} className="space-y-1 py-2.5">
                   <div className="text-sm font-medium text-foreground">{`${ext.title} (${ext.worldTitle})`}</div>
                   {ext.summary ? <p className="text-xs leading-relaxed text-muted-foreground">{ext.summary}</p> : null}
                   {ext.problem ? <Alert variant="destructive" className="mt-1.5 py-1.5">{ext.problem}</Alert> : null}
-                </SurfaceCard>
+                </div>
               ))}
             </div>
           </PanelSection>

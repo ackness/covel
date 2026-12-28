@@ -27,9 +27,14 @@ function bootstrapCopy(language: string): { offline: string; retry: string } {
 
 function ViewFallback({ label }: { label: string }) {
   return (
-    <div role="status" aria-busy="true" className="flex flex-1 flex-col items-center justify-center gap-3 p-8">
-      <div className="covel-working-bar h-0.5 w-36 rounded-full" aria-hidden="true" />
-      <span className="text-xs text-muted-foreground">{label}</span>
+    <div role="status" aria-busy="true" aria-label={label} className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5 px-6 py-10">
+      <span className="sr-only forced-colors:not-sr-only forced-colors:block forced-colors:text-xs">{label}</span>
+      <div className="covel-shimmer h-9 w-56 rounded-md" />
+      <div className="covel-shimmer h-4 w-full max-w-xl rounded-sm" />
+      <div className="grid grid-cols-2 gap-3 pt-2 sm:grid-cols-4">
+        <div className="covel-shimmer aspect-video rounded-md" />
+        <div className="covel-shimmer aspect-video rounded-md" />
+      </div>
     </div>
   );
 }

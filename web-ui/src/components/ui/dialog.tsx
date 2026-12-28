@@ -36,7 +36,7 @@ export function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "covel-dialog fixed left-1/2 top-1/2 z-[var(--z-dialog)] flex max-h-[88dvh] w-[min(94vw,42rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-[var(--shadow-lg)]",
+          "covel-dialog fixed left-1/2 top-1/2 z-[var(--z-dialog)] flex max-h-[88dvh] w-[min(94vw,42rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-[var(--shadow-lg)]",
           className,
         )}
         onCloseAutoFocus={(e) => guardCloseAutoFocus(e, onCloseAutoFocus)}
@@ -47,7 +47,7 @@ export function DialogContent({
           <DialogPrimitive.Close
             data-slot="dialog-close"
             aria-label={closeLabel}
-            className="absolute end-3 top-3 inline-flex size-8 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="absolute end-3 top-3 inline-flex size-8 cursor-pointer items-center justify-center rounded-[var(--radius-inner)] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <X className="size-4" aria-hidden="true" />
           </DialogPrimitive.Close>

@@ -470,7 +470,7 @@ export async function sendAnswer(page: Page, text: string): Promise<void> {
 export async function undo(page: Page, label = "Undo"): Promise<void> {
   const beforeProse = await page.locator(".story .prose").count();
   const beforeSaid = await page.locator(".story .said").count();
-  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').last().click();
   await page.getByRole("menuitem", { name: label }).click();
   await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await page.waitForFunction(

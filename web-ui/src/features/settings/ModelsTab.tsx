@@ -372,7 +372,7 @@ function TaskParamsSection({
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger asChild>
         <Button variant="ghost" size="xs" className="w-full justify-between px-2 text-muted-foreground hover:text-foreground">
-          <span>{count > 0 ? `${t("model_params")} (${count})` : t("model_params")}</span>
+          <span className="covel-tabular">{count > 0 ? `${t("model_params")} (${count})` : t("model_params")}</span>
           <ChevronDown className={open ? "size-3.5 rotate-180 transition-transform" : "size-3.5 transition-transform"} aria-hidden="true" />
         </Button>
       </CollapsibleTrigger>
@@ -796,7 +796,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                   </div>
                 </div>
                 <SecretInput value={p.apiKey} placeholder={keyHint} aria-label={t("api_key")} showLabel={t("show_secret")} hideLabel={t("hide_secret")} clearLabel={t("clear")} onClear={() => patchProvider(p.uid, { apiKey: "" })} onChange={(e) => patchProvider(p.uid, { apiKey: e.target.value })} />
-                {rec?.status === "ok" ? <p className="text-xs text-muted-foreground">{t("models_found", { count: rec.truncated ? `${rec.models.length}+` : rec.models.length })}</p> : null}
+                {rec?.status === "ok" ? <p className="covel-tabular text-xs text-muted-foreground">{t("models_found", { count: rec.truncated ? `${rec.models.length}+` : rec.models.length })}</p> : null}
                 {rec?.status === "error" && rec.error ? <p className="text-xs text-destructive">{rec.error}</p> : null}
               </SurfaceCard>
             );

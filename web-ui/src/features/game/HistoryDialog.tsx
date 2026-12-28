@@ -2,7 +2,7 @@ import type { Json } from "#kernel";
 import { BookOpen, ChevronDown, ChevronUp, Loader2, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { HistoryExpandResult, HistoryHit, HistorySearchResult, HistoryTurnView } from "@/api/client.ts";
-import { StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
+import { EmptyState, ListSkeleton, StatusBadge } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
@@ -124,7 +124,7 @@ export function HistoryDialog({
     <div className="mt-2 space-y-2 border-t border-border/70 pt-2">
       {turns.map((turn) => (
         <div key={turn.turn} className="space-y-1 text-xs">
-          <div className="font-medium text-muted-foreground">{t("history_turn_label", { count: turn.turn + 1 })}</div>
+          <div className="covel-tabular font-medium text-muted-foreground">{t("history_turn_label", { count: turn.turn + 1 })}</div>
           {turn.player ? <p className="rounded-sm bg-secondary/70 px-2 py-1 text-foreground">{turn.player}</p> : null}
           <p className="whitespace-pre-wrap leading-relaxed text-foreground/90">{turn.story}</p>
         </div>
@@ -139,7 +139,7 @@ export function HistoryDialog({
           <DialogTitle className="flex items-center gap-2">
             <BookOpen className="size-4 text-primary" aria-hidden="true" />
             <span>{t("history_title")}</span>
-            {result ? <StatusBadge tone="idle">{t("history_turns_indexed", { count: result.totalTurns })}</StatusBadge> : null}
+            {result ? <StatusBadge tone="idle" className="covel-tabular">{t("history_turns_indexed", { count: result.totalTurns })}</StatusBadge> : null}
           </DialogTitle>
           <DialogDescription>{t("history_description")}</DialogDescription>
         </DialogHeader>
@@ -169,46 +169,51 @@ export function HistoryDialog({
           {error ? <Alert variant="destructive">{error}</Alert> : null}
 
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pe-1">
-            {submitted ? (
+            {loading && !result ? (
+              <ListSkeleton label={t("loading")} className="pt-1" />
+            ) : submitted ? (
               <section className="space-y-2">
-                <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+                <div className="covel-tabular flex items-center justify-between text-xs font-medium text-muted-foreground">
                   <span>{t("history_hits", { count: result?.totalHits ?? 0 })}</span>
                 </div>
                 {hits.length === 0 && !loading ? (
-                  <p className="py-6 text-center text-xs text-muted-foreground">{t("history_no_hits")}</p>
+                  <EmptyState icon={<Search aria-hidden="true" />} title={t("history_no_hits")} />
                 ) : (
-                  hits.map((hit) => {
-                    const key = `hit:${hit.turn}`;
-                    const openTurns = expanded[key];
-                    return (
-                      <SurfaceCard key={key} className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <StatusBadge tone="idle">{t("history_turn_label", { count: hit.turn + 1 })}</StatusBadge>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            disabled={expandingKey === key}
-                            onClick={() => void toggleExpand(key, hit.turn, hit.turn + 1)}
-                          >
-                            {openTurns ? <ChevronUp className="size-3.5" aria-hidden="true" /> : <ChevronDown className="size-3.5" aria-hidden="true" />}
-                            <span>{t(openTurns ? "history_collapse" : "history_expand")}</span>
-                          </Button>
-                        </div>
-                        {openTurns ? (
-                          <div className="space-y-1.5 border-t border-border/70 pt-2 text-xs">
-                            {openTurns[0]?.player ? <p className="rounded-sm bg-secondary/70 px-2 py-1 text-foreground">{highlightText(openTurns[0].player, submitted)}</p> : null}
-                            <p className="whitespace-pre-wrap leading-relaxed text-foreground/90">{highlightText(openTurns[0]?.story ?? "", submitted)}</p>
+                  <div className="divide-y divide-border/70 border-t border-border/70">
+                    {hits.map((hit) => {
+                      const key = `hit:${hit.turn}`;
+                      const openTurns = expanded[key];
+                      return (
+                        <div key={key} className="space-y-1.5 py-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <StatusBadge tone="idle" className="covel-tabular">{t("history_turn_label", { count: hit.turn + 1 })}</StatusBadge>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              loading={expandingKey === key}
+                              disabled={expandingKey === key}
+                              onClick={() => void toggleExpand(key, hit.turn, hit.turn + 1)}
+                            >
+                              {expandingKey !== key ? (openTurns ? <ChevronUp className="size-3.5" aria-hidden="true" /> : <ChevronDown className="size-3.5" aria-hidden="true" />) : null}
+                              <span>{t(openTurns ? "history_collapse" : "history_expand")}</span>
+                            </Button>
                           </div>
-                        ) : (
-                          <>
-                            {hit.player ? <p className="text-xs font-medium text-muted-foreground">{highlightText(hit.player, submitted)}</p> : null}
-                            <p className="text-xs leading-relaxed text-foreground/90">{highlightText(hit.snippet, submitted)}</p>
-                          </>
-                        )}
-                      </SurfaceCard>
-                    );
-                  })
+                          {openTurns ? (
+                            <div className="space-y-1.5 border-t border-border/70 pt-2 text-xs">
+                              {openTurns[0]?.player ? <p className="rounded-sm bg-secondary/70 px-2 py-1 text-foreground">{highlightText(openTurns[0].player, submitted)}</p> : null}
+                              <p className="whitespace-pre-wrap leading-relaxed text-foreground/90">{highlightText(openTurns[0]?.story ?? "", submitted)}</p>
+                            </div>
+                          ) : (
+                            <>
+                              {hit.player ? <p className="text-xs font-medium text-muted-foreground">{highlightText(hit.player, submitted)}</p> : null}
+                              <p className="text-xs leading-relaxed text-foreground/90">{highlightText(hit.snippet, submitted)}</p>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
                 {result?.nextCursor !== null && result?.nextCursor !== undefined ? (
                   <div className="flex justify-center pt-1">
@@ -222,52 +227,55 @@ export function HistoryDialog({
               <section className="space-y-2">
                 <div className="text-xs font-medium text-muted-foreground">{t("history_episodes")}</div>
                 {result && result.episodes.length > 0 ? (
-                  result.episodes.map((ep) => {
-                    const key = `ep:${ep.from}:${ep.until}`;
-                    const openTurns = expanded[key];
-                    const spanEnd = Math.min(ep.until, ep.from + 20);
-                    return (
-                      <SurfaceCard key={key} className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <StatusBadge tone="idle">{t("history_episode_range", { names: `${ep.from + 1}-${ep.until}` })}</StatusBadge>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            disabled={expandingKey === key}
-                            onClick={() => void toggleExpand(key, ep.from, spanEnd)}
-                          >
-                            {openTurns ? <ChevronUp className="size-3.5" aria-hidden="true" /> : <ChevronDown className="size-3.5" aria-hidden="true" />}
-                            <span>{t(openTurns ? "history_collapse" : "history_expand")}</span>
-                          </Button>
+                  <div className="divide-y divide-border/70 border-t border-border/70">
+                    {result.episodes.map((ep) => {
+                      const key = `ep:${ep.from}:${ep.until}`;
+                      const openTurns = expanded[key];
+                      const spanEnd = Math.min(ep.until, ep.from + 20);
+                      return (
+                        <div key={key} className="space-y-1.5 py-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <StatusBadge tone="idle" className="covel-tabular">{t("history_episode_range", { names: `${ep.from + 1}-${ep.until}` })}</StatusBadge>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              loading={expandingKey === key}
+                              disabled={expandingKey === key}
+                              onClick={() => void toggleExpand(key, ep.from, spanEnd)}
+                            >
+                              {expandingKey !== key ? (openTurns ? <ChevronUp className="size-3.5" aria-hidden="true" /> : <ChevronDown className="size-3.5" aria-hidden="true" />) : null}
+                              <span>{t(openTurns ? "history_collapse" : "history_expand")}</span>
+                            </Button>
+                          </div>
+                          <p className="whitespace-pre-wrap text-xs leading-relaxed text-foreground/90">{ep.text}</p>
+                          {openTurns ? (
+                            <>
+                              {renderExpanded(openTurns)}
+                              {openTurns.length > 0 && openTurns.at(-1)!.turn + 1 < ep.until ? (
+                                <div className="flex justify-center pt-1">
+                                  <Button
+                                    type="button"
+                                    variant="secondary"
+                                    size="xs"
+                                    disabled={expandingKey === key}
+                                    onClick={() => {
+                                      const nextFrom = openTurns.at(-1)!.turn + 1;
+                                      void loadExpandRange(key, nextFrom, Math.min(ep.until, nextFrom + 20), true);
+                                    }}
+                                  >
+                                    {t("history_load_more")}
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </>
+                          ) : null}
                         </div>
-                        <p className="whitespace-pre-wrap text-xs leading-relaxed text-foreground/90">{ep.text}</p>
-                        {openTurns ? (
-                          <>
-                            {renderExpanded(openTurns)}
-                            {openTurns.length > 0 && openTurns.at(-1)!.turn + 1 < ep.until ? (
-                              <div className="flex justify-center pt-1">
-                                <Button
-                                  type="button"
-                                  variant="secondary"
-                                  size="xs"
-                                  disabled={expandingKey === key}
-                                  onClick={() => {
-                                    const nextFrom = openTurns.at(-1)!.turn + 1;
-                                    void loadExpandRange(key, nextFrom, Math.min(ep.until, nextFrom + 20), true);
-                                  }}
-                                >
-                                  {t("history_load_more")}
-                                </Button>
-                              </div>
-                            ) : null}
-                          </>
-                        ) : null}
-                      </SurfaceCard>
-                    );
-                  })
+                      );
+                    })}
+                  </div>
                 ) : !loading ? (
-                  <p className="py-6 text-center text-xs text-muted-foreground">{t("history_no_episodes")}</p>
+                  <EmptyState icon={<BookOpen aria-hidden="true" />} title={t("history_no_episodes")} />
                 ) : null}
               </section>
             )}

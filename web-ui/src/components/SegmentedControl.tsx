@@ -95,7 +95,7 @@ export function SegmentedControl<T extends string = string>({
             onClick={() => selectIndex(idx)}
             onKeyDown={(event) => handleKeyDown(event, idx)}
             className={cn(
-              "inline-flex min-w-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-sm font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:shrink-0",
+              "inline-flex min-w-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-[var(--radius-inner)] font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:shrink-0",
               fullWidth && "flex-1",
               size === "sm" ? "h-7 px-2 text-xs" : "h-8 px-2.5 text-xs sm:text-sm",
               checked

@@ -191,7 +191,7 @@ export function PacksTab() {
   return (
     <div className="space-y-6">
       <PanelSection title={t("install_packs")}>
-        <SurfaceCard className="space-y-3">
+        <div className="space-y-3">
           <form
             className="flex flex-wrap items-center gap-2"
             onSubmit={(e) => {
@@ -254,11 +254,11 @@ export function PacksTab() {
           </div>
 
           {catalogItems.length > 0 ? (
-            <div className="space-y-2 border-t border-border pt-3">
+            <div className="divide-y divide-border/70 border-t border-border/70 pt-1">
               {catalogItems.map((entry) => {
                 const refId = entry.key ?? entry.id;
                 return (
-                <div key={refId} className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border bg-secondary/40 px-3 py-2">
+                <div key={refId} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium text-foreground">{entry.title}</div>
                     {entry.summary ? <p className="text-xs text-muted-foreground">{entry.summary}</p> : null}
@@ -289,14 +289,14 @@ export function PacksTab() {
             <CollapsibleContent className="space-y-2.5 pt-2">
               <div className="flex flex-wrap gap-1.5">
                 {sources.defaults.map((s) => (
-                  <Badge key={s} variant="secondary" className="covel-tabular">
+                  <Badge key={s} variant="secondary" className="covel-tabular font-mono">
                     {s}
                   </Badge>
                 ))}
               </div>
               {sources.custom.map((s) => (
-                <div key={s} className="flex items-center justify-between gap-2 rounded-sm border border-border px-2.5 py-1.5">
-                  <span className="covel-tabular truncate text-xs text-foreground">{s}</span>
+                <div key={s} className="flex items-center justify-between gap-2 border-b border-border/70 py-1.5 last:border-b-0">
+                  <span className="covel-tabular truncate font-mono text-xs text-foreground">{s}</span>
                   <Button variant="destructive" size="xs" disabled={busy} onClick={() => editSource("remove", s)}>
                     {t("remove")}
                   </Button>
@@ -323,7 +323,7 @@ export function PacksTab() {
               </form>
             </CollapsibleContent>
           </Collapsible>
-        </SurfaceCard>
+        </div>
       </PanelSection>
 
       <Separator />
@@ -337,7 +337,7 @@ export function PacksTab() {
               <SurfaceCard key={pack.slug} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                 <div className="min-w-0">
                   <div className="truncate text-sm font-medium text-foreground">{pack.title}</div>
-                  <div className="covel-tabular text-xs text-muted-foreground">{`${pack.slug} / ${pack.kinds.join(", ")}`}</div>
+                  <div className="covel-tabular font-mono text-xs text-muted-foreground">{`${pack.slug} / ${pack.kinds.join(", ")}`}</div>
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                   {pack.source.kind === "zip" ? (

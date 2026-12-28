@@ -3,6 +3,7 @@ import {
   ArrowLeft, BookOpen, Check, Download, FileText, GitBranch, Loader2, Mic, MoreVertical, Music2, PanelRight, Play, RotateCcw,
   Save, Search, Send, Sparkles, Square, Trash2, Volume2, VolumeX, X,
 } from "lucide-react";
+import { Popover } from "radix-ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { postApi, statusOf, withLanguage, type OpenHandoff, type ShownStep } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
@@ -24,8 +25,9 @@ import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
 import { useSoundPrefs } from "@/hooks/use-sound-prefs.ts";
 import { persistLiveSave, readBrowserSave, restoreBrowserSave, saveIssueKey } from "@/lib/headless.ts";
 import { rehydratePublicModel } from "@/lib/public-model-store.ts";
-import { cn, downloadBlob } from "@/lib/utils";
+import { cn, downloadBlob, formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
+import { OverlayTracker } from "@/state/overlays.tsx";
 import { useToast } from "@/state/toast.tsx";
 import { useGameSession } from "./session.ts";
 import { HistoryDialog } from "./HistoryDialog.tsx";
@@ -65,7 +67,6 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const [historyOpen, setHistoryOpen] = useState(false);
   const [musicMenu, setMusicMenu] = useState<{ mode: "auto" | "manual" | "muted"; track: string | null; tracks: { id: string; title?: string; loop: boolean }[] } | null>(null);
   const [voiceState, setVoiceState] = useState<"idle" | "requesting" | "recording" | "transcribing">("idle");
-  const musicMenuRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const voiceStreamRef = useRef<MediaStream | null>(null);
   const voiceAbortRef = useRef<AbortController | null>(null);
@@ -224,7 +225,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     const local = await readBrowserSave(gameId);
     if (local) {
       downloadBlob(new Blob([JSON.stringify(local.save)], { type: "application/json" }), `${gameId}.json`);
-      const stamp = local.time ? new Date(local.time).toLocaleString(language) : "";
+      const stamp = local.time ? formatDateTime(local.time, language) : "";
       toast({
         title: t("data_backup_at"),
         description: stamp || t("browser_save_unavailable"),
@@ -432,15 +433,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     setMusicOpen(false);
     void session.callDirect(method, input).then((res) => { if (res.ok) loadMusicMenu(); });
   }, [loadMusicMenu, session, sound]);
-  useEffect(() => {
-    if (!musicOpen) return;
-    loadMusicMenu();
-    const onDown = (e: MouseEvent) => { if (!musicMenuRef.current?.contains(e.target as Node)) setMusicOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMusicOpen(false); };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => (document.removeEventListener("mousedown", onDown), document.removeEventListener("keydown", onKey));
-  }, [musicOpen, loadMusicMenu]);
+  useEffect(() => { if (musicOpen) loadMusicMenu(); }, [musicOpen, loadMusicMenu]);
 
   const handleFork = useCallback(
     async (step?: number) => {
@@ -704,7 +697,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               className="session-thumb hidden size-6 shrink-0 rounded-sm border border-border object-cover sm:block"
             />
           ) : null}
-          <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">{titleText}</h1>
+          <h1 className="truncate text-sm font-semibold text-foreground">{titleText}</h1>
           {isStudio ? (
             <StatusBadge tone="active" className="hidden sm:inline-flex">{t("studio_title")}</StatusBadge>
           ) : snap.turnCount > 0 ? (
@@ -748,7 +741,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                   title={t(labelKey)}
                   onClick={() => setViewMode(modeKey)}
                   className={cn(
-                    "inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-sm px-2 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+                    "inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-[var(--radius-inner)] px-2 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
                     active ? "bg-popover text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -778,43 +771,45 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               onChange={(e) => onVolumeChange(Number(e.target.value))}
               className={cn("hidden h-1 w-16 cursor-pointer accent-primary sm:block", !sound.enabled && "opacity-45")}
             />
-            <div ref={musicMenuRef} className="relative">
-              <IconButton variant={musicOpen ? "secondary" : "ghost"} size="icon-sm" aria-label={t("music_tracks")} aria-haspopup="menu" aria-expanded={musicOpen} onClick={() => setMusicOpen((v) => !v)}>
-                <Music2 aria-hidden="true" />
-              </IconButton>
-              {musicOpen ? (
-                <div role="menu" aria-label={t("music_tracks")} className="absolute end-0 top-full z-[var(--z-popover)] mt-1 w-56 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-[var(--shadow-lg)]">
+            <Popover.Root modal open={musicOpen} onOpenChange={setMusicOpen}>
+              <Popover.Trigger asChild>
+                <IconButton variant={musicOpen ? "secondary" : "ghost"} size="icon-sm" aria-label={t("music_tracks")}>
+                  <Music2 aria-hidden="true" />
+                </IconButton>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content align="end" sideOffset={6} aria-label={t("music_tracks")} className="covel-popover z-[var(--z-popover)] w-56 overflow-hidden rounded-md bg-popover p-1 text-popover-foreground shadow-[var(--shadow-md)]">
+                  <OverlayTracker />
                   <div className="flex items-center gap-2 px-2 py-1.5 sm:hidden">
                     <span className="text-xs text-muted-foreground">{t("sound_volume")}</span>
                     <input type="range" min={0} max={100} step={5} value={sound.enabled ? Math.round(sound.volume * 100) : 0} aria-label={t("sound_volume")} onChange={(e) => onVolumeChange(Number(e.target.value))} className="h-1 flex-1 cursor-pointer accent-primary" />
                   </div>
                   {musicMenu && musicMenu.tracks.length > 0 ? (() => {
-                    const itemCls = "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-xs hover:bg-secondary disabled:opacity-50";
+                    const cls = "flex w-full cursor-pointer select-none items-center gap-2 rounded-[var(--radius-inner)] px-2.5 py-1.5 text-start text-xs hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50";
                     return (
-                    <>
-                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/auto", null)} className={itemCls}>
-                        <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" />
-                        <span>{t("music_auto")}</span>
-                      </button>
-                      <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/silence", null)} className={itemCls}>
-                        <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" />
-                        <span>{t("music_silence")}</span>
-                      </button>
-                      <div className="my-1 h-px bg-border" />
-                      {musicMenu.tracks.map((tr) => (
-                        <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/play", { track: tr.id }, true)} className={itemCls}>
-                          <Check className={cn("size-3.5 shrink-0", !(musicMenu.mode !== "muted" && musicMenu.track === tr.id) && "opacity-0")} aria-hidden="true" />
-                          <span className="truncate">{tr.title || tr.id}</span>
-                        </button>
-                      ))}
-                    </>
+                      <div role="menu" aria-label={t("music_tracks")} onKeyDown={(e) => {
+                        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+                        const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
+                        if (!items.length) return;
+                        e.preventDefault();
+                        const i = items.indexOf(document.activeElement as HTMLButtonElement);
+                        const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
+                        items[next]?.focus();
+                      }}>
+                        <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/auto", null)} className={cls}><Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" /><span>{t("music_auto")}</span></button>
+                        <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/silence", null)} className={cls}><Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" /><span>{t("music_silence")}</span></button>
+                        <div className="-mx-1 my-1 h-px bg-border" />
+                        {musicMenu.tracks.map((tr) => (
+                          <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/play", { track: tr.id }, true)} className={cls}><Check className={cn("size-3.5 shrink-0", !(musicMenu.mode !== "muted" && musicMenu.track === tr.id) && "opacity-0")} aria-hidden="true" /><span className="truncate">{tr.title || tr.id}</span></button>
+                        ))}
+                      </div>
                     );
                   })() : (
-                    <div className="px-2 py-1.5 text-xs text-muted-foreground">{t("music_none")}</div>
+                    <div className="px-2.5 py-1.5 text-xs text-muted-foreground">{t("music_none")}</div>
                   )}
-                </div>
-              ) : null}
-            </div>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
           </div>
           ) : null}
 

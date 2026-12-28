@@ -20,7 +20,7 @@ const safeMarkdownUrl = (url: string): string => safeHttpUrl(url)?.href ?? "";
 const MD_COMPONENTS: Components = {
   h1: ({ children }) => <h1 className="mt-4 mb-1.5 text-lg font-semibold tracking-tight text-foreground">{children}</h1>,
   h2: ({ children }) => <h2 className="mt-3.5 mb-1.5 text-base font-semibold tracking-tight text-foreground">{children}</h2>,
-  h3: ({ children }) => <h3 className="mt-3 mb-1 text-sm font-semibold tracking-tight text-foreground">{children}</h3>,
+  h3: ({ children }) => <h3 className="mt-3 mb-1 text-sm font-semibold text-foreground">{children}</h3>,
   ul: ({ children }) => <ul className="my-2 list-disc space-y-1 ps-5">{children}</ul>,
   ol: ({ children }) => <ol className="my-2 list-decimal space-y-1 ps-5">{children}</ol>,
   li: ({ children }) => <li className="leading-relaxed">{children}</li>,
@@ -158,7 +158,7 @@ export function Prose({
         }
         const { speaker, avatar, lines: speeches } = chunk;
         return (
-          <div key={i} className="dialogue-line flex items-start gap-3.5 rounded-e-[var(--radius-sm)] border-s-2 border-primary/80 bg-card/55 px-3.5 py-2.5">
+          <div key={i} className="dialogue-line flex items-start gap-3.5 rounded-[var(--radius-sm)] border border-border/70 bg-card/70 px-3.5 py-2.5">
             {avatar !== undefined ? (
               <button type="button" data-slot="lightbox-trigger" aria-label={speaker || undefined} onClick={(e) => openLightboxFromElement(e.currentTarget, speaker ?? "")} className="mt-0.5 shrink-0 cursor-zoom-in rounded-[var(--radius-sm)] p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <AssetImage
@@ -172,7 +172,7 @@ export function Prose({
               </button>
             ) : null}
             <div className="dialogue-body min-w-0 flex-1 space-y-1">
-              {speaker ? <div className="dialogue-name font-sans text-xs font-semibold tracking-tight text-primary">{speaker}</div> : null}
+              {speaker ? <div className="dialogue-name font-sans text-xs font-semibold text-primary">{speaker}</div> : null}
               {speeches.map((speech, si) => {
                 const isLastSpeech = isTail && si === speeches.length - 1;
                 return (
@@ -242,9 +242,9 @@ export function BlockView({
   if (block.type === "card") {
     const media = block.media ?? (block.image !== undefined ? { kind: "image" as const, src: block.image, alt: block.title } : undefined);
     return (
-      <section data-slot="side-card" data-plugin={plugin} className={cn("card min-w-0 overflow-hidden rounded-md border border-border bg-card p-3.5 shadow-[var(--card-shadow)] space-y-2.5", className)}>
+      <section data-slot="side-card" data-plugin={plugin} className={cn("card min-w-0 overflow-hidden rounded-md border border-transparent bg-card p-3.5 shadow-[var(--card-shadow)] space-y-2.5", className)}>
         {media ? <MediaView media={media} fallbackAlt={block.title} loadingLabel={loadingLabel} failedLabel={failedLabel} /> : null}
-        <h2 className="break-words text-sm font-semibold tracking-tight text-foreground">{block.title}</h2>
+        <h2 className="break-words text-sm font-semibold text-foreground">{block.title}</h2>
         {block.text !== undefined ? (
           <div className="break-words text-xs leading-relaxed text-muted-foreground space-y-1.5">
             <SafeMarkdown text={block.text} />

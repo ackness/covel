@@ -140,7 +140,7 @@ export function PermissionsTab() {
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-foreground">{perm.title}</div>
-                    <div className="covel-tabular text-xs text-muted-foreground">{`${perm.id} / ${perm.pack}`}</div>
+                    <div className="covel-tabular font-mono text-xs text-muted-foreground">{`${perm.id} / ${perm.pack}`}</div>
                   </div>
                   <StatusBadge tone={STATUS_TONE[perm.status]}>{t(`perm_${perm.status}`)}</StatusBadge>
                 </div>
@@ -178,7 +178,7 @@ export function PermissionsTab() {
                   <Collapsible>
                     <CollapsibleTrigger asChild>
                       <Button variant="ghost" size="xs" className="gap-1.5 px-1.5 text-muted-foreground">
-                        <span className="covel-tabular">{`${t("perm_digest")}: ${perm.digest.slice(0, 12)}...`}</span>
+                        <span className="covel-tabular font-mono">{`${t("perm_digest")}: ${perm.digest.slice(0, 12)}...`}</span>
                         <ChevronDown className="size-3" aria-hidden="true" />
                       </Button>
                     </CollapsibleTrigger>

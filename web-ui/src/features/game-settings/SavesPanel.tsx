@@ -1,5 +1,5 @@
 import { Download, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { postApi, statusOf, type Start } from "@/api/client.ts";
 import { PanelSection, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
@@ -7,7 +7,7 @@ import { Button, IconButton } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
 import { downloadBrowserSave, isLiveOnServer, renameBrowserSave, subscribeBrowserSaves } from "@/lib/headless.ts";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
@@ -64,11 +64,6 @@ export function SavesPanel({
     return () => ac.abort();
   }, [info?.publicMode, info?.games]);
 
-  const when = useMemo(
-    () => new Intl.DateTimeFormat(language, { dateStyle: "short", timeStyle: "short" }),
-    [language],
-  );
-
   if (!info) return null;
 
   const knownWorlds = new Set(info.worlds.map((w) => w.id));
@@ -112,10 +107,7 @@ export function SavesPanel({
           const isCurrent = g.id === gameId;
           const isRenaming = renamingId === g.id;
           const label = g.title || g.id;
-          const formattedTime = (() => {
-            const d = new Date(g.time);
-            return Number.isNaN(d.getTime()) ? g.time : when.format(d);
-          })();
+          const formattedTime = formatDateTime(g.time, language);
           const removedWorld = Boolean(g.world && !knownWorlds.has(g.world));
 
           return (

@@ -63,7 +63,7 @@ export function PanelSection({
     <section data-slot="panel-section" className={cn("w-full min-w-0 space-y-3", className)}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-0.5">
-          <h3 className="text-sm font-semibold tracking-tight text-foreground">{title}</h3>
+          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
           {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
         </div>
         {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
@@ -84,14 +84,24 @@ export function SurfaceCard({
     <div
       data-slot="surface-card"
       className={cn(
-        "rounded-md border border-border p-3.5 shadow-[var(--card-shadow)]",
+        "rounded-md border border-transparent p-3.5 shadow-[var(--card-shadow)]",
         level === "raised" ? "bg-secondary" : "bg-card",
         interactive &&
-          "cursor-pointer transition-[border-color,background-color,box-shadow,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:border-input hover:bg-secondary/70 active:scale-[0.985]",
+          "cursor-pointer transition-[border-color,background-color,box-shadow,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:border-input hover:bg-secondary/70 active:scale-[0.98]",
         className,
       )}
       {...props}
     />
+  );
+}
+
+/** Layout-matched shimmering placeholder rows for async sections and dialogs. */
+export function ListSkeleton({ label, rows = 3, className }: { label: string; rows?: number; className?: string }) {
+  return (
+    <div role="status" aria-busy="true" aria-label={label} className={cn("space-y-2.5", className)}>
+      <span className="sr-only forced-colors:not-sr-only forced-colors:block forced-colors:text-xs">{label}</span>
+      {Array.from({ length: rows }, (_, i) => <div key={i} className="covel-shimmer h-14 w-full rounded-md" />)}
+    </div>
   );
 }
 

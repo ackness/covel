@@ -30,7 +30,7 @@ export function WorldSelector({
   return (
     <section data-slot="home-worlds" className="covel-home-worlds space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("worlds")}</h2>
+        <h2 className="text-sm font-semibold text-muted-foreground">{t("worlds")}</h2>
         {showSearch ? (
           <SearchField
             size="sm"
@@ -116,7 +116,7 @@ export function WorldSelector({
                 <span
                   data-slot="world-card-label"
                   className={cn(
-                    "line-clamp-1 px-0.5 text-sm tracking-tight transition-colors",
+                    "line-clamp-1 px-0.5 text-sm transition-colors",
                     selected ? "font-semibold" : "font-medium",
                   )}
                 >

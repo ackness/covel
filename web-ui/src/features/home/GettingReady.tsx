@@ -221,7 +221,7 @@ export function GettingReady({
       </CollapsibleTrigger>
 
       <CollapsibleContent>
-        <div className="@container/ready mt-3 space-y-5 rounded-md border border-border/75 bg-card/80 p-4 backdrop-blur-sm">
+        <div className="@container/ready mt-3 space-y-5 rounded-md border border-border/80 bg-card p-4">
           {world.extensions.length > 0 ? (
             <div className="space-y-2">
               <div className="text-xs font-medium text-muted-foreground">{t("extensions")}</div>

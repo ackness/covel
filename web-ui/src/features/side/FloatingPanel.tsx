@@ -117,7 +117,7 @@ export function FloatingPanel({ title, pluginId, dockedWidth = 0, onDock, childr
       data-plugin={pluginId}
       data-dragging={moving || resizing ? "true" : undefined}
       className={cn(
-        "@container/side fixed left-[var(--float-x)] top-[var(--float-y)] z-[var(--z-overlay)] hidden h-[var(--float-h)] w-[var(--float-w)] min-w-0 flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border bg-popover/96 text-popover-foreground shadow-[var(--shadow-lg)] backdrop-blur-md lg:flex",
+        "@container/side fixed left-[var(--float-x)] top-[var(--float-y)] z-[var(--z-overlay)] hidden h-[var(--float-h)] w-[var(--float-w)] min-w-0 flex-col overflow-hidden rounded-[var(--radius-lg)] bg-popover/96 text-popover-foreground shadow-[var(--shadow-lg)] backdrop-blur-md lg:flex",
         (moving || resizing) && "select-none ring-1 ring-primary/45",
       )}
     >
@@ -192,7 +192,7 @@ export function FloatingPanel({ title, pluginId, dockedWidth = 0, onDock, childr
           className="flex min-w-0 flex-1 cursor-grab items-center gap-1.5 rounded-sm px-1 py-0.5 touch-none active:cursor-grabbing"
         >
           <GripVertical className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="truncate text-xs font-semibold tracking-tight text-foreground">{title}</span>
+          <span className="truncate text-xs font-semibold text-foreground">{title}</span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">

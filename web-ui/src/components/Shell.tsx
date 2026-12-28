@@ -69,7 +69,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <nav
         aria-label="Covel"
         data-slot="desktop-rail"
-        className="relative z-[var(--z-topbar)] hidden w-16 shrink-0 flex-col items-center justify-between border-e border-border bg-[var(--rail-bg)]/95 py-3 backdrop-blur-sm sm:flex"
+        className="relative z-[var(--z-topbar)] hidden w-16 shrink-0 flex-col items-center justify-between border-e border-border bg-[var(--rail-bg)] py-3 sm:flex"
       >
         <div className="flex flex-col items-center gap-2">
           <a
@@ -102,7 +102,7 @@ export function Shell({ children }: { children: ReactNode }) {
               onClick={() => setGameSettingsOpen(true)}
               aria-label={t("plugins")}
               title={t("plugins")}
-              className="flex w-12 cursor-pointer flex-col items-center gap-1 rounded-md py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:scale-[0.985]"
+              className="flex w-12 cursor-pointer flex-col items-center gap-1 rounded-md py-1.5 text-[11px] font-medium text-muted-foreground transition-[background-color,color,transform] duration-[var(--dur-fast)] hover:bg-accent hover:text-foreground active:scale-[0.98]"
             >
               <SlidersHorizontal className="size-4.5" aria-hidden="true" />
               <span className="max-w-full truncate px-0.5">{t("plugins")}</span>
@@ -138,15 +138,15 @@ export function Shell({ children }: { children: ReactNode }) {
       <nav
         aria-label="Covel"
         data-slot="mobile-nav"
-        className="fixed inset-x-0 bottom-0 z-[var(--z-topbar)] flex items-center justify-around border-t border-border bg-[var(--rail-bg)]/95 px-2 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:hidden"
+        className="fixed inset-x-0 bottom-0 z-[var(--z-topbar)] flex items-center justify-around gap-0.5 border-t border-border bg-[var(--rail-bg)]/95 px-1.5 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:hidden"
       >
         <MobileLink href="/" active={!inGame && !notFound} onSelect={navigateHome} label={t("worlds")}>
-          <Compass className="size-4.5" aria-hidden="true" />
+          <Compass className="size-4.5 shrink-0" aria-hidden="true" />
         </MobileLink>
 
         {sessionHref ? (
           <MobileLink href={sessionHref} active={inGame} onSelect={openSession} label={t(isStudio ? "studio_title" : "session")}>
-            <BookOpen className="size-4.5" aria-hidden="true" />
+            <BookOpen className="size-4.5 shrink-0" aria-hidden="true" />
           </MobileLink>
         ) : null}
 
@@ -154,10 +154,10 @@ export function Shell({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={() => setGameSettingsOpen(true)}
-            className="flex min-w-14 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+            className="flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-0.5 rounded-md px-1 py-1 text-[11px] font-medium text-muted-foreground transition-[color,transform] duration-[var(--dur-fast)] hover:text-foreground active:scale-[0.98]"
           >
-            <SlidersHorizontal className="size-4.5" aria-hidden="true" />
-            <span className="truncate">{t("plugins")}</span>
+            <SlidersHorizontal className="size-4.5 shrink-0" aria-hidden="true" />
+            <span className="max-w-full truncate">{t("plugins")}</span>
           </button>
         ) : null}
 
@@ -166,10 +166,10 @@ export function Shell({ children }: { children: ReactNode }) {
             type="button"
             onClick={toggleMode}
             aria-label={modeLabel}
-            className="flex min-w-14 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+            className="flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-0.5 rounded-md px-1 py-1 text-[11px] font-medium text-muted-foreground transition-[color,transform] duration-[var(--dur-fast)] hover:text-foreground active:scale-[0.98]"
           >
-            {isDark ? <Sun className="size-4.5" aria-hidden="true" /> : <Moon className="size-4.5" aria-hidden="true" />}
-            <span className="truncate">{modeLabel}</span>
+            {isDark ? <Sun className="size-4.5 shrink-0" aria-hidden="true" /> : <Moon className="size-4.5 shrink-0" aria-hidden="true" />}
+            <span className="max-w-full truncate">{modeLabel}</span>
           </button>
         ) : null}
 
@@ -178,13 +178,13 @@ export function Shell({ children }: { children: ReactNode }) {
           data-slot="settings-trigger"
           aria-label={settingsLabel}
           onClick={() => openSettings(false)}
-          className="relative flex min-w-14 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="relative flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-0.5 rounded-md px-1 py-1 text-[11px] font-medium text-muted-foreground transition-[color,transform] duration-[var(--dur-fast)] hover:text-foreground active:scale-[0.98]"
         >
           <span className="relative">
-            <Settings className="size-4.5" aria-hidden="true" />
+            <Settings className="size-4.5 shrink-0" aria-hidden="true" />
             {hasUpdate ? <span aria-hidden="true" className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-primary ring-2 ring-[var(--rail-bg)]" /> : null}
           </span>
-          <span className="truncate">{t("settings")}</span>
+          <span className="max-w-full truncate">{t("settings")}</span>
         </button>
       </nav>
     </div>
@@ -204,9 +204,9 @@ function RailLink({ href, active, onSelect, label, children }: { href: string; a
         }
       }}
       className={cn(
-        "flex w-12 flex-col items-center gap-1 rounded-md py-1.5 text-[11px] font-medium transition-colors active:scale-[0.985]",
+        "flex w-12 flex-col items-center gap-1 rounded-md py-1.5 text-[11px] font-medium transition-[background-color,color,transform] duration-[var(--dur-fast)] active:scale-[0.98]",
         active
-          ? "bg-card text-foreground shadow-[var(--shadow-sm)] ring-1 ring-border"
+          ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
           : "text-muted-foreground hover:bg-accent hover:text-foreground",
       )}
     >
@@ -228,12 +228,12 @@ function MobileLink({ href, active, onSelect, label, children }: { href: string;
         }
       }}
       className={cn(
-        "flex min-w-14 flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+        "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-md px-1 py-1 text-[11px] font-medium transition-[color,transform] duration-[var(--dur-fast)] active:scale-[0.98]",
         active ? "text-primary" : "text-muted-foreground hover:text-foreground",
       )}
     >
       {children}
-      <span className="truncate">{label}</span>
+      <span className="max-w-full truncate">{label}</span>
     </a>
   );
 }
