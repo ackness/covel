@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { definePlugin, every, fail, keyed, view, type BlockInput, type Ctx, type Json, type Text } from "#kernel";
+import { definePlugin, every, fail, keyed, view, type Ctx, type Json, type Text } from "#kernel";
 import { after } from "#contracts/after";
-import { agent, clipText, isStartNews, MAX_CONTEXT, MAX_INPUT, MAX_QUESTION } from "#contracts/agent";
+import { agent, canonicalJson, clipText, isStartNews, MAX_CONTEXT, MAX_INPUT, MAX_QUESTION } from "#contracts/agent";
+import { changes } from "#contracts/changes";
 import { persona } from "#contracts/character";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
@@ -9,26 +10,18 @@ import { scene } from "#contracts/scene";
 import { sheet } from "#contracts/sheet";
 import { time } from "#contracts/time";
 import { readValues, values } from "#contracts/values";
-import { formatWatchLine, signals, watch, watchIdSchema, watchOutcomeSchema, watchRecordSchema, type WatchOutcome, type WatchRecord, type WatchSignal } from "#contracts/watch";
+import { formatWatchLine, initialWatchSchema, signals, watch, watchOutcomeSchema, watchRecordSchema, type WatchOutcome, type WatchRecord, type WatchSignal } from "#contracts/watch";
 
 const BATCH_SIZE = 8;
 const MAX_REVIEW_PER_CALL = 16;
 const MAX_STAGED_BATCH_CHARS = 2_400;
 const BASE_SCOPE_TARGETS = ["player", "you", "party", "all", "world", "scene", "global", "everyone"] as const;
 
-const initialItemSchema = z.strictObject({
-  id: watchIdSchema.optional(),
-  target: z.string().trim().min(1).max(80),
-  state: z.string().trim().min(1).max(240),
-  impact: z.string().trim().min(1).max(240).optional(),
-  endWhen: z.string().trim().min(1).max(240).optional(),
-});
-
 const settings = z
   .strictObject({
-    initial: z.array(initialItemSchema).default([]).meta({ description: "Initial ongoing states present when play begins", grows: true }),
+    initial: z.array(initialWatchSchema).default([]).meta({ description: "Initial ongoing states present when play begins", grows: true }),
     autoReview: z.boolean().default(true).describe("Automatically review active states after each turn"),
-    maxActive: z.int().min(1).max(100).default(40).describe("Maximum simultaneously active watched states"),
+    maxActive: z.int().min(1).max(100).default(40).describe("Maximum active narrative states; gameplay-managed conditions have separate lifetimes"),
   })
   .refine(({ initial }) => {
     const ids = initial.map((item, i) => initialId(i, item.id));
@@ -49,13 +42,14 @@ const uses = {
 const state = {
   items: keyed(watchRecordSchema),
   seededCount: z.int().min(0).default(0),
+  turns: z.int().nonnegative().default(0),
   reviewCursor: z.int().min(0).default(0),
 };
 
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 // Per-step in-flight tracking keyed by the kernel's unique per-step AbortSignal (zero Step.changes pollution, zero cross-game sharing).
-const dispatching = new WeakMap<AbortSignal, number>();
+const dispatching = new WeakSet<AbortSignal>();
 const touchedInStep = new WeakMap<AbortSignal, Set<string>>();
 const pendingUpdates = new WeakMap<AbortSignal, Map<string, WatchRecord>>();
 
@@ -64,29 +58,21 @@ const optStr = (v?: string) => (v && v.trim() ? v.trim() : undefined);
 const autoVerified = (ctx: C) => ctx.settings.autoReview && ctx.use.agents.length > 0;
 
 function assertNotDispatching(ctx: C): void {
-  if ((dispatching.get(ctx.signal) ?? 0) > 0) {
-    throw fail("conflict", "Cannot modify watch records while signals@1/changed is dispatching");
-  }
+  if (dispatching.has(ctx.signal)) throw fail("conflict", "Cannot modify watch records while signals@1/changed is dispatching");
 }
 
 function markTouched(ctx: C, id: string): void {
-  let set = touchedInStep.get(ctx.signal);
-  if (!set) {
-    set = new Set();
-    touchedInStep.set(ctx.signal, set);
-  }
-  set.add(id);
+  const touched = touchedInStep.get(ctx.signal) ?? new Set<string>();
+  touchedInStep.set(ctx.signal, touched.add(id));
 }
 
 async function notify(ctx: C, ev: WatchSignal): Promise<void> {
   if (ctx.use.signals.length === 0) return;
-  const depth = dispatching.get(ctx.signal) ?? 0;
-  dispatching.set(ctx.signal, depth + 1);
+  dispatching.add(ctx.signal);
   try {
     for (const listener of ctx.use.signals) await listener.changed(ev);
   } finally {
-    if (depth === 0) dispatching.delete(ctx.signal);
-    else dispatching.set(ctx.signal, depth);
+    dispatching.delete(ctx.signal);
   }
 }
 
@@ -94,110 +80,85 @@ function initialId(index: number, raw?: string): string {
   return raw ?? `init-${index + 1}`;
 }
 
-async function ensureSeeded(ctx: C): Promise<void> {
-  const count = await ctx.state.get("seededCount");
-  const list = ctx.settings.initial;
-  if (count >= list.length) return;
-  const existing = await ctx.state.get("items");
+async function records(ctx: C, settle = false) {
+  const [count, map] = await Promise.all([ctx.state.get("seededCount"), ctx.state.get("items")]);
+  const { initial } = ctx.settings;
+  if (count < initial.length) {
+    const now = settle ? await ctx.use.time[0]?.now(null) : undefined;
+    for (const [offset, item] of initial.slice(count).entries()) {
+      const id = initialId(count + offset, item.id);
+      if (Object.hasOwn(map, id)) continue;
+      const record = { ...item, id, since: settle ? ctx.step.seq : 0, ...(now?.formatted ? { sinceTime: clipText(now.formatted, 120) } : {}) };
+      map[id] = record;
+      if (settle) await ctx.state.put("items", id, record);
+    }
+    if (settle) await ctx.state.set("seededCount", initial.length);
+  }
+  const timed = Object.values(map).filter(r => r.expiresAt);
+  if (timed.length) {
+    const due = await deadlineCheck(ctx);
+    for (const r of timed) {
+      // Only a proposal that would still be active can defer expiry until after@1.
+      const proposed = pendingUpdates.get(ctx.signal)?.get(r.id);
+      if (!due(r) || (proposed && !due(proposed))) continue;
+      if (settle) await end(ctx, r, "expired");
+      delete map[r.id];
+    }
+  }
+  return map;
+}
+
+async function end(ctx: C, record: WatchRecord, kind: WatchOutcome, reason?: string): Promise<WatchSignal> {
+  assertNotDispatching(ctx);
+  const ev = { kind, record, ...(reason ? { reason } : {}) };
+  await ctx.state.del("items", record.id);
+  await notify(ctx, ev);
+  // An enclosing tool may still roll back. Review only consults proposals for live records.
+  return ev;
+}
+
+async function deadlineCheck(ctx: C) {
+  const [turn, clock] = await Promise.all([ctx.state.get("turns"), ctx.use.time[0]?.now(null)]);
+  return ({ expiresAt }: WatchRecord) => expiresAt && ("turn" in expiresAt ? turn >= expiresAt.turn : clock && clock.elapsed >= expiresAt.elapsed);
+}
+
+async function readActive(ctx: C, settle = false) {
+  return Object.values(await records(ctx, settle)).sort((a, b) => a.since - b.since || a.id.localeCompare(b.id));
+}
+
+/** Scope and evidence must use the same public snapshot, including after an item was consumed. */
+async function snapshot(ctx: C) {
+  const [values, hidden, names, scene, items] = await Promise.all([
+    readValues(ctx.use.providers), Promise.all(ctx.use.sheet.map(s => s.hidden(null))),
+    Promise.all(ctx.use.identities.map(p => p.name(null))), ctx.use.scenes[0]?.current(null), ctx.use.items[0]?.list(null),
+  ]);
+  for (const id of hidden.flat()) values.delete(id);
+  return { values: Object.fromEntries(values), names, scene, items };
+}
+
+type Snapshot = Awaited<ReturnType<typeof snapshot>>;
+
+async function evidence(ctx: C, { values, names, scene, items }: Snapshot): Promise<Json> {
   const now = await ctx.use.time[0]?.now(null);
-  for (let i = count; i < list.length; i++) {
-    const item = list[i]!;
-    const id = initialId(i, item.id);
-    if (Object.hasOwn(existing, id)) continue;
-    const record: WatchRecord = {
-      id,
-      target: item.target,
-      state: item.state,
-      ...(item.impact ? { impact: item.impact } : {}),
-      ...(item.endWhen ? { endWhen: item.endWhen } : {}),
-      since: ctx.step.seq,
-      ...(now?.formatted ? { sinceTime: clipText(now.formatted, 120) } : {}),
-    };
-    await ctx.state.put("items", id, record);
-    existing[id] = record;
-  }
-  await ctx.state.set("seededCount", list.length);
-}
-
-async function readActive(ctx: C): Promise<WatchRecord[]> {
-  const [stored, seededCount] = await Promise.all([ctx.state.get("items"), ctx.state.get("seededCount")]);
-  const map = new Map<string, WatchRecord>(Object.entries(stored));
-  for (let i = seededCount; i < ctx.settings.initial.length; i++) {
-    const item = ctx.settings.initial[i]!;
-    const id = initialId(i, item.id);
-    if (map.has(id)) continue;
-    map.set(id, {
-      id,
-      target: item.target,
-      state: item.state,
-      ...(item.impact ? { impact: item.impact } : {}),
-      ...(item.endWhen ? { endWhen: item.endWhen } : {}),
-      since: 0,
-    });
-  }
-  return [...map.values()].sort((a, b) => a.since - b.since || a.id.localeCompare(b.id));
-}
-
-async function readPublicValues(ctx: C): Promise<Record<string, number | string>> {
-  if (ctx.use.providers.length === 0) return {};
-  const [rawVals, hiddenLists] = await Promise.all([
-    readValues(ctx.use.providers),
-    ctx.use.sheet.length > 0 ? Promise.all(ctx.use.sheet.map((s) => s.hidden(null))) : Promise.resolve([]),
-  ]);
-  const hidden = new Set(hiddenLists.flat());
-  return Object.fromEntries([...rawVals.entries()].filter(([k]) => !hidden.has(k)));
-}
-
-async function readPlayerNames(ctx: C): Promise<string[]> {
-  if (ctx.use.identities.length === 0) return [];
-  const names = await Promise.all(ctx.use.identities.map((p) => p.name(null)));
-  return names.map((n) => n?.trim() ?? "").filter(Boolean);
-}
-
-async function collectPublicState(ctx: C): Promise<Json> {
-  const [publicVals, playerNames, now, curScene, carried] = await Promise.all([
-    readPublicValues(ctx),
-    readPlayerNames(ctx),
-    ctx.use.time[0]?.now(null),
-    ctx.use.scenes[0]?.current(null),
-    ctx.use.items[0]?.list(null),
-  ]);
   return {
-    ...(playerNames[0] ? { playerName: playerNames[0] } : {}),
-    ...(now ? { time: { day: now.day, part: now.part, days: now.days, elapsed: now.elapsed, formatted: now.formatted } } : {}),
-    ...(Object.keys(publicVals).length > 0 ? { values: publicVals } : {}),
-    ...(curScene ? { scene: { place: curScene.place, placeName: curScene.placeName ?? null, present: curScene.present.map((p) => p.name) } } : {}),
-    ...(carried ? { items: carried.map((i) => ({ id: i.id, name: i.name, count: i.count, equipped: i.equipped })) } : {}),
+    ...(names[0] && { playerName: names[0] }),
+    turn: await ctx.state.get("turns"),
+    ...(now && { time: { day: now.day, part: now.part, days: now.days, elapsed: now.elapsed, formatted: now.formatted } }),
+    values,
+    ...(scene && { scene: { place: scene.place, placeName: scene.placeName ?? null, present: scene.present.map(p => p.name) } }),
+    ...(items && { items: items.map(({ id, name, count, equipped }) => ({ id, name, count, equipped })) }),
   };
 }
 
-async function filterPlayerScope(ctx: C, all: WatchRecord[], extra: readonly string[] = []): Promise<WatchRecord[]> {
-  if (all.length === 0) return [];
-  const [publicVals, playerNames, curScene, carried] = await Promise.all([
-    readPublicValues(ctx),
-    readPlayerNames(ctx),
-    ctx.use.scenes[0]?.current(null),
-    ctx.use.items[0]?.list(null),
-  ]);
-  const targets = new Set<string>();
-  const add = (value: string | null | undefined) => {
-    const clean = value?.trim().toLowerCase();
-    if (clean) targets.add(clean);
-  };
-  for (const t of BASE_SCOPE_TARGETS) add(t);
-  for (const t of ctx.t("scope_targets").split(",")) add(t);
-  for (const name of playerNames) add(name);
-  if (typeof publicVals.place === "string") add(publicVals.place);
-  add(curScene?.place);
-  add(curScene?.placeName);
-  for (const item of carried ?? []) if (item.equipped) { add(item.id); add(item.name); }
-  for (const t of extra) add(t);
-  return all.filter((r) => targets.has(r.target.trim().toLowerCase()));
+function playerScope(ctx: C, all: WatchRecord[], { values, names, scene, items }: Snapshot, extra: readonly string[] = []) {
+  const targets = new Set([
+    ...BASE_SCOPE_TARGETS, ...ctx.t("scope_targets").split(","), ...names, values.place, scene?.place, scene?.placeName,
+    ...(items ?? []).flatMap(i => i.equipped ? [i.id, i.name] : []), ...extra,
+  ].flatMap(t => typeof t === "string" ? [t.trim().toLowerCase()] : []));
+  return all.filter(r => targets.has(r.target.trim().toLowerCase()));
 }
 
-const proposalPayload = (p: WatchRecord) => ({
-  id: p.id, target: p.target, state: p.state, ...(p.impact ? { impact: p.impact } : {}), ...(p.endWhen ? { endWhen: p.endWhen } : {}),
-});
+const proposalPayload = ({ since, sinceTime, ...proposal }: WatchRecord) => proposal;
 
 function buildReviewBatches(ordered: readonly WatchRecord[], staged?: ReadonlyMap<string, WatchRecord>): WatchRecord[][] {
   const batches: WatchRecord[][] = [];
@@ -227,11 +188,14 @@ async function runReview(
 ): Promise<{ checked: number; changed: WatchSignal[] }> {
   if (input.auto && !ctx.settings.autoReview) return { checked: 0, changed: [] };
   assertNotDispatching(ctx);
-  await ensureSeeded(ctx);
   const evaluator = ctx.use.agents[0];
-  let all = (await readActive(ctx)).filter((r) => staged?.has(r.id) || (!stagedOnly && !skipIds?.has(r.id)));
-  if (input.scope === "player") all = await filterPlayerScope(ctx, all, input.extra);
-  if (!evaluator || all.length === 0) return { checked: 0, changed: [] };
+  let all = (await readActive(ctx, true)).filter(r => !r.managed && (
+    staged?.has(r.id) || (!stagedOnly && !skipIds?.has(r.id) && (!r.expiresAt || r.endWhen))
+  ));
+  if (!evaluator || !all.length) return { checked: 0, changed: [] };
+  const current = input.scope ? await snapshot(ctx) : undefined;
+  if (current) all = playerScope(ctx, all, current, input.extra);
+  if (!all.length) return { checked: 0, changed: [] };
 
   // Always review staged model updates first, then rotate remaining records (prioritizing endWhen) with a persisted cursor.
   const stagedList = staged ? all.filter((r) => staged.has(r.id)) : [];
@@ -249,7 +213,7 @@ async function runReview(
     ordered = [...stagedList, ...orderedRest].slice(0, MAX_REVIEW_PER_CALL);
   }
 
-  const authoritativeState = input.state ?? (await collectPublicState(ctx));
+  const authoritativeState = input.state ?? await evidence(ctx, current ?? await snapshot(ctx));
   const clippedContext = clipText(input.context, MAX_CONTEXT);
   const clippedInput = input.input ? clipText(input.input, MAX_INPUT) : undefined;
   const changed: WatchSignal[] = [];
@@ -270,31 +234,19 @@ async function runReview(
       const hasProposal = Boolean(staged?.has(rec.id));
       return {
         id: rec.id,
-        question: clipText(
-          hasProposal
-            ? ctx.t("review_update_question", {
-                id: rec.id,
-                target: clipText(rec.target, 60),
-                state: clipText(rec.state, 160),
-                impact: rec.impact ? clipText(rec.impact, 100) : "-",
-                endWhen: rec.endWhen ? clipText(rec.endWhen, 100) : "-",
-              })
-            : ctx.t("review_question", {
-                target: clipText(rec.target, 60),
-                state: clipText(rec.state, 160),
-                impact: rec.impact ? clipText(rec.impact, 120) : "-",
-                endWhen: rec.endWhen ? clipText(rec.endWhen, 140) : "-",
-                since: rec.sinceTime ? clipText(rec.sinceTime, 60) : String(rec.since),
-              }),
-          MAX_QUESTION,
-        ),
-        choices: hasProposal ? ["keep", "update", "completed", "expired", "cleared"] : ["keep", "completed", "expired", "cleared"],
+        question: clipText(ctx.t(hasProposal ? "review_update_question" : "review_question", {
+          id: rec.id, target: clipText(rec.target, 60), state: clipText(rec.state, 160),
+          impact: clipText(rec.impact ?? "-", hasProposal ? 100 : 120),
+          endWhen: clipText(rec.endWhen ?? "-", hasProposal ? 100 : 140),
+          since: clipText(rec.sinceTime ?? String(rec.since), 60),
+        }), MAX_QUESTION),
+        choices: ["keep", ...(hasProposal ? ["update"] : []), ...(!rec.expiresAt || rec.endWhen ? ["cleared", "completed"] : []), ...(!rec.expiresAt ? ["expired"] : [])],
       };
     });
     const verdicts = await evaluator.judge({
       role: ctx.t("review_role"),
       evidence: {
-        state: authoritativeState,
+        state: batch.some(r => r.expiresAt || r.absentFrom) ? { current: authoritativeState, active: batch.map(proposalPayload) } : authoritativeState,
         context: clippedContext,
         ...(batchInput ? { input: batchInput } : {}),
       },
@@ -303,7 +255,7 @@ async function runReview(
     });
     const byId = new Map(batch.map((r) => [r.id, r]));
     for (const v of verdicts) {
-      if (!v.choice || v.choice === "keep") continue;
+      if (!v.choice || v.choice === "keep" || !questions.find(q => q.id === v.id)?.choices.includes(v.choice)) continue;
       const record = byId.get(v.id);
       if (!record) continue;
       const live = await ctx.state.entry("items", record.id);
@@ -316,16 +268,8 @@ async function runReview(
         changed.push(ev);
         continue;
       }
-      const parsed = watchOutcomeSchema.safeParse(v.choice);
-      if (!parsed.success) continue;
-      await ctx.state.del("items", record.id);
-      const ev: WatchSignal = {
-        kind: parsed.data as WatchOutcome,
-        record: live,
-        ...(v.reason ? { reason: v.reason } : {}),
-      };
-      await notify(ctx, ev);
-      changed.push(ev);
+      const outcome = watchOutcomeSchema.safeParse(v.choice);
+      if (outcome.success) changed.push(await end(ctx, live, outcome.data, v.reason));
     }
   }
   return { checked: ordered.length, changed };
@@ -339,37 +283,33 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
   .provide(watch, {
     async publish(input, ctx) {
       assertNotDispatching(ctx);
-      await ensureSeeded(ctx);
-      const existingMap = await ctx.state.get("items");
+      const existingMap = await records(ctx, true);
       const existing = input.id ? existingMap[input.id] : undefined;
-      const base = (input.id ? pendingUpdates.get(ctx.signal)?.get(input.id) : undefined) ?? existing;
+      if (ctx.caller === "model" && (input.managed || existing?.managed)) throw fail("not_allowed", "This state is managed by gameplay");
+      const base = existing && (pendingUpdates.get(ctx.signal)?.get(existing.id) ?? existing);
       if (ctx.caller === "model" && existing && !same(existing.target, input.target)) {
         throw fail("not_allowed", "Cannot retarget an existing ongoing state");
       }
-      if (!existing && Object.keys(existingMap).length >= ctx.settings.maxActive) {
+      // An already incurred gameplay effect must remain visible and curable even on a full board.
+      if (!existing && !input.managed && Object.values(existingMap).filter(r => !r.managed).length >= ctx.settings.maxActive) {
         throw fail("conflict", `At most ${ctx.settings.maxActive} active watched states are allowed`);
       }
       const id = input.id ?? ctx.id("watch", (candidate) => Object.hasOwn(existingMap, candidate));
       const impact = input.impact === undefined ? base?.impact : optStr(input.impact);
       const endWhen = input.endWhen === undefined ? base?.endWhen : optStr(input.endWhen);
+      const managed = input.managed || existing?.managed;
+      const expiresAt = managed ? undefined : input.expiresAt === undefined ? base?.expiresAt : input.expiresAt;
+      const absentFrom = input.absentFrom ?? base?.absentFrom;
       const now = existing ? undefined : await ctx.use.time[0]?.now(null);
-      const sinceTime = existing ? existing.sinceTime : (() => { const f = now?.formatted; return f ? clipText(f, 120) : undefined; })();
+      const sinceTime = existing?.sinceTime ?? (now?.formatted && clipText(now.formatted, 120));
       const record: WatchRecord = {
-        id,
-        target: existing && ctx.caller === "model" ? existing.target : input.target,
-        state: input.state,
-        ...(impact ? { impact } : {}),
-        ...(endWhen ? { endWhen } : {}),
-        since: existing ? existing.since : ctx.step.seq,
-        ...(sinceTime ? { sinceTime } : {}),
+        id, target: existing && ctx.caller === "model" ? existing.target : input.target, state: input.state,
+        ...(impact && { impact }), ...(endWhen && { endWhen }), ...(expiresAt && { expiresAt }),
+        ...(absentFrom?.length && { absentFrom }), since: existing?.since ?? ctx.step.seq, ...(sinceTime && { sinceTime }),
       };
-      if (
-        existing &&
-        existing.target === record.target &&
-        existing.state === record.state &&
-        existing.impact === record.impact &&
-        existing.endWhen === record.endWhen
-      ) {
+      if (expiresAt && (await deadlineCheck(ctx))(record)) throw fail("invalid_input", "Deadline must be in the future");
+      if (managed) record.managed = true;
+      if (existing && canonicalJson(existing) === canonicalJson(record)) {
         pendingUpdates.get(ctx.signal)?.delete(id);
         return existing;
       }
@@ -388,9 +328,9 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
         map.set(id, record);
         return record;
       }
-      pendingUpdates.get(ctx.signal)?.delete(id);
       await ctx.state.put("items", id, record);
       await notify(ctx, { kind: existing ? "updated" : "published", record });
+      pendingUpdates.get(ctx.signal)?.delete(id);
       markTouched(ctx, id);
       return record;
     },
@@ -400,27 +340,34 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
         throw fail("not_allowed", "Ongoing states are verified automatically after the turn");
       }
       assertNotDispatching(ctx);
-      await ensureSeeded(ctx);
-      const existing = await ctx.state.entry("items", id);
+      const existing = (await records(ctx, true))[id];
       if (!existing) throw fail("not_found", `No active watch "${id}"`);
-      pendingUpdates.get(ctx.signal)?.delete(id);
-      await ctx.state.del("items", id);
-      await notify(ctx, { kind: outcome, record: existing, ...(reason ? { reason } : {}) });
-      markTouched(ctx, id);
+      if (existing.managed && ctx.caller === "model") throw fail("not_allowed", "This state is managed by gameplay");
+      await end(ctx, existing, outcome, reason);
       return existing;
     },
 
     async list({ target, scope, extra }, ctx) {
       const all = await readActive(ctx);
-      if (scope === "player") return filterPlayerScope(ctx, all, extra);
+      if (scope === "player" && all.length) return playerScope(ctx, all, await snapshot(ctx), extra);
       return target ? all.filter((r) => same(r.target, target)) : all;
     },
 
     review: (input, ctx) => runReview(ctx, input),
     autoReview: (_, ctx) => Promise.resolve(autoVerified(ctx)),
   })
+  .provide(changes, {
+    async changed({ id }, ctx) {
+      if (id === "elapsed" && ctx.use.time[0]) await records(ctx, true);
+      return null;
+    },
+  })
   .provide(after, {
     async after({ before, news, story }, ctx) {
+      if (news.startsWith("[player]")) {
+        await ctx.state.set("turns", (await ctx.state.get("turns")) + 1);
+        await records(ctx, true);
+      }
       const staged = pendingUpdates.get(ctx.signal);
       try {
         const startup = isStartNews(news);
@@ -436,49 +383,40 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
         return null;
       } finally {
         pendingUpdates.delete(ctx.signal);
+        if (staged?.size) await records(ctx, true);
       }
     },
   })
   .provide(facts, {
     async tell(_, ctx) {
-      await ensureSeeded(ctx);
-      const active = await readActive(ctx);
+      const active = await readActive(ctx, true);
       return Object.fromEntries(active.map((r) => [`watch/${r.id}`, ctx.t("fact_line", { line: formatWatchLine(r) })]));
     },
     async check(_, ctx) {
       const active = await readActive(ctx);
       const auto = autoVerified(ctx);
-      const current = active.length > 0
-        ? [ctx.t(auto ? "active_list_auto" : "active_list"), ...active.map((r) => `- ${formatWatchLine(r)}`)].join("\n")
-        : "";
+      const [turn, clock] = await Promise.all([ctx.state.get("turns"), ctx.use.time[0]?.now(null)]);
+      const current = [
+        ctx.t("clock", { turn, elapsed: clock?.elapsed ?? "-", parts: clock?.parts.length ?? "-" }),
+        ...(active.length ? [ctx.t(auto ? "active_list_auto" : "active_list")] : []),
+        ...active.map(r => `- ${formatWatchLine(r)}`),
+      ].join("\n");
       return { rules: ctx.t(auto ? "check_rules_auto" : "check_rules"), current };
     },
   })
   .provide(view, {
     async show(_, ctx) {
       const active = await readActive(ctx);
-      if (active.length === 0) return [];
-      const rows: { name: Text; value: Text }[] = active.map((r) => {
-        const value: Text = r.impact && r.endWhen
-          ? { key: "row_both", values: { state: r.state, impact: r.impact, endWhen: r.endWhen } }
-          : r.impact
-            ? { key: "row_impact", values: { state: r.state, impact: r.impact } }
-            : r.endWhen
-              ? { key: "row_end", values: { state: r.state, endWhen: r.endWhen } }
-              : r.state;
-        return { name: r.target, value };
-      });
-      const blocks: { place: "panel"; block: BlockInput }[] = [];
-      for (let i = 0; i < rows.length; i += 100) {
-        blocks.push({
-          place: "panel",
-          block: {
-            type: "card",
-            title: { key: "panel_title", values: { count: active.length } },
-            rows: rows.slice(i, i + 100),
-          },
-        });
+      const rows: { name: Text; value: Text }[] = [];
+      for (const { target, state, impact, endWhen, expiresAt, absentFrom } of active) {
+        const key = impact && endWhen ? "row_both" : impact ? "row_impact" : "row_end";
+        rows.push({ name: target, value: impact || endWhen ? { key, values: { state, impact: impact ?? "", endWhen: endWhen ?? "" } } : state });
+        if (expiresAt) rows.push({ name: { key: "turn" in expiresAt ? "until_turn" : "until_part" }, value: String("turn" in expiresAt ? expiresAt.turn : expiresAt.elapsed) });
+        if (absentFrom) rows.push({ name: { key: "absent_from" }, value: absentFrom.join(", ") });
       }
-      return blocks;
+      const title = { key: "panel_title", values: { count: active.length } };
+      return Array.from({ length: Math.ceil(rows.length / 100) }, (_, i) => ({
+        place: "panel" as const, block: { type: "card" as const, title, rows: rows.slice(100 * i, 100 * i + 100) },
+      }));
     },
   });

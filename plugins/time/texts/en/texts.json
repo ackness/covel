@@ -29,5 +29,6 @@
   "skipped_date": "Time passed: {month} {day}, {part}",
   "fact": "Current time: {time}",
   "rules": "World time moves through these parts of the day in order: {parts}. Each player turn advances one part automatically.",
-  "rules_paced": "World time moves through these parts of the day in order: {parts}. The clock advances one part automatically every {count} player turns unless skipped sooner."
+  "rules_paced": "World time moves through these parts of the day in order: {parts}. The clock advances one part automatically every {count} player turns unless skipped sooner.",
+  "time@1/skip.parts": "Advance by this many clock parts instead of specifying a destination or days"
 }

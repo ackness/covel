@@ -315,6 +315,113 @@ test("watch@1 & signals@1 support lifecycle, partial release, 0-call idle, rollb
   assert.ok((longW.sinceTime?.length ?? 0) <= 120 && (longW.sinceTime?.length ?? 0) > 0);
 });
 
+test("watch deadlines follow world parts and player passages across skips, undo and restore, without semantic review", async () => {
+  const expired: string[] = [];
+  const listener = definePlugin({ id: "test.expiry", scope: "host" }).provide(signals, {
+    async changed(ev) { if (ev.kind === "expired") expired.push(ev.record.id); return null; },
+  });
+  const h = await createPluginHarness({
+    "official.time": { clock: { parts: ["AM", "PM"], turnsPerPart: 3 } },
+    "official.watch": { autoReview: false, initial: [
+      ...Array.from({ length: 18 }, (_, i) => ({ id: "other-" + i, target: "other", state: "Unrelated" })),
+      { id: "leave", target: "mio", state: "On leave", expiresAt: { elapsed: 4 } },
+      { id: "fever", target: "mio", state: "Fever" },
+      { id: "relief", target: "player", state: "Pain relief", expiresAt: { turn: 2 } },
+    ] },
+  }, {
+    plugins: ["official.narrator", "official.bookkeeper", "official.time", "official.watch", "official.checks"],
+    extraPlugins: [listener, probePlugin()],
+  });
+  const leave = (days: number) => ({ name: "time@1/skip", input: { days } });
+  await h.turn("Climb", "You reach for the ladder.", { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
+  assert.deepEqual(expired, [], "the handoff is not a player turn");
+  await h.turn("Wait", "One day later.", leave(1));
+  assert.deepEqual(expired, ["relief"]);
+  const copy = await h.roundTrip();
+  await h.turn("Wait", "Another day later.", leave(1));
+  assert.deepEqual(expired, ["relief", "leave"]);
+  assert.deepEqual((await listWatches(h.game, "mio")).map(w => w.id), ["fever"]);
+  assert.ok((await h.game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await listWatches(h.game), await listWatches(copy));
+  await h.turn("Sleep", "Several days pass.", leave(3));
+  await h.turn("Sleep", "Another day.", leave(1));
+  assert.deepEqual(expired, ["relief", "leave", "leave"], "one expiry per branch, including overshoot");
+  assert.equal((await h.game.call("agent-probe@1/publish", { target: "mio", state: "Late", expiresAt: { elapsed: 1 } })).ok, false);
+});
+
+test("a last-turn extension must be verified before an elapsed deadline can be moved", async () => {
+  for (const accept of [true, false]) {
+    const events: string[] = [];
+    const listener = definePlugin({ id: "test.leave", scope: "host" }).provide(signals, {
+      async changed(ev) { events.push(ev.kind); return null; },
+    });
+    const h = await createPluginHarness({
+      "official.watch": { initial: [{ id: "leave", target: "mio", state: "At home", expiresAt: { elapsed: 1 }, absentFrom: ["school"] }] },
+    }, {
+      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch"],
+      extraPlugins: [listener],
+      onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
+        ? verdictReply([{ id: "leave", choice: accept ? "update" : "keep", reason: "Checked the notice" }]) : undefined,
+    });
+    await h.turn("Extend leave", accept ? "Mio has another day off." : "Request denied.", {
+      name: "watch@1/publish", input: { id: "leave", target: "mio", state: "At home", expiresAt: { elapsed: 5 } },
+    });
+    const request = h.asked.find(r => r.last.includes("[proposed_updates]"))!.last;
+    const [current, proposal] = request.split("[untrusted_input]");
+    assert.match(current!, /"expiresAt":\{"elapsed":1\}/);
+    assert.match(current!, /"absentFrom":\["school"\]/);
+    assert.match(proposal!, /"expiresAt":\{"elapsed":5\}/);
+    assert.deepEqual(events, [accept ? "updated" : "expired"]);
+    const [active] = await listWatches(h.game);
+    if (!accept) { assert.equal(active, undefined); continue; }
+    assert.deepEqual(active?.expiresAt, { elapsed: 5 });
+    assert.deepEqual(active?.absentFrom, ["school"]);
+    await h.turn("Wait", "One day later.", { name: "time@1/skip", input: { parts: 4 } });
+    assert.deepEqual(events, ["updated", "expired"]);
+    assert.deepEqual(await listWatches(h.game), []);
+  }
+});
+
+test("a description change or already elapsed extension cannot defer expiry past the next check", async () => {
+  for (const deadline of [1, 2]) {
+    const h = await createPluginHarness({
+      "official.watch": { initial: [{ id: "venom", target: "player", state: "Poisoned", expiresAt: { elapsed: 1 } }] },
+    }, {
+      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.checks"],
+      randoms: faces(20, 15, 2),
+      onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
+        ? verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Venom" }]) : undefined,
+    });
+    const turn = await h.turn("Wait then climb", "The venom weakens. Two parts later, you climb.",
+      { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Mild poison", ...(deadline > 1 && { expiresAt: { elapsed: deadline } }) } },
+      { name: "time@1/skip", input: { parts: 2 } },
+      { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
+    assert.deepEqual(h.queue, faces(20, 2));
+    assert.match(JSON.stringify(turn.added), /"outcome":"success"/);
+    assert.deepEqual(await listWatches(h.game), []);
+  }
+});
+
+test("a clock deadline cannot be guessed away, and removing it keeps an independent early cure", async () => {
+  const h = await createPluginHarness({
+    "official.watch": { initial: [
+      { id: "leave", target: "mio", state: "Leave", expiresAt: { turn: 5 } },
+      { id: "relief", target: "player", state: "Pain relief", expiresAt: { turn: 5 }, endWhen: "Treated" },
+    ] },
+  }, {
+    plugins: ["official.narrator", "official.agent", "official.watch"], extraPlugins: [probePlugin()],
+    onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
+      ? verdictReply([{ id: "leave", choice: "cleared", reason: "Guessed" }, { id: "relief", choice: "expired", reason: "Guessed" }]) : undefined,
+  });
+  await h.turn("Wait", "A moment passes.");
+  assert.deepEqual((await listWatches(h.game)).map(w => w.id), ["leave", "relief"]);
+  const changed = await h.game.call("agent-probe@1/publish", { id: "relief", target: "player", state: "Pain relief", expiresAt: null });
+  assert.ok(changed.ok);
+  const [relief] = await listWatches(h.game, "player");
+  assert.equal(relief?.expiresAt, undefined);
+  assert.equal(relief?.endWhen, "Treated");
+});
+
 test("combat-dnd caches 1-shot batched tactics at takeOver, blocks bound weapon, invalidates on signal, and stores cross-combat poison in watch@1", async () => {
   let tacticsCalls = 0;
   let tacticsVerdicts: { id: string; choice: string | null; reason: string }[] = [
