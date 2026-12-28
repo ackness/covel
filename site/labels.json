@@ -1,26 +1,42 @@
 {
   "en": {
     "siteTitle": "Covel",
+    "docsTitle": "Covel Docs",
     "home": "Overview",
+    "siteHome": "Homepage",
     "docsGroup": "Guides",
     "onThisPage": "On this page",
     "menu": "Menu",
+    "skipToContent": "Skip to content",
     "switchLanguage": "简体中文",
     "lightMode": "Light",
     "darkMode": "Dark",
+    "tryOnline": "Try online",
     "github": "GitHub",
-    "englishOnly": "EN"
+    "englishOnly": "EN",
+    "copy": "Copy",
+    "copied": "Copied",
+    "prevPage": "Previous",
+    "nextPage": "Next"
   },
   "zh": {
     "siteTitle": "Covel",
+    "docsTitle": "Covel 文档",
     "home": "概览",
-    "docsGroup": "文档",
+    "siteHome": "官网主页",
+    "docsGroup": "指南",
     "onThisPage": "本页目录",
     "menu": "菜单",
+    "skipToContent": "跳至正文",
     "switchLanguage": "English",
     "lightMode": "浅色",
     "darkMode": "深色",
+    "tryOnline": "在线试玩",
     "github": "GitHub",
-    "englishOnly": "EN"
+    "englishOnly": "EN",
+    "copy": "复制",
+    "copied": "已复制",
+    "prevPage": "上一篇",
+    "nextPage": "下一篇"
   }
 }

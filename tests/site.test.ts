@@ -13,27 +13,106 @@ import { cleanup } from "./cleanup.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
-test("documentation site builds en/zh pages, rewrites links, validates anchors, and type-checks", async (t) => {
+test("site builds bilingual showcase homepage and /docs/ (zh) + /docs/en/ (en), rewrites links, validates anchors, and type-checks", async (t) => {
   const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-site-"));
   clean.dir(root);
 
   const outDir = join(root, "out");
   const result = await buildSite({ repoRoot: REPO_ROOT, outDir, base: "/covel/" });
-  for (const p of ["docs/authors.html", "docs/themes.html", "index.html", "zh/index.html"]) assert.ok(result.pages.includes(p));
-  for (const f of ["index.html", "zh/index.html", "docs/authors.html", "docs/themes.html", "style.css", "theme.js", "icon.png"]) assert.ok(existsSync(join(outDir, f)));
-
-  const enHome = readFileSync(join(outDir, "index.html"), "utf8");
-  for (const pat of [/<html lang="en"/, /href="\/covel\/zh\/"/, /href="\/covel\/docs\/authors\.html"/, /href="\/covel\/docs\/themes\.html"/, /https:\/\/github\.com\/ackness\/covel\/tree\/main\/templates\/world/]) {
-    assert.match(enHome, pat);
+  for (const p of [
+    "index.html",
+    "zh/index.html",
+    "docs/index.html",
+    "docs/authors.html",
+    "docs/themes.html",
+    "docs/deployment.html",
+    "docs/updates.html",
+    "docs/en/index.html",
+    "docs/en/authors.html",
+    "docs/en/themes.html",
+    "docs/en/deployment.html",
+    "docs/en/updates.html",
+  ]) {
+    assert.ok(result.pages.includes(p), `expected built page ${p}`);
   }
-  const zhHome = readFileSync(join(outDir, "zh/index.html"), "utf8");
-  assert.match(zhHome, /<html lang="zh-CN"/);
-  assert.match(zhHome, /href="\/covel\/docs\/authors\.html"/);
-  const authors = readFileSync(join(outDir, "docs/authors.html"), "utf8");
-  assert.match(authors, /<table>/);
-  assert.match(authors, /href="\/covel\/docs\/themes\.html"/);
-  assert.match(authors, /https:\/\/github\.com\/ackness\/covel\/blob\/main\/templates\/plugin\/index\.ts/);
+  for (const f of [
+    "index.html",
+    "zh/index.html",
+    "docs/index.html",
+    "docs/en/index.html",
+    "docs/authors.html",
+    "docs/en/authors.html",
+    "style.css",
+    "home.css",
+    "theme.js",
+    "home.js",
+    "icon.png",
+    "fonts/geist-latin-wght-normal.woff2",
+    "worlds/mistport/cover.webp",
+    "docs/images/home.jpg",
+  ]) {
+    assert.ok(existsSync(join(outDir, f)), `expected built asset ${f}`);
+  }
+
+  // Showcase homepages (en at /, zh at /zh/)
+  const enSiteHome = readFileSync(join(outDir, "index.html"), "utf8");
+  for (const pat of [
+    /<html lang="en"/,
+    /href="\/covel\/zh\/"/,
+    /href="\/covel\/docs\/en\/"/,
+    /href="\/covel\/docs\/en\/authors\.html"/,
+    /src="\/covel\/worlds\/mistport\/cover\.webp"/,
+    /Mistport: Quiet Fog/,
+    /Haruka Academy: Sea Breeze Festival/,
+  ]) {
+    assert.match(enSiteHome, pat);
+  }
+  const zhSiteHome = readFileSync(join(outDir, "zh/index.html"), "utf8");
+  for (const pat of [
+    /<html lang="zh-CN"/,
+    /href="\/covel\/"/,
+    /href="\/covel\/docs\/"/,
+    /href="\/covel\/docs\/authors\.html"/,
+    /雾港：雾静之时/,
+    /遥风学园：海风文化祭/,
+  ]) {
+    assert.match(zhSiteHome, pat);
+  }
+
+  // Docs site contract matching ExternalLinks.tsx (/docs/ for zh, /docs/en/ for en)
+  const zhDocsHome = readFileSync(join(outDir, "docs/index.html"), "utf8");
+  for (const pat of [
+    /<html lang="zh-CN"/,
+    /href="\/covel\/docs\/en\/"/,
+    /href="\/covel\/zh\/"/,
+    /href="\/covel\/docs\/authors\.html"/,
+    /href="\/covel\/docs\/themes\.html"/,
+    /href="\/covel\/docs\/deployment\.html"/,
+    /href="\/covel\/docs\/updates\.html"/,
+  ]) {
+    assert.match(zhDocsHome, pat);
+  }
+  const enDocsHome = readFileSync(join(outDir, "docs/en/index.html"), "utf8");
+  for (const pat of [
+    /<html lang="en"/,
+    /href="\/covel\/docs\/"/,
+    /href="\/covel\/"/,
+    /href="\/covel\/docs\/en\/authors\.html"/,
+    /href="\/covel\/docs\/en\/themes\.html"/,
+    /https:\/\/github\.com\/ackness\/covel\/tree\/main\/templates\/world/,
+  ]) {
+    assert.match(enDocsHome, pat);
+  }
+  const enAuthors = readFileSync(join(outDir, "docs/en/authors.html"), "utf8");
+  assert.match(enAuthors, /<table>/);
+  assert.match(enAuthors, /href="\/covel\/docs\/en\/themes\.html"/);
+  assert.match(enAuthors, /href="\/covel\/docs\/authors\.html"/);
+  assert.match(enAuthors, /https:\/\/github\.com\/ackness\/covel\/blob\/main\/templates\/plugin\/index\.ts/);
+  const zhAuthors = readFileSync(join(outDir, "docs/authors.html"), "utf8");
+  assert.match(zhAuthors, /<html lang="zh-CN"/);
+  assert.match(zhAuthors, /href="\/covel\/docs\/themes\.html"/);
+  assert.match(zhAuthors, /href="\/covel\/docs\/en\/authors\.html"/);
 
   // Broken links, missing cross/same-page anchors, percent-encoded CJK anchors, and malformed percent escapes.
   const fakeRepo = join(root, "fake-repo");
@@ -46,8 +125,8 @@ test("documentation site builds en/zh pages, rewrites links, validates anchors, 
   await mkdir(join(encRepo, "docs"), { recursive: true });
   await writeFile(join(encRepo, "README.md"), "# Guide\n\n## \u7b80\u4ecb\n\nJump to [intro](#%E7%AE%80%E4%BB%8B).\n");
   const encOut = join(root, "enc-out");
-  assert.deepEqual((await buildSite({ repoRoot: encRepo, outDir: encOut })).pages, ["index.html"]);
-  assert.ok((await readFile(join(encOut, "index.html"), "utf8")).includes('href="#%E7%AE%80%E4%BB%8B"'));
+  assert.deepEqual((await buildSite({ repoRoot: encRepo, outDir: encOut })).pages, ["docs/en/index.html"]);
+  assert.ok((await readFile(join(encOut, "docs/en/index.html"), "utf8")).includes('href="#%E7%AE%80%E4%BB%8B"'));
 
   await writeFile(join(encRepo, "README.md"), "# Guide\n\nBad [link](#%E0%A4%A).\n");
   await assert.rejects(buildSite({ repoRoot: encRepo, checkOnly: true }), /missing anchor "#%E0%A4%A"/);
@@ -56,7 +135,7 @@ test("documentation site builds en/zh pages, rewrites links, validates anchors, 
   assert.equal(tsc.status, 0, tsc.stderr || tsc.stdout);
 });
 
-test("buildSite protects non-site/fake-marker/source directories and preview server handles 400/404/500 cleanly", async (t) => {
+test("buildSite protects non-site/fake-marker/source directories and preview server handles 400/404/500 and woff2 cleanly", async (t) => {
   const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-site-safe-"));
   clean.dir(root);
@@ -64,7 +143,7 @@ test("buildSite protects non-site/fake-marker/source directories and preview ser
   const userDir = join(root, "user-files");
   await mkdir(userDir, { recursive: true });
   await writeFile(join(userDir, "important.txt"), "DO_NOT_DELETE\n");
-  assert.ok((await buildSite({ repoRoot: REPO_ROOT, outDir: userDir, checkOnly: true })).pages.length >= 4);
+  assert.ok((await buildSite({ repoRoot: REPO_ROOT, outDir: userDir, checkOnly: true })).pages.length >= 10);
   assert.equal(readFileSync(join(userDir, "important.txt"), "utf8"), "DO_NOT_DELETE\n");
   await assert.rejects(buildSite({ repoRoot: REPO_ROOT, outDir: userDir }), /Refusing to delete non-site/);
   assert.equal(readFileSync(join(userDir, "important.txt"), "utf8"), "DO_NOT_DELETE\n");
@@ -92,10 +171,11 @@ test("buildSite protects non-site/fake-marker/source directories and preview ser
   await buildSite({ repoRoot: REPO_ROOT, outDir: distDir });
   assert.ok(existsSync(join(distDir, "index.html")));
 
-  // Preview server error handling (400 malformed URI, 404 ENOENT, 500 EIO, 200 OK).
+  // Preview server error handling (400 malformed URI, 404 ENOENT, 500 EIO, 200 OK, woff2 MIME).
   const srvRoot = join(root, "srv");
   await mkdir(srvRoot, { recursive: true });
   await writeFile(join(srvRoot, "index.html"), "<h1>OK</h1>");
+  await writeFile(join(srvRoot, "font.woff2"), "wOF2");
   await writeFile(join(srvRoot, "vanish.html"), "<p>bye</p>");
   await writeFile(join(srvRoot, "boom.html"), "<p>boom</p>");
   const server = createPreviewServer(srvRoot, {
@@ -115,4 +195,7 @@ test("buildSite protects non-site/fake-marker/source directories and preview ser
   const ok = await fetch(`${base}/`);
   assert.equal(ok.status, 200);
   assert.match(await ok.text(), /<h1>OK<\/h1>/);
+  const font = await fetch(`${base}/font.woff2`);
+  assert.equal(font.status, 200);
+  assert.equal(font.headers.get("content-type"), "font/woff2");
 });
