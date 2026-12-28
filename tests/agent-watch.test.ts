@@ -19,7 +19,7 @@ import { studioPlugin } from "../plugins/studio/index.ts";
 import { worldAuthor } from "../plugins/world-author/index.ts";
 import { cleanup } from "./cleanup.ts";
 import { tempDir } from "./http-harness.ts";
-import { createPluginHarness, faces, official } from "./plugin-harness.ts";
+import { createPluginHarness, faces, official, type Call } from "./plugin-harness.ts";
 
 const probe = defineContract("agent-probe@1", {
   scope: "host",
@@ -478,24 +478,38 @@ test("reviewing a clock extension never suppresses independent healing evidence 
   }
 });
 
+async function assertNoVenomPenalty(elapsed: number, story: string, ...calls: Call[]) {
+  const h = await createPluginHarness({
+    "official.watch": { initial: [{ id: "venom", target: "player", state: "Poisoned", expiresAt: { elapsed } }] },
+    "official.items": { start: [{ id: "vial", name: "Antidote", effects: { clears: ["venom"] } }] },
+  }, {
+    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.items", "official.checks"],
+    randoms: faces(20, 15, 2),
+    onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
+      ? verdictReply([{ id: "venom", choice: "update", reason: "Old symptoms" }, { id: "check_edge", choice: "disadvantage", reason: "Venom" }]) : undefined,
+  });
+  const turn = await h.turn("Climb when the poison is gone", story, ...calls,
+    { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
+  assert.deepEqual(h.queue, faces(20, 2));
+  assert.match(JSON.stringify(turn.added), /"outcome":"success"/);
+  assert.deepEqual(await listWatches(h.game), []);
+}
+
 test("a description change or already elapsed extension cannot revive a penalty on either side of a skip", async () => {
-  for (const skipFirst of [true, false]) for (const deadline of [1, 2]) {
-    const h = await createPluginHarness({
-      "official.watch": { initial: [{ id: "venom", target: "player", state: "Poisoned", expiresAt: { elapsed: 1 } }] },
-    }, {
-      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.checks"],
-      randoms: faces(20, 15, 2),
-      onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
-        ? verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Venom" }]) : undefined,
-    });
-    const edit = { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Mild poison", ...(deadline > 1 && { expiresAt: { elapsed: deadline } }) } };
-    const skip = { name: "time@1/skip", input: { parts: 2 } };
-    const turn = await h.turn("Wait then climb", "The venom weakens. Two parts later, you climb.",
-      ...(skipFirst ? [skip, edit] : [edit, skip]),
-      { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
-    assert.deepEqual(h.queue, faces(20, 2));
-    assert.match(JSON.stringify(turn.added), /"outcome":"success"/);
-    assert.deepEqual(await listWatches(h.game), []);
+  const skip = { name: "time@1/skip", input: { parts: 2 } };
+  for (const expiresAt of [undefined, { elapsed: 2 }]) {
+    const edit = { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Mild poison", ...(expiresAt && { expiresAt }) } };
+    const story = "The venom weakens. Two parts later, you climb.";
+    await assertNoVenomPenalty(1, story, skip, edit);
+    await assertNoVenomPenalty(1, story, edit, skip);
+  }
+});
+
+test("a queued edit or extension cannot undo a cure before the next check", async () => {
+  for (const expiresAt of [undefined, { elapsed: 9 }]) {
+    await assertNoVenomPenalty(4, "The venom weakens. The antidote cures you. You climb.",
+      { name: "items@1/use", input: { id: "vial" } },
+      { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Mild poison", ...(expiresAt && { expiresAt }) } });
   }
 });
 
@@ -542,7 +556,7 @@ test("a refused multi-cure does not discard an earlier extension or leak it to a
   reject = false;
   await h.turn("Try again", "Cured, then a different symptom appears.",
     { name: extend.name, input: { ...extend.input, impact: "Old symptom" } }, cure,
-    { name: extend.name, input: { id: "a", target: "player", state: "New" } });
+    { name: extend.name, input: { id: "a", newOccurrence: true, target: "player", state: "New" } });
   const [fresh] = await listWatches(h.game);
   assert.equal(fresh?.state, "New");
   assert.equal(fresh?.impact, undefined);

@@ -52,8 +52,11 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 // Per-step in-flight tracking keyed by the kernel's unique per-step AbortSignal (zero Step.changes pollution, zero cross-game sharing).
 const dispatching = new WeakSet<AbortSignal>();
 type Passage = {
-  evidence?: ReviewInput; verified: number; touched: Set<string>;
-  pending: Map<string, WatchRecord>; expired: Map<string, WatchRecord>;
+  evidence?: ReviewInput;
+  verified: number;
+  touched: Set<string>;
+  pending: Map<string, WatchRecord>;
+  ended: Map<string, WatchSignal>;
 };
 const passages = new WeakMap<AbortSignal, Passage>();
 
@@ -66,7 +69,7 @@ function assertNotDispatching(ctx: C): void {
 }
 
 function passageFor(ctx: C): Passage {
-  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), pending: new Map(), expired: new Map() };
+  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), pending: new Map(), ended: new Map() };
   passages.set(ctx.signal, passage);
   return passage;
 }
@@ -114,10 +117,7 @@ async function records(ctx: C, settle = false, reviewing?: ReadonlyMap<string, W
       // Only the verifier may see a due original with a proposed future deadline.
       const proposed = reviewing?.get(r.id);
       if (!due(r) || (proposed && !due(proposed))) continue;
-      if (settle) {
-        await end(ctx, r, "expired");
-        passages.get(ctx.signal)?.expired.set(r.id, r);
-      }
+      if (settle) await end(ctx, r, "expired");
       delete map[r.id];
     }
   }
@@ -129,6 +129,7 @@ async function end(ctx: C, record: WatchRecord, kind: WatchOutcome, reason?: str
   const ev = { kind, record, ...(reason ? { reason } : {}) };
   await ctx.state.del("items", record.id);
   await notify(ctx, ev);
+  passages.get(ctx.signal)?.ended.set(record.id, ev);
   return ev;
 }
 
@@ -270,7 +271,7 @@ async function judgeRecords(ctx: C, input: ReviewInput, ordered: WatchRecord[], 
       const live = await ctx.state.entry("items", record.id);
       const proposed = staged?.get(record.id);
       if (v.choice === "update" && proposed) {
-        if (!live && !passages.get(ctx.signal)?.expired.has(record.id)) continue;
+        if (!live && passages.get(ctx.signal)?.ended.get(record.id)?.kind !== "expired") continue;
         await ctx.state.put("items", record.id, proposed);
         const ev: WatchSignal = { kind: "updated", record: proposed, ...(v.reason ? { reason: v.reason } : {}) };
         await notify(ctx, ev);
@@ -297,9 +298,11 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       const active = input.id ? existingMap[input.id] : undefined;
       const changesDeadline = input.expiresAt !== undefined;
       if (active && input.newOccurrence) throw fail("conflict", "A new occurrence cannot replace an active watch");
-      const expired = input.id && !active && !input.newOccurrence && ctx.caller === "model" ? passage.expired.get(input.id) : undefined;
-      const existing = expired && (await deadlineCheck(ctx))(expired) ? expired : active;
-      if (existing && !active && !changesDeadline) throw fail("not_found", "This watch expired before the edit. Only a distinct new occurrence can reuse its id without a deadline.");
+      // The bookkeeper plans against a pre-action snapshot. Live state wins if an earlier action rolled back.
+      const ended = input.id && !active && !input.newOccurrence && ctx.caller === "model" ? passage.ended.get(input.id) : undefined;
+      if (ended && (ended.kind !== "expired" || !changesDeadline || !(await deadlineCheck(ctx))(ended.record)))
+        throw fail("not_found", "This watch ended before the edit. Use newOccurrence only for a distinct new event.");
+      const existing = active ?? ended?.record;
       if (ctx.caller === "model" && (input.managed || existing?.managed)) throw fail("not_allowed", "This state is managed by gameplay");
       const base = existing && (passage.pending.get(existing.id) ?? existing);
       if (ctx.caller === "model" && existing && !same(existing.target, input.target)) {
@@ -338,7 +341,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
         // A skip may come before or after this proposal, followed immediately by a check.
         if (passage.evidence && changesDeadline && existing.expiresAt && "elapsed" in existing.expiresAt) {
           const { changed } = await judgeRecords(ctx, passage.evidence, [existing], new Map([[id, record]]));
-          if (changed[0]?.kind === "updated") passage.expired.delete(id);
+          if (changed[0]?.kind === "updated") passage.ended.delete(id);
           passage.verified++;
           passage.pending.delete(id);
           // A later tool can still satisfy an independent endWhen, even after an extension.
@@ -350,7 +353,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       }
       await ctx.state.put("items", id, record);
       await notify(ctx, { kind: existing ? "updated" : "published", record });
-      passage.expired.delete(id);
+      passage.ended.delete(id);
       passage.pending.delete(id);
       passage.touched.add(id);
       return record;
