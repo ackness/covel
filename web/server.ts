@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -408,8 +408,8 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
     if (!password) return visitors ? true : /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(headers.host ?? "");
     const [, sent = ""] = /^Basic (.+)$/i.exec(headers.authorization ?? "") ?? [];
     const given = Buffer.from(sent, "base64").toString().replace(/^[^:]*:/, ""); // Any user name will do.
-    const hash = (text: string) => createHash("sha256").update(text).digest();
-    return timingSafeEqual(hash(given), hash(password));
+    const a = Buffer.from(given), b = Buffer.from(password);
+    return timingSafeEqual(a.length === b.length ? a : b, b) && a.length === b.length;
   }
 
   async function start(language: string, activeKernel?: Kernel, activeSession?: VisitorSession): Promise<Start> {

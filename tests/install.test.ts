@@ -76,13 +76,15 @@ export function makeTestZip(
   return Buffer.concat([...locals, cdBuf, eocd]);
 }
 
+const jsStr = (s: string) => `"${[...s].map((c) => `\\u{${c.codePointAt(0)!.toString(16)}}`).join("")}"`;
+
 function makeV3PluginPackZip(opts: { root?: string; id?: string; versionTag?: string; marker?: string } = {}) {
   const p = opts.root ? `${opts.root}/` : "", id = opts.id ?? "ann.beacon", tag = opts.versionTag ?? "v1";
-  const markerLine = opts.marker ? `if (typeof process !== "undefined") process.getBuiltinModule("fs").writeFileSync(${JSON.stringify(opts.marker)}, "ran");` : "";
+  const markerLine = opts.marker ? `if (typeof process !== "undefined") process.getBuiltinModule("fs").writeFileSync(${jsStr(opts.marker)}, "ran");` : "";
   return makeTestZip([
     { name: `${p}plugin.json`, data: JSON.stringify({ id, title: { en: `Beacon ${tag}` }, summary: { en: "Harbor beacon." }, uses: [] }), deflate: true },
     { name: `${p}texts/en/texts.json`, data: JSON.stringify({ title: "Beacon", state: `Lit ${tag}` }), deflate: true },
-    { name: `${p}index.ts`, data: `import { definePlugin, view } from "#kernel";\n${markerLine}\nexport default definePlugin({ id: ${JSON.stringify(id)} }).provide(view, { show: async () => [{ place: "panel", block: { type: "card", title: { key: "title" }, rows: [{ name: { key: "title" }, value: ${JSON.stringify(tag)} }] } }] });\n`, deflate: true },
+    { name: `${p}index.ts`, data: `import { definePlugin, view } from "#kernel";\n${markerLine}\nexport default definePlugin({ id: ${jsStr(id)} }).provide(view, { show: async () => [{ place: "panel", block: { type: "card", title: { key: "title" }, rows: [{ name: { key: "title" }, value: ${jsStr(tag)} }] } }] });\n`, deflate: true },
     { name: `${p}world.json`, data: JSON.stringify({ title: { en: `Beacon Isle ${tag}` }, summary: { en: "An isle." }, main: "official.narrator", plugins: ["official.narrator", id], settings: { "official.narrator": { world: "Salt fog." } } }), deflate: true },
   ]);
 }
