@@ -71,8 +71,12 @@
   "combat@1/start.initiative": "先攻加值（可选）",
   "combat@1/start.parley": "是否可以通过交涉停战（可选）",
   "combat@1/start.onHit": "命中后要求豁免检定的异常状态（可选）",
-  "encounter@1/rest": "在非战斗状态下进行短休或长休，恢复生命值并清除异常状态。",
+  "encounter@1/rest": "玩家完成短休或长休后，请在后续检定或战斗前调用。恢复效果和时间推进由世界规则决定，无需为这次休整重复跳时。",
   "encounter@1/rest.kind": "休整类型：short（短休）或 long（长休）",
   "reassess": "重新判定待确认的攻击",
-  "pending": "待确认"
+  "watch_poisoned_untilCured": "只有使用对应的解药或接受特定治疗才能解毒",
+  "watch_poisoned_untilLongRest": "使用对应的解药、接受特定治疗或完成长休后解除",
+  "long_rest_poisoned": "长休后生命值已完全恢复，中毒仍未解除（生命骰 {dice}/{maxDice}）。",
+  "pending": "待确认",
+  "settings.poison": "中毒持续规则"
 }

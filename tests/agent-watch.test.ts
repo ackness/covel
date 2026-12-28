@@ -1152,6 +1152,33 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
 const verdictReply = (verdicts: { id: string; choice: string | null; reason: string }[]) =>
   Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts } }] });
 
+test("remedies and rest act before the next check in the same passage, without moving that check past dusk", async () => {
+  const climb = { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } };
+  for (const kind of ["declared", "inferred", "rest"]) {
+    const h = await createPluginHarness({
+      "official.items": { start: [{ id: "dose", name: "Antidote", usable: true, ...(kind === "declared" && { effects: { clears: ["venom"] } }) }] },
+      "official.watch": { initial: [{ id: "venom", target: "player", state: "Poisoned", endWhen: "Antidote or short rest" }] },
+      "official.time": { clock: { parts: ["Day", "Dusk"] } },
+      "official.checks": { harder: [{ id: "dark", if: { elapsed: { min: 1 } }, reason: "Dusk" }] },
+    }, {
+      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.items", "official.checks", "official.combat-dnd"],
+      randoms: [...(kind === "rest" ? faces(8, 2) : []), ...faces(20, 12, 4)],
+      onModel: ({ messages, tools }) => {
+        if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
+        const prompt = messages.at(-1)!.text;
+        if (prompt.includes("check_edge")) return verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Poison" }]);
+        return verdictReply([{ id: "venom", choice: /Antidote|short rest/.test(prompt.split("[questions]")[0]!) ? "cleared" : "keep", reason: "Recovered" }]);
+      },
+    });
+    const action: { name: string; input: Json } = kind === "rest" ? { name: "encounter@1/rest", input: { kind: "short" } } : { name: "items@1/use", input: { id: "dose" } };
+    const turn = await h.turn("Recover and climb", "You recover, then grasp the rope.", action, climb);
+    assert.deepEqual(await listWatches(h.game), [], kind);
+    assert.deepEqual(h.queue, faces(20, 4), "roll once after recovery");
+    assert.match(JSON.stringify(turn.added), /"outcome":"success"/);
+    assert.equal(h.asked.filter(r => r.tools.includes("submit_verdicts")).length, kind === "declared" ? 0 : 1);
+  }
+});
+
 test("checks evaluate scoped player/scene/person watches, isolate hidden sheet values & persona names, and clear via items@1/use (incl. 16k about)", async () => {
   let checkJudgeCalls = 0;
   let reviewCalls = 0;

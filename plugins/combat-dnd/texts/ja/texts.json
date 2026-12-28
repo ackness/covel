@@ -61,5 +61,10 @@
   "watch_long_rest": "プレイヤーは大休憩を終え、HPが全快した。",
   "watch_long_rest_day": "プレイヤーは大休憩を終え、HPが全快して翌日へ進んだ。",
   "reassess": "未確定の攻撃判定を再試行",
-  "pending": "判定待ち"
+  "watch_poisoned_untilCured": "対応する解毒薬または専用の治療でのみ解除",
+  "watch_poisoned_untilLongRest": "対応する解毒薬、専用の治療、または大休憩で解除",
+  "long_rest_poisoned": "大休憩で HP が全回復しました。毒は残っています（ヒット・ダイス {dice}/{maxDice}）。",
+  "pending": "判定待ち",
+  "encounter@1/rest": "短い休憩または長い休憩を終えたら、その後の判定や戦闘より先に呼んでください。回復と時間経過は世界のルールに従います。同じ時間を二重に進めないでください。",
+  "settings.poison": "毒の持続条件"
 }
