@@ -10,7 +10,7 @@
 
 [![Covel 演示：挑选世界、推进回合，并在阅读与舞台模式间切换](docs/images/demo.gif)](https://covel.cc/)
 
-**[▶ 在 covel.cc 观看完整演示](https://covel.cc/)** · **[🎮 在 demo.covel.cc 浏览器直接体验](https://demo.covel.cc/)** · **[⬇ 下载桌面版](https://github.com/ackness/covel/releases)** · **[📖 作者与扩展文档](docs/authors.md)**
+**[▶ 在 covel.cc 观看完整演示](https://covel.cc/)** · **[🎮 在 demo.covel.cc 浏览器直接体验](https://demo.covel.cc/)** · **[⬇ 下载桌面版](https://github.com/ackness/covel/releases)** · **[📖 文档中心](docs/start/quickstart.md)**
 
 Covel 把极简内核、可替换插件与开箱即用的互动界面结合在一起，既能玩跑团地城、暗黑探案与视觉小说，也方便自己搭建新世界、主题和玩法规则。支持桌面端、网页端、命令行与 Docker，自带模型即可在本地游玩。
 
@@ -84,9 +84,13 @@ docker run --rm -p 127.0.0.1:3300:3300 -e COVEL_PUBLIC_MODEL_ORIGINS=default cov
 ## 创作与扩展
 
 - **创作工坊（Pack Studio）** —— 从首页进入工坊，通过对话创作、实时预览并保存世界包、主题包与插件。
-- **[世界与插件创作指南](docs/authors.md)** —— 从 [`templates/world/`](templates/world/) 或 [`templates/plugin/`](templates/plugin/) 起步。
-- **[主题包与安全模式](docs/themes.md)** —— 用纯 CSS 和 JSON 定制深浅双色外观。
-- **[更新日志与更新源说明](docs/updates.md)** —— 通过 GitHub Releases 或自定义 CDN / Cloudflare R2 分发增量更新。
+- **[快速开始与玩法指南](docs/start/quickstart.md)** —— 核心概念、[8 套预设与 5 种叙述者](docs/start/gameplay.md)，以及完整机制分册（[数值/剧情/时间](docs/mechanics/state-and-plot.md)、[检定/战斗](docs/mechanics/checks-and-combat.md)、[物品/图鉴/关系](docs/mechanics/world-systems.md)、[场景/配乐/媒体](docs/mechanics/stage-and-media.md)、[语义代理/自主角色](docs/mechanics/agents-and-actors.md)）。
+- **[世界包创作指南](docs/authors.md)** —— `world.json` 字段、多语言拆分、扩展包、防剧透与 [`templates/world/`](templates/world/)。
+- **[沙箱插件开发](docs/plugins.md)** —— 从 [`templates/plugin/`](templates/plugin/) 起步，覆盖契约、视图、`form` 表单块与 QuickJS 沙箱。
+- **[主题包与安全模式](docs/themes.md)** —— 用纯 CSS、声明式控件与 `data-slot` 钩子定制深浅双色外观。
+- **[安装与创作资源包](docs/packs.md)** —— 创作工坊、对话生成世界、世界编辑器与社区目录规范。
+- **[插件与 CLI 参考](docs/reference/plugins.md)** —— 全部 35 个官方插件、三方可见性矩阵，以及 [CLI、模型与存档](docs/reference/cli-and-models.md)。
+- **[部署与更新源](docs/deployment.md)** —— Docker、PostgreSQL、Render Blueprint 与[更新日志/更新源说明](docs/updates.md)。
 - **官方社区目录** —— 浏览或投稿资源包：[covel-plugins](https://github.com/covel-ai/covel-plugins) · [covel-worlds](https://github.com/covel-ai/covel-worlds)。
 
 架构设计、接口规范与工程实践见 [dev/design.md](dev/design.md)、[dev/spec.md](dev/spec.md) 与 [dev/practices.md](dev/practices.md)。

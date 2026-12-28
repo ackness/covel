@@ -10,7 +10,7 @@
 
 [![Covel demo — pick a world, play a turn, and switch between Read and Stage views](docs/images/demo.en.gif)](https://covel.cc/)
 
-**[▶ Watch the full demo at covel.cc](https://covel.cc/)** · **[🎮 Play in your browser at demo.covel.cc](https://demo.covel.cc/)** · **[⬇ Desktop Releases](https://github.com/ackness/covel/releases)** · **[📖 Documentation](docs/authors.md)**
+**[▶ Watch the full demo at covel.cc](https://covel.cc/)** · **[🎮 Play in your browser at demo.covel.cc](https://demo.covel.cc/)** · **[⬇ Desktop Releases](https://github.com/ackness/covel/releases)** · **[📖 Documentation](docs/start/quickstart.md)**
 
 Covel combines a tiny, replaceable-plugin kernel with a full interactive studio for AI-driven RPGs, visual novels, and tabletop adventures. Play locally on desktop, web, or terminal, bring your own models, and shape every world's rules, visuals, and cast without touching framework code.
 
@@ -84,9 +84,13 @@ Once open, play immediately in demo mode or configure your provider in **Setting
 ## Create & extend
 
 - **Pack Studio** — open Studio from the home screen to author worlds, themes, and plugins interactively with live preview and validation.
-- **[World & Plugin Authoring Guide](docs/authors.md)** — start from [`templates/world/`](templates/world/) or [`templates/plugin/`](templates/plugin/).
-- **[Theme Packs & Safe Mode](docs/themes.md)** — design custom dual-mode visual skins with pure CSS and JSON.
-- **[Release Notes & Update Sources](docs/updates.md)** — host incremental runtime updates on GitHub Releases or your own CDN / Cloudflare R2.
+- **[Quick Start & Gameplay](docs/start/quickstart.md)** — core concepts, [8 presets & 5 narrators](docs/start/gameplay.md), and mechanics guides ([sheet/plot/time](docs/mechanics/state-and-plot.md), [checks/combat](docs/mechanics/checks-and-combat.md), [items/lore/relations](docs/mechanics/world-systems.md), [scene/music/media](docs/mechanics/stage-and-media.md), [agents/watch/actors](docs/mechanics/agents-and-actors.md)).
+- **[World Pack Guide](docs/authors.md)** — manifest fields, localization, extensions, secrets, and [`templates/world/`](templates/world/).
+- **[Sandboxed Plugins](docs/plugins.md)** — build TypeScript rule plugins from [`templates/plugin/`](templates/plugin/), views, `form` blocks, and QuickJS isolation.
+- **[Theme Packs & Safe Mode](docs/themes.md)** — design dual-mode skins with pure CSS, declarative settings, and `data-slot` hooks.
+- **[Installing & Authoring Packs](docs/packs.md)** — Pack Studio, conversational world creation, World Editor, and community catalogs.
+- **[Plugin & CLI Reference](docs/reference/plugins.md)** — all 35 official plugins, visibility matrix, [CLI flags, models & saves](docs/reference/cli-and-models.md).
+- **[Deployment & Updates](docs/deployment.md)** — Docker, PostgreSQL, Render Blueprint, and [release notes / update sources](docs/updates.md).
 - **Community directories** — browse or publish packs at [covel-plugins](https://github.com/covel-ai/covel-plugins) and [covel-worlds](https://github.com/covel-ai/covel-worlds).
 
 Architecture and contributor notes live in [dev/design.md](dev/design.md), [dev/spec.md](dev/spec.md), and [dev/practices.md](dev/practices.md).

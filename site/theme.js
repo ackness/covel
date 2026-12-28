@@ -2,7 +2,7 @@
   const root = document.documentElement;
   root.classList.add("js");
   try {
-    const saved = localStorage.getItem("covel-docs-mode");
+    const saved = localStorage.getItem("covel-docs-mode") || localStorage.getItem("covel-site:theme");
     if (saved === "light" || saved === "dark") root.dataset.mode = saved;
   } catch {}
 
@@ -18,7 +18,10 @@
       modeBtn.addEventListener("click", () => {
         const next = root.dataset.mode === "light" ? "dark" : "light";
         root.dataset.mode = next;
-        try { localStorage.setItem("covel-docs-mode", next); } catch {}
+        try {
+          localStorage.setItem("covel-docs-mode", next);
+          localStorage.setItem("covel-site:theme", next);
+        } catch {}
         syncMode();
       });
     }

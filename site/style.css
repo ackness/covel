@@ -22,64 +22,80 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Fraunces";
+  src: url("./fonts/fraunces-latin-opsz-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Fraunces";
+  src: url("./fonts/fraunces-latin-opsz-italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
-  --bg: #0a0e14;
-  --surface: #121821;
-  --raised: #19212d;
-  --hover: #222b38;
-  --header-bg: rgb(11 16 23 / 0.86);
-  --text: #eef2f6;
-  --text-secondary: #c4cfdc;
-  --muted: #95a4b5;
-  --line: #1f2733;
-  --line-strong: #58677e;
-  --accent: #9b87f5;
-  --accent-hover: #ad9cf8;
-  --on-accent: #0b0f15;
-  --accent-soft: rgb(155 135 245 / 0.16);
-  --accent-ink: #cfc4ff;
-  --danger-soft: rgb(240 114 108 / 0.14);
-  --danger-ink: #f7a6a1;
-  --code-bg: #0f151f;
-  --card-shadow: 0 0 0 1px rgb(255 255 255 / 0.08);
-  --frame-shadow: 0 0 0 1px rgb(255 255 255 / 0.09);
+  --bg: oklch(15% 0.012 255);
+  --surface: oklch(18% 0.013 255);
+  --raised: oklch(19% 0.014 255);
+  --hover: oklch(23% 0.016 255);
+  --header-bg: oklch(15% 0.012 255 / 0.84);
+  --text: oklch(95% 0.01 85);
+  --text-secondary: oklch(84% 0.012 255);
+  --muted: oklch(72% 0.015 255);
+  --line: oklch(95% 0.01 85 / 0.1);
+  --line-strong: oklch(95% 0.01 85 / 0.24);
+  --accent: oklch(83% 0.09 200);
+  --accent-hover: oklch(88% 0.08 200);
+  --on-accent: oklch(18% 0.02 230);
+  --accent-soft: oklch(70% 0.12 205 / 0.16);
+  --accent-ink: oklch(86% 0.08 200);
+  --ember: oklch(76% 0.14 55);
+  --danger-soft: oklch(65% 0.18 25 / 0.16);
+  --danger-ink: oklch(82% 0.11 25);
+  --code-bg: oklch(13% 0.012 255);
+  --card-shadow: 0 0 0 1px oklch(95% 0.01 85 / 0.09);
+  --frame-shadow: 0 0 0 1px oklch(95% 0.01 85 / 0.1);
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
   --sans: "Geist", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
-  --serif: "Newsreader", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+  --serif: "Fraunces", "Newsreader", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 html[data-mode="light"] {
   color-scheme: light;
-  --bg: #f6f7f8;
-  --surface: #ffffff;
-  --raised: #edf0f4;
-  --hover: #e4e8f0;
-  --header-bg: rgb(246 247 248 / 0.88);
-  --text: #141922;
-  --text-secondary: #374151;
-  --muted: #556070;
-  --line: #dde1e8;
-  --line-strong: #7f8a9c;
-  --accent: #5946c8;
-  --accent-hover: #4938b5;
-  --on-accent: #ffffff;
-  --accent-soft: #eeebfc;
-  --accent-ink: #4332a8;
-  --danger-soft: #fdeceb;
-  --danger-ink: #9c2520;
-  --code-bg: #eff2f6;
+  --bg: oklch(98% 0.008 85);
+  --surface: oklch(96% 0.01 85);
+  --raised: oklch(100% 0 0);
+  --hover: oklch(94% 0.01 85);
+  --header-bg: oklch(98% 0.008 85 / 0.88);
+  --text: oklch(22% 0.015 260);
+  --text-secondary: oklch(32% 0.015 260);
+  --muted: oklch(48% 0.015 260);
+  --line: oklch(22% 0.015 260 / 0.12);
+  --line-strong: oklch(22% 0.015 260 / 0.28);
+  --accent: oklch(46% 0.11 205);
+  --accent-hover: oklch(40% 0.11 205);
+  --on-accent: oklch(99% 0 0);
+  --accent-soft: oklch(52% 0.11 205 / 0.12);
+  --accent-ink: oklch(38% 0.1 205);
+  --ember: oklch(62% 0.16 45);
+  --danger-soft: oklch(60% 0.18 25 / 0.12);
+  --danger-ink: oklch(42% 0.16 25);
+  --code-bg: oklch(95% 0.01 85);
   --card-shadow:
-    0 0 0 1px rgb(20 25 34 / 0.07),
-    0 1px 2px rgb(20 25 34 / 0.05),
-    0 4px 12px -2px rgb(20 25 34 / 0.04);
+    0 0 0 1px oklch(22% 0.015 260 / 0.08),
+    0 1px 2px oklch(22% 0.015 260 / 0.04);
   --frame-shadow:
-    0 0 0 1px rgb(20 25 34 / 0.08),
-    0 2px 6px rgb(20 25 34 / 0.06),
-    0 10px 24px -6px rgb(20 25 34 / 0.08);
+    0 0 0 1px oklch(22% 0.015 260 / 0.09),
+    0 4px 16px -4px oklch(22% 0.015 260 / 0.07);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -209,9 +225,9 @@ html:not(.js) .mode-toggle { display: none; }
 }
 
 .nav-group, .toc-title {
-  margin: 1.25rem 0 0.4rem;
+  margin: 1rem 0 0.25rem;
   padding: 0 0.65rem;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 600;
   color: var(--muted);
 }
@@ -222,10 +238,11 @@ html:not(.js) .mode-toggle { display: none; }
   align-items: center;
   justify-content: space-between;
   gap: 0.4rem;
-  padding: 0.4rem 0.65rem;
+  padding: 0.3rem 0.65rem;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  font-size: 0.92rem;
+  font-size: 0.88rem;
+  line-height: 1.35;
   transition: background-color 140ms ease-out, color 140ms ease-out;
 }
 .sidebar a:hover { background: var(--raised); color: var(--text); text-decoration: none; }
