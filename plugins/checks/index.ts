@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, kernel, toFailure, view, type BlockInput, type Ctx, type Text } from "#kernel";
+import { agent, clipText, MAX_CONTEXT, MAX_QUESTION } from "#contracts/agent";
 import { check } from "#contracts/check";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 import { modifiers } from "#contracts/modifiers";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
+import { formatWatchLine, watch } from "#contracts/watch";
 import { DEFAULT_SYSTEM, DIFFICULTIES, parseDice, resolveCheck, rollDice, stepDifficulty, systemSchema, type CheckSystem, type Difficulty, type Edge, type Outcome } from "./rules.ts";
 
 const SKIP = new Set(["not_found", "not_allowed", "invalid_input"]);
@@ -50,7 +52,7 @@ const logEntrySchema = z.discriminatedUnion("entry", [
   z.strictObject({ entry: z.literal("check"), by: z.enum(["player", "check"]), what: z.string(), kind: z.string(), difficulty: z.enum(DIFFICULTIES), outcome: z.enum(OUTCOMES), dice: z.string(), target: z.int(), cost: z.string().optional() }),
 ]);
 
-const uses = { kernel, values: every(values), sheet: every(sheet), items: every(items), modifiers: every(modifiers) };
+const uses = { kernel, values: every(values), sheet: every(sheet), items: every(items), modifiers: every(modifiers), agents: every(agent), watches: every(watch) };
 /** A reported result never leads to another roll. */
 const state = { open: z.boolean().default(false), log: appendOnly(logEntrySchema) };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
@@ -126,10 +128,45 @@ const targetText = (system: CheckSystem, needed: number): Text =>
 
 type CheckArgs = { what: string; difficulty: Difficulty; kind: string; person: string; edge: Edge; helps: string; hinders: string };
 
-async function runCheck({ what, difficulty, kind, person, edge, helps, hinders }: CheckArgs, ctx: C) {
+const mergeReason = (base: string, extra: string) =>
+  !base ? extra : !extra || base.toLowerCase().includes(extra.toLowerCase()) ? base : `${base}; ${extra}`;
+
+async function evaluateWatchEdge(
+  ctx: C,
+  args: CheckArgs,
+  system: CheckSystem,
+): Promise<{ edge: "advantage" | "disadvantage"; reason: string } | undefined> {
+  const [watchSvc, evaluator] = [ctx.use.watches[0], ctx.use.agents[0]];
+  const edgeEnabled = system.kind === "pool" ? system.edge !== "off" : system.edge;
+  if (!watchSvc || !evaluator || !edgeEnabled) return undefined;
+  const rel = await watchSvc.list({ scope: "player", ...(args.person ? { extra: [args.person] } : {}) });
+  if (rel.length === 0) return undefined;
+  const lines = rel.map(formatWatchLine);
+  const [verdict] = await evaluator.judge({
+    role: ctx.t("watch_role"),
+    evidence: {
+      state: { check: { what: args.what, kind: args.kind, difficulty: args.difficulty, person: args.person }, activeStates: lines },
+      context: clipText(lines.join("\n"), MAX_CONTEXT),
+    },
+    questions: [{
+      id: "check_edge",
+      question: clipText(ctx.t("watch_edge_q", { what: clipText(args.what, 80), kind: args.kind || "-" }), MAX_QUESTION),
+      choices: ["normal", "advantage", "disadvantage"],
+    }],
+    purpose: "judge",
+  });
+  if (verdict?.choice !== "advantage" && verdict?.choice !== "disadvantage") return undefined;
+  return { edge: verdict.choice, reason: verdict.reason || clipText(rel.map((r) => r.state).join("; "), 120) };
+}
+
+async function runCheck(args: CheckArgs, ctx: C) {
+  const { what, difficulty, kind, person, edge, helps, hinders } = args;
   const system = ctx.settings.system ?? DEFAULT_SYSTEM;
-  const raised = await activeHarder(ctx, kind);
-  const mods = (await Promise.all(ctx.use.modifiers.map((m) => m.forCheck({ kind, what, person, system: system.kind })))).flat();
+  const [raised, mods] = await Promise.all([
+    activeHarder(ctx, kind),
+    Promise.all(ctx.use.modifiers.map((m) => m.forCheck({ kind, what, person, system: system.kind }))).then((xs) => xs.flat()),
+  ]);
+  const watchEffect = await evaluateWatchEdge(ctx, args, system);
   const modRating = mods.findLast((m) => m.rating !== undefined)?.rating;
   const modBonus = mods.reduce((sum, m) => sum + (m.bonus ?? 0), 0);
   const baseRating = system.kind === "percentile" ? system.base : system.kind === "pool" ? system.dice : 0;
@@ -138,7 +175,9 @@ async function runCheck({ what, difficulty, kind, person, edge, helps, hinders }
   const effective = stepDifficulty(difficulty, extraSteps);
   const reasons = [...raised.map((rule) => rule.reason), ...mods.filter((m) => (m.steps ?? 0) > 0).map((m) => m.reason)];
   const modReasons = mods.filter((m) => m.rating !== undefined || m.bonus !== undefined).map((m) => m.reason);
-  const [adv, dis] = [Boolean(helps) || edge === "advantage", Boolean(hinders) || edge === "disadvantage"];
+  const helpsText = watchEffect?.edge === "advantage" ? mergeReason(helps, watchEffect.reason) : helps;
+  const hindersText = watchEffect?.edge === "disadvantage" ? mergeReason(hinders, watchEffect.reason) : hinders;
+  const [adv, dis] = [Boolean(helpsText) || edge === "advantage", Boolean(hindersText) || edge === "disadvantage"];
   const netEdge = adv === dis ? "none" : adv ? "advantage" : "disadvantage";
   const result = resolveCheck(system, difficulty, effective, netEdge, ctx.random, rating);
   const settled = await settleCost(ctx, kind, difficulty, result.outcome);
@@ -149,10 +188,10 @@ async function runCheck({ what, difficulty, kind, person, edge, helps, hinders }
     row(difficulty, targetText(system, result.baseTarget)),
     ...(isHarder ? [row("harder", targetText(system, result.target), { reason: reasons.join(", ") })] : []),
     ...(modReasons.length > 0 ? [row("modifier", modReasons.join(", "))] : []),
-    ...(helps ? [row("helps", hint, { helps })] : []),
-    ...(hinders ? [row("hinders", hint, { hinders })] : []),
-    ...(!helps && edge === "advantage" ? [row("advantage", hint)] : []),
-    ...(!hinders && edge === "disadvantage" ? [row("disadvantage", hint)] : []),
+    ...(helpsText ? [row("helps", hint, { helps: helpsText })] : []),
+    ...(hindersText ? [row("hinders", hint, { hinders: hindersText })] : []),
+    ...(!helpsText && edge === "advantage" ? [row("advantage", hint)] : []),
+    ...(!hindersText && edge === "disadvantage" ? [row("disadvantage", hint)] : []),
     result.hits !== undefined
       ? row("rolled_pool", { key: result.outcome }, { dice: result.diceText, hits: result.hits })
       : row("rolled", { key: result.outcome }, { dice: result.diceText }),
@@ -163,7 +202,7 @@ async function runCheck({ what, difficulty, kind, person, edge, helps, hinders }
     entry: "check", by: "check", what, kind, difficulty: effective, outcome: result.outcome,
     dice: result.diceText, target: result.target, ...(settled && { cost: settled.text }),
   });
-  return { result, settled, reasons, modReasons, isHarder };
+  return { result, settled, reasons, modReasons, isHarder, watchReason: watchEffect?.reason };
 }
 
 /** Dice for what may fail. The difficulty is set before the roll, so no model decides how it goes. */
@@ -189,12 +228,12 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
     async attempt(input, ctx) {
       if (!(await ctx.state.get("open"))) throw fail("not_allowed", "Only what the player tries is rolled for, once");
       await ctx.state.set("open", false);
-      const { result, settled, reasons, modReasons, isHarder } = await runCheck(input, ctx);
+      const { result, settled, reasons, modReasons, isHarder, watchReason } = await runCheck(input, ctx);
       await ctx.use.kernel.handoff({
         data: {
           reason: "check", tried: input.what, outcome: result.outcome,
           ...(input.kind && { kind: input.kind }), ...(modReasons.length > 0 && { modifiers: modReasons }),
-          ...(isHarder && { harder: reasons }), ...(settled && { cost: settled.text }),
+          ...(isHarder && { harder: reasons }), ...(watchReason && { activeState: watchReason }), ...(settled && { cost: settled.text }),
         },
       });
       return null;
