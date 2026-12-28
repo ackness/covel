@@ -14,6 +14,8 @@ const MIME: Record<string, string> = {
   ".webp": "image/webp",
   ".svg": "image/svg+xml",
   ".gif": "image/gif",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
 };
 
 export type PreviewServerOptions = {
@@ -49,7 +51,7 @@ export function createPreviewServer(rootDir: string, options: PreviewServerOptio
         .writeHead(200, {
           "content-type": MIME[extname(target)] ?? "application/octet-stream",
           "cache-control": "no-cache",
-          "content-security-policy": "default-src 'self'",
+          "content-security-policy": "default-src 'self'; img-src 'self' https://img.shields.io; connect-src 'self' https://api.github.com",
         })
         .end(content);
     } catch (error) {
