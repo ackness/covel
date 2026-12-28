@@ -21,9 +21,9 @@
     "dist:linux": "pnpm run build && pnpm run stage && electron-builder --linux dir --publish=never"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "electron": "45.7.0",
+    "@types/node": "^26.6.12",
+    "electron": "45.8.2",
     "electron-builder": "26.18.1",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }

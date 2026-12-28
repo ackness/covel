@@ -3,7 +3,7 @@
   "version": "0.1.0-rc1",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.23.0",
+  "packageManager": "pnpm@12.30.1",
   "engines": {
     "node": ">=26"
   },
@@ -23,20 +23,20 @@
     "test:browser": "node --test --test-reporter=dot --test-timeout=60000 \"tests/browser/**/*.spec.ts\""
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.125",
-    "@ai-sdk/google": "^4.0.145",
-    "@ai-sdk/openai": "^4.0.140",
-    "@ai-sdk/openai-compatible": "^3.0.0",
-    "ai": "^7.1.0",
-    "intl-messageformat": "^12.2.1",
+    "@ai-sdk/anthropic": "^4.0.126",
+    "@ai-sdk/google": "^4.0.147",
+    "@ai-sdk/openai": "^4.0.142",
+    "@ai-sdk/openai-compatible": "^3.0.110",
+    "ai": "^7.1.16",
+    "intl-messageformat": "^13.0.0",
     "pg": "^8.23.1",
     "quickjs-wasi": "3.10.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
-    "playwright": "1.66.0",
-    "typescript": "^7.0.2"
+    "playwright": "1.66.1",
+    "typescript": "^7.1.2"
   }
 }

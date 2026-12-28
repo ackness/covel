@@ -2,13 +2,13 @@
 
 FROM node:26-slim AS deps
 WORKDIR /app
-RUN npm install -g pnpm@12.23.0
+RUN npm install -g pnpm@12.30.1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts
 
 FROM node:26-slim AS ui
 WORKDIR /app
-RUN npm install -g pnpm@12.23.0
+RUN npm install -g pnpm@12.30.1
 COPY web-ui/package.json web-ui/pnpm-lock.yaml web-ui/pnpm-workspace.yaml ./web-ui/
 RUN pnpm --dir web-ui install --frozen-lockfile --ignore-scripts
 COPY kernel ./kernel
