@@ -5,8 +5,8 @@ export const limit = {
 };
 
 // Charge time in the VM, excluding waits for other calls and the host.
-export function turnBudget(remaining = limit.computation) {
-  const started = performance.now(), deadline = started + Math.min(limit.cpu, remaining);
+export function turnBudget(remaining = limit.computation, cap = limit.cpu) {
+  const started = performance.now(), deadline = started + Math.min(cap, remaining);
   return { expired: () => performance.now() >= deadline, left: () => remaining - (performance.now() - started) };
 }
 

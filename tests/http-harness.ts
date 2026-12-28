@@ -72,9 +72,9 @@ export async function startMockHttp(
     for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
     try {
       await handler(req, res, Buffer.concat(chunks));
-    } catch (err) {
+    } catch {
       if (!res.headersSent) res.writeHead(500);
-      res.end(String(err));
+      res.end("Internal Server Error");
     }
   }));
   return { server, port, url: `http://127.0.0.1:${port}` };
