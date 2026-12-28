@@ -14,6 +14,7 @@ export const DEFAULT_TRUSTED_SOURCES = ["github:covel-ai/*", "https://api.covel.
 
 const GH_CDN_HOSTS = new Set(["objects.githubusercontent.com", "release-assets.githubusercontent.com"]);
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024;
+const MAX_CATALOG_PAGES = 20;
 const SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const GH_PART_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
 const GH_REF_RE = /^[a-zA-Z0-9._/-]{1,120}$/;
@@ -39,7 +40,7 @@ const installedRecordSchema = z.object({
 export type PackSource = z.infer<typeof sourceSchema>;
 export type InstalledPackRecord = z.infer<typeof installedRecordSchema>;
 export type CatalogPackEntry = {
-  id: string; title: string; summary: string; version?: string; kind?: string; installable: boolean;
+  id: string; key?: string; title: string; summary: string; version?: string; kind?: string; installable: boolean;
   archiveUrl?: string; github?: string; ref?: string; subpath?: string; sha256?: string;
 };
 export type PreparedPack = {
@@ -300,35 +301,46 @@ async function safeFetchBytes(startUrl: string, options: { fetch?: typeof fetch;
   throw fail("unavailable", "Too many redirects");
 }
 
-/** Fetches and normalizes a Covel catalog JSON from a trusted catalog origin. */
+/** Fetches and normalizes a Covel catalog JSON from a trusted catalog origin (following bounded nextCursor pages). */
 export async function fetchCatalog(catalogUrl: string, gamesPath?: string, options: { fetch?: typeof fetch } = {}): Promise<CatalogPackEntry[]> {
   const parsedUrl = isTrustedOrigin(catalogUrl, readTrustedSources(gamesPath).all);
-  const raw = await safeFetchBytes(parsedUrl.href, { fetch: options.fetch, maxBytes: MAX_CATALOG_BYTES, allowRedirect: (n) => n.origin === parsedUrl.origin });
-  let json: unknown;
-  try { json = JSON.parse(raw.toString("utf8")); } catch { throw fail("invalid_input", "Catalog response is not valid JSON"); }
-  const obj = json && typeof json === "object" ? (json as Record<string, unknown>) : null;
-  const list = Array.isArray(json) ? json : Array.isArray(obj?.entries) ? obj.entries : Array.isArray(obj?.packs) ? obj.packs : null;
-  if (!list) throw fail("invalid_input", "Catalog JSON must contain entries or packs");
-  return list.flatMap((item): CatalogPackEntry[] => {
-    if (!item || typeof item !== "object") return [];
-    const r = item as Record<string, unknown>;
-    const pickStr = (...keys: string[]) => keys.map((k) => r[k]).find((v): v is string => typeof v === "string");
-    const id = pickStr("id", "key", "slug");
-    if (!id) return [];
-    const title = pickStr("title", "name") ?? (r.title && typeof r.title === "object" ? (pick(r.title as Record<string, string>, "en") ?? id) : id);
-    const rawSha = r.sha256 ?? r.zipSha256;
-    if (rawSha !== undefined && rawSha !== null && rawSha !== "" && (typeof rawSha !== "string" || !SHA256_RE.test(rawSha)))
-      throw fail("invalid_input", "Malformed checksum in catalog entry");
-    const sha = typeof rawSha === "string" && rawSha ? rawSha.toLowerCase() : undefined;
-    const archiveUrl = pickStr("archiveUrl", "downloadUrl", "url"), github = pickStr("github", "repo");
-    return [{
-      id, title, summary: pickStr("summary", "description") ?? "", installable: Boolean(archiveUrl || github),
-      ...(pickStr("version") ? { version: pickStr("version") } : {}), ...(pickStr("kind") ? { kind: pickStr("kind") } : {}),
-      ...(archiveUrl ? { archiveUrl } : {}), ...(github ? { github } : {}),
-      ...(pickStr("ref") ? { ref: pickStr("ref") } : {}), ...(pickStr("path", "subpath") ? { subpath: pickStr("path", "subpath") } : {}),
-      ...(sha ? { sha256: sha } : {}),
-    }];
-  });
+  const out: CatalogPackEntry[] = [], seenCursors = new Set<string>();
+  let nextUrl: URL | null = parsedUrl;
+  for (let page = 0; nextUrl; page++) {
+    const raw = await safeFetchBytes(nextUrl.href, { fetch: options.fetch, maxBytes: MAX_CATALOG_BYTES, allowRedirect: (n) => n.origin === parsedUrl.origin });
+    let json: unknown;
+    try { json = JSON.parse(raw.toString("utf8")); } catch { throw fail("invalid_input", "Catalog response is not valid JSON"); }
+    const obj = json && typeof json === "object" ? (json as Record<string, unknown>) : null;
+    const list = Array.isArray(json) ? json : Array.isArray(obj?.entries) ? obj.entries : Array.isArray(obj?.packs) ? obj.packs : Array.isArray(obj?.items) ? obj.items : null;
+    if (!list) throw fail("invalid_input", "Catalog JSON must contain entries, packs, or items");
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const r = item as Record<string, unknown>;
+      const pickStr = (...keys: string[]) => keys.map((k) => r[k]).find((v): v is string => typeof v === "string");
+      const id = pickStr("id", "key", "slug"), key = pickStr("key");
+      if (!id) continue;
+      const title = pickStr("title", "name") ?? (r.title && typeof r.title === "object" ? (pick(r.title as Record<string, string>, "en") ?? id) : id);
+      const rawSha = r.sha256 ?? r.zipSha256;
+      if (rawSha !== undefined && rawSha !== null && rawSha !== "" && (typeof rawSha !== "string" || !SHA256_RE.test(rawSha)))
+        throw fail("invalid_input", "Malformed checksum in catalog entry");
+      const sha = typeof rawSha === "string" && rawSha ? rawSha.toLowerCase() : undefined;
+      const archiveUrl = pickStr("archiveUrl", "downloadUrl", "url"), github = pickStr("github", "repo");
+      out.push({
+        id, ...(key ? { key } : {}), title, summary: pickStr("summary", "description") ?? "", installable: Boolean(archiveUrl || github),
+        ...(pickStr("version") ? { version: pickStr("version") } : {}), ...(pickStr("kind") ? { kind: pickStr("kind") } : {}),
+        ...(archiveUrl ? { archiveUrl } : {}), ...(github ? { github } : {}),
+        ...(pickStr("ref") ? { ref: pickStr("ref") } : {}), ...(pickStr("path", "subpath") ? { subpath: pickStr("path", "subpath") } : {}),
+        ...(sha ? { sha256: sha } : {}),
+      });
+    }
+    const cursor = Array.isArray(obj?.items) && typeof obj.nextCursor === "string" && obj.nextCursor ? obj.nextCursor : null;
+    if (!cursor) break;
+    if (seenCursors.has(cursor) || page + 1 >= MAX_CATALOG_PAGES) throw fail("pack_too_large", "Catalog pagination exceeds limit");
+    seenCursors.add(cursor);
+    nextUrl = new URL(parsedUrl.href);
+    nextUrl.searchParams.set("cursor", cursor);
+  }
+  return out;
 }
 
 function isV1PackDir(dir: string): boolean {
@@ -606,8 +618,12 @@ export async function downloadGitHubPack(opts: { spec: string; gamesPath: string
 
 export async function downloadCatalogPack(opts: { catalogUrl: string; entryId: string; gamesPath: string; slug?: string; replace?: boolean; expectedRecord?: InstalledPackRecord; fetch?: typeof fetch }): Promise<PreparedPack> {
   const sources = readTrustedSources(opts.gamesPath).all, catalog = isTrustedOrigin(opts.catalogUrl, sources);
-  const entry = (await fetchCatalog(catalog.href, opts.gamesPath, { fetch: opts.fetch })).find((e) => e.id === opts.entryId);
-  if (!entry) throw fail("not_found", `Catalog entry "${opts.entryId}" not found`);
+  const all = await fetchCatalog(catalog.href, opts.gamesPath, { fetch: opts.fetch });
+  const byKey = all.find((e) => e.key === opts.entryId);
+  const matches = byKey ? [byKey] : all.filter((e) => e.id === opts.entryId);
+  if (!matches.length) throw fail("not_found", `Catalog entry "${opts.entryId}" not found`);
+  if (matches.length > 1) throw fail("conflict", `Multiple catalog entries match "${opts.entryId}"; specify the unique entry key`);
+  const entry = matches[0]!;
   let zipBytes: Buffer, verify: (s: readonly string[]) => void, subpath = normalizeSubpath(entry.subpath), finalRef = entry.ref ? validateGitHubRef(entry.ref) : undefined;
   if (entry.archiveUrl) {
     const resolved = URL.parse(entry.archiveUrl, catalog);
@@ -630,7 +646,7 @@ export async function downloadCatalogPack(opts: { catalogUrl: string; entryId: s
   return {
     zipBytes, slug: opts.slug !== undefined ? requireSlug(opts.slug) : sanitizeSlug(entry.id),
     source: {
-      kind: "catalog", catalogUrl: catalog.href, entryId: entry.id,
+      kind: "catalog", catalogUrl: catalog.href, entryId: entry.key ?? entry.id,
       ...(entry.archiveUrl ? { archiveUrl: entry.archiveUrl } : {}), ...(entry.github ? { github: entry.github } : {}),
       ...(finalRef ? { ref: finalRef } : {}), ...(subpath ? { subpath } : {}), ...(entry.sha256 ? { sha256: entry.sha256 } : {}),
     },

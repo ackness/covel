@@ -1,7 +1,7 @@
 {
   "name": "covel-desktop",
-  "version": "0.1.0",
-  "covelMinShellVersion": "0.1.0",
+  "version": "0.1.0-rc1",
+  "covelMinShellVersion": "0.1.0-rc1",
   "private": true,
   "type": "module",
   "author": "Covel",

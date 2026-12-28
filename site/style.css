@@ -172,6 +172,17 @@ a:hover { text-decoration: underline; }
 .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre, .prose .table-wrap {
   margin: 0 0 1rem;
 }
+.prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.45rem;
+  vertical-align: middle;
+}
+.prose table img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+}
 .prose ul, .prose ol { padding-left: 1.4rem; }
 .prose li { margin-bottom: 0.35rem; }
 

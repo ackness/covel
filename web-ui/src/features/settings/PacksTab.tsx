@@ -113,13 +113,14 @@ export function PacksTab() {
 
   const installCatalogItem = (entry: CatalogPackView) => {
     if (!catalogUrl || !entry.installable) return;
-    setInstallingId(entry.id);
+    const refId = entry.key ?? entry.id;
+    setInstallingId(refId);
     void runBusy(async () => {
       try {
         const res = await postApi<PackMutation>(withLanguage("/packs/install", language), {
           kind: "catalog",
           catalogUrl,
-          entryId: entry.id,
+          entryId: refId,
         });
         if ("error" in res) {
           setStatusError(t(res.error.code));
@@ -254,21 +255,24 @@ export function PacksTab() {
 
           {catalogItems.length > 0 ? (
             <div className="space-y-2 border-t border-border pt-3">
-              {catalogItems.map((entry) => (
-                <div key={entry.id} className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border bg-secondary/40 px-3 py-2">
+              {catalogItems.map((entry) => {
+                const refId = entry.key ?? entry.id;
+                return (
+                <div key={refId} className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border bg-secondary/40 px-3 py-2">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium text-foreground">{entry.title}</div>
                     {entry.summary ? <p className="text-xs text-muted-foreground">{entry.summary}</p> : null}
                   </div>
                   {entry.installable ? (
-                    <Button variant="primary" size="xs" loading={installingId === entry.id} disabled={busy} onClick={() => installCatalogItem(entry)}>
+                    <Button variant="primary" size="xs" loading={installingId === refId} disabled={busy} onClick={() => installCatalogItem(entry)}>
                       {t("install")}
                     </Button>
                   ) : (
                     <Badge variant="warning">{t("pack_catalog_unsupported")}</Badge>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : null}
 

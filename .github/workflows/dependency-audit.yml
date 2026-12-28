@@ -39,3 +39,4 @@ jobs:
         run: |
           pnpm audit --audit-level=high
           pnpm --dir web-ui audit --audit-level=high
+          pnpm --dir desktop audit --audit-level=high

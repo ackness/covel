@@ -272,6 +272,27 @@ test("GitHub/catalog sources, checksums, redirects, subpaths, cross-source updat
       }));
       return;
     }
+    if (req.url?.startsWith("/v1-catalog.json")) {
+      const u = new URL(req.url, "http://127.0.0.1");
+      const cursor = u.searchParams.get("cursor");
+      if (!cursor) {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          items: [{ key: "github:1:worlds:package:shelf", id: "dup-pack", name: "Official Shelf", github: "covel-ai/demo", path: "shelf", ref: "main" }],
+          nextCursor: "page-2",
+        }));
+      } else if (cursor === "page-2") {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          items: [
+            { key: "github:2:worlds:package:shelf", id: "dup-pack", name: "Fork Shelf", github: "covel-ai/fork", path: "shelf", ref: "main" },
+            { key: "github:3:worlds:package:shelf", id: "page2-only", name: "Page 2 Shelf", github: "covel-ai/demo", path: "shelf", ref: "main" },
+          ],
+          nextCursor: null,
+        }));
+      } else {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [], nextCursor: cursor }));
+      }
+      return;
+    }
     if (req.url === "/bad-sha.json") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [{ id: "p", archiveUrl: "/p.zip", sha256: "not-hex" }] })); return; }
     if (req.url === "/packs/beacon.zip") { res.writeHead(200, { "content-type": "application/zip" }).end(servedZip); return; }
     res.writeHead(404).end();
@@ -304,6 +325,16 @@ test("GitHub/catalog sources, checksums, redirects, subpaths, cross-source updat
   assert.equal(catShelf.title, "Shelf v1");
   assert.equal((await updateInstalledPack({ slug: "shelf", packsDir, gamesPath, zipBytes: multiRepo("v3") })).title, "Shelf v3");
   await assert.rejects(() => installFromCatalog({ catalogUrl: `${cat.url}/catalog.json`, entryId: "badref", packsDir, gamesPath, fetch: repoFetch }), { code: "invalid_input" });
+  const v1Items = await fetchCatalog(`${cat.url}/v1-catalog.json?kind=worlds&limit=100`, gamesPath);
+  assert.equal(v1Items.length, 3);
+  assert.equal(v1Items[0]?.key, "github:1:worlds:package:shelf");
+  assert.equal(v1Items[2]?.id, "page2-only");
+  await assert.rejects(() => installFromCatalog({ catalogUrl: `${cat.url}/v1-catalog.json?kind=worlds&limit=100`, entryId: "dup-pack", packsDir, gamesPath, fetch: repoFetch }), { code: "conflict" });
+  const disambig = await installFromCatalog({ catalogUrl: `${cat.url}/v1-catalog.json?kind=worlds&limit=100`, entryId: "github:3:worlds:package:shelf", packsDir, gamesPath, fetch: repoFetch });
+  assert.equal(disambig.slug, "page2-only");
+  assert.equal(disambig.source.kind === "catalog" ? disambig.source.entryId : "", "github:3:worlds:package:shelf");
+  assert.equal((await updateInstalledPack({ slug: "page2-only", packsDir, gamesPath, fetch: repoFetch })).slug, "page2-only");
+  await assert.rejects(() => fetchCatalog(`${cat.url}/v1-catalog.json?cursor=loop`, gamesPath), { code: "pack_too_large" });
 
   // CLI subcommands (install with --subpath, update --zip, sources add/list/remove, remove) + Postgres state path precedence + symlinked sources.json.
   const z1 = join(root, "b1.zip"), z2 = join(root, "b2.zip");

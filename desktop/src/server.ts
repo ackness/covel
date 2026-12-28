@@ -87,6 +87,7 @@ export async function startCovelServer(options: StartServerOptions): Promise<Run
     COVEL_PASSWORD: token,
     COVEL_EXIT_ON_STDIN_EOF: "1",
   };
+  delete env.COVEL_HEALTH_FILE;
 
   const attempts = options.port ? 1 : 3;
   let child: ChildProcess | undefined;

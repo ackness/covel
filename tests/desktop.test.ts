@@ -927,6 +927,15 @@ test("Release notes validate translations, bound history and isolate channel fai
   assert.deepEqual(view.items[0]?.details, ["Themes"]);
   assert.equal(selectNotes(data.releases, "0.1.1", "0.1.1", "ja").items[0]?.summary, "Create");
 
+  const pkgVersion = (JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8")) as { version: string }).version;
+  const offlineSvc = createUpdateService({
+    build: { version: pkgVersion, repository: "https://github.com/ackness/covel" }, env: {},
+    getFetch: () => (() => { throw new Error("unexpected fetch"); }) as unknown as typeof fetch,
+  });
+  const bundledNotes = await offlineSvc.notes("ru");
+  assert.equal(bundledNotes.versions[0], pkgVersion);
+  assert.ok(bundledNotes.items.length >= 1);
+
   const urls: string[] = [];
   let asset: () => Response | Promise<Response> = () => Response.json(data);
   const service = createUpdateService({
@@ -945,7 +954,6 @@ test("Release notes validate translations, bound history and isolate channel fai
       return asset();
     }) as typeof fetch,
   });
-  assert.equal((await service.notes("ru")).versions[0], "0.1.0");
   assert.equal(urls.length, 0);
   await service.getStatus();
   assert.equal((await service.notes("ru")).total, 3);

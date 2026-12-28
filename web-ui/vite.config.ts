@@ -6,8 +6,8 @@ import { defineConfig } from "vite";
 const apiTarget = process.env.COVEL_API ?? "http://127.0.0.1:3300";
 const proxied = [
   "/start", "/healthz", "/games", "/restore", "/models", "/network",
-  "/permissions", "/packs", "/speech", "/image", "/debug", "/assets",
-  "/themes", "/worlds", "/icon.png",
+  "/permissions", "/packs", "/speech", "/transcribe", "/image", "/debug",
+  "/assets", "/themes", "/worlds", "/studio", "/update", "/icon.png",
 ];
 
 export default defineConfig({

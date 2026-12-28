@@ -1,10 +1,9 @@
 name: Check
 
 # The same command as before every commit, plus a short browser test.
-# Only pushes to `next`: the draft pull request shows the result of its newest commit.
 on:
   push:
-    branches: [next]
+    branches: [main, next]
   workflow_dispatch:
 
 permissions:

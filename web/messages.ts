@@ -76,6 +76,7 @@ export type InstalledPackView = {
 
 export type CatalogPackView = {
   id: string;
+  key?: string;
   title: string;
   summary: string;
   version?: string;

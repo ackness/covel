@@ -11,3 +11,43 @@ node_modules/
 # React web UI package build and dependencies
 /web-ui/dist/
 /web-ui/node_modules/
+# Local release assembly and test artifacts
+/release-electron/
+/release-staging/
+/playwright-report/
+/test-results/
+# OS / editor noise
+.DS_Store
+Thumbs.db
+# Local environment, keys, databases, and runtime state (never commit secrets)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite*
+.covel-bak-*
+.covel-tmp-*
+.games-backup-*.tmp
+.update-*.tmp
+/covel-data/
+*.jsonl
+*.summary.json
+*.log
+models.json
+keys.json
+*.keys.json
+network.json
+*.network.json
+network.keys.json
+*.network.keys.json
+trusted.json
+sources.json
+installed.json
+update.json
+ignored-update.json
