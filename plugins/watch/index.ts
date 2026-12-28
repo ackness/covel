@@ -297,7 +297,8 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       const existingMap = await records(ctx, true);
       const passage = ctx.caller === "model" ? passages.get(ctx.signal) : undefined;
       const active = input.id ? existingMap[input.id] : undefined;
-      const expired = input.id && !active ? passage?.expired.get(input.id) : undefined;
+      const changesDeadline = input.expiresAt !== undefined;
+      const expired = input.id && !active && changesDeadline ? passage?.expired.get(input.id) : undefined;
       const existing = expired && (await deadlineCheck(ctx))(expired) ? expired : active;
       if (ctx.caller === "model" && (input.managed || existing?.managed)) throw fail("not_allowed", "This state is managed by gameplay");
       const base = existing && (pendingUpdates.get(ctx.signal)?.get(existing.id) ?? existing);
@@ -312,7 +313,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       const impact = input.impact === undefined ? base?.impact : optStr(input.impact);
       const endWhen = input.endWhen === undefined ? base?.endWhen : optStr(input.endWhen);
       const managed = input.managed || existing?.managed;
-      const expiresAt = managed ? undefined : input.expiresAt === undefined ? base?.expiresAt : input.expiresAt;
+      const expiresAt = managed ? undefined : changesDeadline ? input.expiresAt : base?.expiresAt;
       const absentFrom = input.absentFrom ?? base?.absentFrom;
       const now = existing ? undefined : await ctx.use.time[0]?.now(null);
       const sinceTime = existing?.sinceTime ?? (now?.formatted && clipText(now.formatted, 120));
@@ -336,12 +337,13 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
           throw fail("conflict", `At most ${MAX_REVIEW_PER_CALL} ongoing state updates can be verified per turn`);
         }
         // A skip may come before or after this proposal, followed immediately by a check.
-        if (passage && existing.expiresAt && "elapsed" in existing.expiresAt && input.expiresAt !== undefined) {
+        if (passage && changesDeadline && existing.expiresAt && "elapsed" in existing.expiresAt) {
           const { changed } = await judgeRecords(ctx, passage, [existing], new Map([[id, record]]));
           if (changed[0]?.kind === "updated") passage.expired.delete(id);
           passage.verified++;
           map.delete(id);
-          markTouched(ctx, id);
+          // A later tool can still satisfy an independent endWhen, even after an extension.
+          if (changed.length && !record.endWhen) markTouched(ctx, id);
           return changed[0]?.record ?? existing;
         }
         map.set(id, record);

@@ -421,6 +421,61 @@ test("a skipped deadline affects a later check only when its extension is verifi
   }
 });
 
+test("reusing an expired id without a deadline starts a fresh condition before the next check", async () => {
+  const h = await createPluginHarness({
+    "official.watch": { initial: [{
+      id: "venom", target: "player", state: "Old poison", impact: "Blurred vision", endWhen: "Old antidote", expiresAt: { elapsed: 1 },
+    }] },
+  }, {
+    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.checks"],
+    randoms: faces(20, 15, 2),
+    onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
+      ? verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Fresh venom" }, { id: "venom", choice: "keep", reason: "Still sick" }]) : undefined,
+  });
+  const [original] = await listWatches(h.game);
+  const turn = await h.turn("Wait then climb", "The old poison wears off. A second snake bites you as you reach for the ladder.",
+    { name: "time@1/skip", input: { parts: 2 } },
+    { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Fresh venom" } },
+    { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
+  const [fresh] = await listWatches(h.game);
+  assert.equal(fresh?.state, "Fresh venom");
+  assert.ok(fresh && original && fresh.since > original.since);
+  assert.equal(fresh.expiresAt, undefined);
+  assert.equal(fresh.impact, undefined);
+  assert.equal(fresh.endWhen, undefined);
+  assert.match(JSON.stringify(turn.added), /"activeState":"Fresh venom"/);
+  assert.deepEqual(h.queue, []);
+});
+
+test("reviewing a clock extension never suppresses independent healing evidence later in the passage", async () => {
+  for (const choice of ["keep", null, "update"]) {
+    const hp: number[] = [];
+    const h = await createPluginHarness({
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 5, min: 0, max: 10, health: true, rule: "Health" }] },
+      "official.items": { start: [{ id: "tonic", name: "Tonic", effects: { heal: 5, clears: ["nausea"] } }] },
+      "official.watch": { initial: [
+        { id: "wound", target: "player", state: "Wounded", expiresAt: { elapsed: 5 }, endWhen: "HP is full" },
+        { id: "nausea", target: "player", state: "Nauseous" },
+      ] },
+    }, {
+      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.sheet", "official.items"],
+      onModel: ({ messages, tools }) => {
+        if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
+        const prompt = messages.at(-1)!.text;
+        const current = JSON.parse(prompt.split("[authoritative_state]\n")[1]!.split("\n")[0]!).current;
+        hp.push(current.values.hp);
+        const verdict = prompt.includes("[proposed_updates]") ? choice : current.values.hp === 10 ? "cleared" : "keep";
+        return verdictReply([{ id: "wound", choice: verdict, reason: "Checked HP" }]);
+      },
+    });
+    await h.turn("Take the tonic", "The doctor checks the injury. The tonic restores full health.",
+      { name: "watch@1/publish", input: { id: "wound", target: "player", state: "Wounded", expiresAt: { elapsed: 9 } } },
+      { name: "items@1/use", input: { id: "tonic" } });
+    assert.deepEqual(hp, [5, 10]);
+    assert.deepEqual(await listWatches(h.game), []);
+  }
+});
+
 test("a description change or already elapsed extension cannot defer expiry past the next check", async () => {
   for (const deadline of [1, 2]) {
     const h = await createPluginHarness({
