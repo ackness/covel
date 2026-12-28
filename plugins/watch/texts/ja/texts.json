@@ -18,5 +18,6 @@
   "absent_from": "不在の場所",
   "watch@1/publish.expiresAt": "期限の累計時間帯数（elapsed）または終了したプレイヤーターン数（turn）。null で期限を取り消します。",
   "watch@1/publish.absentFrom": "target には登場人物の正確な id を使い、その人物が出席できない場所の id を列挙します。[] で制限を解除します。",
+  "watch@1/publish.newOccurrence": "期限が切れた状態が再発し、同じ id を使う必要がある場合だけ true にします。別の新規記録では id を省略してください。説明の変更や期限の延長には使いません。",
   "watch@1/publish.managed": "この項目は省略してください。管理対象の記録はゲームプラグインだけが設定・変更できます。"
 }

@@ -51,9 +51,11 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 // Per-step in-flight tracking keyed by the kernel's unique per-step AbortSignal (zero Step.changes pollution, zero cross-game sharing).
 const dispatching = new WeakSet<AbortSignal>();
-const touchedInStep = new WeakMap<AbortSignal, Set<string>>();
-const pendingUpdates = new WeakMap<AbortSignal, Map<string, WatchRecord>>();
-const passages = new WeakMap<AbortSignal, ReturnType<typeof passageEvidence>>();
+type Passage = {
+  evidence?: ReviewInput; verified: number; touched: Set<string>;
+  pending: Map<string, WatchRecord>; expired: Map<string, WatchRecord>;
+};
+const passages = new WeakMap<AbortSignal, Passage>();
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const optStr = (v?: string) => (v && v.trim() ? v.trim() : undefined);
@@ -63,9 +65,10 @@ function assertNotDispatching(ctx: C): void {
   if (dispatching.has(ctx.signal)) throw fail("conflict", "Cannot modify watch records while signals@1/changed is dispatching");
 }
 
-function markTouched(ctx: C, id: string): void {
-  const touched = touchedInStep.get(ctx.signal) ?? new Set<string>();
-  touchedInStep.set(ctx.signal, touched.add(id));
+function passageFor(ctx: C): Passage {
+  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), pending: new Map(), expired: new Map() };
+  passages.set(ctx.signal, passage);
+  return passage;
 }
 
 async function notify(ctx: C, ev: WatchSignal): Promise<void> {
@@ -87,7 +90,7 @@ function passageEvidence({ before, news, story }: z.infer<typeof review.methods.
   const context = [
     before && `[before]\n${before}`, !input && news, story && `[narrator]\n${story}`,
   ].filter(Boolean).join("\n\n");
-  return { context, ...(input && { input }), expired: new Map<string, WatchRecord>(), verified: 0 };
+  return { context, ...(input && { input }) };
 }
 
 async function records(ctx: C, settle = false, reviewing?: ReadonlyMap<string, WatchRecord>) {
@@ -193,17 +196,12 @@ function buildReviewBatches(ordered: readonly WatchRecord[], staged?: ReadonlyMa
 
 type ReviewInput = z.input<typeof watch.methods.review.input>;
 
-async function runReview(
-  ctx: C,
-  input: ReviewInput,
-  skipIds?: ReadonlySet<string>,
-  staged?: ReadonlyMap<string, WatchRecord>,
-  stagedOnly = false,
-): Promise<{ checked: number; changed: WatchSignal[] }> {
+async function runReview(ctx: C, input: ReviewInput, passage?: Passage, stagedOnly = false) {
   if (input.auto && !ctx.settings.autoReview) return { checked: 0, changed: [] };
   assertNotDispatching(ctx);
+  const staged = passage?.pending;
   let all = (await readActive(ctx, true, staged)).filter(r => !r.managed && (
-    staged?.has(r.id) || (!stagedOnly && !skipIds?.has(r.id) && (!r.expiresAt || r.endWhen))
+    staged?.has(r.id) || (!stagedOnly && !passage?.touched.has(r.id) && (!r.expiresAt || r.endWhen))
   ));
   if (!ctx.use.agents.length || !all.length) return { checked: 0, changed: [] };
   const current = input.scope ? await snapshot(ctx) : undefined;
@@ -295,13 +293,15 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
     async publish(input, ctx) {
       assertNotDispatching(ctx);
       const existingMap = await records(ctx, true);
-      const passage = ctx.caller === "model" ? passages.get(ctx.signal) : undefined;
+      const passage = passageFor(ctx);
       const active = input.id ? existingMap[input.id] : undefined;
       const changesDeadline = input.expiresAt !== undefined;
-      const expired = input.id && !active && changesDeadline ? passage?.expired.get(input.id) : undefined;
+      if (active && input.newOccurrence) throw fail("conflict", "A new occurrence cannot replace an active watch");
+      const expired = input.id && !active && !input.newOccurrence && ctx.caller === "model" ? passage.expired.get(input.id) : undefined;
       const existing = expired && (await deadlineCheck(ctx))(expired) ? expired : active;
+      if (existing && !active && !changesDeadline) throw fail("not_found", "This watch expired before the edit. Only a distinct new occurrence can reuse its id without a deadline.");
       if (ctx.caller === "model" && (input.managed || existing?.managed)) throw fail("not_allowed", "This state is managed by gameplay");
-      const base = existing && (pendingUpdates.get(ctx.signal)?.get(existing.id) ?? existing);
+      const base = existing && (passage.pending.get(existing.id) ?? existing);
       if (ctx.caller === "model" && existing && !same(existing.target, input.target)) {
         throw fail("not_allowed", "Cannot retarget an existing ongoing state");
       }
@@ -325,36 +325,34 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       if (expiresAt && (await deadlineCheck(ctx))(record)) throw fail("invalid_input", "Deadline must be in the future");
       if (managed) record.managed = true;
       if (existing && canonicalJson(existing) === canonicalJson(record)) {
-        pendingUpdates.get(ctx.signal)?.delete(id);
+        passage.pending.delete(id);
         return existing;
       }
       if (ctx.caller === "model" && existing && autoVerified(ctx)) {
         if (`[proposed_updates]\n${JSON.stringify([proposalPayload(record)])}`.length > MAX_INPUT) {
           throw fail("invalid_input", "Proposed ongoing state update is too large to review safely");
         }
-        const map = pendingUpdates.get(ctx.signal) ?? new Map<string, WatchRecord>();
-        if (!map.has(id) && map.size + (passage?.verified ?? 0) >= MAX_REVIEW_PER_CALL) {
+        if (!passage.pending.has(id) && passage.pending.size + passage.verified >= MAX_REVIEW_PER_CALL) {
           throw fail("conflict", `At most ${MAX_REVIEW_PER_CALL} ongoing state updates can be verified per turn`);
         }
         // A skip may come before or after this proposal, followed immediately by a check.
-        if (passage && changesDeadline && existing.expiresAt && "elapsed" in existing.expiresAt) {
-          const { changed } = await judgeRecords(ctx, passage, [existing], new Map([[id, record]]));
+        if (passage.evidence && changesDeadline && existing.expiresAt && "elapsed" in existing.expiresAt) {
+          const { changed } = await judgeRecords(ctx, passage.evidence, [existing], new Map([[id, record]]));
           if (changed[0]?.kind === "updated") passage.expired.delete(id);
           passage.verified++;
-          map.delete(id);
+          passage.pending.delete(id);
           // A later tool can still satisfy an independent endWhen, even after an extension.
-          if (changed.length && !record.endWhen) markTouched(ctx, id);
+          if (changed.length && !record.endWhen) passage.touched.add(id);
           return changed[0]?.record ?? existing;
         }
-        map.set(id, record);
-        pendingUpdates.set(ctx.signal, map);
+        passage.pending.set(id, record);
         return record;
       }
       await ctx.state.put("items", id, record);
       await notify(ctx, { kind: existing ? "updated" : "published", record });
-      passages.get(ctx.signal)?.expired.delete(id);
-      pendingUpdates.get(ctx.signal)?.delete(id);
-      markTouched(ctx, id);
+      passage.expired.delete(id);
+      passage.pending.delete(id);
+      passage.touched.add(id);
       return record;
     },
 
@@ -387,25 +385,24 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
   })
   .provide(review, {
     async review(payload, ctx) {
-      passages.set(ctx.signal, passageEvidence(payload));
+      passageFor(ctx).evidence = passageEvidence(payload);
       return null;
     },
   })
   .provide(after, {
     async after(payload, ctx) {
-      const input = passages.get(ctx.signal) ?? passageEvidence(payload);
+      const passage = passageFor(ctx);
+      const input = passage.evidence ?? passageEvidence(payload);
       if (payload.news.startsWith("[player]")) await ctx.state.set("turns", (await ctx.state.get("turns")) + 1);
-      const staged = pendingUpdates.get(ctx.signal);
       try {
         const startup = isStartNews(payload.news);
-        if (autoVerified(ctx) && input.context && (!startup || staged?.size))
-          await runReview(ctx, input, touchedInStep.get(ctx.signal), staged, startup);
+        if (autoVerified(ctx) && input.context && (!startup || passage.pending.size))
+          await runReview(ctx, input, passage, startup);
         else await records(ctx, true);
         return null;
       } finally {
         passages.delete(ctx.signal);
-        pendingUpdates.delete(ctx.signal);
-        if (staged?.size) await records(ctx, true);
+        if (passage.pending.size) await records(ctx, true);
       }
     },
   })

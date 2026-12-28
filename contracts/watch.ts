@@ -48,6 +48,7 @@ export const watch = defineContract("watch@1", {
         "Record or update an active public ongoing state, restriction, temporary circumstance, or tracked goal (e.g. bound hands, lingering poison, temporary absence, alert status, or authoring requirement). Omit id to create a new record; pass an existing id to update or partially relax it. Never record hidden secrets or unrevealed spoilers here.",
       input: initialWatchSchema.extend({
         id: watchIdSchema.optional().describe("Existing watch id to update, evolve, or partially relax, or a stable id when publishing; omit to generate one"),
+        newOccurrence: z.boolean().optional().describe("Set true only to start a distinct occurrence with an inactive id. Never use for an edit or extension."),
         impact: z.string().trim().max(240).optional().describe("Optional practical effect while active; pass empty string when updating to clear"),
         endWhen: z.string().trim().max(240).optional().describe("Optional natural-language condition under which this state ends; pass empty string when updating to clear"),
         expiresAt: deadline.nullish().describe("Absolute world clock part (elapsed) or completed player turn (turn). Use null to remove a deadline."),

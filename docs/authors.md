@@ -696,7 +696,8 @@ To set up an ongoing state at the start, add it to `official.watch.initial[]`. D
 - Reaching or skipping past a deadline emits one `expired` signal even with `autoReview: false` or no agent. A separate `endWhen` allows an evidence-based early ending. Omit it for a timer alone.
 - To extend leave, publish the same id, target and state with a later `expiresAt`. Omitted optional fields are preserved. Use `expiresAt: null` to cancel the deadline or `absentFrom: []` to lift only the location restriction.
 - With automatic review, a change to an existing clock deadline is verified before the next action. If time has already advanced past the deadline in this passage, the original restrictions apply again only after confirmation. A rejected or uncertain extension leaves the original deadline in force.
-- After expiry, reuse the id **without** `expiresAt` for a new occurrence. It starts with fresh details. To extend the prior occurrence in the same passage, supply a new deadline. Later treatment can still satisfy an independent `endWhen` regardless of the extension decision.
+- An edit queued before a time skip cannot revive a state that expired during the skip. To extend that state, use its id and supply a new `expiresAt`. Later treatment can still satisfy an independent `endWhen` regardless of the extension decision.
+- For a separate occurrence, omit `id` to generate a new one. If a remedy needs the same stable id, use `{ "id": "venom", "newOccurrence": true, "target": "player", "state": "Bitten again" }`. This starts a fresh record with no inherited fields and cannot overwrite an active watch.
 - `maxActive` limits ordinary narrative records. Gameplay-managed records such as persistent poison remain available even when that list is full. Only gameplay plugins can mark a record `managed` or clear such a record.
 
 ## Music by scene and mood

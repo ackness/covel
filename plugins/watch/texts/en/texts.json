@@ -18,5 +18,6 @@
   "absent_from": "Absent from",
   "watch@1/publish.expiresAt": "Absolute world clock part (elapsed) or completed player turn (turn). Use null to remove a deadline.",
   "watch@1/publish.absentFrom": "Use the exact cast id as target. List the exact place ids where the character cannot be present. Use [] to lift the restriction.",
+  "watch@1/publish.newOccurrence": "Set true only when the condition occurs again after expiry and must reuse the same id. Omit id for an unrelated new record. Never use this flag for edits or extensions.",
   "watch@1/publish.managed": "Omit this field. Only gameplay plugins may set or change managed records."
 }

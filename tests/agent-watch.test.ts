@@ -421,7 +421,7 @@ test("a skipped deadline affects a later check only when its extension is verifi
   }
 });
 
-test("reusing an expired id without a deadline starts a fresh condition before the next check", async () => {
+test("an explicit new occurrence can reuse an expired id without retaining the prior condition", async () => {
   const h = await createPluginHarness({
     "official.watch": { initial: [{
       id: "venom", target: "player", state: "Old poison", impact: "Blurred vision", endWhen: "Old antidote", expiresAt: { elapsed: 1 },
@@ -435,7 +435,7 @@ test("reusing an expired id without a deadline starts a fresh condition before t
   const [original] = await listWatches(h.game);
   const turn = await h.turn("Wait then climb", "The old poison wears off. A second snake bites you as you reach for the ladder.",
     { name: "time@1/skip", input: { parts: 2 } },
-    { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Fresh venom" } },
+    { name: "watch@1/publish", input: { id: "venom", newOccurrence: true, target: "player", state: "Fresh venom" } },
     { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
   const [fresh] = await listWatches(h.game);
   assert.equal(fresh?.state, "Fresh venom");
@@ -443,6 +443,8 @@ test("reusing an expired id without a deadline starts a fresh condition before t
   assert.equal(fresh.expiresAt, undefined);
   assert.equal(fresh.impact, undefined);
   assert.equal(fresh.endWhen, undefined);
+  assert.equal(fresh.id, "venom");
+  assert.ok(!Object.hasOwn(fresh, "newOccurrence"), "creation intent is not saved as condition data");
   assert.match(JSON.stringify(turn.added), /"activeState":"Fresh venom"/);
   assert.deepEqual(h.queue, []);
 });
@@ -476,8 +478,8 @@ test("reviewing a clock extension never suppresses independent healing evidence 
   }
 });
 
-test("a description change or already elapsed extension cannot defer expiry past the next check", async () => {
-  for (const deadline of [1, 2]) {
+test("a description change or already elapsed extension cannot revive a penalty on either side of a skip", async () => {
+  for (const skipFirst of [true, false]) for (const deadline of [1, 2]) {
     const h = await createPluginHarness({
       "official.watch": { initial: [{ id: "venom", target: "player", state: "Poisoned", expiresAt: { elapsed: 1 } }] },
     }, {
@@ -486,14 +488,29 @@ test("a description change or already elapsed extension cannot defer expiry past
       onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
         ? verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Venom" }]) : undefined,
     });
+    const edit = { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Mild poison", ...(deadline > 1 && { expiresAt: { elapsed: deadline } }) } };
+    const skip = { name: "time@1/skip", input: { parts: 2 } };
     const turn = await h.turn("Wait then climb", "The venom weakens. Two parts later, you climb.",
-      { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Mild poison", ...(deadline > 1 && { expiresAt: { elapsed: deadline } }) } },
-      { name: "time@1/skip", input: { parts: 2 } },
+      ...(skipFirst ? [skip, edit] : [edit, skip]),
       { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
     assert.deepEqual(h.queue, faces(20, 2));
     assert.match(JSON.stringify(turn.added), /"outcome":"success"/);
     assert.deepEqual(await listWatches(h.game), []);
   }
+});
+
+test("a fresh publication can omit its id, but cannot overwrite an active watch with newOccurrence", async () => {
+  const h = await createPluginHarness({
+    "official.watch": { autoReview: false, initial: [{ id: "venom", target: "player", state: "Old poison", expiresAt: { elapsed: 2 } }] },
+  }, { plugins: ["official.narrator", "official.bookkeeper", "official.time", "official.watch"] });
+  const [original] = await listWatches(h.game);
+  const publish = { name: "watch@1/publish", input: { target: "player", state: "New poison" } };
+  await h.turn("Wait", "The original poison lingers.", { name: publish.name, input: { ...publish.input, id: "venom", newOccurrence: true } });
+  assert.deepEqual(await listWatches(h.game), [original]);
+  await h.turn("Drink", "The old poison fades, but a second dose takes effect.", { name: "time@1/skip", input: { parts: 1 } }, publish);
+  const [fresh] = await listWatches(h.game);
+  assert.ok(fresh && fresh.id !== "venom" && fresh.state === "New poison");
+  assert.equal(fresh.expiresAt, undefined);
 });
 
 test("a refused multi-cure does not discard an earlier extension or leak it to a new watch with the same id", async () => {

@@ -18,5 +18,6 @@
   "absent_from": "无法到场的地点",
   "watch@1/publish.expiresAt": "到期时的累计时段数（elapsed）或已完成玩家回合数（turn）。填 null 取消期限。",
   "watch@1/publish.absentFrom": "将角色表中的准确 id 用作 target，并列出角色无法到场的地点 id。填 [] 解除地点限制。",
+  "watch@1/publish.newOccurrence": "仅当状态到期后再次发生，且必须复用原 id 时填 true。新建无关记录请省略 id。修改描述或延期时不要使用此标记。",
   "watch@1/publish.managed": "请省略此字段。只有玩法插件可以设置或修改受保护的记录。"
 }
