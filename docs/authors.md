@@ -49,9 +49,9 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
 | `official.checks` · optional `system`, `kinds[]`, `costs[]`, `harder[]` | Roll, modifiers, harder reason, active-state advantage/disadvantage, result and cost | Dice rules, critical rules, active penalties, active-state note, outcome and settled cost | Attempt tool and check kinds (evaluates player/scene/target `official.watch` states via `agent@1/judge` when active) |
 | `official.combat` · no settings | Enemy, health and actions | Fight result | Start tool |
-| `official.combat-dnd` · optional `foes[]`, `attackAttrs[]`, `armorAttr`, `restAttr`, `parleyAttr`, `hitDie`, `hitDice`, `proficiency`, `downed`, `shortRestParts`, `restPlaces[]` | Round, AC, conditions, weapon attack choices, tactical status, foes, and recovery rest panel when wounded | Fight outcome, lingering conditions (stored in `official.watch` when active) and downed rule | Preset foes list, start tool and `encounter@1/rest` |
+| `official.combat-dnd` · optional `foes[]`, `attackAttrs[]`, `armorAttr`, `restAttr`, `parleyAttr`, `hitDie`, `hitDice`, `proficiency`, `downed`, `shortRestParts`, `restPlaces[]`, `poison` | Round, AC, conditions, available weapons, pending rulings, foes and recovery options | Fight outcome, lingering conditions (stored in `official.watch` when active) and downed rule | Preset foes list, start tool and `encounter@1/rest` |
 | `official.agent` · no settings | — | — | Shared `agent@1/judge` and `agent@1/act` service (never holds `kernel.useTool`; flagged as a sensitive cost-bearing contract for external plugins) |
-| `official.watch` · optional `initial[]`, `autoReview`, `maxActive` | Active natural-language ongoing states card in panel | Active ongoing states (`watch/<id>`) | Active list and `watch@1/publish` (plus `watch@1/resolve` when `official.agent` or `autoReview` is off; when both are on, endings are verified automatically after each turn via `agent@1/judge` and `signals@1/changed`) |
+| `official.watch` · optional `initial[]`, `autoReview`, `maxActive` | Ongoing states, deadlines and physical absences | Active ongoing states (`watch/<id>`) | Active list and `watch@1/publish` (plus `watch@1/resolve` when `official.agent` or `autoReview` is off; when both are on, endings are verified automatically after each turn via `agent@1/judge` and `signals@1/changed`) |
 | `official.actors` · optional `enabled`, `maxPerTurn`, `actors[]` (`id`, `name`, `role`, `goals[]`, `when`, `actions[]`, `presentOnly`, `inventory[]`) | Merchant offer lines and validated domain actions | Updates made through `watch@1`, `relations@1`, `plot@1`, or `scene@1` | Optional autonomous role-pack actors waking on presence or `signals@1` triggers across any narrator mode (0 calls when disabled) |
 | `official.author` · no settings | Proposed additions for approval | Accepted content follows its plugin | Same |
 
@@ -115,6 +115,8 @@ Include `official.time` when the story tracks dates and parts of the day. Withou
 ```
 
 By default each player passage advances one part of the day automatically (or every `turnsPerPart` player passages when configured), and the bookkeeper can call `time@1/skip` when the story explicitly skips ahead (such as sleeping until morning or travelling for whole days). Players and plugins can also read the current clock directly via read-only `time@1/now` (returning `{ day, part, days, elapsed, year?, month?, weekday?, era?, formatted, parts, rule? }`) or `/time` in the CLI. Plot points can trigger on time through `if` using `day`, `part`, `days` (whole days elapsed since start), `elapsed` (parts elapsed since start), and—when declared—`weekday`, `month` and `year`. Keep `months` lengths and numeric start values identical across translations while translating `era`, `months[].name`, `weekdays`, `parts` and `rule`.
+
+Use `time@1/skip({ parts: 3 })` for an exact number of clock parts, even across midnight. Supply `parts` alone, from 1 to 1000. A skip replaces the ordinary tick for that passage and resets the `turnsPerPart` count. The world defines the granularity. For a half-hour dose, a clock with 48 half-hour parts per day can express it as one part.
 
 ## When a rule needs code
 
@@ -304,7 +306,8 @@ Plain worlds only need `official.items.start[]` entries with `name`, optional `a
 ```
 
 - **Equipment**: items with `slot`, `equipped`, `equippable`, `effects.damage`, `effects.armor`, or `effects.check` can be equipped and unequipped (`items@1/equip`, `items@1/unequip`). Equipping into an occupied `slot` replaces the previous item in that slot. Other plugins (such as combat) read equipped gear and effects through `items@1/list`.
-- **Consumables**: items with `usable: true` or `effects.heal` (integer or dice such as `2d4+2`, applied through `health@1`), `effects.change` (sheet value deltas by id), or `effects.move` (sheet stage moves by id) can be consumed via `items@1/use` (pure-heal items refuse player use at full HP). If any sheet effect is refused, the whole step rolls back and the item is not spent.
+- **Consumables** support `usable: true`, `effects.heal` (an integer or dice such as `2d4+2`), `effects.change` (sheet deltas), `effects.move` (sheet stages), and `effects.clears` (active watch ids targeting `"player"`). At full HP, the player can take a remedy for an active condition but cannot spend a healing-only item. A cure-only item stays in the bag if nothing matches. A refused effect rolls back the use, including consumption and healing.
+- **Order matters.** When the player takes a remedy and then climbs, call `items@1/use` before `check@1/attempt` in the same passage. `items@1/lose` only removes inventory. Explicit `clears` take effect immediately without a model call. For other consumables, automatic review uses the actual consumption and the item id and name as evidence. Rest follows the same ordering. The check uses the clock after the action, before the ordinary end-of-turn tick.
 - **Dropping**: `items@1/drop` removes a validated quantity of a carried non-currency item unless marked `"droppable": false` (key items with `droppable: false` also reject player `items@1/sell` and stay out of panel drop/sell selects, while narrative `items@1/lose` can still remove them).
 - **Trading**: set `currency` to `{ "value": "<sheet value id>", "name": "..." }` (checked via `values@1` and updated via `sheet@1`) or `{ "item": "<bag item id or name>", "name": "..." }`, and optional `shopPlaces[]` to restrict shop display and player trading to matching `place` values. Player `items@1/buy` accepts only listed shop entries at their declared price and refuses unaffordable purchases with no partial state change; player `items@1/sell` requires a declared item price. All player item mutations are blocked while an exclusive `activity@1` lock (such as combat or character creation) is active.
 
@@ -446,6 +449,7 @@ Include `official.scene` when a world tracks the current place, time-of-day back
 
 - **Time-of-day backdrops:** when `official.time` is active, `official.scene` reads its `part` value through `values@1` and picks a matching backdrop from `places[].images[]` (exact match, custom `times[]` rule `{ "id": "night", "match": ["After closing"] }`, built-in `morning`/`afternoon`/`evening`/`night` match in the game's language, `day`/`night` fallback, then default `place.image`). When `official.time` is off, `start.timeOfDay` and `scene@1/move.timeOfDay` supply the fallback time of day.
 - **Stage views and contracts:** `view@1` emits `place: "scene"` cards with the current place and backdrop first, followed by one card per present character with their active portrait and expression. The bookkeeper updates the stage through `scene@1/move` and `scene@1/cast`, and other plugins can read `scene@1/current` or react to `place` and `mood` via `values@1` and `changes@1` (including `official.plot` `if` conditions). Both `places` and `cast` grow in extensions and running games.
+- **Physical absences** apply only to the exact `cast[].id` and `places[].id` values named by active watches. `scene@1/move` keeps the eligible people in a mixed list. `scene@1/cast` refuses an attempt to enter a restricted place, including through an alias. An absence removes a person already there. Once all matching restrictions end, the person may enter again when the story calls for it. Messages and visits elsewhere remain possible.
 - **Translations and image checks:** wrap every image filename in `{"image":"file.webp"}` so `node cli/pack.ts check` verifies every backdrop and expression portrait exists on disk and stays identical across translations. Keep `id`s and `image` filenames identical across languages while translating `name`, `aliases`, `about`, `expressions[].name`, and `times[].match`.
 
 ## Quests: giver, reward, deadlines, search and filtering
@@ -546,10 +550,28 @@ Use `official.combat-dnd` instead of `official.combat` for tactical multi-enemy 
 }
 ```
 
-- **Multi-enemy encounters & equipment**: `combat@1/start` accepts either a single enemy or an `enemies[]` list, matching preset `foes[]` by `id` or `name` (case-insensitively). Player AC (`10 + armorAttr mod + best equipped armor`), attack bonus (`best attackAttrs mod + proficiency`), and weapon damage dice (best equipped `effects.damage`, or `1d4` unarmed) read from `official.character` and `official.items` when present and degrade cleanly when absent.
+- **Multi-enemy encounters & equipment**: `combat@1/start` accepts either a single enemy or an `enemies[]` list, matching preset `foes[]` by `id` or `name` (case-insensitively). Player AC (`10 + armorAttr mod + best equipped armor`), attack bonus (`best attackAttrs mod + proficiency`), and weapon damage dice (best usable equipped `effects.damage`, or `1d4` unarmed) read from `official.character` and `official.items` when present and degrade cleanly when absent.
 - **Saving throws & conditions**: foes with `onHit: { condition, save, dc }` trigger a d20 saving throw on hit for `prone` (foes attack with advantage until you stand up on your turn), `poisoned` / `frightened` (your attacks have disadvantage), or `stunned` (lose your action for one round). Natural 20 rolls double weapon dice; natural 1 always misses; `Defend` imposes disadvantage on foe attacks.
 - **Morale & parley**: living foes with `morale` bolt once hit to or below that HP threshold; foes without `morale` fight to 0 HP. When any standing foe allows `parley`, `encounter@1/parley` resolves in initiative order (faster foes strike first) against DC 12 (DC 10 once any foe is hurt or down).
-- **Short & long rests (`encounter@1/rest`)**: outside combat and other `activity@1` locks, the Recovery panel stays hidden while at full HP, full hit dice, and free of lingering conditions. A **short rest** spends one hit die (`hitDie + restAttr mod`) to heal, clears non-poison conditions, and optionally advances `shortRestParts` clock parts. A **long rest** requires something to recover (and, when `restPlaces` is configured, player-initiated long rests require a matching scene `place`, while the bookkeeper may still grant a narrative camp rest anywhere), restores full HP, recovers half of max hit dice (at least 1), clears all conditions including `poisoned`, and advances one day via `time@1/skip` when `official.time` is active. Both players and the bookkeeper (`model`) may trigger `encounter@1/rest`.
+- **Attack rulings.** With `official.agent` and relevant watches, the encounter checks each foe and equipped weapon. A blocked weapon remains equipped. If the model is offline or uncertain, the affected target or weapon stays pending and unavailable. Automatic attacks use the best confirmed weapon and never fall back to unarmed damage just because a ruling is missing. Use `encounter@1/reassess` to retry only pending decisions without rolling dice or spending a round. Defending and fleeing remain available.
+- **Rest.** Players and the bookkeeper can call `encounter@1/rest` outside combat when there is something to recover. A short rest spends one hit die (`hitDie` plus the `restAttr` modifier), clears lingering fear and advances `shortRestParts` if configured. A long rest restores full HP and half the maximum hit dice (at least one), clears fear and advances one day with `official.time`. `restPlaces` restricts player-initiated long rests. The bookkeeper can grant a narrative camp rest elsewhere.
+
+### Poison and antidotes
+
+The default `poison: "standard"` uses the existing two-round combat rule for new poison. Poison still active at the end of combat can linger until a cure or long rest. For poison that must persist from the first failed save, enable `official.watch` and set `poison` in `settings` as follows.
+
+```json
+{
+  "official.combat-dnd": { "poison": "untilCured" },
+  "official.items": {
+    "start": [
+      { "id": "antidote", "name": "Antidote", "effects": { "clears": ["combat-poisoned"] } }
+    ]
+  }
+}
+```
+
+With `untilCured`, only an explicit cure ends the poison. With `untilLongRest`, a long rest also works. Both modes publish a gameplay-managed `combat-poisoned` watch on a failed `onHit` poison save. It survives fleeing, saving, re-entering combat and disabling the combat plugin. The narrator and `official.checks` read the same record. Attack disadvantage is automatic. For noncombat checks, `official.agent` judges whether poison matters when the check system supports advantage and disadvantage. A narrated claim of recovery cannot clear this record.
 
 ## Narrator style settings
 
@@ -644,12 +666,36 @@ Covel splits agent-driven semantics cleanly into two small reusable layers while
 1. **Shared semantic agent (`official.agent` / `agent@1`)**: provides `agent@1/judge` (batched multiple-choice semantic verdicts with `null` for uncertain) and `agent@1/act` (bounded, deduplicated tool proposals from a caller-supplied tool list). Every request separates `[authoritative_state]`, `[context]`, and `[untrusted_input]` so player utterances alone cannot assert completed quests or cleared conditions. `official.agent` never holds `kernel.useTool`, and external plugins requesting `agent@1` are flagged in Permissions as cost-bearing.
 2. **Ongoing natural-language states (`official.watch` / `watch@1` + `signals@1`)**: stores dynamic public ongoing states—character conditions, restrictions, absences, scene/place/world conditions, alerts, or Pack Studio requirements—in keyed `Step` state (so undo, branches, forks, and restores work automatically), created and evolved at runtime without requiring world-pack predefinition. `watch@1/list({ scope: "player", extra })` resolves multilingual player targets, player names (`persona@1/name` provided by `official.character`/`official.persona`), current `place`/`placeName` (excluding hidden sheet values), `"world"`, equipped items, and extra targets once for every consumer. Recommended plugin order in `plugins[]` is **`official.plot` → `official.time` → `official.watch`** (with optional `official.actors` after `official.watch`): this evaluates the current turn's plot conditions before the clock ticks, then batches semantic review of active states via `agent@1/judge` (0 calls when empty, rotating with a persisted cursor on large boards, skipping states freshly created in the same turn, blocking direct `model` `watch@1/resolve` and staging `model` updates to existing states for `after@1` verification when `autoReview` and `official.agent` are active) and emits synchronous transactional `signals@1/changed` notifications. Because `watch@1/review` can invoke `agent@1`, both `agent@1` and `watch@1` are flagged in Permissions as cost-bearing. Hidden plot conditions and character secrets stay inside `official.plot` and `official.lore`, never in `official.watch`.
 3. **Cross-plugin adoption**:
-   - `official.combat-dnd` queries `watch@1/list({ scope: "player", extra: foeNames })` once at `main@1/takeOver` via `agent@1/judge` to determine usable equipped weapons (`combat@1/attack` optional `weapon`) and per-foe attack advantage/disadvantage/blocked status, caching the result until `signals@1/changed` invalidates it (0 extra calls on normal attacks), stores cross-combat lingering poison/fear in `official.watch` when active, allows resting for temporary player-scoped watches with `endWhen` when `watch@1/autoReview` is active, and triggers `watch@1/review({ auto: true, scope: "player" })` after player rests when scoped watches exist.
+   - `official.combat-dnd` queries `watch@1/list({ scope: "player", extra: foeNames })` once at `main@1/takeOver` via `agent@1/judge` to determine usable equipped weapons (`combat@1/attack` optional `weapon`) and per-foe attack advantage/disadvantage/blocked status, caching confirmed rulings until a relevant change. Rest can help a temporary player-scoped watch with `endWhen` when automatic review is active.
    - `official.checks` queries `watch@1/list({ scope: "player", extra: person ? [person] : [] })` on `check@1/attempt` and runs one `agent@1/judge` call only when relevant watches exist and the check system supports edge, applying advantage/disadvantage and surfacing the active state reason on the check card and handoff event.
-   - `official.items` triggers `watch@1/review({ auto: true, scope: "player", extra })` (including the consumed item's id/name) after player `items@1/use` when `watch@1/autoReview` is active and matching watches exist so consuming an antidote or single-use ward item from the bag panel resolves matching states immediately without being crowded out by unrelated NPC watches.
+   - `official.items` applies declared cures directly. For other items it requests a player-scoped review after `items@1/use`, whether called by the player or the bookkeeper. This includes the consumed item even after the last copy leaves the bag.
    - `official.plot` verifies open `when` conditions in `after@1` using separate isolated `agent@1/judge` batches for public goals and hidden events, preventing prompt-hijack self-completion while deterministically enforcing prerequisites and rewards.
    - Pack Studio (`official.studio`) loads `official.agent` and `official.watch` in its isolated kernel to track persistent authoring requirements (`track_requirement`) and reviews them once at the end of an editing turn only after deterministic pack validation passes. `world-author@1/classify` reuses `agent@1/judge` for pack-kind and gameplay recognition.
 4. **Optional role-pack actors (`official.actors`)**: opt-in autonomous characters or organizations that combine with any narrator mode (`official.narrator`, `official.narrator-dialogue`, `official.narrator-cast`, etc.). Actors wake on scene presence or queued `signals@1/changed` triggers (0 LLM calls during signal dispatch, sequential in `after@1`, capped by `maxPerTurn`), read only their own `lore@1/profiles` secrets and private memory, never receive on-scene prose while absent, and execute validated actions strictly through domain contracts (for example, merchant `offer_item` quotes only authoritative configured `inventory[]` entries without charging gold directly).
+
+### Deadlines and absences
+
+To set up an ongoing state at the start, add it to `official.watch.initial[]`. During play, `watch@1/publish` accepts the same fields. For example, Haruka Academy has six clock parts a day. Starting at `elapsed: 0`, two days of leave end at part 12. Track the fever separately so it can outlast the leave.
+
+```json
+{
+  "official.watch": {
+    "initial": [
+      {
+        "id": "mio-leave", "target": "kamishiro-mio", "state": "On sick leave",
+        "absentFrom": ["classroom-2b", "literature-clubroom"],
+        "expiresAt": { "elapsed": 12 }, "endWhen": "The school approves an early return"
+      },
+      { "id": "mio-fever", "target": "kamishiro-mio", "state": "Has a fever", "endWhen": "Her temperature returns to normal" }
+    ]
+  }
+}
+```
+
+- `expiresAt` takes one **absolute** counter. Add the duration to `elapsed` from `time@1/now`, or use `{ "turn": 7 }` to end after the seventh player passage completed while `official.watch` is active. The opening, handoffs and combat actions do not increment the turn counter. Elapsed deadlines need a running world clock.
+- Reaching or skipping past a deadline emits one `expired` signal even with `autoReview: false` or no agent. A separate `endWhen` allows an evidence-based early ending. Omit it for a timer alone.
+- To extend leave, publish the same id, target and state with a later `expiresAt`. Omitted optional fields are preserved. Use `expiresAt: null` to cancel the deadline or `absentFrom: []` to lift only the location restriction. When automatic review is active, proposed changes from the bookkeeper require confirmation, including on the last turn.
+- `maxActive` limits ordinary narrative records. Gameplay-managed records such as persistent poison remain available even when that list is full. Only gameplay plugins can mark a record `managed` or clear such a record.
 
 ## Music by scene and mood
 

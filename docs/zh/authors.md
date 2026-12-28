@@ -49,9 +49,9 @@ cp -R templates/world ~/.covel/packs/pass
 | `official.guide` · 无配置 | 每段正文后额外请求生成的行动建议 | — | — |
 | `official.checks` · 可选 `system`、`kinds[]`、`costs[]`、`harder[]` | 掷骰结果、修正值、增难原因、持续状态优劣势、判定结果与代价 | 掷骰规则、大成功/大失败规则、生效惩罚、活跃状态说明、结果与已结算代价 | `attempt` 工具与检定类别（启用 `official.watch` 时通过 `agent@1/judge` 评估玩家/场景/目标相关状态） |
 | `official.combat` · 无配置 | 敌人、生命值与行动选项 | 战斗结果 | 开战工具 |
-| `official.combat-dnd` · 可选 `foes[]`、`attackAttrs[]`、`armorAttr`、`restAttr`、`parleyAttr`、`hitDie`、`hitDice`、`proficiency`、`downed`、`shortRestParts`、`restPlaces[]` | 回合数、AC、状态、武器攻击选项、战术状态、敌人与受伤时的休整面板 | 战果、遗留状态（启用 `official.watch` 时存入其中）与倒地规则 | 预设敌人、开战工具与 `encounter@1/rest` |
+| `official.combat-dnd` · 可选 `foes[]`、`attackAttrs[]`、`armorAttr`、`restAttr`、`parleyAttr`、`hitDie`、`hitDice`、`proficiency`、`downed`、`shortRestParts`、`restPlaces[]`、`poison` | 回合数、AC、状态、可用武器、待确认的裁定、敌人与休整选项 | 战果、遗留状态（启用 `official.watch` 时存入其中）与倒地规则 | 预设敌人、开战工具与 `encounter@1/rest` |
 | `official.agent` · 无配置 | — | — | 共享的 `agent@1/judge` 与 `agent@1/act` 语义判断服务（绝不持有 `kernel.useTool`；对外部插件标记为敏感计费契约） |
-| `official.watch` · 可选 `initial[]`、`autoReview`、`maxActive` | 面板中的自然语言持续状态卡 | 活跃持续状态（`watch/<id>`） | 活跃列表与 `watch@1/publish`（关闭 `official.agent` 或 `autoReview` 时提供 `watch@1/resolve`；两者均开启时每回合自动经 `agent@1/judge` 核验结束条件并发出 `signals@1/changed`） |
+| `official.watch` · 可选 `initial[]`、`autoReview`、`maxActive` | 持续状态、到期时间与缺席地点 | 活跃持续状态（`watch/<id>`） | 活跃列表与 `watch@1/publish`（关闭 `official.agent` 或 `autoReview` 时提供 `watch@1/resolve`；两者均开启时每回合自动经 `agent@1/judge` 核验结束条件并发出 `signals@1/changed`） |
 | `official.actors` · 可选 `enabled`、`maxPerTurn`、`actors[]`（`id`、`name`、`role`、`goals[]`、`when`、`actions[]`、`presentOnly`、`inventory[]`） | 商人报价行与校验后的领域动作 | 通过 `watch@1`、`relations@1`、`plot@1` 或 `scene@1` 写回的变更 | 可选自主角色代理，可在任意叙述模式下按在场或 `signals@1` 唤醒（关闭时零调用） |
 | `official.author` · 无配置 | 待审批的补充提案 | 批准后的内容遵循所属插件规则 | 同左 |
 
@@ -115,6 +115,8 @@ cp -R templates/world ~/.covel/packs/pass
 ```
 
 默认每经过一次玩家回合自动推进一个时段（也可通过 `turnsPerPart` 设定每 N 回合推进一次）；故事明确跨天或睡眠时，记录员可调用 `time@1/skip`。玩家与插件可通过只读 `time@1/now`（返回 `{ day, part, days, elapsed, year?, month?, weekday?, era?, formatted, parts, rule? }`）或 CLI 命令 `/time` 读取当前时间。剧情节点 `if` 可直接判断 `day`、`part`、`days`（已过整天数）、`elapsed`（已过时段数）以及已声明的 `weekday`、`month`、`year`。跨语言翻译时请保持每月天数与起始数值一致。
+
+要精确推进三个时段，可调用 `time@1/skip({ parts: 3 })`，即使跨过午夜也按三个时段计。`parts` 取值为 1 到 1000，不能与 `days` 或 `to` 同传。跳时后本回合不再自动推进，`turnsPerPart` 重新计数。时段的长度由世界定义。例如每天分成 48 个连续的半小时时段，就可以用一个时段表示半小时药效。
 
 ## 当规则需要代码时
 
@@ -261,7 +263,8 @@ node cli/play.ts --demo --new --world watch --language zh
 普通世界只需在 `official.items.start[]` 中写 `name`、`about` 与 `count`。需要完整装备与交易系统时，可补充 `currency`、`shop[]`、`shopPlaces[]` 以及物品字段 `id`、`slot`、`equipped`、`equippable`、`usable`、`droppable`、`price` 与 `effects`：
 
 - **装备**：含 `slot`、`equipped`、`equippable` 或 `effects.damage`/`armor`/`check` 的物品支持穿戴与卸下（`items@1/equip`、`unequip`），穿戴到已占用槽位时自动替换原装备。战斗等插件通过 `items@1/list` 读取生效加成。
-- **消耗品**：含 `usable: true`、`effects.heal`（整数或骰子表达式如 `2d4+2`）、`effects.change` 或 `effects.move` 的物品可通过 `items@1/use` 使用（满血时拒绝纯治疗消耗品；若任意数值变更被拒，整步回滚且不扣除道具）。
+- 带有 `usable: true`、`effects.heal`（整数或 `2d4+2` 等骰子表达式）、`effects.change`、`effects.move` 或 `effects.clears` 的物品都可用 `items@1/use` 消耗。`clears` 列出目标为 `"player"` 的持续状态 ID。满血时玩家无法使用纯回血物品，但仍能服用对应解药。若物品只能解除状态且没有匹配项，就不会扣除。任一效果执行失败，扣除、治疗与解除状态一起回滚。
+- 同一段剧情里先服药再攀爬时，记录员应先调用 `items@1/use`，再调用 `check@1/attempt`。`items@1/lose` 只移除物品。明确配置了 `clears` 的药物直接生效，无需模型判断。其他消耗品可根据实际用药记录立即复核。休整也在动作完成时结算。检定读取动作完成后的状态和时钟，此时还没到回合末自动推进时间的环节。
 - **丢弃**：`items@1/drop` 可丢弃非货币携带物品；标记 `"droppable": false` 的关键道具禁止玩家丢弃或出售，但叙事 `items@1/lose` 仍可移除。
 - **交易**：`currency` 可绑定面板数值（`{ "value": "...", "name": "..." }`）或背包物品（`{ "item": "...", "name": "..." }`），`shopPlaces[]` 可限定仅在指定地点展示商店与允许交易。所有玩家物品变更在独占 `activity@1` 锁（战斗、建角等）期间均会被拦截。
 
@@ -301,6 +304,7 @@ node cli/play.ts --demo --new --world watch --language zh
 
 - **昼夜与时段背景**：配合 `official.time` 时自动读取当前 `part` 匹配 `places[].images[]`（支持精确匹配、自定义 `times[]` 规则、内置四时段与 `day`/`night` 回退）。
 - **舞台视图与契约**：`view@1` 输出 `place: "scene"` 卡片（地点背景在前，在场角色在后）；记录员通过 `scene@1/move` 与 `scene@1/cast` 更新场景，并经 `values@1`/`changes@1` 暴露 `place` 与 `mood`。
+- `official.watch` 按角色和地点的确切 ID 限制出场。角色请假时如果已经在受限地点，会从在场名单中移除。`scene@1/move` 保留名单里其他可出场的角色，`scene@1/cast` 会拒绝受限角色进入，即使用别名也一样。所有相关限制都解除后，角色才能随剧情再次入场。发消息和在其他地点见面不受影响。
 - **图片校验**：将图片文件名包在 `{"image":"file.webp"}` 中，`node cli/pack.ts check` 会逐一核对磁盘文件存在及跨语言一致。
 
 ## 任务元数据、期限与筛选
@@ -318,6 +322,27 @@ node cli/play.ts --demo --new --world watch --language zh
 ## D&D 风格战术战斗与休整
 
 将 `official.combat` 替换为 `official.combat-dnd` 即可启用多敌人先攻战斗、AC、豁免检定、异常状态（`prone`、`poisoned`、`frightened`、`stunned`）、士气溃逃、交涉劝降（`encounter@1/parley`）以及短休/长休（`encounter@1/rest`）。两套战斗插件共享 `combat@1` 契约，可按世界需要自由二选一。
+
+启用 `official.agent` 且有相关持续状态时，遭遇战会分别裁定各个敌人和已装备的武器。被限制的武器仍保持装备。模型离线或无法判断时，对应攻击或武器会暂时停用。自动攻击会选已确认可用的最佳武器，不会因缺少裁定就自动改成徒手攻击。玩家可用 `encounter@1/reassess` 只重试待确认项，不掷骰也不消耗战斗轮。防御和撤退仍可用。
+
+战斗外需要恢复时，玩家和记录员都可以调用 `encounter@1/rest`。短休消耗一枚生命骰，按 `hitDie` 加 `restAttr` 修正值恢复生命并解除恐惧。配置了 `shortRestParts` 时还会推进指定的时段数。长休回满生命，恢复生命骰上限的一半（至少一枚），解除恐惧，启用 `official.time` 时还会推进一天。`restPlaces` 只限制玩家主动长休的地点，记录员仍可根据剧情安排异地扎营。
+
+### 中毒与解药
+
+默认的 `poison: "standard"` 沿用原有规则。战斗中新中的毒持续两轮，离场时仍生效的毒可能延续到战后，可用解药或长休解除。若要让中毒从首次豁免失败起一直持续，请启用 `official.watch`，并在 `settings` 中配置中毒规则和解药。
+
+```json
+{
+  "official.combat-dnd": { "poison": "untilCured" },
+  "official.items": {
+    "start": [
+      { "id": "antidote", "name": "解药", "effects": { "clears": ["combat-poisoned"] } }
+    ]
+  }
+}
+```
+
+`untilCured` 只允许明确的治疗效果解毒。`untilLongRest` 还允许通过长休解毒。两种模式下，敌人的 `onHit` 引发中毒且玩家豁免失败时，战斗插件会立即写入受玩法规则保护的 `combat-poisoned`。逃跑、存读档、再次遇敌或关闭战斗插件后，记录仍然有效。叙述者和 `official.checks` 读取同一条记录。中毒会直接使攻击处于劣势。战斗外，若检定系统支持优劣势，则由 `official.agent` 判断中毒是否妨碍这次检定。单靠口头宣称痊愈无法清除该记录。
 
 ## 叙述者文风设置
 
@@ -353,8 +378,36 @@ node cli/play.ts --demo --new --world watch --language zh
 
 1. **共享语义代理（`official.agent` / `agent@1`）**：提供批量多选裁决 `agent@1/judge`（不确定返回 `null`）与受限工具提案 `agent@1/act`，严格区分 `[authoritative_state]`、`[context]` 与 `[untrusted_input]`，防止玩家话术自说自话完成任务。
 2. **自然语言持续状态（`official.watch` / `watch@1` + `signals@1`）**：在步骤状态中追踪公开的持续状况、限制或提醒，推荐插件顺序为 **`official.plot` → `official.time` → `official.watch`**（可选 `official.actors` 在后），每回合末尾批量复核并发出事务化 `signals@1/changed`。
-3. **跨插件协同**：`official.combat-dnd` 开战时按 `watch@1/list({ scope: "player", extra: foeNames })` 判定可用武器与逐敌人优劣势/受阻状态，并在休整后复核玩家持续状态；`official.checks` 在 `check@1/attempt` 中结合玩家/目标状态施加优劣势并展示原因；`official.items` 在 `items@1/use` 后按作用域复核匹配状态；`official.plot` 分批隔离核验公开与隐藏 `when` 条件；创作工坊（`official.studio`）在其独立内核中追踪创作需求。
+3. **各插件如何使用这些状态**
+   - `official.combat-dnd` 开战时读取与玩家和敌人相关的状态，判断可用武器以及对每个敌人的攻击是否受阻或有优劣势。相关状态变化前，已确认的裁定会一直保留。休整后立即复核与玩家相关的状态。
+   - `official.checks` 在 `check@1/attempt` 中结合玩家与目标的状态施加优劣势并展示原因。
+   - 无论玩家还是记录员使用物品，`official.items` 都会直接结算明确配置的解除效果。其他消耗品则按玩家和已用物品的作用范围复核。
+   - `official.plot` 分批隔离核验公开与隐藏的 `when` 条件。创作工坊（`official.studio`）在独立内核中追踪创作需求。
 4. **自主角色代理（`official.actors`）**：可选开启，兼容任意叙述模式，按在场或 `signals@1/changed` 唤醒，仅读取自身秘密与私有记忆，并通过受校验的领域契约行动。
+
+### 到期时间与缺席地点
+
+开局时已有的状态写在 `official.watch.initial[]` 中，游玩时用 `watch@1/publish` 传入相同的状态字段。以《遥风学园》为例，每天有六个时段。从开局的 `elapsed: 0` 开始请两天病假，在第 12 个时段结束时销假。发烧单独记录，假期结束后仍可能发烧。
+
+```json
+{
+  "official.watch": {
+    "initial": [
+      {
+        "id": "mio-leave", "target": "kamishiro-mio", "state": "正在休病假",
+        "absentFrom": ["classroom-2b", "literature-clubroom"],
+        "expiresAt": { "elapsed": 12 }, "endWhen": "学校批准提前返校"
+      },
+      { "id": "mio-fever", "target": "kamishiro-mio", "state": "发烧", "endWhen": "体温恢复正常" }
+    ]
+  }
+}
+```
+
+- `expiresAt` 只填一种**绝对计数**。按时段计时，取 `time@1/now` 返回的 `elapsed` 加上持续时段数。按回合计时，`{ "turn": 7 }` 表示启用 `official.watch` 后的第七个玩家回合结束时到期。开场、插件接力和战斗动作不计入玩家回合。按时段计时需要启用世界时钟。
+- 即使设置了 `autoReview: false` 或没有启用语义代理，时钟走到或跳过截止时间也只会触发一次 `expired` 通知。需要提前解除时，另填 `endWhen` 说明条件。只按时间结束的状态可以省略它。
+- 续假时用原来的 id、target 和 state 再次发布，把 `expiresAt` 改为更晚的时间。省略的可选字段会保留。`expiresAt: null` 取消期限，`absentFrom: []` 仅解除地点限制。自动复核开启时，记录员提出的变更需有事实依据才能生效，最后一回合提出的延期也会核验。
+- `maxActive` 限制普通叙事记录的数量。列表已满时，仍能记录持续中毒等由玩法插件管理的状态。只有玩法插件可以标记 `managed` 或解除受保护的记录。
 
 ## 随场景与氛围切换的背景音乐
 
