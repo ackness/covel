@@ -735,15 +735,21 @@ test("public mode serves world-tailored demo replies (en/zh) and strictly valida
   t.after(() => queryMeta.disposeAll());
   assert.deepEqual(queryMeta.publicBuild, { repository: "https://github.com/ackness/covel", commit: "1234567" });
 
-  const prevBuild = process.env.COVEL_BUILD_COMMIT, prevGit = process.env.GIT_SHA;
+  const prevBuild = process.env.COVEL_BUILD_COMMIT, prevRender = process.env.RENDER_GIT_COMMIT, prevGit = process.env.GIT_SHA;
   process.env.COVEL_BUILD_COMMIT = "";
+  process.env.RENDER_GIT_COMMIT = "feedface1234";
   process.env.GIT_SHA = "deadbeef1234";
   try {
+    const renderMeta = await createPublicVisitors({});
+    t.after(() => renderMeta.disposeAll());
+    assert.equal(renderMeta.publicBuild.commit, "feedface1234");
+    process.env.RENDER_GIT_COMMIT = "";
     const fallbackMeta = await createPublicVisitors({});
     t.after(() => fallbackMeta.disposeAll());
     assert.equal(fallbackMeta.publicBuild.commit, "deadbeef1234");
   } finally {
     if (prevBuild === undefined) delete process.env.COVEL_BUILD_COMMIT; else process.env.COVEL_BUILD_COMMIT = prevBuild;
+    if (prevRender === undefined) delete process.env.RENDER_GIT_COMMIT; else process.env.RENDER_GIT_COMMIT = prevRender;
     if (prevGit === undefined) delete process.env.GIT_SHA; else process.env.GIT_SHA = prevGit;
   }
 

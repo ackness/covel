@@ -1,0 +1,44 @@
+# Render Blueprint — public trial instance on the free plan
+# https://render.com/docs/blueprint-spec
+#
+# Connect this repository on the Render Dashboard (New -> Blueprint). Render
+# builds ./Dockerfile, runs `node web/serve.ts --public --trust-proxy`, probes
+# GET /healthz, and redeploys on every push to the linked branch.
+#
+# In --public mode:
+# - Saves stay in each visitor's browser (IndexedDB); the server holds only
+#   ephemeral per-visitor memory and writes zero files to disk.
+# - Visitor API keys stay in the visitor's browser, are rehydrated in server
+#   memory while playing, and are restricted to COVEL_PUBLIC_MODEL_ORIGINS.
+# - World authoring, pack installation, and server-side model config are disabled.
+
+services:
+  - type: web
+    name: covel-demo
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Render routes traffic to port 10000 by default and reaches only
+      # services listening on all container interfaces.
+      - key: PORT
+        value: "10000"
+      - key: COVEL_HOST
+        value: 0.0.0.0
+      # Free instances have 512 MB RAM; capping V8 old space keeps GC ahead
+      # of the container memory limit.
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=256
+      # Allow visitors to bring their own OpenAI, Anthropic, or Google API
+      # keys. Append comma-separated HTTPS origins (e.g. OpenRouter/DeepSeek)
+      # or remove this variable for demo-only mode.
+      - key: COVEL_PUBLIC_MODEL_ORIGINS
+        value: default
+      # Shown next to Render's built-in RENDER_GIT_COMMIT in the public build
+      # notice and Settings -> General. Change this when deploying from a fork.
+      - key: COVEL_PUBLIC_REPO
+        value: https://github.com/ackness/covel

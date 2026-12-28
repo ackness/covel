@@ -4,13 +4,15 @@ name: Check
 on:
   push:
     branches: [main, next]
+  pull_request:
+    branches: [main, next]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -56,3 +58,21 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:browser
+
+  gate:
+    name: All checks pass
+    needs: [check, browser]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required checks passed
+        shell: bash
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+          BROWSER_RESULT: ${{ needs.browser.result }}
+        run: |
+          if [[ "$CHECK_RESULT" != "success" || "$BROWSER_RESULT" != "success" ]]; then
+            echo "::error::Required checks did not pass (check=$CHECK_RESULT, browser=$BROWSER_RESULT)."
+            exit 1
+          fi

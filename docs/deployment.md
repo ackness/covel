@@ -49,6 +49,10 @@ In `--public` mode:
 - `COVEL_PUBLIC_MODEL_ORIGINS` (or repeatable `--allow-model <url|default>`) controls which HTTPS provider origins visitors may use (`default` enables OpenAI, Anthropic, and Google). Leaving it unset runs in demo-only mode.
 - The default `CMD` enables `--trust-proxy` for deployments behind a trusted reverse proxy (Cloudflare, Caddy, nginx). Put TLS and gzip/brotli at the proxy layer, disable proxy buffering on SSE streams (`/games/:id/events`), and bind the host port to `127.0.0.1` so clients cannot bypass the proxy. Without a reverse proxy, override `CMD` without `--trust-proxy` (for example, `docker run --rm -p 3300:3300 covel --port 3300`).
 
+### Render Blueprint (Public Trial)
+
+The repository includes a root [`render.yaml`](../render.yaml) Blueprint that builds [`Dockerfile`](../Dockerfile), binds `0.0.0.0:10000`, probes `GET /healthz`, caps V8 old space at `256 MB` for Render's 512 MB free tier, enables `COVEL_PUBLIC_MODEL_ORIGINS=default` (OpenAI, Anthropic, and Google), and displays Render's automatic `RENDER_GIT_COMMIT` beside `COVEL_PUBLIC_REPO`. Connect the repository via **New → Blueprint** on the Render Dashboard (update `COVEL_PUBLIC_REPO` if deploying from a fork).
+
 ### Private Self-Hosted Container
 
 Override the entrypoint to drop `--public`, mount a volume for `/data`, bind loopback, and set `COVEL_PASSWORD`:
@@ -88,7 +92,7 @@ For terminal play, run `node cli/play.ts` (use `node cli/play.ts --help` for `--
 | `--public` | Public | `false` (`Dockerfile` pins it) | Isolated in-memory visitor pool; zero visitor persistence on server disk; authoring and pack installs disabled |
 | `--trust-proxy` | Public | `false` (`Dockerfile` `CMD` enables it) | Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a front reverse proxy |
 | `--allow-model <url\|default>` / `COVEL_PUBLIC_MODEL_ORIGINS` | Public | unset (demo only) | HTTPS provider allowlist (repeatable flag or comma-separated env; `default` enables OpenAI, Anthropic, Google) |
-| `COVEL_BUILD_COMMIT` / `COVEL_PUBLIC_REPO` | All | `COVEL_BUILD_COMMIT` / `GIT_SHA` / `SOURCE_COMMIT` / `GITHUB_SHA` / `build-info.json` / `git HEAD`, `https://github.com/ackness/covel` | Commit hash and clean HTTPS repository URL shown in **Settings → General** (and the public deployment notice bar) |
+| `COVEL_BUILD_COMMIT` / `COVEL_PUBLIC_REPO` | All | `COVEL_BUILD_COMMIT` / `RENDER_GIT_COMMIT` / `GIT_SHA` / `SOURCE_COMMIT` / `GITHUB_SHA` / `build-info.json` / `git HEAD`, `https://github.com/ackness/covel` | Commit hash and clean HTTPS repository URL shown in **Settings → General** (and the public deployment notice bar) |
 | `COVEL_UPDATE_SOURCE` / `COVEL_UPDATE_URL` / `COVEL_NO_UPDATE_CHECK` | Private / Desktop | `github`, unset, unset | Override update channel (`github` or `custom` HTTPS CDN / Cloudflare R2 base URL) or disable passive startup checks (`1`) |
 | `COVEL_HEALTH_FILE` | All | unset (`/tmp/covel-health.json` in Docker) | Exclusive readiness marker written on startup for `node web/healthcheck.ts` against `GET /healthz` |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` | Private | unset | Outbound proxy for model requests (overridable in **Settings → Network**) |

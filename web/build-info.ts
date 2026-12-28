@@ -55,7 +55,7 @@ export function resolveBuildInfo(override?: {
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
   const repository = cleanHttpsRepo(override?.repository ?? env.COVEL_PUBLIC_REPO ?? str(fileInfo?.repository));
   const version = override?.version?.trim() || env.COVEL_BUILD_VERSION?.trim() || str(fileInfo?.version) || str(pkgInfo?.version) || "0.0.0";
-  const rawCommit = [override?.commit, env.COVEL_BUILD_COMMIT, env.GIT_SHA, env.SOURCE_COMMIT, env.GITHUB_SHA, str(fileInfo?.commit)]
+  const rawCommit = [override?.commit, env.COVEL_BUILD_COMMIT, env.RENDER_GIT_COMMIT, env.GIT_SHA, env.SOURCE_COMMIT, env.GITHUB_SHA, str(fileInfo?.commit)]
     .map((v) => v?.trim()).find(Boolean) ?? (() => {
     if (override?.rootDir) return undefined;
     if (cachedGitCommit === undefined) {
