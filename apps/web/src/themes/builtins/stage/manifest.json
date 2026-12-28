@@ -1,8 +1,0 @@
-{
-  "id": "stage",
-  "source": "builtin",
-  "schemes": ["dark"],
-  "layout": {
-    "preset": "stage"
-  }
-}

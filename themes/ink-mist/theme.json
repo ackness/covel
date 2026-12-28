@@ -1,0 +1,62 @@
+{
+  "title": {
+    "en": "Ink & Mist",
+    "zh": "水墨雾港",
+    "ja": "墨霧",
+    "ru": "Тушь и туман"
+  },
+  "modes": ["dark", "light"],
+  "settings": {
+    "proseIndent": {
+      "type": "boolean",
+      "label": {
+        "en": "Literary paragraph indent",
+        "zh": "正文首行缩进",
+        "ja": "段落の字下げ",
+        "ru": "Красная строка"
+      },
+      "description": {
+        "en": "Indents story paragraphs by 2em and justifies prose on wide screens.",
+        "zh": "正文段落首行缩进两字，桌面端两端对齐。",
+        "ja": "本文段落を2文字分字下げし、広い画面で両端揃えにします。",
+        "ru": "Делает отступ первой строки 2em и выравнивает текст по ширине."
+      },
+      "default": true,
+      "attr": "data-theme-indent"
+    },
+    "inkTone": {
+      "type": "enum",
+      "label": {
+        "en": "Paper & ink tone",
+        "zh": "纸墨色调",
+        "ja": "紙と墨の色調",
+        "ru": "Оттенок бумаги и туши"
+      },
+      "options": ["teal", "slate", "sepia"],
+      "default": "teal",
+      "optionLabels": {
+        "teal": { "en": "Harbor teal", "zh": "青黛雾色", "ja": "青藍", "ru": "Морская бирюза" },
+        "slate": { "en": "Cool slate", "zh": "素灰宣纸", "ja": "墨灰", "ru": "Холодный сланец" },
+        "sepia": { "en": "Warm sepia", "zh": "古籍暖笺", "ja": "生成り", "ru": "Тёплая сепия" }
+      },
+      "attr": "data-theme-ink"
+    },
+    "marginalia": {
+      "type": "boolean",
+      "label": {
+        "en": "Marginalia side rail",
+        "zh": "眉批式侧栏",
+        "ja": "欄外ノート風パネル",
+        "ru": "Поля-маргиналии"
+      },
+      "description": {
+        "en": "Renders side panel cards as flat hairline-divided notes instead of boxes.",
+        "zh": "将右侧栏卡片变为细线分隔的透明批注样式。",
+        "ja": "サイドパネルのカードを枠なしの罫線区切りノートにします。",
+        "ru": "Оформляет карточки панели как заметки на полях с тонкими линиями."
+      },
+      "default": true,
+      "attr": "data-theme-marginalia"
+    }
+  }
+}

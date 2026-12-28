@@ -1,0 +1,15 @@
+{
+  "id": "official.combat-dnd",
+  "title": {
+    "en": "Encounter",
+    "zh": "遭遇战",
+    "ja": "遭遇戦",
+    "ru": "Схватка"
+  },
+  "summary": {
+    "en": "D&D-style fights with initiative, armor class, conditions, morale, parley, and rests.",
+    "zh": "包含先攻、护甲等级、异常状态、士气、交涉与休整的桌游式战斗。",
+    "ja": "イニシアチブ、AC、状態異常、士気、交渉、休憩を備えたTRPG風戦闘。",
+    "ru": "Бои в стиле D&D с инициативой, КД, состояниями, боевым духом, переговорами и отдыхом."
+  }
+}

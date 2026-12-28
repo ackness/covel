@@ -1,0 +1,7 @@
+[
+  { "from": "dara-quinn", "to": "line4-control", "label": "恪守调度指令", "attitude": "friendly", "mutual": true, "note": "坚持执行调度 23:51 原地待命的指令。" },
+  { "from": "graham-pike", "to": "dara-quinn", "label": "泵房与待援之争", "attitude": "tense", "mutual": true, "note": "认为坐等救援只会眼看河底积水漫上来。" },
+  { "from": "nadia-haddad", "to": "car-passengers", "label": "照看哮喘老人", "attitude": "friendly", "mutual": true, "note": "绝不肯牺牲车厢通风去换别的方案。" },
+  { "from": "theo-marsh", "to": "dara-quinn", "label": "先行下隧道探路", "attitude": "neutral", "mutual": false, "note": "未等指令便拎走一盏手提灯前往渡线室。" },
+  { "from": "kit-alvarez", "to": "car-passengers", "label": "传看进水照片", "attitude": "tense", "mutual": false, "note": "把尚未查证的码头街进水照片传遍过道，引得人心惶惶。" }
+]

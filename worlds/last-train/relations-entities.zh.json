@@ -1,0 +1,9 @@
+[
+  { "id": "dara-quinn", "name": "达拉·奎因", "kind": "person", "aliases": ["达拉"], "about": "四号线列车司机，坚持执行调度原地待命指令" },
+  { "id": "theo-marsh", "name": "西奥·马什", "kind": "person", "aliases": ["西奥"], "about": "休班信号维修工，已带两名学生沿疏散平台去探渡线室" },
+  { "id": "nadia-haddad", "name": "娜迪娅·哈达德", "kind": "person", "aliases": ["娜迪娅"], "about": "夜班护士，在第四排照看患哮喘的亚瑟·贝尔" },
+  { "id": "graham-pike", "name": "格雷厄姆·派克", "kind": "person", "aliases": ["格雷厄姆"], "about": "退休土木工程师，当年经手过码头街泵房翻修" },
+  { "id": "kit-alvarez", "name": "基特·阿尔瓦雷斯", "kind": "person", "aliases": ["基特"], "about": "外卖骑手，正传看码头街站厅进水的照片" },
+  { "id": "line4-control", "name": "四号线调度室", "kind": "faction", "aliases": ["调度"], "about": "依靠备用电源运转的应急调度中心" },
+  { "id": "car-passengers", "name": "车厢乘客", "kind": "faction", "aliases": ["乘客", "全车人"], "about": "滞留在河底的四十名夜班工人、学生与市民" }
+]

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300">
+  <defs>
+    <linearGradient id="accent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#9b87f5"/>
+      <stop offset="100%" stop-color="#6fb2f2"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="18%" cy="0%" r="72%">
+      <stop offset="0%" stop-color="#9b87f5" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0d0f14" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="300" fill="#0d0f14"/>
+  <rect width="640" height="300" fill="url(#glow)"/>
+  <rect x="0.5" y="0.5" width="639" height="299" fill="none" stroke="#242834"/>
+  <rect x="0" y="0" width="7" height="300" fill="url(#accent)"/>
+  <g font-family="Liberation Sans, DejaVu Sans, WenQuanYi Zen Hei, Arial, sans-serif">
+    <text x="40" y="54" fill="#9b87f5" font-size="14" font-weight="700" letter-spacing="3">COVEL · PORTABLE</text>
+    <text x="40" y="96" fill="#edf0f5" font-size="27" font-weight="700">Preparing Covel…</text>
+    <text x="40" y="128" fill="#d3d9e6" font-size="17" font-weight="600">正在解压并准备启动，请稍候…</text>
+    <text x="40" y="168" fill="#b4bdcf" font-size="14">This single-file EXE unpacks on every launch — first open may take a moment.</text>
+    <text x="40" y="194" fill="#949cad" font-size="13.5">单文件便携版每次启动都会解压，首次打开可能较慢，完成后将自动打开。</text>
+    <path d="M40 222H600" stroke="#242834"/>
+    <text x="40" y="250" fill="#a5adc0" font-size="13.5">For faster launches, use the ZIP archive or installer instead.</text>
+    <text x="40" y="274" fill="#8d96ab" font-size="12.5">如需只解压一次并更快启动，建议改用 ZIP 压缩包或安装版。</text>
+  </g>
+</svg>

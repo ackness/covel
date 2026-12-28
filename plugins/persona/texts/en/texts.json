@@ -1,0 +1,10 @@
+{
+  "title": "Player persona",
+  "settings.name": "Name",
+  "settings.name.description": "Player character name.",
+  "settings.text": "Persona",
+  "settings.text.description": "Brief persona description (pronouns, appearance, role, or personality).",
+  "tell_full": "The player character is {name}. Persona: {text}",
+  "tell_name": "The player character's name is {name}.",
+  "tell_text": "The player character's persona: {text}"
+}

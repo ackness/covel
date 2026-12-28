@@ -1,0 +1,54 @@
+[
+  {
+    "id": "good",
+    "title": "擅长",
+    "options": [
+      {
+        "id": "climbing",
+        "name": "攀爬和游水",
+        "about": "墙壁、绳索、冷水都不怕"
+      },
+      {
+        "id": "unseen",
+        "name": "不被人发现",
+        "about": "脚步轻，手快"
+      },
+      {
+        "id": "talking",
+        "name": "说服别人",
+        "about": "讲价、找借口、安抚人"
+      },
+      {
+        "id": "noticing",
+        "name": "察觉细节",
+        "about": "痕迹、谎话、细小的变化"
+      }
+    ]
+  },
+  {
+    "id": "weak",
+    "title": "弱点",
+    "options": [
+      {
+        "id": "shoulder",
+        "name": "旧伤",
+        "about": "干重活、攀爬时会疼"
+      },
+      {
+        "id": "honest",
+        "name": "不会撒谎",
+        "about": "什么都写在脸上"
+      },
+      {
+        "id": "dark",
+        "name": "怕黑",
+        "about": "没有光手就发抖"
+      },
+      {
+        "id": "temper",
+        "name": "脾气急",
+        "about": "一被激就沉不住气"
+      }
+    ]
+  }
+]

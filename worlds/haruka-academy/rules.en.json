@@ -1,0 +1,26 @@
+[
+  {
+    "id": "school-schedule",
+    "name": "Six School Periods",
+    "category": "Campus",
+    "text": "Every day moves through Morning, Lunch, After School, Club Hours, Dusk, and After Closing; gates lock shortly after Dusk."
+  },
+  {
+    "id": "festival-countdown",
+    "name": "Twenty-One Day Countdown",
+    "category": "Festival",
+    "text": "The Sea Breeze Culture Festival opens on Sunday, April 28. Club reviews, stage previews, and print deadlines all count down from April 8."
+  },
+  {
+    "id": "fact-or-rumor",
+    "name": "Fact-or-Rumor Wall",
+    "category": "Campus",
+    "text": "Unchecked hallway talk heats up the corridor notice board; only verified records from the council, clubs, or archive cool it back down."
+  },
+  {
+    "id": "gentle-pacing",
+    "name": "Earned Confidences",
+    "category": "Bonds",
+    "text": "Classmates open up through steady shared afternoons—no secret or hidden draft surfaces before real trust is built."
+  }
+]

@@ -1,0 +1,15 @@
+[
+  { "id": "kamishiro-mio", "name": "神代澪", "kind": "person", "aliases": ["澪"], "about": "二年 B 组，文学部部长。" },
+  { "id": "asakura-rin", "name": "朝仓凛", "kind": "person", "aliases": ["凛"], "about": "二年 B 组，新闻部记者。" },
+  { "id": "shiina-kaho", "name": "椎名果穗", "kind": "person", "aliases": ["果穗"], "about": "二年 A 组，轻音部主唱兼吉他手。" },
+  { "id": "shiraishi-yuma", "name": "白石悠真", "kind": "person", "aliases": ["悠真"], "about": "二年 C 组，广播委员，主持黄昏海风来信栏目。" },
+  { "id": "toujou-akane", "name": "东条茜", "kind": "person", "aliases": ["茜", "东条前辈"], "about": "三年 A 组，图书委员前辈。" },
+  { "id": "mikoeda-haruka", "name": "神子枝遥", "kind": "person", "aliases": ["遥", "学生会长"], "about": "三年 B 组，学生会长。" },
+  { "id": "onodera-chihiro", "name": "小野寺千寻", "kind": "person", "aliases": ["小野寺老师"], "about": "二年 B 组班主任兼文学部顾问。" },
+  { "id": "morikawa-souta", "name": "森川奏太", "kind": "person", "aliases": ["奏太"], "about": "二年 A 组，轻音部贝斯手。" },
+  { "id": "literature-club", "name": "文学部", "kind": "faction", "aliases": ["文学社"], "about": "编校手工校刊《春风薄荷》的海滨小社团。" },
+  { "id": "student-council", "name": "学生会", "kind": "faction", "aliases": ["自治会"], "about": "统筹海风文化祭预算与社团部室审查。" },
+  { "id": "newspaper-club", "name": "新闻部", "kind": "faction", "aliases": ["校报部"], "about": "发行校报并核查“流言与真相板”的各类消息。" },
+  { "id": "light-music-club", "name": "轻音部", "kind": "faction", "aliases": ["乐队部"], "about": "筹备体育馆闭幕压轴演出的校园乐队。" },
+  { "id": "library-committee", "name": "图书委员会", "kind": "faction", "aliases": ["档案室"], "about": "管理遥风学园书库与闭架旧刊档案。" }
+]

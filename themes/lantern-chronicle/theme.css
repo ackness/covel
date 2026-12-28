@@ -1,0 +1,78 @@
+/* Lantern Chronicle: atmospheric torchlit fantasy chronicle with full-bleed hall backdrop, restrained gold hairlines, and crisp dark/light balance. */
+:root {
+  --theme-glow: 16%;
+  --ground: #0e0b09; --surface: rgb(20 15 11 / 0.9); --raised: #241c15; --dialog-bg: #18130e;
+  --rail-bg: rgb(13 10 8 / 0.92); --header-bg: rgb(16 12 9 / 0.86); --input-bg: rgb(18 14 10 / 0.82); --hover-bg: rgb(240 183 104 / 0.12);
+  --text: #f1e9dc; --muted: #b0a28f; --accent: #f0b768; --accent-2: #8bc2a1; --em-color: #f7d69c; --on-accent: #16100a; --accent-bg: var(--accent);
+  --said-bg: rgb(38 29 20 / 0.85); --said-line: #54422c; --track: rgb(241 233 220 / 0.14);
+  --fill: linear-gradient(90deg, #c6883c, var(--accent)); --line: rgb(240 183 104 / 0.18); --line-strong: rgb(240 183 104 / 0.42);
+  --page-bg: radial-gradient(ellipse 68% 48% at 22% 0%, color-mix(in srgb, var(--accent) var(--theme-glow), transparent), transparent 64%), var(--ground);
+  --blur: blur(16px); --shadow: 0 24px 60px -28px rgb(0 0 0 / 0.85);
+  --card-shadow: 0 8px 24px -16px rgb(0 0 0 / 0.7); --hero-shadow: 0 10px 26px -12px rgb(240 183 104 / 0.4);
+  --radius-sm: 0.35rem; --radius: 0.6rem; --radius-lg: 0.85rem; --story-width: 45rem; --panel-width: 20rem;
+  --serif: "Newsreader", "Songti SC", "Noto Serif CJK SC", Georgia, serif; --display: var(--serif);
+  --stage-border: var(--line-strong); --stage-radius: 0.6rem; --stage-box-radius: 0.6rem;
+  --stage-box-bg: rgb(18 14 10 / 0.9); --stage-box-border: var(--line-strong); --stage-box-blur: blur(14px);
+  --stage-hud-bg: rgb(20 15 11 / 0.84); --stage-hud-border: var(--line-strong); --stage-speaker-bg: var(--accent);
+}
+
+html[data-mode="light"] {
+  color-scheme: light;
+  --ground: #f5efe3; --surface: rgb(252 248 240 / 0.92); --raised: #ebe2d1; --dialog-bg: #fcf8f0;
+  --rail-bg: rgb(239 231 215 / 0.94); --header-bg: rgb(245 239 227 / 0.9); --input-bg: #fdfaf3; --hover-bg: rgb(166 87 31 / 0.1);
+  --text: #241c14; --muted: #655748; --accent: #a6571f; --accent-2: #3d694c; --em-color: #7d3c14; --on-accent: #fdfaf5;
+  --said-bg: #efe3cf; --said-line: #d4bc98; --track: rgb(36 28 20 / 0.13);
+  --fill: linear-gradient(90deg, #8c4b1e, var(--accent)); --line: rgb(138 108 72 / 0.22); --line-strong: rgb(156 114 68 / 0.48);
+  --card-shadow: 0 4px 16px -8px rgb(36 28 20 / 0.14);
+  --stage-box-bg: rgb(252 248 240 / 0.94); --stage-hud-bg: rgb(252 248 240 / 0.9);
+}
+
+/* Declarative setting: chronicle palette */
+html[data-theme-tone="oak"] { --accent: #d8ad62; --accent-bg: var(--accent); }
+html[data-mode="light"][data-theme-tone="oak"] { --accent: #8b5a1b; --accent-bg: var(--accent); }
+html[data-theme-tone="moss"] { --accent: #88c29d; --accent-2: #d8ae6e; --accent-bg: var(--accent); --fill: var(--accent); }
+html[data-mode="light"][data-theme-tone="moss"] { --accent: #3b6b4c; --accent-2: #8a5e2b; --accent-bg: var(--accent); --fill: var(--accent); }
+
+/* Atmospheric full-bleed backdrop behind floating warm reading sheet */
+body:has(.game) [data-slot="backdrop"] { display: block; }
+body:has(.game) .covel-backdrop-img { opacity: 0.72; }
+html[data-mode="light"] body:has(.game) .covel-backdrop-img { opacity: 0.34; }
+html[data-theme="lantern-chronicle"] .game {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ground) 30%, transparent) 0%, color-mix(in srgb, var(--ground) 64%, transparent) 45%, color-mix(in srgb, var(--ground) 82%, transparent) 100%);
+}
+html[data-mode="light"][data-theme="lantern-chronicle"] .game {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ground) 68%, transparent) 0%, color-mix(in srgb, var(--ground) 84%, transparent) 48%, color-mix(in srgb, var(--ground) 92%, transparent) 100%);
+}
+[data-slot="home-hero"] { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; padding-inline: 0; }
+.game:not(.in-stage) [data-slot="reading-column"] { background: var(--surface); backdrop-filter: var(--blur); box-shadow: var(--shadow); }
+.game:not(.in-stage) [data-slot="reading-scene"] { min-height: clamp(9.5rem, 22dvh, 14rem); }
+.game:not(.in-stage) [data-slot="reading-scene"] .covel-reading-scene-scrim {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--dialog-bg) 16%, transparent) 0%, color-mix(in srgb, var(--dialog-bg) 62%, transparent) 58%, var(--dialog-bg) 98%);
+}
+.game:not(.in-stage) [data-slot="composer-dock"] { background: transparent; border-top: 1px solid var(--line); }
+.game [data-slot="side-panel"] { background: color-mix(in srgb, var(--header-bg) 82%, transparent); backdrop-filter: var(--blur); }
+@media (min-width: 64rem) {
+  .game:not(.in-stage) .game-reading-stage { padding: var(--gutter); justify-content: flex-end; gap: var(--gutter); }
+  .game:not(.in-stage) [data-slot="reading-column"] { flex: 0 1 calc(var(--measure) + 3rem); max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-lg); }
+}
+
+/* Restrained single-hairline chronicle accents (no heavy double-rule retro clutter) */
+[data-slot="said-block"] { border-inline-start: 2.5px solid var(--accent); border-radius: var(--radius-sm); }
+[data-slot="focus-area"] [data-slot="side-card"], [data-slot="form-block"] { border-top: 2px solid var(--accent); }
+[data-slot="score-modifier"], [data-slot="budget-badge"] { font-family: var(--mono); border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); }
+[data-slot="choice-btn"], [data-slot="ideas-bar"] .choices button {
+  border: 1px solid var(--line); border-inline-start: 2.5px solid var(--accent);
+  background: color-mix(in srgb, var(--raised) 86%, transparent);
+  transition: border-color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+[data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover {
+  border-color: var(--accent); background: var(--hover-bg); transform: translateY(-1px);
+}
+[data-slot="meter-bar"] { font-family: var(--mono); }
+html:not([data-theme-rules="false"]) [data-slot="side-card"] h2 { padding-bottom: 0.4rem; border-bottom: 1px solid var(--line-strong); font-family: var(--serif); }
+html:not([data-theme-rules="false"]) [data-slot="reading-column"] { border-top: 2px solid color-mix(in srgb, var(--accent) 62%, var(--line)); }
+[data-slot="stage-speaker"] { font-family: var(--serif); letter-spacing: 0.04em; border-radius: var(--radius-sm); }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover { transform: none; }
+}

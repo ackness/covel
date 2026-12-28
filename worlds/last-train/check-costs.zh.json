@@ -1,0 +1,9 @@
+[
+  { "id": "torch-goes-under", "kind": "wayfinding", "outcome": "critical-failure", "text": "手电从你指间滑落，沉进黑水里。眼下只能靠别人手里的光了。", "item": "pocket-torch", "count": 1 },
+  { "id": "chalk-worn-down", "kind": "wayfinding", "outcome": "failure", "text": "你标错了一个岔口，只好把记号擦掉；一根轨道标记笔磨到了头。", "item": "track-chalk", "count": 1 },
+  { "id": "phone-drowned", "outcome": "critical-failure", "text": "手机从你手里滑进黑水里，再也没亮起来。", "item": "phone", "count": 1 },
+  { "id": "words-land-wrong", "kind": "rapport", "outcome": "critical-failure", "text": "你的话说砸了。有人嚷了起来，车厢里的人开始各站一边。", "value": "panic", "by": 2 },
+  { "id": "soaked", "kind": "stamina", "text": "冰冷的河水渗进衣服里，寒意咬得更深了。", "value": "exposure", "by": 1 },
+  { "id": "breaker-sparks", "kind": "mechanics", "text": "配电盘迸出火花，车厢灯闪了几下，人们往后缩着躲开你。", "value": "panic", "by": 1 },
+  { "id": "car-hears-it", "text": "出岔子的消息在车厢里传开，大家更害怕了。", "value": "panic", "by": 1 }
+]

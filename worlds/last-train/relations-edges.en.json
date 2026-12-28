@@ -1,0 +1,7 @@
+[
+  { "from": "dara-quinn", "to": "line4-control", "label": "Shift protocol", "attitude": "friendly", "mutual": true, "note": "Holds Control's 23:51 order to keep passengers aboard." },
+  { "from": "graham-pike", "to": "dara-quinn", "label": "Pump room vs hold", "attitude": "tense", "mutual": true, "note": "Argues waiting for rescue lets the dip drown." },
+  { "from": "nadia-haddad", "to": "car-passengers", "label": "Tending Arthur Bell", "attitude": "friendly", "mutual": true, "note": "Will not trade ventilation while air goes stale." },
+  { "from": "theo-marsh", "to": "dara-quinn", "label": "Scouted ahead", "attitude": "neutral", "mutual": false, "note": "Took one portable lamp down the walkway without waiting." },
+  { "from": "kit-alvarez", "to": "car-passengers", "label": "Wharf Street photo", "attitude": "tense", "mutual": false, "note": "Sharing an unverified flood photo that scares the aisle." }
+]

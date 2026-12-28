@@ -1,0 +1,16 @@
+{
+  "id": "official.actors",
+  "title": {
+    "en": "Role-Pack Actors",
+    "zh": "角色代理",
+    "ja": "自律キャラクター",
+    "ru": "Агенты персонажей"
+  },
+  "summary": {
+    "en": "Optional autonomous role-pack characters and factions acting across any narrator mode",
+    "zh": "可选的角色包自主行动代理，可在任意叙述模式下独立决策与协作",
+    "ja": "任意のナレーター構成と組み合わせて動作する自律ロールパックキャラクター",
+    "ru": "Необязательные автономные персонажи и фракции, совместимые с любым рассказчиком"
+  },
+  "uses": ["agent@1", "watch@1", "scene@1", "lore@1", "relations@1", "plot@1", "time@1", "activity@1"]
+}

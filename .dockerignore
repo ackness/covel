@@ -1,59 +1,61 @@
-# ── Node / pnpm ────────────────────────────────────────────────
+# Git, IDE, and local tooling
+.git
+.github
+.claude/**
+!.claude/skills/create-world/SKILL.md
+!.claude/skills/create-plugin/SKILL.md
+.codex
+.cursor
+.windsurf
+
+# Dependencies and caches (installed fresh inside image)
 node_modules
+**/node_modules
+web-ui/dist
 .pnpm-store
-.turbo
 node-compile-cache
 
-# ── Build output ───────────────────────────────────────────────
-dist
-coverage
-htmlcov
+# Non-runtime folders
+progress
+site
+desktop
+tests
+playtests
+docs/**
+!docs/authors.md
+!docs/themes.md
+dev
+scripts
+templates/**
+!templates/world
+!templates/world/**
+!templates/plugin
+!templates/plugin/**
 
-# ── Electron (not needed in server image) ──────────────────────
-apps/desktop/release
-apps/desktop/staging
-apps/desktop/dist
-release
+# Runtime asset/media folders (preserve source plugins/assets)
+**/media
+**/assets
+!plugins/assets
+!plugins/assets/**
 
-# ── Git / AI tooling / local state ─────────────────────────────
-.git
-.claude
-.codex
-.windsurf
-.omx
-.cursor
-.gsd
-skills-lock.json
-
-# ── E2E / Playwright artifacts ─────────────────────────────────
-.playwright-mcp
-playwright-report
-test-results
-tests/e2e/artifacts
-tests/e2e/report
-
-# ── Env / Secrets ──────────────────────────────────────────────
-.env
-.env.*
-!.env.example
-!.env.llm.example
-# Local slot config (gitignored — mounted at runtime, never baked in)
-llm.toml
-
-# ── Logs / Debug ───────────────────────────────────────────────
-*.log
-audits
-debugs
-plans
-fixtures
-output
-.backup
-
-# ── Docker itself (context is repo root; Dockerfile is read out-of-band) ──
-docker
-
-# ── Gallery originals: the app shows the WebP beside each PNG ───
-worlds/*/media/gallery/*.png
-
-# ── Server-only image doesn't need migrations snapshots ─────────
-apps/server/drizzle
+# Local data, databases, traces, logs, and secrets (including nested paths)
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite*
+**/*.jsonl
+**/*.summary.json
+**/*.log
+**/.env
+**/.env.*
+**/.covel-*
+**/models.json
+**/keys.json
+**/*.keys.json
+**/trusted.json
+**/sources.json
+**/installed.json
+**/network.json
+**/*.network.json
+**/network.keys.json
+**/*.network.keys.json

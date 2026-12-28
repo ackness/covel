@@ -1,0 +1,11 @@
+[
+  {
+    "id": "health",
+    "name": "Health",
+    "start": 20,
+    "min": 0,
+    "max": 20,
+    "health": true,
+    "rule": "Goes up by 2 to 5 when the player really rests, eats or is treated; goes down by 1 to 5 when they are hurt outside a fight. A fight has already been counted."
+  }
+]

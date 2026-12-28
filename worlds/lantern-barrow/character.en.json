@@ -1,0 +1,66 @@
+[
+  {
+    "id": "calling",
+    "title": "Calling",
+    "options": [
+      {
+        "id": "veteran",
+        "name": "Retired soldier",
+        "about": "Steady in a shield wall, used to damp camps and bad odds",
+        "tell": "You have marched in paid companies before and recognize Brannoc's posture as a fellow veteran's. You inspect exits and footing by habit.",
+        "items": [{ "name": "Whetstone", "about": "Keeps a blade keen on long delves" }]
+      },
+      {
+        "id": "locksmith",
+        "name": "Delver and locksmith",
+        "about": "Deft with pins, counterweights, and old bronze mechanisms",
+        "tell": "You make a living opening jammed vaults and reading counterweighted stonework without tripping them.",
+        "items": [{ "name": "Lockpicks", "about": "Fine iron picks wrapped in oiled leather" }]
+      },
+      {
+        "id": "scribe",
+        "name": "Fallen scribe",
+        "about": "Trained in old charters, lamp-script, and forgotten treaties",
+        "tell": "You once copied border charters and can read weathered inscriptions alongside Sister Wren.",
+        "items": [{ "name": "Charcoal rubbing kit", "about": "Paper and wax for lifting faint runes" }]
+      },
+      {
+        "id": "marsh-guide",
+        "name": "Marsh guide",
+        "about": "Knows peat bogs, cold mists, and how to move without waking hounds",
+        "tell": "You have led wagons around sinkholes for years and smell marsh gas before a torch finds it.",
+        "items": [{ "name": "Pitch tinderbox", "about": "Strikes sparks even in damp air" }]
+      }
+    ]
+  },
+  {
+    "id": "motive",
+    "title": "Why Greyreed",
+    "options": [
+      {
+        "id": "bounty",
+        "name": "Thirty silver coins",
+        "about": "Honest pay for dangerous work—if the reeve keeps his word",
+        "tell": "You rode in for the posted silver and mean to see whether Aldous Penn's purse matches his urgency."
+      },
+      {
+        "id": "order-letter",
+        "name": "A sealed letter for the Order",
+        "about": "Dispatched to check why Greyreed's lamp reports stopped",
+        "tell": "The Order of the Dawn Lantern paid you to carry a sealed dispatch to Sister Wren—and to watch whether the village hides more than a dead wick."
+      },
+      {
+        "id": "old-expedition",
+        "name": "Tracing the lost band of twenty years ago",
+        "about": "A kinsman marched into Lantern Barrow and never walked out",
+        "tell": "Someone you knew joined the expedition Brannoc Hale survived twenty years ago; you want to know what happened in the Choir Gallery."
+      },
+      {
+        "id": "corvin-trail",
+        "name": "Following Corvin Ashe",
+        "about": "The capital scholar left debts and stolen pages behind",
+        "tell": "You have tracked Corvin Ashe's trail out of the capital and know he rarely studies old seals without breaking them."
+      }
+    ]
+  }
+]

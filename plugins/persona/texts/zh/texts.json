@@ -1,0 +1,10 @@
+{
+  "title": "玩家人设",
+  "settings.name": "名字",
+  "settings.name.description": "玩家角色的名字。",
+  "settings.text": "人设描述",
+  "settings.text.description": "简短的人设描述（代词、外貌、身份或性格）。",
+  "tell_full": "玩家角色名叫{name}。人设：{text}",
+  "tell_name": "玩家角色的名字是{name}。",
+  "tell_text": "玩家角色的人设：{text}"
+}

@@ -1,0 +1,191 @@
+[
+  {
+    "id": "kamishiro-mio",
+    "name": "Mio Kamishiro",
+    "keys": ["Mio", "Kamishiro", "Literature Club president"],
+    "category": "person",
+    "person": true,
+    "always": true,
+    "image": "haruka-academy/kamishiro-mio.webp",
+    "about": "Class 2-B, Literature Club president and chief editor of the handmade zine Spring Mint.",
+    "text": "Mio Kamishiro is the meticulous, soft-spoken president of the Literature Club. She loves the harbor light through the clubroom windows and quietly shoulders the burden of printing Spring Mint before the merger review."
+  },
+  {
+    "id": "asakura-rin",
+    "name": "Rin Asakura",
+    "keys": ["Rin", "Asakura", "Newspaper Club"],
+    "category": "person",
+    "person": true,
+    "always": true,
+    "image": "haruka-academy/asakura-rin.webp",
+    "about": "Class 2-B, brisk Newspaper Club reporter who fact-checks campus rumors.",
+    "text": "Rin Asakura keeps a spiral notebook packed with dates, quotes, and corridor leads. She dislikes lazy gossip and pairs best with someone willing to verify sources face-to-face."
+  },
+  {
+    "id": "shiina-kaho",
+    "name": "Kaho Shiina",
+    "keys": ["Kaho", "Shiina", "Light Music Club"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/shiina-kaho.webp",
+    "about": "Class 2-A, Light Music Club vocalist and guitarist racing to finish the closing song.",
+    "text": "Kaho Shiina plays bright, driving coastal rock. She laughs easily in rehearsal but hides how worried she is that the closing song's bridge still rings hollow."
+  },
+  {
+    "id": "shiraishi-yuma",
+    "name": "Yuma Shiraishi",
+    "keys": ["Yuma", "Shiraishi", "Sea Breeze Post"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/shiraishi-yuma.webp",
+    "about": "Class 2-C, Broadcasting Committee host who reads evening letters and records harbor wind.",
+    "text": "Yuma Shiraishi speaks unhurriedly and notices small shifts in mood across campus. After school he runs the Sea Breeze Post segment and lingers on Sakurazaka Seawall with a field recorder."
+  },
+  {
+    "id": "toujou-akane",
+    "name": "Akane Toujou",
+    "keys": ["Akane", "Toujou", "Library Committee"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/toujou-akane.webp",
+    "about": "Class 3-A, composed Library Committee senior holding the closed archive key.",
+    "text": "Akane Toujou guards Haruka Academy's closed student publication cabinet with dry wit and immaculate index cards. She keeps her personal connection to Spring Mint to herself unless trust is earned."
+  },
+  {
+    "id": "mikoeda-haruka",
+    "name": "Haruka Mikoeda",
+    "keys": ["Haruka", "Mikoeda", "Student Council President"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/mikoeda-haruka.webp",
+    "about": "Class 3-B, Student Council President overseeing festival budgets and room reviews.",
+    "text": "Haruka Mikoeda looks stern behind stacks of budget folders, yet she is trying to stretch limited renovation funds across the old club annex without shutting down any club that truly has student life."
+  },
+  {
+    "id": "onodera-chihiro",
+    "name": "Chihiro Onodera",
+    "keys": ["Chihiro", "Onodera", "Ms. Onodera"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/onodera-chihiro.webp",
+    "about": "Class 2-B homeroom teacher and easygoing advisor to the Literature Club.",
+    "text": "Chihiro Onodera rarely lectures; instead she nudges students toward practical compromises and keeps spare coffee-milk cartons in the faculty fridge for late proofreading sessions."
+  },
+  {
+    "id": "morikawa-souta",
+    "name": "Souta Morikawa",
+    "keys": ["Souta", "Morikawa", "bassist"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/morikawa-souta.webp",
+    "about": "Class 2-A, steady Light Music Club bassist who keeps rehearsals grounded.",
+    "text": "Souta Morikawa handles cables, tempo, and dry teasing so Kaho doesn't burn out before the gymnasium stage preview."
+  },
+  {
+    "id": "place-classroom-2b",
+    "name": "Class 2-B",
+    "keys": ["2-B", "homeroom"],
+    "category": "place",
+    "about": "Harbor-facing second-floor homeroom where the April sea breeze lifts the curtains every morning.",
+    "text": "Class 2-B sits along the seaward side of the main building; Mio sits by the window, Rin near the aisle, and homeroom announcements set the rhythm of each morning."
+  },
+  {
+    "id": "place-literature-clubroom",
+    "name": "Literature Clubroom",
+    "keys": ["clubroom", "Lit Clubroom"],
+    "category": "place",
+    "about": "Sunlit timber room overlooking cherry trees and Seireki Bay, currently facing a merger review.",
+    "text": "A long battered wooden table dominates the room, stacked with manuscript paper, mimeograph ink, and seven years of Spring Mint back issues."
+  },
+  {
+    "id": "place-club-building",
+    "name": "Old Club Building",
+    "keys": ["Club Building", "music room", "rehearsal"],
+    "category": "place",
+    "about": "Two-story annex echoing with guitar amps, drum checks, and painted festival backdrops.",
+    "text": "The weathered club wing houses the Light Music Club rehearsal room, Newspaper Club layout desk, and cramped bulletin halls."
+  },
+  {
+    "id": "place-library",
+    "name": "School Library",
+    "keys": ["Library", "archive cabinet"],
+    "category": "place",
+    "about": "Quiet cedar-shelved hall with a locked glass cabinet of past student zines.",
+    "text": "Akane Toujou maintains the locked student archive cabinet beside the south windows, where old issues of Spring Mint and council minutes are catalogued."
+  },
+  {
+    "id": "place-seawall",
+    "name": "Sakurazaka Seawall",
+    "keys": ["Seawall", "Sakurazaka", "harbor"],
+    "category": "place",
+    "about": "Harbor breakwater below the sakura hill where students unwind at dusk.",
+    "text": "After club hours the seawall turns warm amber in the sunset; ferries glide past the lighthouse while Yuma records evening harbor wind."
+  },
+  {
+    "id": "place-shopping-street",
+    "name": "Seireki Shopping Street",
+    "keys": ["Shopping Street", "print shop", "Seireki Town"],
+    "category": "place",
+    "about": "Covered coastal arcade with a family print shop, stationery counter, and croquette stalls.",
+    "text": "Clubs buy poster paper, guitar strings, and bulk zine prints here; the elderly print-shop owner still remembers printing the first issue of Spring Mint."
+  },
+  {
+    "id": "item-spring-mint",
+    "name": "Spring Mint (Zine)",
+    "keys": ["Spring Mint", "manuscript", "zine"],
+    "category": "item",
+    "about": "The Literature Club's handmade seasonal booklet of short stories, harbor essays, and margin notes.",
+    "text": "Printed on pale cream stock with mint-green covers, Spring Mint has run for seven years. Finishing this festival issue is central to Mio's dream and the club's survival."
+  },
+  {
+    "id": "item-rumor-wall",
+    "name": "Fact-or-Rumor Wall",
+    "keys": ["Rumor Wall", "bulletin board", "merger notice"],
+    "category": "item",
+    "about": "Corridor pinboard where anonymous festival tips and unverified club gossip compete for space.",
+    "text": "Students pin index cards under 'Heard' or 'Verified'. Right now three conflicting notes claim the Student Council already earmarked the Literature Clubroom for storage."
+  },
+  {
+    "id": "item-sea-breeze-post",
+    "name": "Sea Breeze Post Box",
+    "keys": ["Sea Breeze Post", "broadcast", "anonymous letter"],
+    "category": "item",
+    "about": "Wooden letterbox outside the broadcast room for dusk song requests and anonymous notes.",
+    "text": "Yuma reads selected letters during the dusk school broadcast. One recent unsigned note quotes an opening line from the seven-year-old founding issue of Spring Mint."
+  },
+  {
+    "id": "item-closing-score",
+    "name": "Unfinished Closing Song Score",
+    "keys": ["closing song", "bridge lyrics", "chord sheet"],
+    "category": "item",
+    "about": "Kaho's penciled lyric and chord sheet for the festival's gymnasium finale, still missing its bridge.",
+    "text": "Crossed-out phrases fill the margins around measure 42; Kaho wants a bridge that sounds like leaving the seawall together instead of repeating last year's chorus."
+  },
+  {
+    "id": "legend-festival",
+    "name": "Sea Breeze Culture Festival",
+    "keys": ["Culture Festival", "April 28", "festival"],
+    "category": "legend",
+    "always": true,
+    "about": "Haruka Academy's annual late-April harbor festival uniting town visitors, zine stalls, and live gym concerts.",
+    "text": "Held every final Sunday of April when cherry petals blow down to Seireki Bay, the festival is when every small club proves its place in school memory."
+  },
+  {
+    "id": "legend-founding-issue",
+    "name": "The Seven-Year-Old Founding Issue",
+    "keys": ["founding issue", "seven years ago", "title page"],
+    "category": "legend",
+    "hidden": true,
+    "about": "Co-founded by Akane Toujou's older sister seven years ago, its original charter stamp still proves the clubroom's status.",
+    "text": "Kept inside the Library's locked cabinet, the very first issue of Spring Mint bears Akane's older sister's signature and a clipped faculty print receipt documenting the Literature Club's founding charter."
+  },
+  {
+    "id": "legend-wing-budget",
+    "name": "Old Club Wing Repair Ledger",
+    "keys": ["renovation", "repair budget", "ledger"],
+    "category": "legend",
+    "hidden": true,
+    "about": "Haruka Mikoeda's clubroom review is driven by a tight salt-damage repair budget, not hostility toward small clubs.",
+    "text": "Salt air corroded the east stairwell roof of the Old Club Building. Haruka Mikoeda ordered the room-usage audit to justify keeping the whole wing funded rather than closing rooms arbitrarily."
+  }
+]

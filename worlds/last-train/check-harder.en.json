@@ -1,0 +1,4 @@
+[
+  { "id": "car-panic-full", "if": { "panic": { "min": 4 } }, "kinds": ["rapport"], "reason": "Panic in the car has broken trust; passengers have stopped listening", "steps": 1 },
+  { "id": "cold-hands-full", "if": { "exposure": { "min": 4 } }, "kinds": ["stamina", "mechanics"], "reason": "Cold and wet hands have gone clumsy and stiff", "steps": 1 }
+]

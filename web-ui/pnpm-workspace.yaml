@@ -1,0 +1,3 @@
+# New releases wait 7 days before they can be installed.
+minimumReleaseAge: 10080
+blockExoticSubdeps: true

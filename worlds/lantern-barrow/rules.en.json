@@ -1,0 +1,5 @@
+[
+  { "id": "watch-rules", "name": "The two rules of Greyreed", "category": "custom", "text": "Stay off Lantern Barrow after dark, and if the hilltop watch-lamp goes out, fetch an elder at once." },
+  { "id": "light-border", "name": "Light is the border of rest", "category": "law", "text": "Where the beacon burns, the marsh dead cannot hear the names of the living; relighting bronze wall lamps inside the barrow quiets the tomb." },
+  { "id": "alarm-rule", "name": "The barrow sleeps lightly", "category": "danger", "text": "Brawling, breaking doors, bright flares in the Choir Gallery, and lingering underground raise Barrow Alarm. At 6, the Barrow King opens his eyes." }
+]

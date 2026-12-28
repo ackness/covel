@@ -1,0 +1,15 @@
+[
+  { "id": "kamishiro-mio", "name": "Mio Kamishiro", "kind": "person", "aliases": ["Mio"], "about": "Class 2-B, Literature Club president." },
+  { "id": "asakura-rin", "name": "Rin Asakura", "kind": "person", "aliases": ["Rin"], "about": "Class 2-B, Newspaper Club reporter." },
+  { "id": "shiina-kaho", "name": "Kaho Shiina", "kind": "person", "aliases": ["Kaho"], "about": "Class 2-A, Light Music Club vocalist and guitarist." },
+  { "id": "shiraishi-yuma", "name": "Yuma Shiraishi", "kind": "person", "aliases": ["Yuma"], "about": "Class 2-C, Broadcasting Committee dusk host." },
+  { "id": "toujou-akane", "name": "Akane Toujou", "kind": "person", "aliases": ["Akane"], "about": "Class 3-A, Library Committee senior." },
+  { "id": "mikoeda-haruka", "name": "Haruka Mikoeda", "kind": "person", "aliases": ["Haruka", "President Mikoeda"], "about": "Class 3-B, Student Council President." },
+  { "id": "onodera-chihiro", "name": "Chihiro Onodera", "kind": "person", "aliases": ["Ms. Onodera"], "about": "Class 2-B homeroom teacher and Literature Club advisor." },
+  { "id": "morikawa-souta", "name": "Souta Morikawa", "kind": "person", "aliases": ["Souta"], "about": "Class 2-A, Light Music Club bassist." },
+  { "id": "literature-club", "name": "Literature Club", "kind": "faction", "aliases": ["Lit Club"], "about": "Small coastal club publishing the handmade zine Spring Mint." },
+  { "id": "student-council", "name": "Student Council", "kind": "faction", "aliases": ["Council"], "about": "Oversees Sea Breeze Culture Festival budgets and clubroom reviews." },
+  { "id": "newspaper-club", "name": "Newspaper Club", "kind": "faction", "aliases": ["Press Club"], "about": "Publishes campus bulletins and verifies the Fact-or-Rumor Wall." },
+  { "id": "light-music-club", "name": "Light Music Club", "kind": "faction", "aliases": ["Music Club"], "about": "Prepares the closing live performance for the gymnasium stage." },
+  { "id": "library-committee", "name": "Library Committee", "kind": "faction", "aliases": ["Archive"], "about": "Maintains Haruka Academy's stacks and closed student publication archive." }
+]

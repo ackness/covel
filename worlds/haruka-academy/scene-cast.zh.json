@@ -1,0 +1,79 @@
+[
+  {
+    "id": "kamishiro-mio",
+    "name": "神代澪",
+    "aliases": ["澪", "神代"],
+    "about": "二年 B 组，文学部部长，负责手工校刊《春风薄荷》的编校。",
+    "image": "haruka-academy/kamishiro-mio.webp",
+    "expressions": [
+      { "id": "thoughtful", "name": "沉思", "image": "haruka-academy/kamishiro-mio-uniform-thoughtful.webp" }
+    ]
+  },
+  {
+    "id": "asakura-rin",
+    "name": "朝仓凛",
+    "aliases": ["凛", "朝仓"],
+    "about": "二年 B 组，新闻部记者，负责核查“流言与真相板”的各类传闻。",
+    "image": "haruka-academy/asakura-rin.webp",
+    "expressions": [
+      { "id": "serious", "name": "认真", "image": "haruka-academy/asakura-rin-uniform-serious.webp" }
+    ]
+  },
+  {
+    "id": "shiina-kaho",
+    "name": "椎名果穗",
+    "aliases": ["果穗", "椎名"],
+    "about": "二年 A 组，轻音部主唱兼吉他手，正在打磨文化祭压轴新歌。",
+    "image": "haruka-academy/shiina-kaho.webp",
+    "expressions": [
+      { "id": "concerned", "name": "担忧", "image": "haruka-academy/shiina-kaho-uniform-concerned.webp" }
+    ]
+  },
+  {
+    "id": "shiraishi-yuma",
+    "name": "白石悠真",
+    "aliases": ["悠真", "白石"],
+    "about": "二年 C 组，广播委员，主持黄昏时段的“海风来信”点播栏目。",
+    "image": "haruka-academy/shiraishi-yuma.webp",
+    "expressions": [
+      { "id": "softened", "name": "柔和", "image": "haruka-academy/shiraishi-yuma-uniform-softened.webp" }
+    ]
+  },
+  {
+    "id": "toujou-akane",
+    "name": "东条茜",
+    "aliases": ["茜", "东条", "东条前辈"],
+    "about": "三年 A 组，图书委员前辈，掌管图书馆的闭架档案柜。",
+    "image": "haruka-academy/toujou-akane.webp",
+    "expressions": [
+      { "id": "warm", "name": "温柔", "image": "haruka-academy/toujou-akane-uniform-warm.webp" }
+    ]
+  },
+  {
+    "id": "mikoeda-haruka",
+    "name": "神子枝遥",
+    "aliases": ["遥", "神子枝", "学生会长"],
+    "about": "三年 B 组，学生会长，统筹文化祭预算与社团部室审查。",
+    "image": "haruka-academy/mikoeda-haruka.webp"
+  },
+  {
+    "id": "onodera-chihiro",
+    "name": "小野寺千寻",
+    "aliases": ["千寻", "小野寺", "小野寺老师"],
+    "about": "二年 B 组班主任兼文学部顾问。",
+    "image": "haruka-academy/onodera-chihiro.webp",
+    "expressions": [
+      { "id": "casual", "name": "便装温和", "image": "haruka-academy/onodera-chihiro-casual-gentle.webp" }
+    ]
+  },
+  {
+    "id": "morikawa-souta",
+    "name": "森川奏太",
+    "aliases": ["奏太", "森川"],
+    "about": "二年 A 组，轻音部贝斯手，稳住乐队排练节拍的支柱。",
+    "image": "haruka-academy/morikawa-souta.webp",
+    "expressions": [
+      { "id": "focused", "name": "排练专注", "image": "haruka-academy/morikawa-souta-rehearsal-focused.webp" }
+    ]
+  }
+]

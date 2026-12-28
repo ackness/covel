@@ -1,0 +1,180 @@
+[
+  {
+    "id": "stage-first-week",
+    "stage": "First Week: Opening Notice",
+    "about": "April 8 begins the twenty-one day countdown. Meet classmates across Class 2-B, the Literature Clubroom, and the Club Building before rumors outrun the facts.",
+    "if": { "days": { "min": 0 } }
+  },
+  {
+    "id": "stage-budget-review",
+    "stage": "Budget & Room Review",
+    "about": "Student Council opens its preliminary clubroom ledger. The Literature Club needs visible festival momentum and verified records.",
+    "if": { "days": { "min": 4 } },
+    "after": ["stage-first-week"]
+  },
+  {
+    "id": "stage-mid-check",
+    "stage": "Mid-Point Check",
+    "about": "Halfway to the festival: campus posters go up, the Fact-or-Rumor Wall reaches peak chatter, and clubs submit interim progress.",
+    "if": { "days": { "min": 7 } },
+    "after": ["stage-budget-review"]
+  },
+  {
+    "id": "stage-stage-preview",
+    "stage": "Gymnasium Stage Preview",
+    "about": "Open rehearsal day in the gym. Light Music Club plays its showcase slot and the council locks the final floor plan.",
+    "if": { "days": { "min": 13 } },
+    "after": ["stage-mid-check"]
+  },
+  {
+    "id": "stage-final-week",
+    "stage": "Final Week: Print & Dusk",
+    "about": "Final proof sheets leave for the Seireki print shop, lanterns string across the courtyard, and unfinished conversations gather by the seawall.",
+    "if": { "days": { "min": 17 } },
+    "after": ["stage-stage-preview"]
+  },
+  {
+    "id": "stage-festival-day",
+    "stage": "Festival Day",
+    "about": "Sunday, April 28: the Sea Breeze Culture Festival opens above Seireki Harbor, bringing every club's twenty-one days of effort to fruition.",
+    "if": { "days": { "min": 20 } },
+    "after": ["stage-final-week"],
+    "tell": "Festival Day has arrived. Bring together the fate of the Literature Club and Spring Mint, Kaho's closing song, campus rumor calm, and the classmates closest to the player in a warm closing scene."
+  },
+  {
+    "id": "q-lit-members",
+    "quest": "Save the Literature Club",
+    "goal": "Rally active festival helpers and readership proof for Mio",
+    "giver": "Mio Kamishiro",
+    "reward": "Literature Clubroom preserved and festival edition of Spring Mint",
+    "about": "Student Council issued a merger notice unless the Literature Club proves active campus life before mid-month.",
+    "when": "The player gathered active helpers, reader signatures, or faculty support for Mio's Literature Club.",
+    "deadline": {
+      "if": { "days": { "min": 12 } },
+      "label": "Before the Day 13 council review",
+      "missed": "The council closes preliminary clubroom filings without the Literature Club's helper roster, tightening the merger timeline."
+    },
+    "rewards": [{ "value": "kamishiro-mio", "by": 6 }]
+  },
+  {
+    "id": "q-lit-preserve",
+    "quest": "Save the Literature Club",
+    "goal": "Secure the council's decision to keep the Literature Clubroom",
+    "if": { "club_review": ["Preserved"] },
+    "rewards": [{ "value": "festival_readiness", "by": 15 }, { "value": "kamishiro-mio", "by": 10 }]
+  },
+  {
+    "id": "q-lit-print",
+    "quest": "Save the Literature Club",
+    "goal": "Proofread and print the festival issue of Spring Mint",
+    "when": "The final proof of Spring Mint was finished and sent to print in Seireki Shopping Street.",
+    "after": ["q-lit-preserve"],
+    "deadline": {
+      "if": { "days": { "min": 20 } },
+      "label": "Before Festival Day (April 28)",
+      "missed": "The print shop shutter rolls down on festival eve, leaving only hand-stapled preview sheets for the table."
+    },
+    "rewards": [{ "value": "festival_readiness", "by": 20 }]
+  },
+  {
+    "id": "q-song-lyrics",
+    "quest": "The Unfinished Closing Song",
+    "goal": "Help Kaho and Souta finish the bridge lyrics in the Club Building",
+    "giver": "Kaho Shiina",
+    "reward": "Light Music Club headlines the Sea Breeze Festival finale",
+    "about": "Kaho's closing song stalls at the bridge while rehearsal pressure weighs on the whole band.",
+    "when": "The player sat in on rehearsal and helped Kaho and Souta lock in the closing song's bridge.",
+    "rewards": [{ "value": "shiina-kaho", "by": 8 }, { "value": "morikawa-souta", "by": 6 }]
+  },
+  {
+    "id": "q-song-preview",
+    "quest": "The Unfinished Closing Song",
+    "goal": "Clear the gymnasium stage preview with the finished set",
+    "when": "Light Music Club delivered the finished closing song cleanly at the gymnasium stage preview.",
+    "after": ["q-song-lyrics"],
+    "deadline": {
+      "if": { "days": { "min": 15 } },
+      "label": "Before stage preview slots close",
+      "missed": "The preview schedule locks before the full arrangement is ready, forcing the band into an acoustic noon slot."
+    },
+    "rewards": [{ "value": "festival_readiness", "by": 15 }]
+  },
+  {
+    "id": "q-wall-verify",
+    "quest": "Fact-or-Rumor Wall",
+    "goal": "Cross-check the clubroom merger rumor with Student Council records",
+    "giver": "Rin Asakura",
+    "reward": "Verified festival special bulletin and calmer hallways",
+    "about": "Three conflicting rumors about the old club wing are heating up the corridor board.",
+    "when": "The player and Rin verified the real renovation ledger behind the council's clubroom review.",
+    "rewards": [{ "value": "asakura-rin", "by": 8 }]
+  },
+  {
+    "id": "q-wall-calm",
+    "quest": "Fact-or-Rumor Wall",
+    "goal": "Cool campus rumor heat down to Calm with Rin's verification column",
+    "if": { "rumor_heat": ["Calm"] },
+    "after": ["q-wall-verify"],
+    "rewards": [{ "value": "festival_readiness", "by": 10 }]
+  },
+  {
+    "id": "q-post-archive",
+    "quest": "Sea Breeze Post & the Old Issue",
+    "goal": "Track down the seven-year-old founding issue of Spring Mint in the Library",
+    "giver": "Yuma Shiraishi & Akane Toujou",
+    "reward": "Uncovered founding note and evening broadcast tribute",
+    "about": "An unsigned Sea Breeze Post letter quotes a line only printed in the lost founding issue of Spring Mint.",
+    "when": "Akane opened the closed archive cabinet and showed the player the seven-year-old founding issue of Spring Mint.",
+    "rewards": [{ "value": "toujou-akane", "by": 8 }, { "value": "shiraishi-yuma", "by": 6 }]
+  },
+  {
+    "id": "q-post-column",
+    "quest": "Sea Breeze Post & the Old Issue",
+    "goal": "Pair Yuma's dusk broadcast with the festival readers' letters",
+    "when": "Yuma aired the special Sea Breeze Post broadcast linking the founding issue to this year's festival.",
+    "after": ["q-post-archive"],
+    "rewards": [{ "value": "festival_readiness", "by": 10 }]
+  },
+  {
+    "id": "ev-mio-mint-draft",
+    "hidden": true,
+    "if": { "kamishiro-mio": { "min": 15 } },
+    "tell": "With Mio now comfortable around the player, she hesitates beside the window desk and tucks a hand-annotated Spring Mint margin draft beneath her folder—leaving its pale mint corner just visible.",
+    "choices": [
+      {
+        "id": "read-mio-tucked-draft",
+        "label": "Ask to read the margin notes Mio tucked under her manuscript",
+        "tell": "The player gently asks about the tucked mint draft; Mio shares the personal essay she wrote about why the harbor window in the Literature Clubroom matters so much to her.",
+        "rewards": [{ "value": "kamishiro-mio", "by": 8 }, { "value": "festival_readiness", "by": 5 }]
+      }
+    ]
+  },
+  {
+    "id": "ev-akane-title-page",
+    "hidden": true,
+    "if": { "toujou-akane": { "min": 15 } },
+    "tell": "Having come to trust the player's care in the stacks, Akane sets the seven-year-old founding issue on the reading table and leaves the title page open to a neat signature sharing her surname.",
+    "choices": [
+      {
+        "id": "ask-akane-about-sister",
+        "label": "Ask Akane about the Toujou signature on the founding title page",
+        "tell": "Akane smiles dryly and admits her older sister founded Spring Mint seven years ago—and quietly hands over the original print-shop receipt that proves the clubroom's historical charter.",
+        "rewards": [{ "value": "toujou-akane", "by": 10 }]
+      }
+    ]
+  },
+  {
+    "id": "ev-yuma-seawall-notebook",
+    "hidden": true,
+    "if": { "shiraishi-yuma": { "min": 15 } },
+    "tell": "At dusk on Sakurazaka Seawall, Yuma sets his portable field recorder on the concrete between you and offers the spare earbud.",
+    "choices": [
+      {
+        "id": "listen-yuma-recording",
+        "label": "Take the spare earbud and listen to Yuma's seawall wind tape",
+        "tell": "Over ferry horns and April wind, Yuma plays his favorite unreleased field recording and explains why he started reading shy students' Sea Breeze Post letters aloud.",
+        "rewards": [{ "value": "shiraishi-yuma", "by": 10 }]
+      }
+    ]
+  }
+]

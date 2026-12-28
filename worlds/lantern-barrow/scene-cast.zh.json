@@ -1,0 +1,8 @@
+[
+  { "id": "brannoc-hale", "name": "布兰诺克・黑尔", "aliases": ["布兰诺克", "老兵"], "about": "二十年前古冢探险的唯一幸存老兵", "image": { "image": "brannoc-hale.webp" } },
+  { "id": "sister-wren", "name": "雷恩修女", "aliases": ["雷恩", "见习修女"], "about": "黎明灯修会年轻见习修女", "image": { "image": "sister-wren.webp" } },
+  { "id": "mirelle-voss", "name": "梅瑞尔・沃斯", "aliases": ["梅瑞尔", "老板娘"], "about": "歪角鹿酒馆精明热心的老板娘", "image": { "image": "mirelle-voss.webp" } },
+  { "id": "aldous-penn", "name": "村长阿尔多斯・潘恩", "aliases": ["潘恩村长", "潘恩"], "about": "张贴三十银币悬赏的灰苇村村长", "image": { "image": "aldous-penn.webp" } },
+  { "id": "keeper-ysolde", "name": "守灯人伊索德", "aliases": ["伊索德", "守灯人"], "about": "守护山巅古灯四十年的老守灯人", "image": { "image": "keeper-ysolde.webp" } },
+  { "id": "corvin-ashe", "name": "科尔文・艾什", "aliases": ["科尔文", "学者"], "about": "追查古老灯铭的王都学者", "image": { "image": "corvin-ashe.webp" } }
+]

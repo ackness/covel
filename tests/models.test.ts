@@ -1,0 +1,365 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createKernel, definePlugin, main } from "#kernel";
+import { decision } from "#contracts/decision";
+import { model } from "#contracts/model";
+import { readTexts } from "../cli/texts.ts";
+import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
+import { defaultProviderUrls, estimateCost, models, modelsSchema, resolvePrice, testConnection } from "../plugins/models/index.ts";
+import narrator from "../plugins/narrator/index.ts";
+import { storageMemory } from "../plugins/storage-memory/index.ts";
+import { tempDir } from "./http-harness.ts";
+
+const chunk = (delta: object, finish: string | null = null) =>
+  `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+const anthropicEvent = (event: string, data: object) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+process.env.TEST_KEY = "sk-test";
+
+function setup(body: string | ((signal: AbortSignal) => Response | Promise<Response>), status = 200) {
+  const requests: any[] = [];
+  const plugin = models(
+    { providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" }, two: { url: "http://two.test/v1" } }, text: { default: "one/maker/large", judge: "two/small" } },
+    {
+      timeout: typeof body === "string" ? 50 : 10_000,
+      fetch: async (url, init) => {
+        requests.push({ url, ...JSON.parse(String(init?.body)) });
+        if (typeof body === "function") return body(init!.signal!);
+        if (body === "silence") return new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)));
+        return new Response(body, { status, headers: { "content-type": "text/event-stream" } });
+      },
+    },
+  );
+  const previews: string[] = [];
+  const text = plugin.provides.get("model@1")!.methods.text!;
+  const ask = (messages: unknown[], purpose = "test", signal = new AbortController().signal) =>
+    text({ purpose, preview: true, messages, tools: [{ name: "combat@1/start", description: "d", input: { type: "object" } }] },
+      { preview: async (part: string) => void previews.push(part), signal }) as Promise<any>;
+  return { ask, requests, previews };
+}
+
+test("streaming, tool round-trip, purpose routing, generation params, prices, and config validation", async () => {
+  const { ask, requests, previews } = setup(
+    chunk({ role: "assistant", reasoning_content: "hmm" }) + chunk({ content: "Look " }) + chunk({ content: "out!" }) +
+    chunk({ tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "combat_1_start", arguments: '{"hp":3}' } }] }) +
+    chunk({}, "tool_calls") + "data: [DONE]\n\n",
+  );
+  const { text, toolCalls } = await ask([{ role: "system", text: "rules" }, { role: "user", text: "hi" }]);
+  assert.deepEqual(previews, ["Look ", "out!"]);
+  assert.equal(text, "Look out!");
+  assert.deepEqual(toolCalls, [{ name: "combat@1/start", input: { hp: 3 } }]);
+  assert.deepEqual(requests[0].messages, [{ role: "system", content: "rules" }, { role: "user", content: "hi" }]);
+  assert.equal(requests[0].tools[0].function.name, "combat_1_start");
+
+  // Purpose routing.
+  const routed = setup(chunk({ content: "yes" }, "stop") + "data: [DONE]\n\n");
+  assert.equal((await routed.ask([{ role: "user", text: "hi" }], "judge")).model, "two/small");
+  assert.equal((await routed.ask([{ role: "user", text: "hi" }])).model, "one/maker/large");
+  assert.deepEqual(routed.requests.map((r) => [r.url, r.model]), [
+    ["http://two.test/v1/chat/completions", "small"],
+    ["http://one.test/v1/chat/completions", "maker/large"],
+  ]);
+
+  // Generation parameters merge default + per-task overrides and omit provider-default reasoning.
+  const paramReqs: any[] = [];
+  const paramPlugin = models(
+    {
+      providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" }, two: { url: "http://two.test/v1" } },
+      text: { default: "one/base", judge: "two/fast", combat: "two/tactician" },
+      params: {
+        default: { reasoningEffort: "medium", maxOutputTokens: 2048, temperature: 0.8, topP: 0.95, presencePenalty: 0.2, frequencyPenalty: 0.1, seed: 42, stopSequences: ["END"] },
+        judge: { reasoningEffort: "none", temperature: 0.1, maxOutputTokens: 512 },
+        combat: { reasoningEffort: "provider-default", temperature: 0.3 },
+      },
+    },
+    { fetch: async (url, init) => { paramReqs.push({ url, ...JSON.parse(String(init?.body)) }); return new Response(chunk({ content: "ok" }, "stop") + "data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } }); } },
+  );
+  const pAsk = (purpose: string) => paramPlugin.provides.get("model@1")!.methods.text!({ purpose, preview: false, messages: [{ role: "user", text: "hi" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal });
+  for (const p of ["narrate", "judge", "combat"]) await pAsk(p);
+  assert.deepEqual([paramReqs[0].model, paramReqs[0].reasoning_effort, paramReqs[0].max_tokens, paramReqs[0].temperature, paramReqs[0].top_p, paramReqs[0].presence_penalty, paramReqs[0].frequency_penalty, paramReqs[0].seed, paramReqs[0].stop], ["base", "medium", 2048, 0.8, 0.95, 0.2, 0.1, 42, ["END"]]);
+  assert.deepEqual([paramReqs[1].model, paramReqs[1].reasoning_effort, paramReqs[1].max_tokens, paramReqs[1].temperature, paramReqs[1].seed], ["fast", "none", 512, 0.1, 42]);
+  assert.equal("reasoning_effort" in paramReqs[2], false);
+  assert.deepEqual([paramReqs[2].model, paramReqs[2].temperature, paramReqs[2].max_tokens], ["tactician", 0.3, 2048]);
+
+  // Prices & cost estimation (no double-counting cache) + config validation.
+  const cfg = { prices: { "one/maker/large": { input: 2, cached: 0.5, output: 8 }, small: { input: 0.4, output: 1.2 } } };
+  assert.deepEqual(resolvePrice(cfg, "one/maker/large"), { input: 2, cached: 0.5, output: 8 });
+  assert.deepEqual(resolvePrice(cfg, "two/small"), { input: 0.4, output: 1.2 });
+  assert.equal(resolvePrice(cfg, "two/unknown"), undefined);
+  assert.equal(estimateCost(cfg, "two/unknown", { input: 1000, cached: 0, output: 500 }), undefined);
+  assert.ok(Math.abs((estimateCost(cfg, "one/maker/large", { input: 1_000_000, cached: 400_000, output: 500_000 }) ?? 0) - 5.4) < 1e-9);
+  assert.ok(Math.abs((estimateCost(cfg, "two/small", { input: 1_000_000, cached: 500_000, output: 1_000_000 }) ?? 0) - 1.6) < 1e-9);
+  assert.throws(() => models({ providers: { one: { url: "http://one.test/v1", key: "COVEL_NO_SUCH_KEY" } }, text: { default: "one/m" } }), /COVEL_NO_SUCH_KEY/);
+  assert.throws(() => models({ providers: {}, text: { default: "one/m" } }), /known provider/);
+});
+
+test("error mapping, key-fragment scrubbing, prose preservation, retries, cancellation, and GatewayError 5xx", async (t) => {
+  const key = "lantern-secret-9876";
+  process.env.COVEL_TEST_FRAGMENT_KEY = key;
+  process.env.TEST_VC_RETRY_KEY = "vck-retry-test-key";
+  t.after(() => { delete process.env.COVEL_TEST_FRAGMENT_KEY; delete process.env.TEST_VC_RETRY_KEY; });
+
+  // Truncated response, silence timeout, retries before output, non-retryable after output & refusals, abort.
+  await assert.rejects(setup(chunk({ content: "They reach" }, "length") + "data: [DONE]\n\n").ask([{ role: "user", text: "hi" }]), /stopped in the middle/);
+  await assert.rejects(setup("silence").ask([{ role: "user", text: "hi" }]), /failed/);
+
+  let tries = 0;
+  const retried = setup(() => (++tries === 1 ? (() => { throw new TypeError("fetch failed"); })() : tries === 2 ? new Response("busy", { status: 408 }) : new Response(chunk({ content: "Yes." }, "stop") + "data: [DONE]\n\n")));
+  assert.equal((await retried.ask([{ role: "user", text: "hi" }])).text, "Yes.");
+  assert.equal(retried.requests.length, 3);
+
+  for (const status of [401, 402, 403, 429, 503]) {
+    const r = setup(() => new Response("refused", { status, headers: status === 503 ? { "cf-mitigated": "challenge" } : {} }));
+    await assert.rejects(r.ask([{ role: "user", text: "hi" }]), { retryable: false });
+    assert.equal(r.requests.length, 1);
+  }
+  const ac = new AbortController();
+  const ab = setup(() => new Response("busy", { status: 503 }));
+  const timer = setTimeout(() => ac.abort(), 50);
+  await assert.rejects(ab.ask([{ role: "user", text: "hi" }], "test", ac.signal));
+  clearTimeout(timer);
+  assert.deepEqual([ac.signal.aborted, ab.requests.length], [true, 1]);
+
+  const midDrop = setup(() => new Response(new ReadableStream({
+    start(s) { s.enqueue(new TextEncoder().encode(chunk({ content: "First." }))); setTimeout(() => s.error(new TypeError("terminated")), 50); },
+  })));
+  await assert.rejects(midDrop.ask([{ role: "user", text: "hi" }]), { retryable: false });
+  assert.deepEqual([midDrop.previews, midDrop.requests.length], [["First."], 1]);
+
+  // 4-char key fragment never leaks in testConnection, models().text, SSE errors, or raw debug JSONL.
+  for (const [status, headers, expected] of [
+    [401, {}, "authentication failed (HTTP 401)"],
+    [403, {}, "access forbidden (HTTP 403)"],
+    [429, {}, "rate limited (HTTP 429)"],
+    [503, {}, "upstream server error (HTTP 503)"],
+    [503, { "cf-mitigated": "challenge" }, "blocked by challenge (HTTP 503)"],
+  ] as const) {
+    const conn = await testConnection({
+      provider: "one", model: "m", url: "http://one.test/v1", apiKey: key,
+      fetch: async () => new Response(JSON.stringify({ error: { message: `bad ...9876 status ${status}` } }), { status, headers: { "content-type": "application/json", ...headers } }),
+    });
+    assert.deepEqual(conn, { ok: false, error: expected });
+    if (status !== 503 || "cf-mitigated" in headers) {
+      const p = models({ providers: { one: { url: "http://one.test/v1", key: "COVEL_TEST_FRAGMENT_KEY" } }, text: { default: "one/m" } },
+        { fetch: async () => new Response(JSON.stringify({ error: { message: `bad ...9876 status ${status}` } }), { status, headers: { "content-type": "application/json", ...headers } }) });
+      await assert.rejects(p.provides.get("model@1")!.methods.text!({ purpose: "narrate", preview: false, messages: [{ role: "user", text: "hi" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal }),
+        (e: { message?: string; retryable?: boolean }) => (e.message ?? "").includes(expected) && !(e.message ?? "").includes("9876") && e.retryable === false);
+    }
+  }
+  assert.deepEqual(await testConnection({ provider: "one", model: "m", url: "http://one.test/v1", apiKey: key, fetch: async () => { throw new TypeError("fetch failed"); } }), { ok: false, error: "network error" });
+  assert.deepEqual(await testConnection({ provider: "one", model: "m", url: "http://one.test/v1", apiKey: key, timeout: 25, fetch: async (_u, i) => new Promise((_, r) => i?.signal?.addEventListener("abort", () => r(i.signal!.reason), { once: true })) }), { ok: false, error: "request timed out" });
+
+  // Debug JSONL trace on 401 has HTTP 401 and zero 9876 fragment.
+  const dir = await tempDir(t, "covel-debug-401-");
+  const tracePath = join(dir, "trace.jsonl");
+  const k = createKernel({
+    texts: { "official.narrator": readTexts(join(import.meta.dirname, "../plugins/narrator/texts")) },
+    plugins: [
+      storageMemory(), debugJsonl(tracePath),
+      models({ providers: { one: { url: "http://one.test/v1", key: "COVEL_TEST_FRAGMENT_KEY" } }, text: { default: "one/m" } },
+        { fetch: async () => new Response(JSON.stringify({ error: { message: "Invalid key ending in 9876" } }), { status: 401, headers: { "content-type": "application/json" } }) }),
+      narrator,
+    ],
+  });
+  const g = await k.create({ id: "frag", main: "official.narrator", plugins: ["official.narrator"], language: "en", settings: { "official.narrator": { world: "Harbour." } }, origin: { world: "test" } });
+  const turn = await g.call("main@1/respond", { text: "Look." });
+  assert.equal(!turn.ok && turn.error.code === "unavailable" && turn.error.retryable === false, true);
+  assert.doesNotMatch(readFileSync(tracePath, "utf8"), /9876|Invalid key|lantern-secret/);
+
+  // SSE mid-stream error scrubs 9876; normal story prose keeps "lantern" & "9876" while scrubbing split full key & tool args.
+  const sseErrP = models({ providers: { one: { url: "http://one.test/v1", key: "COVEL_TEST_FRAGMENT_KEY" } }, text: { default: "one/m" } },
+    { fetch: async () => new Response(`data: ${JSON.stringify({ error: { message: "stream rejected ...9876" } })}\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } }) });
+  await assert.rejects(sseErrP.provides.get("model@1")!.methods.text!({ purpose: "narrate", preview: true, messages: [{ role: "user", text: "hi" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal }),
+    (e: { message?: string; retryable?: boolean }) => /provider stream error/.test(e.message ?? "") && !(e.message ?? "").includes("9876") && e.retryable === false);
+
+  const proseP = models({ providers: { one: { url: "http://one.test/v1", key: "COVEL_TEST_FRAGMENT_KEY" } }, text: { default: "one/m" } }, {
+    fetch: async () => new Response(
+      chunk({ role: "assistant", content: "The lanter" }) + chunk({ content: "n glows at pier 9876; full lanter" }) + chunk({ content: "n-secret-9876 stays hidden." }) +
+      chunk({ tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "log_note", arguments: JSON.stringify({ note: "lantern 9876 and lantern-secret-9876" }) } }] }) +
+      chunk({}, "tool_calls") + "data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } }),
+  });
+  const prosePreviews: string[] = [];
+  const proseRes = (await proseP.provides.get("model@1")!.methods.text!(
+    { purpose: "narrate", preview: true, messages: [{ role: "user", text: "hi" }], tools: [{ name: "log_note", description: "d", input: { type: "object", properties: { note: { type: "string" } } } }] },
+    { preview: async (p: string) => void prosePreviews.push(p), signal: new AbortController().signal },
+  )) as { text: string; toolCalls: { input: { note: string } }[] };
+  assert.equal(prosePreviews.join(""), "The lantern glows at pier 9876; full *** stays hidden.");
+  assert.equal(proseRes.text, "The lantern glows at pier 9876; full *** stays hidden.");
+  assert.equal(proseRes.toolCalls[0]?.input.note, "lantern 9876 and ***");
+
+  // Wrapped Vercel GatewayError 5xx is retryable while 401/CF-challenge are not; streaming retries transient 503.
+  const makeVc = (fetchImpl: typeof fetch) => models({ providers: { vc: { type: "vercel", key: "TEST_VC_RETRY_KEY" } }, text: { default: "vc/openai/gpt-4o", decision: "vc/typesafe-ai/jev" } }, { fetch: fetchImpl });
+  const decCaller = definePlugin({ id: "test.dec", uses: { decision } }).provide(main, {
+    takeOver: async () => null, async respond(_, ctx) { await ctx.use.decision.decide({ state: "check", questions: { ok: { type: "boolean", instructions: "ok?" } } }); return null; },
+  });
+  for (const [label, status, headers, retryable] of [
+    ["503", 503, { "content-type": "application/json" }, true],
+    ["401", 401, { "content-type": "application/json" }, false],
+    ["cf", 503, { "content-type": "text/html", "cf-mitigated": "challenge" }, false],
+  ] as const) {
+    const kg = await createKernel({ plugins: [storageMemory(), makeVc(async () => new Response(JSON.stringify({ error: { message: label, type: "err" } }), { status, headers })), decCaller] })
+      .create({ id: `g-${label}`, main: "test.dec", plugins: ["test.dec"] });
+    const res = await kg.call("main@1/respond", { text: "go" });
+    assert.equal(!res.ok && res.error.retryable === retryable, true, label);
+  }
+  let attempts = 0;
+  const txtCaller = definePlugin({ id: "test.txt", uses: { model } }).provide(main, {
+    takeOver: async () => null, async respond(_, ctx) { await ctx.show({ type: "text", text: (await ctx.use.model.text({ purpose: "narrate", messages: [{ role: "user", text: "hi" }], tools: [], preview: false })).text }); return null; },
+  });
+  const retryG = await createKernel({
+    plugins: [storageMemory(), makeVc(async () => {
+      if (++attempts === 1) return new Response(JSON.stringify({ error: { message: "transient", type: "internal_server_error" } }), { status: 503, headers: { "content-type": "application/json" } });
+      return new Response(['data: {"type":"stream-start","warnings":[]}', 'data: {"type":"text-start","id":"t1"}', 'data: {"type":"text-delta","id":"t1","delta":"Recovered."}', 'data: {"type":"text-end","id":"t1"}', 'data: {"type":"finish","finishReason":{"unified":"stop","raw":"stop"},"usage":{"inputTokens":{"total":5},"outputTokens":{"total":2}}}', "data: [DONE]"].join("\n\n") + "\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+    }), txtCaller],
+  }).create({ id: "g-retry", main: "test.txt", plugins: ["test.txt"] });
+  assert.equal((await retryG.call("main@1/respond", { text: "go" })).ok, true);
+  assert.equal(attempts, 2);
+});
+
+test("anthropic and google providers route natively, stream text/tools/cache, and isolate ambient keys", async (t) => {
+  const antKey = "ant-secret-1234567890", googKey = "goog-secret-9876543210";
+  process.env.TEST_ANT_KEY = antKey;
+  process.env.TEST_GOOG_KEY = googKey;
+  process.env.ANTHROPIC_API_KEY = "ambient-anthropic-must-not-leak";
+  process.env.ANTHROPIC_BASE_URL = "https://ambient.invalid/v1";
+  process.env.GOOGLE_GENERATIVE_AI_API_KEY = "ambient-google-must-not-leak";
+  t.after(() => {
+    delete process.env.TEST_ANT_KEY; delete process.env.TEST_GOOG_KEY;
+    delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_BASE_URL; delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  });
+
+  // Anthropic.
+  const antSeen: { url: string; headers: Headers; body: any }[] = [];
+  const antSse =
+    anthropicEvent("message_start", { type: "message_start", message: { id: "msg_1", model: "claude-sonnet-4-5", role: "assistant", usage: { input_tokens: 100, cache_read_input_tokens: 40 }, content: [] } }) +
+    anthropicEvent("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }) +
+    anthropicEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello " } }) +
+    anthropicEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "world!" } }) +
+    anthropicEvent("content_block_stop", { type: "content_block_stop", index: 0 }) +
+    anthropicEvent("content_block_start", { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "tu_1", name: "combat_1_start", input: {} } }) +
+    anthropicEvent("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"hp":5}' } }) +
+    anthropicEvent("content_block_stop", { type: "content_block_stop", index: 1 }) +
+    anthropicEvent("message_delta", { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 12 } }) +
+    anthropicEvent("message_stop", { type: "message_stop" });
+  const antP = models(
+    { providers: { claude: { type: "anthropic", key: "TEST_ANT_KEY" }, noKey: { type: "anthropic", url: "http://proxy.test/v1" } }, text: { default: "claude/claude-sonnet-4-5", judge: "noKey/claude-haiku-4-5" }, params: { default: { maxOutputTokens: 256, temperature: 0.6 } } },
+    { fetch: async (u, i) => { antSeen.push({ url: String(u), headers: new Headers(i?.headers), body: JSON.parse(String(i?.body)) }); return new Response(antSse, { status: 200, headers: { "content-type": "text/event-stream" } }); } },
+  );
+  const antPreviews: string[] = [];
+  const antRes = (await antP.provides.get("model@1")!.methods.text!(
+    { purpose: "narrate", preview: true, messages: [{ role: "system", text: "Be brief." }, { role: "user", text: "Hi" }], tools: [{ name: "combat@1/start", description: "Start", input: { type: "object", properties: { hp: { type: "integer" } } } }] },
+    { preview: async (p: string) => void antPreviews.push(p), signal: new AbortController().signal },
+  )) as any;
+  assert.deepEqual([antSeen[0]!.url, antSeen[0]!.headers.get("x-api-key"), antSeen[0]!.body.max_tokens, antRes.text, antRes.usage.cached, antRes.usage.output], [`${defaultProviderUrls.anthropic}/messages`, antKey, 256, "Hello world!", 40, 12]);
+  assert.deepEqual([antPreviews, antRes.toolCalls], [["Hello ", "world!"], [{ name: "combat@1/start", input: { hp: 5 } }]]);
+  await antP.provides.get("model@1")!.methods.text!({ purpose: "judge", preview: false, messages: [{ role: "user", text: "Hi" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal });
+  assert.deepEqual([antSeen[1]!.url, antSeen[1]!.headers.get("x-api-key")], ["http://proxy.test/v1/messages", ""]);
+
+  let antTestUrl = "";
+  const antConn = await testConnection({ provider: "claude", type: "anthropic", model: "claude-sonnet-4-5", apiKey: antKey, fetch: async (u) => { antTestUrl = String(u); return new Response(JSON.stringify({ type: "error", error: { type: "authentication_error", message: `bad ${antKey}` } }), { status: 401, headers: { "content-type": "application/json" } }); } });
+  assert.equal(antTestUrl, `${defaultProviderUrls.anthropic}/messages`);
+  assert.equal(!antConn.ok && !/ant-se|567890/.test(antConn.error), true);
+
+  // Google.
+  const gSeen: { url: string; headers: Headers; body: any }[] = [];
+  const gSse = `data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "Storm " }] } }] })}\n\ndata: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "ahead." }, { functionCall: { name: "combat_1_start", args: { hp: 7 } } }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 120, cachedContentTokenCount: 50, candidatesTokenCount: 15 } })}\n\n`;
+  const gP = models(
+    { providers: { gem: { type: "google", key: "TEST_GOOG_KEY" }, custom: { type: "google", url: "http://gem-proxy.test/v1beta" } }, text: { default: "gem/gemini-2.5-flash", judge: "custom/gemini-2.5-flash" }, params: { default: { maxOutputTokens: 512, temperature: 0.4, topK: 32 } } },
+    { fetch: async (u, i) => { gSeen.push({ url: String(u), headers: new Headers(i?.headers), body: JSON.parse(String(i?.body)) }); return new Response(gSse, { status: 200, headers: { "content-type": "text/event-stream" } }); } },
+  );
+  const gPreviews: string[] = [];
+  const gRes = (await gP.provides.get("model@1")!.methods.text!(
+    { purpose: "narrate", preview: true, messages: [{ role: "system", text: "Narrate." }, { role: "user", text: "Go" }], tools: [{ name: "combat@1/start", description: "Start", input: { type: "object", properties: { hp: { type: "integer" } } } }] },
+    { preview: async (p: string) => void gPreviews.push(p), signal: new AbortController().signal },
+  )) as any;
+  assert.deepEqual([gSeen[0]!.url, gSeen[0]!.headers.get("x-goog-api-key"), gSeen[0]!.body.generationConfig.topK, gRes.text, gRes.usage.cached], [`${defaultProviderUrls.google}/models/gemini-2.5-flash:streamGenerateContent?alt=sse`, googKey, 32, "Storm ahead.", 50]);
+  assert.deepEqual([gPreviews, gRes.toolCalls], [["Storm ", "ahead."], [{ name: "combat@1/start", input: { hp: 7 } }]]);
+  await gP.provides.get("model@1")!.methods.text!({ purpose: "judge", preview: false, messages: [{ role: "user", text: "Go" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal });
+  assert.deepEqual([gSeen[1]!.url, gSeen[1]!.headers.get("x-goog-api-key")], ["http://gem-proxy.test/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse", ""]);
+
+  let gTestUrl = "";
+  const gOk = await testConnection({ provider: "gem", type: "google", model: "gemini-2.5-flash", apiKey: googKey, fetch: async (u) => { gTestUrl = String(u); return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "OK" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 1 } }), { status: 200, headers: { "content-type": "application/json" } }); } });
+  assert.deepEqual([gTestUrl, gOk], [`${defaultProviderUrls.google}/models/gemini-2.5-flash:generateContent`, { ok: true }]);
+  assert.equal(modelsSchema.safeParse({ providers: { o: { type: "openai-compatible" } }, text: { default: "o/m" } }).success, false);
+  assert.equal(modelsSchema.safeParse({ providers: { a: { type: "anthropic" }, g: { type: "google" } }, text: { default: "a/m" } }).success, true);
+});
+
+test("reasoning-delta streams only when preview=true, scrubs keys, caps at 16KB, and never pollutes text", async (t) => {
+  const key = "reason-secret-key-554433";
+  process.env.COVEL_TEST_REASON_KEY = key;
+  t.after(() => { delete process.env.COVEL_TEST_REASON_KEY; });
+
+  const streamedHook: string[] = [], streamedSink: string[] = [], previews: string[] = [];
+  const plugin = models(
+    { providers: { one: { url: "http://one.test/v1", key: "COVEL_TEST_REASON_KEY" } }, text: { default: "one/m" } },
+    {
+      onReasoning: (part) => streamedHook.push(part),
+      fetch: async () => new Response(
+        chunk({ role: "assistant", reasoning_content: "Plan: check reason-sec" }) + chunk({ reasoning_content: "ret-key-554433 then act. " }) +
+        chunk({ reasoning_content: "x".repeat(20_000) }) + chunk({ content: "The door opens." }, "stop") + "data: [DONE]\n\n",
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      ),
+    },
+  );
+  const textFn = plugin.provides.get("model@1")!.methods.text!;
+  const res = (await textFn(
+    { purpose: "narrate", preview: true, messages: [{ role: "user", text: "Open it" }], tools: [] },
+    { preview: async (p: string) => void previews.push(p), emit: async (k: string, d: unknown) => { if (k === "reasoning") streamedSink.push(String(d)); }, signal: new AbortController().signal },
+  )) as { text: string; reasoning?: string };
+  assert.deepEqual([res.text, previews, res.reasoning?.length], ["The door opens.", ["The door opens."], 16_384]);
+  assert.ok(res.reasoning!.startsWith("Plan: check *** then act. ") && !res.reasoning!.includes(key));
+  assert.deepEqual([streamedSink.join(""), streamedHook.join("")], [res.reasoning, res.reasoning]);
+
+  streamedHook.length = 0; streamedSink.length = 0;
+  const silent = (await textFn(
+    { purpose: "judge", preview: false, messages: [{ role: "user", text: "Judge" }], tools: [] },
+    { preview: async () => {}, emit: async (k: string, d: unknown) => { if (k === "reasoning") streamedSink.push(String(d)); }, signal: new AbortController().signal },
+  )) as { text: string; reasoning?: string };
+  assert.deepEqual([silent.text, silent.reasoning?.length, streamedSink, streamedHook], ["The door opens.", 16_384, [], []]);
+
+  // Idle timeout extends while chunks keep arriving; toolChoice passes through; judge auto-low-reasoning degrades cleanly on 400.
+  const idleP = models(
+    { providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" } }, text: { default: "one/m" } },
+    { timeout: 45, fetch: async () => new Response(new ReadableStream({
+      async start(s) {
+        for (const word of ["Keep ", "going ", "now."]) {
+          await new Promise((r) => setTimeout(r, 20));
+          s.enqueue(new TextEncoder().encode(chunk({ content: word })));
+        }
+        s.enqueue(new TextEncoder().encode(chunk({}, "stop") + "data: [DONE]\n\n"));
+        s.close();
+      },
+    }), { status: 200, headers: { "content-type": "text/event-stream" } }) },
+  );
+  const idleRes = (await idleP.provides.get("model@1")!.methods.text!({ purpose: "narrate", preview: false, messages: [{ role: "user", text: "hi" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal })) as { text: string };
+  assert.equal(idleRes.text, "Keep going now.");
+
+  const choiceBodies: any[] = [];
+  const choiceP = models(
+    { providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" } }, text: { default: "one/m" } },
+    {
+      fetch: async (_u, init) => {
+        const b = JSON.parse(String(init?.body));
+        choiceBodies.push(b);
+        if (b.reasoning_effort === "low") return new Response(JSON.stringify({ error: { message: "unsupported" } }), { status: 400, headers: { "content-type": "application/json" } });
+        if (b.tool_choice) {
+          return new Response(
+            chunk({ tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "combat_1_start", arguments: "{}" } }] }) + chunk({}, "tool_calls") + "data: [DONE]\n\n",
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(chunk({ content: "none" }, "stop") + "data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    },
+  );
+  const cText = choiceP.provides.get("model@1")!.methods.text!;
+  await cText({ purpose: "narrate", preview: false, messages: [{ role: "user", text: "go" }], tools: [{ name: "combat@1/start", description: "d", input: { type: "object" } }], toolChoice: { tool: "combat@1/start" } }, { preview: async () => {}, signal: new AbortController().signal });
+  assert.deepEqual(choiceBodies[0].tool_choice, { type: "function", function: { name: "combat_1_start" } });
+  await cText({ purpose: "judge", preview: false, messages: [{ role: "user", text: "judge" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal });
+  await cText({ purpose: "judge", preview: false, messages: [{ role: "user", text: "judge 2" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal });
+  assert.equal(choiceBodies[1].reasoning_effort, "low");
+  assert.equal("reasoning_effort" in choiceBodies[2], false);
+  assert.equal("reasoning_effort" in choiceBodies[3], false);
+});

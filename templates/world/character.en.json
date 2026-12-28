@@ -1,0 +1,24 @@
+[
+  {
+    "id": "role",
+    "title": "Why are you at the pass?",
+    "options": [
+      {
+        "id": "courier",
+        "name": "Winter courier",
+        "about": "Used to cold roads and hurried bargains"
+      },
+      {
+        "id": "surveyor",
+        "name": "Road surveyor",
+        "about": "Knows mountain weather and shelter routes",
+        "items": [
+          {
+            "name": "Brass compass",
+            "about": "Keeps a steady needle in fog and snow"
+          }
+        ]
+      }
+    ]
+  }
+]

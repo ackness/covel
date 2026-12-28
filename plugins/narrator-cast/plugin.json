@@ -1,0 +1,15 @@
+{
+  "id": "official.narrator-cast",
+  "title": {
+    "en": "Character Voices",
+    "zh": "角色群像",
+    "ja": "キャラクター個別応答",
+    "ru": "Голоса персонажей"
+  },
+  "summary": {
+    "en": "Voices each speaking character with their own model call and selects who speaks next.",
+    "zh": "由各自独立的模型调用为出场角色配音，并决定下一位发言者。",
+    "ja": "登場キャラクターごとに独立したモデル呼び出しで応答し、次の話者を選びます。",
+    "ru": "Озвучивает каждого персонажа отдельным вызовом модели и выбирает следующего говорящего."
+  }
+}

@@ -1,7 +1,0 @@
-# Chinese text of the history-compaction plugin.
-# A section named after a manifest file translates its labels, under the same keys.
-# messages translates the UI and the code: English text, then its translation.
-
-PLUGIN.md:
-  displayName: 长篇故事记忆
-  description: 把较早的剧情缩成简短的摘要，长篇游戏不会变慢，故事也不会忘事。

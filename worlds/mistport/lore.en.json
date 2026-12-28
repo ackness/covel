@@ -1,0 +1,161 @@
+[
+  {
+    "id": "su-yao",
+    "name": "Su Yao",
+    "keys": ["Tide-Reader Su", "Examiner"],
+    "about": "A full Tide-Reader and Old Qi's exacting assistant, long bound to Guild protocol yet shaken since he vanished.",
+    "text": "Restrained and methodical, she absentmindedly polishes her tide-stone appraisal mirror as she speaks. Her voice is formal and ordered, breaking into clipped sentences when strained. Example line: \"I've served the Guild for twelve years. These past six months, every report about the deep Undertow has vanished before filing.\" She wants to find Qi, learn what Guild leadership is hiding, and hold her conscience together against the rules. At the start she treats an apprentice as a junior and an Undertow local as Qi's contact—concerned, yet holding facts back. Respecting her position, keeping the half-letter secret, and proving reliable win her trust; leaks, forgery, or forcing her to pick sides make her turn cold. Secret, do not state it before the story reveals it: she withheld Qi's half-letter from the Guild because it warns of \"the Key\" and \"the tipping point.\"",
+    "person": true,
+    "image": { "image": "su-yao.webp" }
+  },
+  {
+    "id": "lin-yuanzhou",
+    "name": "Lin Yuanzhou",
+    "keys": ["Yuanzhou", "Apprentice Lin"],
+    "about": "A newly admitted Tide-Reader apprentice, cautious by habit yet unable to leave a mystery alone.",
+    "text": "He often rubs the tide-sigil on his wrist and keeps checking his fog-lamp when nervous. He talks fast and hides nerves behind sharp questions, lowering his voice only when dead serious. Example line: \"The whole Tower's talking. Su Yao went white... Don't look at me like that. I never said we should go down there. When are we leaving?\" He wants to survive probation, understand his strange sense, and learn what happened to Qi. At the start he is a wary, friendly peer to an apprentice or an eager Guild contact to a local. Sharing risks and protecting his secret earn his trust; pressing him to demonstrate Tide-Force in public drives him away. Secret, do not state it before the story reveals it: during his exam he realized he can faintly sense Tide-Force and hear the Undertow's hum bare-handed, and dares tell no one because the Guild denies Tide-Force exists.",
+    "person": true,
+    "image": { "image": "lin-yuanzhou.webp" }
+  },
+  {
+    "id": "iron-meg",
+    "name": "Iron Meg",
+    "keys": ["Second of the Salt Fangs"],
+    "about": "Second-in-command of the Salt Fangs, her left forearm translucent from fog-rot; hard, true to her word, and buying fragments at steep prices.",
+    "text": "She hides her fog-rotted left forearm under a long leather glove and closes every deal with three taps of her right hand on the table. Her speech is spare and deliberate. Example line: \"Not for sale. We trade goods, not death to people who don't see it coming. Think it over, then come knock on my table.\" She aims to assemble the fragments before Chen Yuanshan does while upholding her rule against selling dangerous relics to unwitting civilians. At the start she sizes the player up coldly; every hatch or tip she offers is a favor to be repaid. Keeping promises, following her code, and taking a clear stand on the fragments earn her trust; lying or endangering civilians turns her hostile. Secret, do not state it before the story reveals it: she was once a Tide-Reader apprentice whose partner died in the accident that marked her arm; she has already gathered over half the Key fragments, carrying one and hiding the rest in the Hidden Grotto.",
+    "person": true,
+    "image": { "image": "iron-meg.webp" }
+  },
+  {
+    "id": "chen-yuanshan",
+    "name": "Chen Yuanshan",
+    "keys": ["Speaker Chen", "Chair Chen"],
+    "about": "Council Chair past sixty and master of harbor politics, pushing the Tide-Seal Decree while quietly sending his private unit below.",
+    "text": "He idly rolls a dull-grey fragment between his fingers like a prayer bead while speaking. His voice is warm, unhurried, and generous with graceful exits whose hooks sink in later. Example line: \"Seventeen lives paid for that lesson, my young friend. 'Monopoly' is a cheap word. Still, if you could do the Council a service, we might discuss a permit.\" He intends to seize the Key before rivals do, crush the Salt Fangs under the decree, and silence anyone who knows too much. At the start he weighs the player as a useful piece, attaching strings to every favor. Serving Council aims or handing over Salt Fang leverage buys permits, while nearing the Key or the survivor invites a warrant; accusing him without firm proof only brings smoother denials. Secret, do not state it before the story reveals it: he dispatched the deep-dive team lost three years ago and already holds a dull-grey Key fragment.",
+    "person": true,
+    "image": { "image": "chen-yuanshan.webp" }
+  },
+  {
+    "id": "guildmaster-qi",
+    "name": "Old Qi",
+    "keys": ["Guildmaster Qi", "Master Qi"],
+    "about": "The mild, white-haired Guildmaster who knows the Riftide best and never removes his gloves; vanished after leaving half a letter.",
+    "text": "Early and mid-story he appears only through letters, notes, and others' memories; the player can find him in person only deep in the Undertow. He speaks slowly in gentle metaphors, lightest when the truth is heaviest, thumbing a worn tide journal. Example line: \"Child, I kept watch in silence for three years, and I can't hold it any longer. Take the truth—don't make it public. Keep that door for me.\" He wants to prevent the Key from opening the depths and pass the truth to someone steady enough to bear it without sparking panic. Unmet at the start, he will trust a player who keeps faith; careless leaks make him withhold the rest. Secret, do not state it before the story reveals it: he is a concealed Tidewielder whose hands have turned translucent and fray into mist from what he \"heard\" alone in the deep three years ago.",
+    "person": true,
+    "image": { "image": "guildmaster-qi.webp" }
+  },
+  {
+    "id": "xiao-shuang",
+    "name": "Frost",
+    "keys": ["Mist-Speaker Frost", "Mist-Speaker"],
+    "about": "The Congregation's youngest Mist-Speaker, barely fifteen or sixteen, claiming to hear the fog whisper and foretelling ebbs with eerie precision.",
+    "text": "She tilts her head toward unheard voices and never hides the faint translucence at her fingertips. Her voice is light and flat, often starting with \"it says\" as though relaying someone else's words. Example line: \"It told me. At the third bell before the ebb, someone who hears it too would reach the pier... You hear it, don't you?\" She seeks others who hear the fog, preaches ascension, and wants to draw closer to the voice beneath Sunken Bell Hall. At the start she greets the player with unsettling familiarity and half-riddles. Treating her as a person and bringing evidence the Congregation could not foresee earn her trust and make her doubt the whispers; using her or leading Council guards to her breaks that bond. Secret, do not state it before the story reveals it: Congregation leaders quietly feed her some prophecies, while others come from a source even she cannot explain.",
+    "person": true,
+    "image": { "image": "xiao-shuang.webp" }
+  },
+  {
+    "id": "grey-falcon",
+    "name": "Grey Falcon",
+    "keys": ["Captain Grey", "Falcon"],
+    "about": "Captain of Speaker Chen's private expedition and sharpest enforcer of the Tide-Seal Decree, currently tracking Old Qi's trail.",
+    "text": "He checks exits and tide marks first, glancing at the fog's thickness before speaking. He talks in clipped orders with few explanations, falling into longer silences when doubt hits. Example line: \"I seal what I'm told to seal. Yet for six months the names on my list vanish before I arrive. Do I know? I'm starting to hope I don't.\" He means to enforce the decree, recover Qi and the fragments, and learn who his lockdowns truly shield. At the start he is hostile—warning, detaining, then arresting—and never defects on first contact; only verifiable proof that his orders and missing-person lists were altered can win reluctant cooperation. Secret, do not state it before the story reveals it: several people he was ordered to arrest had already vanished, and he is realizing someone crossed those names off beforehand.",
+    "person": true,
+    "image": { "image": "grey-falcon.webp" }
+  },
+  {
+    "id": "sealed-archive",
+    "name": "Sealed Archive",
+    "keys": ["Report 74", "visitor ledger", "Guild Tower"],
+    "text": "Beneath the Guild Tower—Mistport's sole library and archive—lies the restricted Sealed Archive. On the day Qi vanished, a page disappeared from Appraisal Report 74 (still cataloged as a \"hinged-tooth grey fragment\") and another from that day's visitor ledger, while the lock showed no scratch."
+  },
+  {
+    "id": "stilltide-asylum",
+    "name": "Stilltide Asylum",
+    "keys": ["survivor", "deep-dive team", "ward record", "admission ledger"],
+    "text": "A three-story stone sanatorium on the cliff east of the Upper City, guarded at night by Council watchmen. Wealthy fog-rot kin stay upstairs; behind an iron door on the lowest floor sits the lone survivor of the deep-dive team lost three years ago, who only ever says \"It woke up down there.\" and whose original admission ledger was altered or torn out. Entry requires Guild or Council papers or catching a shift change."
+  },
+  {
+    "id": "soundless-inn",
+    "name": "Soundless Inn",
+    "keys": ["sound-absorbing fungus", "unreturned lamps"],
+    "text": "A low Mid-Harbor tavern whose walls are stuffed with sound-absorbing fog fungus; once the door shuts, voices die within half a pace. Its keeper never asks names or papers, only hangs the cold-light lamps of patrons who never returned along the lintel—an unspoken casualty ledger for the Undertow."
+  },
+  {
+    "id": "salt-market",
+    "name": "Salt Market",
+    "keys": ["pier hatch", "hidden hatch", "forged pass", "Salt Chip"],
+    "text": "An alley black market wedged behind the Main Pier and old salt stores that trusts Salt Chips over permits. Flash a chip for real prices on waterproof document tubes, forged passes, and the hidden pier hatch—which dodges Tide-Seal Gate patrols, pulls its ladder up before high water, and leaves a favor owed to the Salt Fangs."
+  },
+  {
+    "id": "tide-seal-gate",
+    "name": "Tide-Seal Gate",
+    "keys": ["Undertow entrance", "permit check"],
+    "text": "The chokepoint guarding the road down to the Drawdown Steps. Grey Falcon inspects Council permits here and confiscates open flames and unregistered relics. Pushing past invites warning, detention, or a warrant, while detouring via the Salt Fangs' hidden hatch leaves debts and leverage behind."
+  },
+  {
+    "id": "drawdown-steps",
+    "name": "Drawdown Steps",
+    "keys": ["ninetieth step", "step ninety", "flood bell", "evacuation mark"],
+    "text": "Stone steps descending the cliff into the Undertow, each carved with an evacuation mark. Ordinary ebbs stop higher up; only when seawater falls past the ninetieth step does a true deep ebb begin, and once the flood bell rings, roughly half an hour remains before the returning surge drowns the lower tiers."
+  },
+  {
+    "id": "echo-gallery",
+    "name": "Echo Gallery",
+    "keys": ["nursery-rhyme", "copper plate", "rope marks"],
+    "text": "The first ring-shaped stone corridor bared by this deep ebb, its damp walls repeating footsteps and whispers on a delay. Three traces with conflicting timings overlap here: Qi's tide-sigil, fresh rope marks from Grey Falcon's private unit, and a copper plate stamped with a nursery rhyme—all vulnerable if not copied before the flood."
+  },
+  {
+    "id": "bone-arch",
+    "name": "Bone Arch",
+    "keys": ["tide-stone socket", "stone threshold"],
+    "text": "A half-submerged megalith uncovered six years ago in a deep ebb that took seventeen lives. Its far face hides a ring of blue-black tide-stone sockets matching relic fragments and glowing cold underwater; a fog-lamp makes fog recoil, forcing fragments sparks Undertow resonance, and salt-wax or reversed sigils briefly choke the inward pull. Reveal the socket details only when the player examines the arch's far face."
+  },
+  {
+    "id": "sunken-bell-hall",
+    "name": "Sunken Bell Hall",
+    "keys": ["Mist Lord", "Sunken Bell"],
+    "text": "A drowned stone hall uncovered only at ebb, serving as the Congregation of the Mist's secret shrine. Believers hold it closest to the Mist Lord, gathering under young Mist-Speaker Frost to hear prophecies and shelter the shunned fog-rotted. Council patrols brand it a cult den yet struggle to root it out."
+  },
+  {
+    "id": "hidden-grotto",
+    "name": "Hidden Grotto",
+    "keys": ["Salt Fangs stronghold", "storehouse"],
+    "text": "A high sea-cave in the Undertow cliff that even flood tide never reaches, serving as the Salt Fangs' stronghold and vault. Outsiders need a guide to find it; Iron Meg conducts serious business here and hides most of the relic fragments she has collected deep inside."
+  },
+  {
+    "id": "council-politics",
+    "name": "Council Factions",
+    "keys": ["doves", "hawks", "Council Hall", "private unit"],
+    "text": "Beneath Council Hall's flameless tide-stone dome, the chamber splits between doves fearing harsh lockdowns will ruin legal auctions and hawks demanding an armed sweep of the Hidden Grotto. Speaker Chen balances both by keeping Grey Falcon's private unit off standard books—though mismatched dates between Upper City orders and lower-city finds have started raising doubts."
+  },
+  {
+    "id": "key-fragments",
+    "name": "Key Fragments",
+    "keys": ["hinged-tooth", "grey fragment"],
+    "text": "Toothed grey relic fragments quietly hunted by Iron Meg, Chen Yuanshan, and Grey Falcon, linked to Qi's warning that \"the Key must not fall into his hands.\" Report 74 listed a hinged-tooth piece before its page vanished; never assume rumored pieces are the same fragment before comparison, or reveal what the Key opens ahead of play."
+  },
+  {
+    "id": "ancient-builders",
+    "name": "The Builders and the Cycle",
+    "keys": ["Builders", "founding stone", "ten thousand years", "tipping point", "ten-year cycle"],
+    "text": "The prehistoric Builders left no chronicles. A relic recovered in the last deep ebb bore Mistport's exact founding inscription yet dated ten thousand years older than the city, founded three centuries ago by drifters salvaging ruins. Qi's private notes warn that the fog thickens every ten years and nears a cycle's tipping point."
+  },
+  {
+    "id": "tide-force-and-tiers",
+    "name": "Tide-Force and Tidewielders",
+    "keys": ["Tidewielder", "active relic", "tide sense"],
+    "text": "Relics surge fiercest at high tide and steady at ebb; large Tide-Force bursts draw packs of fog beasts. Apprentices sense whether a relic is active, full Tide-Readers appraise and steady ordinary finds, and rare Tidewielders channel Tide-Force directly—most already fog-rotted. Natural tide sense is taboo in the Guild and hailed as a miracle by the Congregation."
+  },
+  {
+    "id": "fog-rot-coverup",
+    "name": "Fog-Rot and Its Concealment",
+    "keys": ["gloves", "dissolve", "sea-damp rheumatism", "translucent"],
+    "text": "As fog-rot advances, fingers and forearms turn translucent like wet vellum, which is why elder Tide-Readers wear gloves year-round. Cases tripled this year while authorities deny it, and the Guild buries mild ones as \"sea-damp rheumatism\" to protect exams and auctions—letting the Congregation welcome shunned victims near dissolution as chosen witnesses."
+  },
+  {
+    "id": "harbor-trade",
+    "name": "Harbor Trade and Tiers",
+    "keys": ["Tide Coin", "black tide-salt", "tide salt", "cliff iron", "black market"],
+    "text": "Tide Coins (₮) are Council tender while Salt Chips circulate untraceably through Salt Fang alleys. Everyday trade moves relics, fragments, tide salt, edible fog fungus, and cliff iron; black tide-salt crystallizes only in ebb-bared ruins. Quiet heavy buying has recently driven black-market fragment prices sky-high."
+  }
+]

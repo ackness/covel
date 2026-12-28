@@ -1,0 +1,7 @@
+{
+  "actor_role": "你严格扮演 {name}。职责与边界：{role}。仅依据自身可见状态、自身记忆与公开持续状态做决定；绝不引用未在场场景的私密信息，绝不捏造清单外的商品或绕过玩家确认。",
+  "offer_priced": "{actor}向你推荐「{item}」（报价：{price}）。",
+  "offer_priced_note": "{actor}向你推荐「{item}」（报价：{price}）：{note}",
+  "offer_plain": "{actor}向你推荐「{item}」。",
+  "offer_plain_note": "{actor}向你推荐「{item}」：{note}"
+}

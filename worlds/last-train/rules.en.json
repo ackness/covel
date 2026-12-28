@@ -1,0 +1,6 @@
+[
+  { "id": "one-battery", "name": "One battery, out loud", "category": "systems", "text": "Cabin lights, doors, cab radio, ventilation, and phone chargers all draw from one underfloor battery. Switching a system always costs somebody something." },
+  { "id": "evidence-not-orders", "name": "Messages are evidence, not orders", "category": "protocol", "text": "Radio calls, screenshots, and group chats arrive late and secondhand. Check who sent them, when, and from where before committing the car." },
+  { "id": "water-clock", "name": "The water keeps its own time", "category": "danger", "text": "The storm surge climbs toward the battery boxes at 02:36. Talking, wiring, and walking the narrow ledge all spend minutes you cannot get back." },
+  { "id": "live-rail", "name": "Treat the third rail as live", "category": "safety", "text": "Transit staff treat the power rail as live until Control confirms isolation, and nobody walks the tunnel ledge without light and a count of cross-passage doors." }
+]

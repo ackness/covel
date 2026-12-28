@@ -1,0 +1,180 @@
+[
+  {
+    "id": "stage-first-week",
+    "stage": "第一周：筹备启动",
+    "about": "四月八日起进入二十一天倒计时。先在二年 B 组、文学部部室与社团楼走动起来，别让流言跑在事实前头。",
+    "if": { "days": { "min": 0 } }
+  },
+  {
+    "id": "stage-budget-review",
+    "stage": "预算与部室审查",
+    "about": "学生会开启初审台账，文学部需要拿出看得见的文化祭筹备进度与可靠记录。",
+    "if": { "days": { "min": 4 } },
+    "after": ["stage-first-week"]
+  },
+  {
+    "id": "stage-mid-check",
+    "stage": "中期盘点",
+    "about": "筹备赛程过半：校园海报陆续上墙，流言与真相板讨论到达高峰，各社团提交中期报告。",
+    "if": { "days": { "min": 7 } },
+    "after": ["stage-budget-review"]
+  },
+  {
+    "id": "stage-stage-preview",
+    "stage": "体育馆舞台试演",
+    "about": "体育馆开放试演日到来，轻音部迎来压轴曲试听，学生会也将敲定最终场地分配。",
+    "if": { "days": { "min": 13 } },
+    "after": ["stage-mid-check"]
+  },
+  {
+    "id": "stage-final-week",
+    "stage": "最后一周：冲刺排版",
+    "about": "终校样稿送往青砾町印刷店，中庭挂起串灯，许多还没说完的话留在黄昏的樱坂海堤。",
+    "if": { "days": { "min": 17 } },
+    "after": ["stage-stage-preview"]
+  },
+  {
+    "id": "stage-festival-day",
+    "stage": "正式开祭",
+    "about": "四月二十八日（周日），俯瞰青砾湾的海风文化祭如期开幕，二十一天里所有的奔走迎来回响。",
+    "if": { "days": { "min": 20 } },
+    "after": ["stage-final-week"],
+    "tell": "海风文化祭正式开祭。请在温暖收束的终章里呈现文学部与《春风薄荷》的结局、果穗的压轴演出、平息后的校园风气，以及与玩家最亲近伙伴的回应。"
+  },
+  {
+    "id": "q-lit-members",
+    "quest": "保住文学部",
+    "goal": "替神代澪召集文化祭协力人手与读者支持证明",
+    "giver": "神代澪",
+    "reward": "保住文学部旧部室并印出文化祭特刊《春风薄荷》",
+    "about": "若文学部无法在月中前拿出活跃实绩，学生会将按章把这间海景部室合并改作公用资料室。",
+    "when": "玩家替神代澪找到了文化祭协力伙伴、读者联署或顾问老师的实绩佐证。",
+    "deadline": {
+      "if": { "days": { "min": 12 } },
+      "label": "第 13 天审查截止前",
+      "missed": "学生会初审封卷时仍缺协力名单，文学部的并部压力陡然加重。"
+    },
+    "rewards": [{ "value": "kamishiro-mio", "by": 6 }]
+  },
+  {
+    "id": "q-lit-preserve",
+    "quest": "保住文学部",
+    "goal": "在学生会审查中赢得保留文学部部室的决定",
+    "if": { "club_review": ["成功保留"] },
+    "rewards": [{ "value": "festival_readiness", "by": 15 }, { "value": "kamishiro-mio", "by": 10 }]
+  },
+  {
+    "id": "q-lit-print",
+    "quest": "保住文学部",
+    "goal": "完成《春风薄荷》文化祭特刊的终校与付印",
+    "when": "《春风薄荷》特刊完成最后校对，并顺利送往青砾町商店街印刷店付印。",
+    "after": ["q-lit-preserve"],
+    "deadline": {
+      "if": { "days": { "min": 20 } },
+      "label": "正式开祭（4月28日）前",
+      "missed": "文化祭前夜印刷店卷帘落下，摊位上只能摆出手工装订的少量试读本。"
+    },
+    "rewards": [{ "value": "festival_readiness", "by": 20 }]
+  },
+  {
+    "id": "q-song-lyrics",
+    "quest": "未完成的压轴新歌",
+    "goal": "去社团楼帮果穗与奏太敲定压轴曲的桥段歌词",
+    "giver": "椎名果穗",
+    "reward": "轻音部坐稳海风文化祭体育馆闭幕压轴席位",
+    "about": "果穗的新歌卡在副歌前的桥段，密集排练的压力让整支乐队都绷紧了弦。",
+    "when": "玩家旁听排练并帮椎名果穗与森川奏太敲定了压轴新歌的桥段歌词。",
+    "rewards": [{ "value": "shiina-kaho", "by": 8 }, { "value": "morikawa-souta", "by": 6 }]
+  },
+  {
+    "id": "q-song-preview",
+    "quest": "未完成的压轴新歌",
+    "goal": "带着完整编曲顺利通过体育馆舞台试演",
+    "when": "轻音部在体育馆舞台试演中完整唱响新歌并顺利过审。",
+    "after": ["q-song-lyrics"],
+    "deadline": {
+      "if": { "days": { "min": 15 } },
+      "label": "舞台试演截止前",
+      "missed": "试演档期截止时完整编曲尚未成型，乐队只能改排午间不插电环节。"
+    },
+    "rewards": [{ "value": "festival_readiness", "by": 15 }]
+  },
+  {
+    "id": "q-wall-verify",
+    "quest": "流言与真相板",
+    "goal": "向学生会核实旧社团楼并部传闻背后的真实台账",
+    "giver": "朝仓凛",
+    "reward": "刊发文化祭真相特刊并让走廊舆论重归平静",
+    "about": "走廊公告板上关于旧社团楼并部的三种说法越传越烈，真假难辨。",
+    "when": "玩家与朝仓凛核对出学生会审查背后的旧楼整修预算原委。",
+    "rewards": [{ "value": "asakura-rin", "by": 8 }]
+  },
+  {
+    "id": "q-wall-calm",
+    "quest": "流言与真相板",
+    "goal": "借由朝仓凛的核查专栏把校园流言热度降至平静",
+    "if": { "rumor_heat": ["平静"] },
+    "after": ["q-wall-verify"],
+    "rewards": [{ "value": "festival_readiness", "by": 10 }]
+  },
+  {
+    "id": "q-post-archive",
+    "quest": "海风来信与七年前的旧刊",
+    "goal": "在图书馆闭架书库找到七年前的《春风薄荷》创刊号",
+    "giver": "白石悠真与东条茜",
+    "reward": "揭开创刊扉页往事并促成文化祭特别广播",
+    "about": "一封匿名的“海风来信”引用了只有七年前《春风薄荷》创刊号才印过的句子。",
+    "when": "东条茜打开闭架玻璃柜，向玩家展示了七年前的《春风薄荷》创刊号。",
+    "rewards": [{ "value": "toujou-akane", "by": 8 }, { "value": "shiraishi-yuma", "by": 6 }]
+  },
+  {
+    "id": "q-post-column",
+    "quest": "海风来信与七年前的旧刊",
+    "goal": "把白石悠真的黄昏广播与文化祭读者来信连成特别企划",
+    "when": "白石悠真在黄昏广播里播出了串联旧刊与今届文化祭的特别“海风来信”栏目。",
+    "after": ["q-post-archive"],
+    "rewards": [{ "value": "festival_readiness", "by": 10 }]
+  },
+  {
+    "id": "ev-mio-mint-draft",
+    "hidden": true,
+    "if": { "kamishiro-mio": { "min": 15 } },
+    "tell": "与玩家熟络之后，神代澪在靠窗课桌前迟疑了一下，把一页写满批注的《春风薄荷》草稿压进文件夹下，只露出一角淡薄荷色的纸边。",
+    "choices": [
+      {
+        "id": "read-mio-tucked-draft",
+        "label": "轻声询问并翻看神代澪压在稿纸下的批注",
+        "tell": "玩家温柔地提起那页淡薄荷色草稿；神代澪红着耳尖分享了她写给文学部海景窗的私藏随笔，吐露自己为何执意守住这间部室。",
+        "rewards": [{ "value": "kamishiro-mio", "by": 8 }, { "value": "festival_readiness", "by": 5 }]
+      }
+    ]
+  },
+  {
+    "id": "ev-akane-title-page",
+    "hidden": true,
+    "if": { "toujou-akane": { "min": 15 } },
+    "tell": "信任玩家对旧书的分寸后，东条茜把七年前的《春风薄荷》创刊号平放在阅览桌上，恰好翻到写着与她同姓氏署名的扉页。",
+    "choices": [
+      {
+        "id": "ask-akane-about-sister",
+        "label": "向东条茜询问创刊号扉页上那个“东条”署名",
+        "tell": "东条茜淡淡一笑，承认七年前创办《春风薄荷》的正是自己的姐姐，并递来夹在封底的旧印刷单据——上面留着足以证明文学部沿革的校方备案章。",
+        "rewards": [{ "value": "toujou-akane", "by": 10 }]
+      }
+    ]
+  },
+  {
+    "id": "ev-yuma-seawall-notebook",
+    "hidden": true,
+    "if": { "shiraishi-yuma": { "min": 15 } },
+    "tell": "黄昏的樱坂海堤上，白石悠真把便携录音机轻轻放在两人之间的水泥堤面，朝你递出一侧备用耳机。",
+    "choices": [
+      {
+        "id": "listen-yuma-recording",
+        "label": "接过备用耳机，听一段白石悠真的海堤风声录音",
+        "tell": "在渡轮汽笛与四月海风声里，白石悠真播放了自己珍藏的未公开录音，轻声说起他当年为什么接下“海风来信”广播，替不好意思开口的同学读出心声。",
+        "rewards": [{ "value": "shiraishi-yuma", "by": 10 }]
+      }
+    ]
+  }
+]

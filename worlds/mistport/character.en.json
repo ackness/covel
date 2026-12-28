@@ -1,0 +1,84 @@
+[
+  {
+    "id": "origin",
+    "title": "Origin",
+    "options": [
+      {
+        "id": "apprentice",
+        "name": "New Tide-Reader apprentice",
+        "about": "You passed the exam and may enter the Guild Tower, but have to keep its rules",
+        "tell": "The exam left a faint tide-sigil on the player's wrist. Su Yao examined them and Lin Yuanzhou sat beside them. They may enter the Guild Tower lawfully, at the price of answering to its archive and appraisal rules.",
+        "items": [
+          {
+            "name": "Apprentice archive slip",
+            "about": "Lets an apprentice look things up in the Guild Tower"
+          }
+        ]
+      },
+      {
+        "id": "local",
+        "name": "Undertow local",
+        "about": "You know the lower paths, the hidden hatches and the lamp signals, but have no permit",
+        "tell": "Old Qi once appraised a relic for the player's household free of charge and left Su Yao a note seeking \"someone who remembers the way and doesn't trust maps.\" They lack a permit, but doors to the Salt Fangs and the Congregation open more easily.",
+        "items": [
+          {
+            "name": "Oilcloth",
+            "about": "Waterproof"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "good",
+    "title": "Good at",
+    "options": [
+      {
+        "id": "climbing",
+        "name": "Climbing and swimming",
+        "about": "Walls, ropes, cold water"
+      },
+      {
+        "id": "unseen",
+        "name": "Going unseen",
+        "about": "Quiet steps, quick hands"
+      },
+      {
+        "id": "talking",
+        "name": "Talking people round",
+        "about": "Bargains, excuses, comfort"
+      },
+      {
+        "id": "noticing",
+        "name": "Noticing things",
+        "about": "Traces, lies, small changes"
+      }
+    ]
+  },
+  {
+    "id": "weak",
+    "title": "Weak spot",
+    "options": [
+      {
+        "id": "shoulder",
+        "name": "An old injury",
+        "about": "Heavy work and climbing hurt"
+      },
+      {
+        "id": "honest",
+        "name": "A bad liar",
+        "about": "Everybody sees it on your face"
+      },
+      {
+        "id": "dark",
+        "name": "Afraid of the dark",
+        "about": "Hands shake without a light"
+      },
+      {
+        "id": "temper",
+        "name": "A quick temper",
+        "about": "Hard to stay calm when provoked"
+      }
+    ]
+  }
+]

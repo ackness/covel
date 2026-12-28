@@ -1,0 +1,8 @@
+[
+  { "id": "might", "name": "Might", "about": "Fighting, forcing bronze doors, climbing, carrying loads", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["might"] },
+  { "id": "agility", "name": "Agility", "about": "Dodging, stealth, picking locks, disarming traps", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["agility"] },
+  { "id": "endurance", "name": "Endurance", "about": "Resisting poison, barrow chill, exhaustion, and panic", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["endurance"] },
+  { "id": "wits", "name": "Wits", "about": "Reading runes, recalling lore, solving puzzles and mechanisms", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["wits"] },
+  { "id": "insight", "name": "Insight", "about": "Spotting ambushes, traps, secret doors, and lies", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["insight"] },
+  { "id": "presence", "name": "Presence", "about": "Persuading, steadying allies, and bargaining with the dead", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["presence"] }
+]

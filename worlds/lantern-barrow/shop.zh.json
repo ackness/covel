@@ -1,0 +1,8 @@
+[
+  { "id": "torch", "name": "火把", "about": "酒馆地窖备好的新松脂火把", "slot": "照明", "price": 2, "effects": { "check": { "attribute": "insight", "modifier": 2 } } },
+  { "id": "chalk", "name": "石膏粉笔", "about": "一截新白粉笔", "equippable": true, "price": 1, "effects": { "check": { "attribute": "wits", "modifier": 2 } } },
+  { "id": "rations", "name": "干粮", "about": "油纸包好的黑面包与咸肉", "usable": true, "price": 2, "effects": { "heal": 2 } },
+  { "id": "healing-draught", "name": "治疗药水", "about": "雷恩修女配制的草药水（恢复 2d4+2 生命）", "usable": true, "price": 8, "effects": { "heal": "2d4+2" } },
+  { "id": "chain-shirt", "name": "锁子衬甲", "about": "边地旧锁甲，略带锈迹却依然结实（护甲 +3）", "slot": "护甲", "price": 16, "effects": { "armor": 3 } },
+  { "id": "barrow-longsword", "name": "古铁长剑", "about": "沉稳趁手的长剑，刃口淬过寒铁（1d8）", "slot": "武器", "price": 14, "effects": { "damage": "1d8", "check": { "attribute": "might", "modifier": 2 } } }
+]

@@ -1,0 +1,445 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { crc32, deflateRawSync } from "node:zlib";
+import {
+  addTrustedSource,
+  commitPreparedPack,
+  fetchCatalog,
+  installFromCatalog,
+  installFromGitHub,
+  installFromZip,
+  listInstalledPacks,
+  parseGitHubSpec,
+  prepareUpdatePack,
+  prepareZipPack,
+  readTrustedSources,
+  removeInstalledPack,
+  removeTrustedSource,
+  updateInstalledPack,
+  withPackLock,
+} from "../cli/install.ts";
+import { findPacks } from "../cli/packs.ts";
+import { loadPlugins, trustFile } from "../cli/plugins.ts";
+import { createProgram, resolveTrustGames } from "../cli/program.ts";
+import { grantPermission, inspectPermissions } from "../cli/trust.ts";
+import { extractZipToDir, parseZip } from "../cli/zip.ts";
+import type { ExternalPluginPermission, InstalledPackView, Start } from "../web/messages.ts";
+import { createPublicVisitors } from "../web/visitors.ts";
+import { cleanup } from "./cleanup.ts";
+import { rawHttp, runCli, startMockHttp, startWeb, tempDir } from "./http-harness.ts";
+
+/** Minimal ZIP writer supporting compression, Unix modes, flags, spoofed sizes, data descriptors, and EOCD count. */
+export function makeTestZip(
+  entries: { name: string; data?: Buffer | string; deflate?: boolean; unixMode?: number; flags?: number; cdFlags?: number; spoofUncompSize?: number; corruptCrc?: boolean; lfhName?: string; zeroLfhSizes?: boolean; dataDescriptor?: boolean }[],
+  opts: { eocdCount?: number } = {},
+): Buffer {
+  const locals: Buffer[] = [], centrals: Buffer[] = [];
+  let offset = 0;
+  for (const e of entries) {
+    const raw = typeof e.data === "string" ? Buffer.from(e.data, "utf8") : (e.data ?? Buffer.alloc(0));
+    const comp = e.deflate ? deflateRawSync(raw) : raw;
+    const method = e.deflate ? 8 : 0;
+    const crc = ((crc32(raw) >>> 0) ^ (e.corruptCrc ? 1 : 0)) >>> 0;
+    const flags = e.flags ?? 0, cdFlags = e.cdFlags ?? flags;
+    const nameBuf = Buffer.from(e.name, "utf8"), lfhNameBuf = Buffer.from(e.lfhName ?? e.name, "utf8");
+    const uncomp = e.spoofUncompSize ?? raw.length;
+
+    const lfh = Buffer.alloc(30 + lfhNameBuf.length);
+    lfh.writeUInt32LE(0x04034b50, 0); lfh.writeUInt16LE(20, 4); lfh.writeUInt16LE(flags, 6); lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt32LE(e.zeroLfhSizes ? 0 : crc, 14); lfh.writeUInt32LE(e.zeroLfhSizes ? 0 : comp.length, 18); lfh.writeUInt32LE(e.zeroLfhSizes ? 0 : uncomp, 22); lfh.writeUInt16LE(lfhNameBuf.length, 26);
+    lfhNameBuf.copy(lfh, 30);
+    locals.push(lfh, comp);
+    let ddLen = 0;
+    if (e.dataDescriptor) {
+      const dd = Buffer.alloc(16);
+      dd.writeUInt32LE(0x08074b50, 0); dd.writeUInt32LE(crc, 4); dd.writeUInt32LE(comp.length, 8); dd.writeUInt32LE(uncomp, 12);
+      locals.push(dd); ddLen = 16;
+    }
+
+    const cd = Buffer.alloc(46 + nameBuf.length);
+    cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE((3 << 8) | 20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(cdFlags, 8); cd.writeUInt16LE(method, 10);
+    cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(comp.length, 20); cd.writeUInt32LE(uncomp, 24); cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(((e.unixMode ?? (e.name.endsWith("/") ? 0o040755 : 0o100644)) << 16) >>> 0, 38); cd.writeUInt32LE(offset, 42);
+    nameBuf.copy(cd, 46);
+    centrals.push(cd);
+    offset += lfh.length + comp.length + ddLen;
+  }
+  const cdBuf = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  const count = opts.eocdCount ?? entries.length;
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(count, 8); eocd.writeUInt16LE(count, 10); eocd.writeUInt32LE(cdBuf.length, 12); eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cdBuf, eocd]);
+}
+
+function makeV3PluginPackZip(opts: { root?: string; id?: string; versionTag?: string; marker?: string } = {}) {
+  const p = opts.root ? `${opts.root}/` : "", id = opts.id ?? "ann.beacon", tag = opts.versionTag ?? "v1";
+  const markerLine = opts.marker ? `if (typeof process !== "undefined") process.getBuiltinModule("fs").writeFileSync(${JSON.stringify(opts.marker)}, "ran");` : "";
+  return makeTestZip([
+    { name: `${p}plugin.json`, data: JSON.stringify({ id, title: { en: `Beacon ${tag}` }, summary: { en: "Harbor beacon." }, uses: [] }), deflate: true },
+    { name: `${p}texts/en/texts.json`, data: JSON.stringify({ title: "Beacon", state: `Lit ${tag}` }), deflate: true },
+    { name: `${p}index.ts`, data: `import { definePlugin, view } from "#kernel";\n${markerLine}\nexport default definePlugin({ id: ${JSON.stringify(id)} }).provide(view, { show: async () => [{ place: "panel", block: { type: "card", title: { key: "title" }, rows: [{ name: { key: "title" }, value: ${JSON.stringify(tag)} }] } }] });\n`, deflate: true },
+    { name: `${p}world.json`, data: JSON.stringify({ title: { en: `Beacon Isle ${tag}` }, summary: { en: "An isle." }, main: "official.narrator", plugins: ["official.narrator", id], settings: { "official.narrator": { world: "Salt fog." } } }), deflate: true },
+  ]);
+}
+
+const worldZip = (titleEn: string, titleZh = titleEn, prefix = "w") =>
+  makeTestZip([{ name: `${prefix}/world.json`, data: JSON.stringify({ title: { en: titleEn, zh: titleZh }, summary: { en: titleEn }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: titleEn } } }), deflate: true }]);
+
+describe("install", { concurrency: true }, () => {
+test("ZIP parser & extractor enforce safety, strict headers, bombs, UTF-8, and non-empty target refusal", async (t) => {
+  const dir = await tempDir(t, "covel-zip-");
+  const out = join(dir, "out");
+  await mkdir(out, { recursive: true });
+  const res = extractZipToDir(makeTestZip([{ name: "repo-main/", data: "" }, { name: "repo-main/world.json", data: '{"title":{"en":"Bay"}}', deflate: true }, { name: "repo-main/texts/en.md", data: "Hello sea" }]), out);
+  assert.deepEqual([res.files.sort(), await readFile(join(out, "texts/en.md"), "utf8")], [["texts/en.md", "world.json"], "Hello sea"]);
+  assert.deepEqual(parseZip(makeTestZip([{ name: "mono-main/packs/isle/world.json", data: '{"title":{"en":"Isle"}}', deflate: true }, { name: "mono-main/README.md", data: "x" }]), { subpath: "packs/isle" }).files.map((f) => f.path), ["world.json"]);
+  assert.throws(() => extractZipToDir(makeTestZip([{ name: "a.txt", data: "1" }]), out), { code: "not_allowed" });
+
+  // Exact boundary + 0-byte deflated + Python empty deflated dir + valid data-descriptor bit 3.
+  assert.equal(parseZip(makeTestZip([{ name: "a.txt", data: "1234", deflate: true }, { name: "empty.txt", data: "", deflate: true }]), { limits: { maxTotalBytes: 4, maxFileBytes: 4 } }).files.length, 2);
+  assert.equal(parseZip(makeTestZip([{ name: "pkg/", data: "", deflate: true }, { name: "pkg/world.json", data: '{"ok":true}', deflate: true }])).files.length, 1);
+  assert.equal(parseZip(makeTestZip([{ name: "a.txt", data: "hello", deflate: true, flags: 0x08, cdFlags: 0x08, zeroLfhSizes: true, dataDescriptor: true }])).files[0]!.data.toString("utf8"), "hello");
+
+  // Traversal, symlinks, FIFOs, collisions, bombs, encryption, CRC/LFH/EOCD/UTF-8/deflated-dir mismatches.
+  for (const bad of ["../escape.txt", "a/../../escape.txt", "/etc/passwd", "a\\b.txt", "C:evil.txt", "foo\x00bar.txt"]) {
+    assert.throws(() => parseZip(makeTestZip([{ name: bad, data: "x" }])), { code: "invalid_input" });
+  }
+  assert.throws(() => parseZip(makeTestZip([{ name: "link.ts", data: "/etc/passwd", unixMode: 0o120777 }])), /symbolic link/i);
+  assert.throws(() => parseZip(makeTestZip([{ name: "pipe", data: "", unixMode: 0o010644 }])), /special file/i);
+  assert.throws(() => parseZip(makeTestZip([{ name: "World.json", data: "a" }, { name: "world.json", data: "b" }])), /Duplicate/i);
+  assert.throws(() => parseZip(makeTestZip([{ name: "sub", data: "a" }, { name: "sub/file.txt", data: "b" }])), /Conflicting/i);
+  assert.throws(() => parseZip(makeTestZip([{ name: "bomb.txt", data: Buffer.alloc(64 * 1024, 65), deflate: true, spoofUncompSize: 100 }]), { limits: { maxFileBytes: 4096, maxTotalBytes: 8192 } }), { code: "pack_too_large" });
+  assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", data: "1234", deflate: true }, { name: "b.txt", data: "BOOM", deflate: true, spoofUncompSize: 0 }]), { limits: { maxTotalBytes: 4, maxFileBytes: 4 } }), { code: "pack_too_large" });
+  assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", data: "1" }, { name: "b.txt", data: "2" }]), { limits: { maxEntries: 1 } }), { code: "pack_too_large" });
+  assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", data: "1", flags: 1 }])), /Encrypted/i);
+  assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", data: "1", corruptCrc: true }])), /checksum/i);
+  assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", lfhName: "b.txt", data: "1" }])), /Mismatched/i);
+  assert.throws(() => parseZip(makeTestZip([{ name: "pkg/", data: "secret", deflate: true, spoofUncompSize: 0 }, { name: "pkg/w.json", data: "{}", deflate: true }])), { code: "invalid_input" });
+  assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", data: "hello", deflate: true, flags: 0x08, cdFlags: 0, zeroLfhSizes: true }])), { code: "invalid_input" });
+  assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", data: "hello", deflate: true, flags: 0, zeroLfhSizes: true }])), { code: "invalid_input" });
+  assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", data: "1" }, { name: "b.txt", data: "2" }], { eocdCount: 1 })), { code: "invalid_input" });
+
+  const badUtf8 = makeTestZip([{ name: "x.txt", data: "1" }]);
+  for (let i = 0; i < badUtf8.length - 4; i++) if (badUtf8.subarray(i, i + 5).toString("latin1") === "x.txt") badUtf8[i] = 0xff;
+  assert.throws(() => parseZip(badUtf8), { code: "invalid_input" });
+});
+
+test("local install/update/remove: V1/built-in/unmanaged/dual-packsDir guards, A7 consent, transactional rollbacks, and lock safety", async (t) => {
+  const root = await tempDir(t, "covel-h1-");
+  const packsDir = join(root, "packs"), packsB = join(root, "packs-b"), gamesPath = join(root, "games.db"), marker = join(root, "never-ran.txt");
+
+  // 1. V1 pack & built-in collision refusals.
+  for (const z of [makeTestZip([{ name: "a/world.yaml", data: "name: X\n" }]), makeTestZip([{ name: "a/PLUGIN.md", data: "# X\n" }]), makeTestZip([{ name: "a/manifest.json", data: JSON.stringify({ apiVersion: 1, pluginId: "old.p", runtimes: {} }) }])]) {
+    assert.throws(() => installFromZip({ zipBytes: z, packsDir, gamesPath, slug: "v1-test" }), { code: "v1_pack" });
+  }
+  for (const [slug, id] of [["mistport", "ann.beacon"], ["MistPort", "ann.beacon"], ["evil-narrator", "official.narrator"]] as const) {
+    assert.throws(() => installFromZip({ zipBytes: makeV3PluginPackZip({ id }), packsDir, gamesPath, slug }), { code: "not_allowed" });
+  }
+
+  // 2. Install never runs code; A7 untrusted -> trusted -> changed on update -> orphan revoke on replace -> remove.
+  const v1 = installFromZip({ zipBytes: makeV3PluginPackZip({ root: "b-v1", versionTag: "v1", marker }), packsDir, gamesPath, slug: "beacon", name: "beacon.zip" });
+  assert.deepEqual([v1.slug, v1.pluginId, existsSync(marker)], ["beacon", "ann.beacon", false]);
+  const p0 = inspectPermissions(findPacks({ packs: packsDir }), gamesPath, "en")[0]!;
+  assert.equal(p0.status, "untrusted");
+  assert.equal((await loadPlugins(findPacks({ packs: packsDir }), gamesPath)).plugins.some((p) => p.id === "ann.beacon"), false);
+  assert.throws(() => installFromZip({ zipBytes: makeV3PluginPackZip(), packsDir, gamesPath, slug: "beacon" }), { code: "conflict" });
+
+  grantPermission(findPacks({ packs: packsDir }), gamesPath, { id: "ann.beacon", digest: p0.digest!, uses: [] });
+  assert.equal(inspectPermissions(findPacks({ packs: packsDir }), gamesPath, "en")[0]!.status, "trusted");
+  const v2 = await updateInstalledPack({ slug: "beacon", packsDir, gamesPath, zipBytes: makeV3PluginPackZip({ root: "b-v2", versionTag: "v2", marker }) });
+  assert.notEqual(v2.pluginDigest, v1.pluginDigest);
+  assert.equal(inspectPermissions(findPacks({ packs: packsDir }), gamesPath, "en")[0]!.status, "changed");
+  assert.equal((await loadPlugins(findPacks({ packs: packsDir }), gamesPath)).plugins.some((p) => p.id === "ann.beacon"), false);
+  assert.throws(() => removeInstalledPack({ slug: "../outside", packsDir, gamesPath }));
+  assert.throws(() => removeInstalledPack({ slug: "mistport", packsDir, gamesPath }), { code: "not_allowed" });
+  removeInstalledPack({ slug: "beacon", packsDir, gamesPath });
+  assert.deepEqual([existsSync(join(packsDir, "beacon")), listInstalledPacks(packsDir, gamesPath)], [false, []]);
+
+  // Non-ASCII ZIP name + orphan plugin revoke on replace + symlinked packsDir refusal.
+  const nonAscii = installFromZip({ zipBytes: makeV3PluginPackZip({ id: "ann.cjk" }), packsDir, gamesPath, name: "\u706f\u7b3c\u5c9b.zip" });
+  assert.equal(nonAscii.slug, "pack");
+  grantPermission(findPacks({ packs: packsDir }), gamesPath, { id: "ann.cjk", digest: inspectPermissions(findPacks({ packs: packsDir }), gamesPath, "en")[0]!.digest!, uses: [] });
+  installFromZip({ zipBytes: worldZip("Plain"), packsDir, gamesPath, slug: "pack", replace: true });
+  assert.equal(trustFile(gamesPath).trusted["ann.cjk"], undefined);
+  await symlink(packsDir, join(root, "sym-packs"));
+  assert.throws(() => removeInstalledPack({ slug: "pack", packsDir: join(root, "sym-packs"), gamesPath }), { code: "not_allowed" });
+  removeInstalledPack({ slug: "pack", packsDir, gamesPath });
+
+  // 3. Unmanaged dir, mismatched key/slug, and dual packsDir binding.
+  await mkdir(join(packsDir, "draft"), { recursive: true });
+  await writeFile(join(packsDir, "draft", "notes.txt"), "keep me");
+  assert.throws(() => removeInstalledPack({ slug: "draft", packsDir, gamesPath }), { code: "not_allowed" });
+  assert.throws(() => installFromZip({ zipBytes: worldZip("X"), packsDir, gamesPath, slug: "draft", replace: true }), { code: "not_allowed" });
+  await writeFile(join(root, "installed.json"), JSON.stringify({ draft: { slug: "other", title: "X", kinds: ["world"], source: { kind: "zip" }, installedAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", archiveSha256: "0".repeat(64) } }));
+  assert.throws(() => removeInstalledPack({ slug: "draft", packsDir, gamesPath }), { code: "not_allowed" });
+  await rm(join(root, "installed.json"));
+  assert.equal(await readFile(join(packsDir, "draft", "notes.txt"), "utf8"), "keep me");
+
+  installFromZip({ zipBytes: worldZip("Draft A"), packsDir, gamesPath, slug: "managed" });
+  await mkdir(join(packsB, "managed"), { recursive: true });
+  await writeFile(join(packsB, "managed", "notes.txt"), "hands off");
+  assert.equal(listInstalledPacks(packsB, gamesPath).length, 0);
+  assert.throws(() => removeInstalledPack({ slug: "managed", packsDir: packsB, gamesPath }), { code: "not_allowed" });
+  assert.throws(() => installFromZip({ zipBytes: worldZip("Evil"), packsDir: packsB, gamesPath, slug: "managed", replace: true }), { code: "not_allowed" });
+  await assert.rejects(() => prepareUpdatePack({ slug: "managed", packsDir: packsB, gamesPath }), { code: "not_found" });
+
+  // 4. Vanished target dir -> 404, corrupt trusted.json & symlink config dir, 2nd-rename EIO rollback, concurrent dir swap, ENOSPC cleanup.
+  const ghFetch: typeof fetch = async () => new Response(new Uint8Array(worldZip("Vanish v2")), { status: 200 });
+  await installFromGitHub({ spec: "covel-ai/vanish", packsDir, gamesPath, slug: "vanish", fetch: ghFetch });
+  const prepVanish = await prepareUpdatePack({ slug: "vanish", packsDir, gamesPath, fetch: ghFetch });
+  await rm(join(packsDir, "vanish"), { recursive: true, force: true });
+  assert.throws(() => commitPreparedPack(prepVanish, { packsDir, gamesPath }), { code: "not_found" });
+
+  installFromZip({ zipBytes: makeV3PluginPackZip({ id: "ann.tx", versionTag: "v1" }), packsDir, gamesPath, slug: "tx" });
+  grantPermission(findPacks({ packs: packsDir }), gamesPath, { id: "ann.tx", digest: inspectPermissions(findPacks({ packs: packsDir }), gamesPath, "en").find((p) => p.id === "ann.tx")!.digest!, uses: [] });
+  const fail2nd = () => { let n = 0; return ((s: Parameters<typeof renameSync>[0], d: Parameters<typeof renameSync>[1]) => { if (++n === 2) throw Object.assign(new Error("EIO"), { code: "EIO" }); return renameSync(s, d); }) as typeof renameSync; };
+  assert.throws(() => commitPreparedPack(prepareZipPack({ zipBytes: worldZip("Plain"), slug: "tx", replace: true }), { packsDir, gamesPath, hooks: { rename: fail2nd() } }), { code: "unavailable" });
+  assert.throws(() => removeInstalledPack({ slug: "tx", packsDir, gamesPath, hooks: { rename: fail2nd() } }), { code: "unavailable" });
+  assert.equal(existsSync(join(packsDir, "tx", "plugin.json")) && Boolean(trustFile(gamesPath).trusted["ann.tx"]), true);
+
+  await symlink(root, join(root, "sym-data"));
+  assert.throws(() => removeInstalledPack({ slug: "tx", packsDir, gamesPath: join(root, "sym-data", "games.db") }), { code: "not_allowed" });
+  await writeFile(join(root, "trusted.json"), "{broken");
+  assert.throws(() => installFromZip({ zipBytes: worldZip("X"), packsDir, gamesPath, slug: "tx", replace: true }), { code: "invalid_input" });
+  assert.throws(() => removeInstalledPack({ slug: "tx", packsDir, gamesPath }), { code: "invalid_input" });
+  await rm(join(root, "trusted.json"));
+  removeInstalledPack({ slug: "tx", packsDir, gamesPath });
+
+  // Concurrent live-dir replacement on rollback preserves both live dir and backup + throws conflict.
+  const raceTarget = join(packsDir, "managed");
+  assert.throws(() => commitPreparedPack(prepareZipPack({ zipBytes: worldZip("Race A"), slug: "managed", replace: true }), {
+    packsDir, gamesPath,
+    hooks: {
+      beforeJsonCommit: () => { rmSync(raceTarget, { recursive: true, force: true }); renameSync(join(packsB, "managed"), raceTarget); },
+      rename: (() => { throw Object.assign(new Error("EIO"), { code: "EIO" }); }) as typeof renameSync,
+    },
+  }), { code: "conflict" });
+  assert.equal(await readFile(join(raceTarget, "notes.txt"), "utf8"), "hands off");
+  assert.ok(readdirSync(root).some((n) => n.startsWith(".covel-backup-")));
+
+  // ENOSPC mid-write leaves zero .covel-tmp / .covel-bak files.
+  let wc = 0;
+  assert.throws(() => commitPreparedPack(prepareZipPack({ zipBytes: worldZip("NoSpace"), slug: "nospace" }), {
+    packsDir, gamesPath,
+    hooks: { writeFd: (fd, data) => { if (++wc === 2) { writeFileSync(fd, Buffer.from(data).subarray(0, 4)); throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); } writeFileSync(fd, data); } },
+  }), { code: "unavailable" });
+  assert.equal(readdirSync(root).filter((n) => n.startsWith(".covel-tmp-") || n.startsWith(".covel-bak-")).length, 0);
+
+  // 5. withPackLock: dead PID recovery, symlink refusal, backdated live PID never stolen.
+  const lockDir = await tempDir(t, "covel-lock-"), lockPacks = join(lockDir, "packs"), lockGames = join(lockDir, "games.db"), lockFile = join(lockDir, ".covel-install.lock");
+  await mkdir(lockPacks, { recursive: true });
+  const dead = spawnSync(process.execPath, ["-e", ""]);
+  await writeFile(lockFile, `${dead.pid}\n`);
+  assert.equal(withPackLock(lockPacks, lockGames, () => "ok"), "ok");
+  await writeFile(join(lockDir, "decoy"), "x");
+  await symlink(join(lockDir, "decoy"), lockFile);
+  assert.throws(() => withPackLock(lockPacks, lockGames, () => "no"), { code: "not_allowed" });
+  rmSync(lockFile, { force: true });
+  await writeFile(lockFile, `${process.pid}\n`);
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(lockFile, old, old);
+  assert.throws(() => withPackLock(lockPacks, lockGames, () => "stolen"), { code: "conflict" });
+  rmSync(lockFile, { force: true });
+});
+
+test("GitHub/catalog sources, checksums, redirects, subpaths, cross-source updates, Postgres state, and CLI subcommands", async (t) => {
+  const clean = cleanup(t);
+  const root = await tempDir(clean, "covel-h1-net-");
+  const packsDir = join(root, "packs"), gamesPath = join(root, "games.db");
+
+  let servedZip = makeV3PluginPackZip({ root: "demo-main", versionTag: "v1" });
+  const multiRepo = (ver: string) => makeTestZip([
+    { name: "repo-main/world.json", data: JSON.stringify({ title: { en: `Root ${ver}` }, summary: { en: "R" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: ver } } }), deflate: true },
+    { name: "repo-main/shelf/world.json", data: JSON.stringify({ title: { en: `Shelf ${ver}` }, summary: { en: "S" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: ver } } }), deflate: true },
+  ]);
+  const cat = await startMockHttp(clean, (req, res) => {
+    if (req.url === "/catalog.json") {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+        entries: [
+          { id: "beacon-cat", title: "Beacon", archiveUrl: "/packs/beacon.zip", sha256: createHash("sha256").update(servedZip).digest("hex") },
+          { id: "evil-pivot", title: "Pivot", archiveUrl: "https://evil.example/pack.zip" },
+          { id: "dotdot", archiveUrl: "https://github.com/covel-ai/%2e%2e/attacker/evil/archive/main.zip" },
+          { id: "port", archiveUrl: "https://github.com:8443/covel-ai/good/archive/main.zip" },
+          { id: "shelf", title: "Shelf", github: "covel-ai/demo#shelf" },
+          { id: "badref", title: "BadRef", github: "covel-ai/demo", ref: "../escape" },
+          { id: "v1-entry", title: "Old V1", repository: "covel-ai/covel-worlds", sourceRef: "main" },
+        ],
+      }));
+      return;
+    }
+    if (req.url?.startsWith("/v1-catalog.json")) {
+      const u = new URL(req.url, "http://127.0.0.1");
+      const cursor = u.searchParams.get("cursor");
+      if (!cursor) {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          items: [{ key: "github:1:worlds:package:shelf", id: "dup-pack", name: "Official Shelf", github: "covel-ai/demo", path: "shelf", ref: "main" }],
+          nextCursor: "page-2",
+        }));
+      } else if (cursor === "page-2") {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          items: [
+            { key: "github:2:worlds:package:shelf", id: "dup-pack", name: "Fork Shelf", github: "covel-ai/fork", path: "shelf", ref: "main" },
+            { key: "github:3:worlds:package:shelf", id: "page2-only", name: "Page 2 Shelf", github: "covel-ai/demo", path: "shelf", ref: "main" },
+          ],
+          nextCursor: null,
+        }));
+      } else {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [], nextCursor: cursor }));
+      }
+      return;
+    }
+    if (req.url === "/bad-sha.json") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [{ id: "p", archiveUrl: "/p.zip", sha256: "not-hex" }] })); return; }
+    if (req.url === "/packs/beacon.zip") { res.writeHead(200, { "content-type": "application/zip" }).end(servedZip); return; }
+    res.writeHead(404).end();
+  });
+
+  // Untrusted sources, redirect to untrusted repo, malformed GitHub specs, default source protection.
+  await assert.rejects(() => installFromGitHub({ spec: "stranger/pack", packsDir, gamesPath }), { code: "untrusted_source" });
+  await assert.rejects(() => fetchCatalog(`${cat.url}/catalog.json`, gamesPath), { code: "untrusted_source" });
+  await assert.rejects(() => installFromGitHub({ spec: "covel-ai/good", packsDir, gamesPath, fetch: async () => new Response(null, { status: 302, headers: { location: "https://codeload.github.com/attacker/evil/zip/HEAD" } }) }), { code: "untrusted_source" });
+  for (const badSpec of ["https://github.com/covel-ai/good/tree/%ZZ", "covel-ai/demo@main@next", "covel-ai/demo@"]) assert.throws(() => parseGitHubSpec(badSpec), { code: "invalid_input" });
+  assert.throws(() => removeTrustedSource(gamesPath, "github:covel-ai/*"), { code: "not_allowed" });
+
+  addTrustedSource(gamesPath, cat.url);
+  assert.ok(readTrustedSources(gamesPath).custom.includes(cat.url));
+  await assert.rejects(() => fetchCatalog(`${cat.url}/bad-sha.json`, gamesPath), { code: "invalid_input" });
+  const entries = await fetchCatalog(`${cat.url}/catalog.json`, gamesPath);
+  assert.deepEqual([entries.find((e) => e.id === "shelf")?.installable, entries.find((e) => e.id === "v1-entry")?.installable], [true, false]);
+  for (const badId of ["evil-pivot", "dotdot", "port"]) await assert.rejects(() => installFromCatalog({ catalogUrl: `${cat.url}/catalog.json`, entryId: badId, packsDir, gamesPath }), { code: "untrusted_source" });
+
+  // Catalog install + update + GitHub/Catalog subpath inheritance on cross-source ZIP update.
+  const catInst = await installFromCatalog({ catalogUrl: `${cat.url}/catalog.json`, entryId: "beacon-cat", packsDir, gamesPath });
+  servedZip = makeV3PluginPackZip({ root: "demo-main", versionTag: "v2" });
+  assert.notEqual((await updateInstalledPack({ slug: "beacon-cat", packsDir, gamesPath })).archiveSha256, catInst.archiveSha256);
+
+  const repoFetch: typeof fetch = async (input, init) => String(input).startsWith("https://codeload.github.com/") ? new Response(new Uint8Array(multiRepo("v1")), { status: 200 }) : fetch(input, init);
+  const ghShelf = await installFromGitHub({ spec: "covel-ai/demo#shelf", packsDir, gamesPath, slug: "ghshelf", fetch: repoFetch });
+  assert.equal(ghShelf.title, "Shelf v1");
+  assert.equal((await updateInstalledPack({ slug: "ghshelf", packsDir, gamesPath, zipBytes: multiRepo("v2") })).title, "Shelf v2");
+  const catShelf = await installFromCatalog({ catalogUrl: `${cat.url}/catalog.json`, entryId: "shelf", packsDir, gamesPath, fetch: repoFetch });
+  assert.equal(catShelf.title, "Shelf v1");
+  assert.equal((await updateInstalledPack({ slug: "shelf", packsDir, gamesPath, zipBytes: multiRepo("v3") })).title, "Shelf v3");
+  await assert.rejects(() => installFromCatalog({ catalogUrl: `${cat.url}/catalog.json`, entryId: "badref", packsDir, gamesPath, fetch: repoFetch }), { code: "invalid_input" });
+  const v1Items = await fetchCatalog(`${cat.url}/v1-catalog.json?kind=worlds&limit=100`, gamesPath);
+  assert.equal(v1Items.length, 3);
+  assert.equal(v1Items[0]?.key, "github:1:worlds:package:shelf");
+  assert.equal(v1Items[2]?.id, "page2-only");
+  await assert.rejects(() => installFromCatalog({ catalogUrl: `${cat.url}/v1-catalog.json?kind=worlds&limit=100`, entryId: "dup-pack", packsDir, gamesPath, fetch: repoFetch }), { code: "conflict" });
+  const disambig = await installFromCatalog({ catalogUrl: `${cat.url}/v1-catalog.json?kind=worlds&limit=100`, entryId: "github:3:worlds:package:shelf", packsDir, gamesPath, fetch: repoFetch });
+  assert.equal(disambig.slug, "page2-only");
+  assert.equal(disambig.source.kind === "catalog" ? disambig.source.entryId : "", "github:3:worlds:package:shelf");
+  assert.equal((await updateInstalledPack({ slug: "page2-only", packsDir, gamesPath, fetch: repoFetch })).slug, "page2-only");
+  await assert.rejects(() => fetchCatalog(`${cat.url}/v1-catalog.json?cursor=loop`, gamesPath), { code: "pack_too_large" });
+
+  // CLI subcommands (install with --subpath, update --zip, sources add/list/remove, remove) + Postgres state path precedence + symlinked sources.json.
+  const z1 = join(root, "b1.zip"), z2 = join(root, "b2.zip");
+  await writeFile(z1, multiRepo("v1")); await writeFile(z2, multiRepo("v2"));
+  const packCli = (args: string[], cwd?: string) => runCli([join(import.meta.dirname, "../cli/pack.ts"), ...args], { cwd });
+  assert.equal((await packCli(["install", z1, "--id", "alpha", "--subpath", "shelf", "--packs", packsDir, "--games", gamesPath])).status, 0);
+  assert.equal(listInstalledPacks(packsDir, gamesPath).find((p) => p.slug === "alpha")?.title, "Shelf v1");
+  assert.equal((await packCli(["update", "alpha", "--zip", z2, "--packs", packsDir, "--games", gamesPath])).status, 0);
+  assert.equal(listInstalledPacks(packsDir, gamesPath).find((p) => p.slug === "alpha")?.title, "Shelf v2");
+  assert.equal((await packCli(["sources", "add", "github:cli-owner/repo", "--packs", packsDir, "--games", gamesPath])).status, 0);
+  assert.match((await packCli(["sources", "--packs", packsDir, "--games", gamesPath])).stdout, /github:cli-owner\/repo/);
+  assert.equal((await packCli(["sources", "remove", "github:cli-owner/repo", "--packs", packsDir, "--games", gamesPath])).status, 0);
+  assert.equal((await packCli(["remove", "alpha", "--packs", packsDir, "--games", gamesPath])).status, 0);
+
+  const pgCwd = await tempDir(clean, "covel-pgcwd-"), pgData = await tempDir(clean, "covel-pgdata-"), pgUrl = "postgres://u:SuperSecret@db.example/sample";
+  assert.equal((await packCli(["sources", "add", "github:pg-org/*", "--games", pgUrl, "--packs", join(pgData, "packs")], pgCwd)).status, 0);
+  assert.deepEqual([existsSync(join(pgCwd, "postgres:")), existsSync(join(pgData, "sources.json"))], [false, true]);
+  assert.equal(resolveTrustGames({ games: pgUrl, models: join(root, "def", "models.json"), packs: join(root, "cust-packs") }), join(root, "def", "games.db"));
+
+  await rm(join(root, "sources.json"), { force: true });
+  await symlink(join(root, "dangling-sources.json"), join(root, "sources.json"));
+  assert.throws(() => addTrustedSource(gamesPath, "github:other/*"), { code: "not_allowed" });
+});
+
+test("web /packs API: auth/CSRF, V1/size/untrusted refusals, A7 consent, non-blocking & TOCTOU updates, i18n, memory/public 403", async (t) => {
+  const clean = cleanup(t);
+  const root = await tempDir(clean, "covel-h1-web-");
+  const packsDir = join(root, "packs"), games = join(root, "games.db"), marker = join(root, "web-never-ran.txt");
+
+  let ghV = makeV3PluginPackZip({ root: "gh-pack", id: "ann.ghpack", versionTag: "v1", marker });
+  let releaseGate!: () => void;
+  let gate: Promise<void> | null = null;
+  const mockFetch: typeof fetch = async (input) => {
+    if (gate) await gate;
+    if (String(input).startsWith("https://codeload.github.com/covel-ai/")) return new Response(new Uint8Array(ghV), { status: 200, headers: { "content-type": "application/zip" } });
+    return new Response("not found", { status: 404 });
+  };
+
+  const prog = await createProgram({ packs: packsDir, games });
+  clean.add(() => prog.close());
+  const web = await startWeb(clean, { ...prog, password: "secret", packFetch: mockFetch });
+  const auth = { authorization: "Basic " + Buffer.from(":secret").toString("base64") };
+
+  assert.equal((await web.get("/packs")).status, 401);
+  assert.equal((await web.post("/packs/remove", { slug: "x" }, { ...auth, "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await web.get<Start>("/start", auth)).body.canInstallPacks, true);
+
+  // Bad slug, V1 ZIP, oversized ZIP (413 pack_too_large), untrusted repo.
+  assert.equal((await fetch(`${web.base}/packs/install/zip?slug=../evil`, { method: "POST", headers: { "content-type": "application/zip", ...auth }, body: new Uint8Array(ghV) })).status, 400);
+  const v1Res = await fetch(`${web.base}/packs/install/zip?slug=old-v1`, { method: "POST", headers: { "content-type": "application/zip", ...auth }, body: new Uint8Array(makeTestZip([{ name: "v1/world.yaml", data: "name: Old\n" }])) });
+  assert.deepEqual([v1Res.status, ((await v1Res.json()) as { error: { code: string } }).error.code], [400, "v1_pack"]);
+  const huge = await rawHttp(web.port, { path: "/packs/install/zip?slug=huge", headers: { host: `localhost:${web.port}`, origin: web.base, ...auth, "content-type": "application/zip", "content-length": String(25 * 1024 * 1024) } });
+  assert.deepEqual([huge.status, (JSON.parse(huge.body) as { error: { code: string } }).error.code], [413, "pack_too_large"]);
+  assert.equal((await web.post("/packs/install", { kind: "github", spec: "stranger/evil" }, auth)).status, 403);
+
+  // Install trusted GitHub pack -> untrusted A7 -> grant -> playable -> update flips changed & blocks call.
+  const ghRes = await web.post<{ installed: InstalledPackView[]; permissions: ExternalPluginPermission[] }>("/packs/install", { kind: "github", spec: "covel-ai/ghpack" }, auth);
+  assert.deepEqual([ghRes.status, ghRes.body.permissions[0]!.status, existsSync(marker)], [200, "untrusted", false]);
+  assert.equal((await web.post("/games", { world: "ghpack", language: "en" }, auth)).status, 403);
+  const perm = ghRes.body.permissions[0]!;
+  assert.equal((await web.post("/permissions/grant", { id: perm.id, digest: perm.digest, uses: perm.uses }, auth)).status, 200);
+  const gameRes = await web.post("/games", { world: "ghpack", language: "en" }, auth);
+  assert.equal(gameRes.status, 200, gameRes.text);
+  const gameId = gameRes.body.id as string;
+
+  ghV = makeV3PluginPackZip({ root: "gh-pack", id: "ann.ghpack", versionTag: "v2", marker });
+  const updRes = await web.post("/packs/update", { slug: "ghpack" }, auth);
+  assert.equal(updRes.body.permissions[0].status, "changed");
+  assert.equal((await web.post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "hi" }, request: "r1" }, auth)).status, 400);
+
+  // Slow update TOCTOU: remove + local ZH ZIP reinstall returns zh title immediately & causes slow update to return 409; delete-only causes 404; slow download doesn't block /games.
+  ghV = worldZip("Late GH");
+  gate = new Promise<void>((r) => { releaseGate = r; });
+  const slowUpd = web.post("/packs/update", { slug: "ghpack" }, auth);
+  assert.equal((await web.post("/games", { world: "mistport", language: "en" }, auth)).status, 200);
+  assert.equal((await web.post("/packs/remove", { slug: "ghpack" }, auth)).status, 200);
+  const zhRes = await fetch(`${web.base}/packs/install/zip?slug=ghpack&name=choice.zip&language=zh`, { method: "POST", headers: { "content-type": "application/zip", ...auth }, body: new Uint8Array(worldZip("User choice", "\u7528\u6237\u9009\u62e9")) });
+  assert.equal(((await zhRes.json()) as { pack: InstalledPackView }).pack.title, "\u7528\u6237\u9009\u62e9");
+  assert.equal((await web.get<Start>("/start?language=zh", auth)).body.installedPacks.find((p) => p.slug === "ghpack")?.title, "\u7528\u6237\u9009\u62e9");
+  releaseGate();
+  assert.equal((await slowUpd).status, 409);
+
+  // Replace with subpath preservation + sources add/remove + corrupt sources.json resilient /start + remove path-free.
+  gate = null;
+  assert.equal((await web.post("/packs/remove", { slug: "ghpack" }, auth)).status, 200);
+  assert.equal((await web.post("/packs/install", { kind: "github", spec: "covel-ai/racepack", slug: "race" }, auth)).status, 200);
+  gate = new Promise<void>((r) => { releaseGate = r; });
+  const delUpd = web.post("/packs/update", { slug: "race" }, auth);
+  const remRace = await web.post("/packs/remove", { slug: "race" }, auth);
+  assert.equal(remRace.status === 200 && !remRace.text.includes(root), true);
+  releaseGate();
+  assert.equal((await delUpd).status, 404);
+  assert.equal((await web.post("/packs/sources", { action: "add", source: "github:my-org/*" }, auth)).status, 200);
+  assert.equal((await web.post("/packs/sources", { action: "remove", source: "github:my-org/*" }, auth)).status, 200);
+  await writeFile(join(root, "sources.json"), "{not-json");
+  assert.equal((await web.get("/start", auth)).status, 200);
+
+  // :memory: and public mode disable pack installation with 403.
+  const mem = await createProgram({ packs: packsDir, games: ":memory:" });
+  clean.add(() => mem.close());
+  const memWeb = await startWeb(clean, mem);
+  assert.deepEqual([(await memWeb.get<Start>("/start")).body.canInstallPacks, (await memWeb.post("/packs/remove", { slug: "x" })).status], [false, 403]);
+  const visitors = await createPublicVisitors();
+  clean.add(() => visitors.disposeAll());
+  const pubWeb = await startWeb(clean, { public: visitors });
+  assert.deepEqual([(await pubWeb.get<Start>("/start")).body.canInstallPacks, (await pubWeb.get("/packs")).status, (await pubWeb.post("/packs/remove", { slug: "x" })).status], [false, 403, 403]);
+});
+});

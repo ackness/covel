@@ -1,0 +1,15 @@
+{
+  "id": "official.checks",
+  "title": {
+    "en": "Checks",
+    "zh": "检定",
+    "ja": "判定",
+    "ru": "Проверки"
+  },
+  "summary": {
+    "en": "Rolls dice to settle uncertain actions.",
+    "zh": "通过掷骰决定有风险行动的成败。",
+    "ja": "不確かな行動をダイスで判定します。",
+    "ru": "Бросает кубики для разрешения рискованных действий."
+  }
+}

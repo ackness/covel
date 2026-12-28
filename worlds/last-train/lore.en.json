@@ -1,0 +1,74 @@
+[
+  {
+    "id": "dara-quinn", "name": "Dara Quinn", "keys": ["Dara", "Quinn", "operator"],
+    "person": true, "category": "person", "image": { "image": "dara-quinn.webp" },
+    "about": "Fifty-four, twenty-two years operating Line 4; steady, plain-spoken, holding Control's order not to detrain forty passengers.",
+    "text": "Keeps her hand on the cab radio and counts every passenger on her shift log. Expects fellow transit staff to back protocol until concrete evidence proves Control out of date."
+  },
+  {
+    "id": "theo-marsh", "name": "Theo Marsh", "keys": ["Theo", "Marsh", "maintainer"],
+    "person": true, "category": "person", "image": { "image": "theo-marsh.webp" },
+    "about": "Twenty-seven, off-duty signal maintainer who knows every cross-passage number; climbed ahead with two students and one portable lamp.",
+    "text": "Left ten minutes ago with engineering students Priya Nair and Ben Ortiz toward the crossover stair. Practical, impatient with bureaucracy, reliable once contacted."
+  },
+  {
+    "id": "nadia-haddad", "name": "Nadia Haddad", "keys": ["Nadia", "Haddad", "nurse", "Arthur"],
+    "person": true, "category": "person", "image": { "image": "nadia-haddad.webp" },
+    "about": "Thirty-eight, night-shift hospital nurse tending seventy-three-year-old Arthur Bell, whose asthma worsens when ventilation drops.",
+    "text": "Calm under pressure, pragmatic with anyone who cooperates, and immovable on keeping air moving in the carriage for Arthur Bell."
+  },
+  {
+    "id": "graham-pike", "name": "Graham Pike", "keys": ["Graham", "Pike", "engineer"],
+    "person": true, "category": "person", "image": { "image": "graham-pike.webp" },
+    "about": "Sixty-one, retired civil engineer who worked on the Wharf Street pump refit and believes the pumps can still be hand-cranked.",
+    "text": "Fought the automation refit six years ago and remembers the cast-iron manual bypass wheel behind the south tool locker—though silt can jam the non-return gate once water covers the floor."
+  },
+  {
+    "id": "kit-alvarez", "name": "Kit Alvarez", "keys": ["Kit", "Alvarez", "courier"],
+    "person": true, "category": "person", "image": { "image": "kit-alvarez.webp" },
+    "about": "Twenty, food delivery rider in a bright courier jacket with a power bank and the flooded Wharf Street photo on his phone.",
+    "text": "Wants to help and wants to be believed. Claims his sister sent the 23:56 photo, though it actually came from a viewer in his livestream chat—never reveal that until the player checks the photo."
+  },
+  {
+    "id": "stalled-carriage", "name": "Stalled Line 4 Train", "keys": ["carriage", "cab", "battery"],
+    "category": "place", "image": { "image": "stalled-carriage-interior.webp" },
+    "about": "Two linked carriages resting near the bottom of the under-river dip, lit by yellow emergency lamps off one underfloor battery.",
+    "text": "Holds forty passengers including Arthur Bell, cellist Tomas Lind, and newlyweds Maya and Sam Patel. Water climbs toward the underfloor battery boxes at 02:36."
+  },
+  {
+    "id": "tunnel-walkway", "name": "Line 4 Walkway & Cross-Passages", "keys": ["walkway", "Line 4", "cross-passage", "third rail"],
+    "category": "place", "image": { "image": "tunnel-walkway-cross-passage.webp" },
+    "about": "Narrow concrete ledge wide enough for single file, linked to the parallel bore by numbered steel cross-passage doors every 120 meters.",
+    "text": "Treat the power rail as live until Control confirms isolation. Rising river water hides the sleepers and drainage trough below."
+  },
+  {
+    "id": "wharf-pump-room", "name": "Wharf Street Pump Room", "keys": ["Wharf Street", "pump room", "bypass", "valve"],
+    "category": "place", "hidden": true,
+    "about": "Low-bank drainage plant behind the train whose grid-powered relays dropped out at 23:47; holds a manual cast-iron bypass wheel.",
+    "text": "Reaching it means wading back toward deeper water, and river silt tends to bind the non-return gate once water backs across the pump floor."
+  },
+  {
+    "id": "crossover-stair", "name": "Crossover Emergency Stair", "keys": ["crossover", "Mercer Park", "stair"],
+    "category": "place", "hidden": true,
+    "about": "Four hundred meters uphill toward Mercer Park, where both tunnels open into a wide chamber with an emergency stair to the street.",
+    "text": "The outward-pushing street door is supposed to stay unlocked, though construction crews recently left a contractor's chain looped around the outer bar."
+  },
+  {
+    "id": "underfloor-battery", "name": "Emergency Battery Bank", "keys": ["battery boxes", "breakers", "ventilation", "chargers"],
+    "category": "item",
+    "about": "The train's single surviving power reserve beneath the carriage floor—feeds lights, doors, cab radio, fans, and charging rails.",
+    "text": "Once dark river water reaches the casing around 02:36, all train systems drop out together."
+  },
+  {
+    "id": "calder-surge", "name": "The 23:47 Calder Surge", "keys": ["blackout", "storm", "surge", "floodwall", "Calder"],
+    "category": "legend",
+    "about": "At 23:47 Sunday night, the storm surge overtopped the East Dockyards embankment and killed Calder's grid.",
+    "text": "Because the old embankment lies two feet lower than the Mercer Park bluff, river water poured down Wharf Street's ventilation shaft into the riverbed tunnel dip while uphill districts stayed dry."
+  },
+  {
+    "id": "second-train-fact", "name": "The Second Line 4 Train", "keys": ["second train", "rescue", "Control"],
+    "category": "legend", "hidden": true,
+    "about": "Another late train stopped two hundred meters closer to Wharf Street in deeper water without working cab radio.",
+    "text": "Line 4 Control on battery backup sees only coarse track-circuit occupancy lights; emergency crews entering from Wharf Street will reach that train before yours."
+  }
+]

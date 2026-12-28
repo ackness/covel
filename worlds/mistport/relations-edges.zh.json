@@ -1,0 +1,9 @@
+[
+  { "from": "upper-council", "to": "salt-fangs", "label": "封潮清剿", "attitude": "hostile", "mutual": true },
+  { "from": "upper-council", "to": "tide-guild", "label": "权力拉锯", "attitude": "tense", "mutual": true },
+  { "from": "mid-dockhands", "to": "salt-fangs", "label": "栈桥暗市往来", "attitude": "neutral", "mutual": true },
+  { "from": "su-yao", "to": "tide-guild", "label": "正式鉴潮官", "attitude": "ally", "mutual": true },
+  { "from": "iron-meg", "to": "salt-fangs", "label": "二当家", "attitude": "ally", "mutual": true },
+  { "from": "chen-yuanshan", "to": "upper-council", "label": "执政议长", "attitude": "ally", "mutual": true },
+  { "from": "grey-falcon", "to": "chen-yuanshan", "label": "私队执行官", "attitude": "tense", "mutual": false }
+]

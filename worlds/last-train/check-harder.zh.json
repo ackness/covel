@@ -1,0 +1,4 @@
+[
+  { "id": "car-panic-full", "if": { "panic": { "min": 4 } }, "kinds": ["rapport"], "reason": "车厢恐慌已满，乘客不再听从劝阻", "steps": 1 },
+  { "id": "cold-hands-full", "if": { "exposure": { "min": 4 } }, "kinds": ["stamina", "mechanics"], "reason": "浑身又冷又湿，双手冻得发僵不听使唤", "steps": 1 }
+]

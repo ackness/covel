@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "releases": [
+    {
+      "version": "0.1.0-rc1",
+      "date": "2026-12-27",
+      "items": [
+        {
+          "category": "features",
+          "area": { "en": "Architecture", "zh": "核心架构", "ja": "コア構成", "ru": "Архитектура" },
+          "summary": {
+            "en": "Rebuilt on a minimal plugin kernel with replaceable rules and narrators",
+            "zh": "基于极简插件内核重构，玩法规则与叙事者均可按需替换",
+            "ja": "最小カーネルと差し替え可能なプラグイン構成へ刷新",
+            "ru": "Перестроен на компактном плагинном ядре с заменяемыми правилами и рассказчиками"
+          },
+          "details": [
+            { "en": "8 gameplay presets & 5 narrator modes", "zh": "8 套玩法预设与 5 种叙事模式", "ja": "8種のプレイセットと5種の語り口", "ru": "8 наборов правил и 5 режимов повествования" },
+            { "en": "mid-game plugin adjustments", "zh": "局内随时增减插件与扩展", "ja": "プレイ中のプラグイン調整", "ru": "настройка плагинов во время партии" }
+          ]
+        },
+        {
+          "category": "features",
+          "area": { "en": "Gameplay & Agents", "zh": "玩法与智能体", "ja": "ゲームプレイ・エージェント", "ru": "Игровой процесс и агенты" },
+          "summary": {
+            "en": "Added semantic ongoing world states and optional role-pack actors",
+            "zh": "新增自然语言持续世界状态与可选自主角色包代理",
+            "ja": "自然言語の継続状態と任意ロールパック・アクターを追加",
+            "ru": "Добавлены смысловые длительные состояния мира и автономные персонажи"
+          },
+          "details": [
+            { "en": "cross-combat status & tactical checks", "zh": "跨战斗持续状态与战术检定", "ja": "戦闘を跨ぐ状態と戦術判定", "ru": "статусы между боями и тактические проверки" },
+            { "en": "public and hidden quest branches", "zh": "公开与隐藏任务分支", "ja": "公開・隠しクエスト分岐", "ru": "открытые и скрытые ветки заданий" },
+            { "en": "per-character secret isolation", "zh": "角色私密信息隔离", "ja": "キャラクター秘匿情報の分離", "ru": "изоляция секретов персонажей" }
+          ]
+        },
+        {
+          "category": "features",
+          "area": { "en": "Interface & Themes", "zh": "界面与主题", "ja": "UI・テーマ", "ru": "Интерфейс и темы" },
+          "summary": {
+            "en": "Redesigned Stage and Read views with five dual-mode Theme Packs",
+            "zh": "全新设计舞台与阅读双视图，内置五套明暗双色主题包",
+            "ja": "ステージ・読書ビューを刷新し5種の明暗テーマパックを搭載",
+            "ru": "Обновлены режимы Сцены и Чтения с пятью светло-тёмными темами"
+          },
+          "details": [
+            { "en": "cinema hero world picker", "zh": "影院全幅世界首页", "ja": "シネマ風ワールド選択画面", "ru": "полноэкранный выбор миров" },
+            { "en": "4-layer zero-code Safe Mode", "zh": "四层零代码安全模式", "ja": "4層セーフモード", "ru": "4-уровневый безопасный режим" },
+            { "en": "custom JSON theme import/export", "zh": "纯 JSON 自定义主题导入导出", "ja": "JSONテーマの入出力", "ru": "импорт и экспорт JSON-тем" }
+          ]
+        },
+        {
+          "category": "features",
+          "area": { "en": "Studio & Packs", "zh": "创作工坊与扩展包", "ja": "スタジオ・パック", "ru": "Студия и пакеты" },
+          "summary": {
+            "en": "Create, remix, live-preview, and validate worlds, themes, and plugins in one studio",
+            "zh": "在同一处创作、二创、实时预览并校验世界包、主题包与沙箱插件",
+            "ja": "ワールド・テーマ・プラグインの作成とプレビューを一か所に集約",
+            "ru": "Создание, предпросмотр и проверка миров, тем и плагинов в одной студии"
+          },
+          "details": [
+            { "en": "QuickJS sandbox with explicit consent", "zh": "QuickJS 沙箱与显式权限授权", "ja": "QuickJSサンドボックスと明示的同意", "ru": "песочница QuickJS с явным согласием" },
+            { "en": "GitHub & catalog pack installer", "zh": "支持 GitHub 与目录安装", "ja": "GitHub・カタログから導入", "ru": "установка из GitHub и каталогов" }
+          ]
+        },
+        {
+          "category": "features",
+          "area": { "en": "Saves & History", "zh": "存档与历史", "ja": "セーブ・履歴", "ru": "Сохранения и история" },
+          "summary": {
+            "en": "Branch, fork into independent saves, and search across compacted story history",
+            "zh": "支持步骤树分支、从任意节点派生独立新存档与跨章节全文检索",
+            "ja": "分岐・独立セーブへのフォーク・要約済み履歴の全文検索に対応",
+            "ru": "Ветвление, ответвление в отдельное сохранение и поиск по всей истории"
+          },
+          "details": [
+            { "en": "SQLite and PostgreSQL storage", "zh": "支持 SQLite 与 PostgreSQL", "ja": "SQLite・PostgreSQL対応", "ru": "хранилище SQLite и PostgreSQL" },
+            { "en": "browser-local saves in public mode", "zh": "公开模式浏览器本地存档", "ja": "公開モードのブラウザ保存", "ru": "локальные сохранения браузера в публичном режиме" }
+          ]
+        },
+        {
+          "category": "improvements",
+          "area": { "en": "Desktop & Updates", "zh": "桌面端与更新", "ja": "デスクトップ・更新", "ru": "Приложение и обновления" },
+          "summary": {
+            "en": "Added instant startup splash, unified player storage, and switchable runtime updates",
+            "zh": "新增秒开启动页、统一玩家数据目录与可切换更新源的增量更新",
+            "ja": "高速スプラッシュ、統一データ保存先、更新元切替対応の差分更新を追加",
+            "ru": "Добавлен экран запуска, единая папка данных и переключаемые обновления"
+          },
+          "details": [
+            { "en": "GitHub Releases or custom CDN / R2", "zh": "支持 GitHub Releases 或自定义 CDN / R2", "ja": "GitHub Releasesまたは任意CDN / R2", "ru": "GitHub Releases или своя CDN / R2" },
+            { "en": "3-layer incremental & full overwrite with rollback", "zh": "三层增量与全量覆盖及崩溃回滚", "ja": "3層差分・完全上書きと自動ロールバック", "ru": "3-слойные и полные обновления с откатом" },
+            { "en": "multilingual release notes modal", "zh": "多语言更新日志提醒页", "ja": "多言語リリースノート表示", "ru": "многоязычное окно списка изменений" }
+          ]
+        },
+        {
+          "category": "improvements",
+          "area": { "en": "Models & Media", "zh": "模型与多媒体", "ja": "モデル・メディア", "ru": "Модели и медиа" },
+          "summary": {
+            "en": "Unified provider presets, model discovery, outbound proxy, and on-demand media",
+            "zh": "内置主流模型预设、一键拉取模型列表、出站代理与按需语音/配图",
+            "ja": "主要プロバイダ設定、モデル一覧取得、プロキシ、音声・挿絵生成を統合",
+            "ru": "Пресеты провайдеров, поиск моделей, прокси и озвучка с иллюстрациями по запросу"
+          },
+          "details": [
+            { "en": "voice narration, transcription & illustrations", "zh": "朗读、语音输入与持久化配图", "ja": "読み上げ・音声入力・挿絵保持", "ru": "озвучка, голосовой ввод и иллюстрации" },
+            { "en": "seamless ambient audio & 4 UI languages", "zh": "无缝循环环境音与四语界面", "ja": "ループ環境音と4言語UI", "ru": "бесшовный эмбиент и 4 языка интерфейса" }
+          ]
+        }
+      ]
+    }
+  ]
+}

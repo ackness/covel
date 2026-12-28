@@ -1,0 +1,133 @@
+[
+  {
+    "id": "brannoc-hale",
+    "name": "Brannoc Hale",
+    "keys": ["Brannoc", "Hale", "veteran"],
+    "person": true,
+    "category": "person",
+    "image": { "image": "brannoc-hale.webp" },
+    "about": "A fifty-year-old retired soldier drinking in the darkest corner of the Crooked Antler; the lone survivor of a barrow delve twenty years ago.",
+    "text": "Speaks sparely, oils his old sword by habit, and checks exits before sitting. Twenty years ago he descended under a mercenary captain Ysolde once sheltered; two companions died in the Choir Gallery, and he still wonders whether the bronze inner bar was forced from inside or drawn to let someone out. Can be recruited if approached honestly."
+  },
+  {
+    "id": "sister-wren",
+    "name": "Sister Wren",
+    "keys": ["Wren", "acolyte", "Order"],
+    "person": true,
+    "category": "person",
+    "image": { "image": "sister-wren.webp" },
+    "about": "Nineteen-year-old acolyte of the Order of the Dawn Lantern, sent to inspect the beacon and three days late; reads old lamp-script and binds wounds.",
+    "text": "Earnest, observant, carrying a bronze pendant and a codex of lamp-script. Secretly haunted by an older Order line never taught to novices: 'The fire that seals a king also feeds upon his bone'—fearing that shattering the Barrow King might mean the beacon can never burn again. Can be recruited."
+  },
+  {
+    "id": "mirelle-voss",
+    "name": "Mirelle Voss",
+    "keys": ["Mirelle", "innkeeper", "Voss"],
+    "person": true,
+    "category": "person",
+    "image": { "image": "mirelle-voss.webp" },
+    "about": "Shrewd, warm-voiced keeper of the Crooked Antler who knows every rumor in Greyreed and keeps supplies in her cellar.",
+    "text": "Remembers every patron's cup and notices who paid in capital silver. Knows Corvin settled his tab the day before the lamp went out without taking the road out, and watches how you treat the miller's daughter before sharing what she overheard about Reeve Penn."
+  },
+  {
+    "id": "aldous-penn",
+    "name": "Reeve Aldous Penn",
+    "keys": ["Penn", "Reeve", "Aldous"],
+    "person": true,
+    "category": "person",
+    "image": { "image": "aldous-penn.webp" },
+    "about": "Greyreed's proper, anxious reeve who posted the thirty-silver bounty for Lampkeeper Ysolde.",
+    "text": "Dreads an audit by the border lord's bailiff after dipping into flood-dike funds over two years. Accepted coin from Corvin Ashe to grant him access to Ysolde's older cottage logbooks, unaware Corvin would unseal the bronze doors. Do not expose this until the player finds proof."
+  },
+  {
+    "id": "keeper-ysolde",
+    "name": "Lampkeeper Ysolde",
+    "keys": ["Ysolde", "Lampkeeper", "keeper"],
+    "person": true,
+    "category": "person",
+    "image": { "image": "keeper-ysolde.webp" },
+    "about": "Past seventy, keeper of Greyreed's hilltop beacon for forty years; walked through the open bronze doors alone three nights ago.",
+    "text": "Left trimmed lamp wicks along the Hall of Lamps as markers and kept humming the watch-tune inside the Choir Gallery to press back the dead's singing. Found alive deeper in the barrow if the party reaches her before the Barrow King wakes."
+  },
+  {
+    "id": "corvin-ashe",
+    "name": "Corvin Ashe",
+    "keys": ["Corvin", "Ashe", "scholar"],
+    "person": true,
+    "category": "person",
+    "hidden": true,
+    "image": { "image": "corvin-ashe.webp" },
+    "about": "A well-funded young scholar from the capital who stayed a month in Greyreed asking after old lamp-script and vanished the day before the beacon died.",
+    "text": "Used Penn's permission to study Ysolde's logs, lifted a wax impression of the cottage key, and stole the Lantern Heart to study the sealing power inside. Cornered underground by the dead yet too proud to surrender the Heart lightly."
+  },
+  {
+    "id": "crooked-antler",
+    "name": "The Crooked Antler",
+    "keys": ["tavern", "inn", "Crooked Antler", "Greyreed"],
+    "category": "place",
+    "image": { "image": "crooked-stag-tavern.webp" },
+    "about": "Greyreed's only tavern and inn—warm oak hearth, two silver a night, and the notice post holding the reeve's thirty-silver bounty.",
+    "text": "Safe place to recruit Brannoc Hale or Sister Wren, trade supplies from Mirelle's cellar, and take a full night's long rest before or between delves."
+  },
+  {
+    "id": "lampkeepers-cottage",
+    "name": "Lampkeeper's Cottage",
+    "keys": ["cottage", "logbook", "oil jars"],
+    "category": "place",
+    "image": { "image": "lampkeepers-cottage.webp" },
+    "about": "Ysolde's unlocked low stone house at the foot of the hill, lined with lamp-oil jars and forty years of watch logs.",
+    "text": "Ysolde's final logbook breaks off mid-entry: 'The scholar from the capital won't settle for rubbings; he asked about the inner bar on the bronze doors. Must check the wax seals tonight.'"
+  },
+  {
+    "id": "bronze-doors",
+    "name": "The Bronze Doors",
+    "keys": ["bronze doors", "tomb doors", "seals", "inner bar"],
+    "category": "place",
+    "image": { "image": "bronze-tomb-doors.webp" },
+    "about": "Heavy bronze doors halfway up Lantern Barrow, standing wide since the lamp went out with wax seals cracked from within.",
+    "text": "Cast a century ago by the first lampkeeper to hold the Marsh King beneath the hill. Damp marsh drafts carry faint singing up the limestone steps beyond."
+  },
+  {
+    "id": "hall-of-lamps",
+    "name": "Hall of Lamps",
+    "keys": ["Hall of Lamps", "sconces", "wall lamps"],
+    "category": "place",
+    "image": { "image": "hall-of-lamps.webp" },
+    "about": "The barrow's first gallery, lined with thirty-six pairs of bronze wall sconces whose oil has thickened to tallow.",
+    "text": "Relighting cold wall lamps lowers Barrow Alarm and calms the dead, though pockets of marsh gas linger near high ceiling vents. Trimmed wicks mark Ysolde's path inward."
+  },
+  {
+    "id": "barrow-depths",
+    "name": "Deep Chambers of the Barrow",
+    "keys": ["Bone Hall", "Flooded Chamber", "Choir Gallery", "Throne Room"],
+    "category": "place",
+    "hidden": true,
+    "about": "Past the Hall of Lamps the passages split into the Bone Hall and Flooded Chamber before reuniting in the Choir Gallery and the Throne Room.",
+    "text": "Bone Hall holds stacked ossuary niches and counterweighted tiles; Flooded Chamber hides knee-deep black water and Brannoc's band's rusted shield; Choir Gallery punishes bright flares and shouting; Throne Room rings the Barrow King's stone seat in bronze chains and dry oil channels."
+  },
+  {
+    "id": "lantern-heart-lore",
+    "name": "The Lantern Heart",
+    "keys": ["Lantern Heart", "crystal", "beacon"],
+    "category": "item",
+    "hidden": true,
+    "about": "A faintly luminous crystal wick that fed Greyreed's hilltop watch-lamp for a century.",
+    "text": "Forged from the original sealing pact to hold the Marsh King asleep. Returning it relights the watch-lamp; shattering it ends the pact at a terrible price; bargaining with it hands the Barrow King leverage over the marsh."
+  },
+  {
+    "id": "sunken-old-greyreed",
+    "name": "Sunken Old Greyreed",
+    "keys": ["Marsh King", "old village", "bargain", "century", "singing"],
+    "category": "legend",
+    "about": "A century ago old Greyreed sank beneath peat water half a mile east; elders whisper the Marsh King traded the village dead's rest for deathlessness.",
+    "text": "After the great flood, the Marsh King pledged his drowned villagers to sing and keep his vigil forever. The first lampkeeper turned that bargain back on him, sealing king and choir under Lantern Barrow behind the watch-lamp's light. If the lamp stays dark too long, the choir pulls newer village graves—like the miller's grandfather—into its song."
+  },
+  {
+    "id": "dawn-lantern-order",
+    "name": "Order of the Dawn Lantern",
+    "keys": ["Dawn Lantern", "vow", "border of rest", "lamp-script"],
+    "category": "legend",
+    "about": "An order worshiping no named god, bound by one vow: light is the border of rest between the living and the dead.",
+    "text": "Supplies treated lamp oil and bronze wicks to solitary keepers every year. Its oldest folios hide the secret line troubling Sister Wren: 'The fire that seals a king also feeds upon his bone.'"
+  }
+]

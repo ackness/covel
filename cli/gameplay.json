@@ -1,0 +1,109 @@
+[
+  {
+    "id": "story",
+    "main": "official.narrator",
+    "plugins": ["official.narrator", "official.guide"]
+  },
+  {
+    "id": "tabletop-rpg",
+    "main": "official.narrator",
+    "plugins": [
+      "official.narrator",
+      "official.agent",
+      "official.bookkeeper",
+      "official.character",
+      "official.scene",
+      "official.sheet",
+      "official.items",
+      "official.checks",
+      "official.combat-dnd",
+      "official.plot",
+      "official.lore",
+      "official.time",
+      "official.watch",
+      "official.journal",
+      "official.guide"
+    ]
+  },
+  {
+    "id": "visual-novel",
+    "main": "official.narrator-dialogue",
+    "plugins": [
+      "official.narrator-dialogue",
+      "official.agent",
+      "official.bookkeeper",
+      "official.scene",
+      "official.sheet",
+      "official.relations",
+      "official.plot",
+      "official.lore",
+      "official.time",
+      "official.watch",
+      "official.journal",
+      "official.guide"
+    ]
+  },
+  {
+    "id": "chronicle",
+    "main": "official.narrator",
+    "plugins": [
+      "official.narrator",
+      "official.agent",
+      "official.bookkeeper",
+      "official.sheet",
+      "official.lore",
+      "official.relations",
+      "official.plot",
+      "official.time",
+      "official.watch",
+      "official.journal",
+      "official.guide"
+    ]
+  },
+  {
+    "id": "minimal",
+    "main": "official.narrator",
+    "plugins": ["official.narrator"]
+  },
+  {
+    "id": "ensemble",
+    "main": "official.narrator-cast",
+    "plugins": [
+      "official.narrator-cast",
+      "official.agent",
+      "official.bookkeeper",
+      "official.scene",
+      "official.relations",
+      "official.lore",
+      "official.watch",
+      "official.journal"
+    ]
+  },
+  {
+    "id": "gm",
+    "main": "official.narrator-gm",
+    "plugins": [
+      "official.narrator-gm",
+      "official.agent",
+      "official.bookkeeper",
+      "official.scene",
+      "official.relations",
+      "official.plot",
+      "official.lore",
+      "official.watch",
+      "official.journal"
+    ]
+  },
+  {
+    "id": "spectator",
+    "main": "official.narrator-spectator",
+    "plugins": [
+      "official.narrator-spectator",
+      "official.bookkeeper",
+      "official.scene",
+      "official.relations",
+      "official.lore",
+      "official.journal"
+    ]
+  }
+]

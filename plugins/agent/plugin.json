@@ -1,0 +1,16 @@
+{
+  "id": "official.agent",
+  "title": {
+    "en": "Semantic Agent",
+    "zh": "语义智能体",
+    "ja": "セマンティックエージェント",
+    "ru": "Семантический агент"
+  },
+  "summary": {
+    "en": "Shared semantic judgement and constrained action proposals for plugins",
+    "zh": "为插件提供统一的批量语义判断与受约束行动建议",
+    "ja": "プラグイン共通の一括意味判断と制約付き行動提案を提供します",
+    "ru": "Общая семантическая оценка и ограниченные предложения действий для плагинов"
+  },
+  "uses": ["model@1"]
+}

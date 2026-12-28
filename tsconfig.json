@@ -1,18 +1,26 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "es2024",
     "module": "nodenext",
-    "moduleResolution": "nodenext",
     "strict": true,
-    "noImplicitOverride": true,
+    "noEmit": true,
     "noUncheckedIndexedAccess": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true,
-    "resolveJsonModule": true,
-    "isolatedModules": true,
-    "declaration": true,
-    "declarationMap": true,
-    "sourceMap": true,
-    "types": ["node"]
-  }
+    "types": [
+      "node"
+    ],
+    "resolveJsonModule": true
+  },
+  "include": [
+    "kernel",
+    "contracts",
+    "plugins",
+    "cli",
+    "web/*.ts",
+    "scripts",
+    "tests"
+  ]
 }

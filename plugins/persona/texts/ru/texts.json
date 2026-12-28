@@ -1,0 +1,10 @@
+{
+  "title": "Персона игрока",
+  "settings.name": "Имя",
+  "settings.name.description": "Имя персонажа игрока.",
+  "settings.text": "Персона",
+  "settings.text.description": "Краткое описание персоны (местоимения, внешность, роль или характер).",
+  "tell_full": "Персонажа игрока зовут {name}. Персона: {text}",
+  "tell_name": "Персонажа игрока зовут {name}.",
+  "tell_text": "Персона игрока: {text}"
+}

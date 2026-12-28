@@ -1,0 +1,10 @@
+[
+  { "from": "greyreed-village", "to": "barrow-undead", "label": "忌惮暗山歌声", "attitude": "hostile", "mutual": true },
+  { "from": "dawn-lantern-order", "to": "greyreed-village", "label": "百年守灯之约", "attitude": "ally", "mutual": true },
+  { "from": "sister-wren", "to": "dawn-lantern-order", "label": "见习修女", "attitude": "ally", "mutual": true },
+  { "from": "keeper-ysolde", "to": "dawn-lantern-order", "label": "四十年守灯人", "attitude": "ally", "mutual": true },
+  { "from": "mirelle-voss", "to": "greyreed-village", "label": "村中落脚处", "attitude": "friendly", "mutual": true },
+  { "from": "brannoc-hale", "to": "keeper-ysolde", "label": "旧日恩情", "attitude": "friendly", "mutual": true },
+  { "from": "aldous-penn", "to": "mirelle-voss", "label": "互相提防", "attitude": "tense", "mutual": true },
+  { "from": "corvin-ashe", "to": "aldous-penn", "label": "重金买通阅档", "attitude": "tense", "mutual": true, "hidden": true }
+]

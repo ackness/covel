@@ -1,0 +1,9 @@
+[
+  { "id": "dara-quinn", "name": "Dara Quinn", "kind": "person", "aliases": ["Dara"], "about": "Line 4 train operator holding Control's stay-on-board order" },
+  { "id": "theo-marsh", "name": "Theo Marsh", "kind": "person", "aliases": ["Theo"], "about": "Off-duty signal maintainer leading two students toward the crossover" },
+  { "id": "nadia-haddad", "name": "Nadia Haddad", "kind": "person", "aliases": ["Nadia"], "about": "Night-shift nurse tending Arthur Bell's asthma in row four" },
+  { "id": "graham-pike", "name": "Graham Pike", "kind": "person", "aliases": ["Graham"], "about": "Retired civil engineer who worked on the Wharf Street pump refit" },
+  { "id": "kit-alvarez", "name": "Kit Alvarez", "kind": "person", "aliases": ["Kit"], "about": "Delivery rider passing around the flooded Wharf Street photo" },
+  { "id": "line4-control", "name": "Line 4 Control", "kind": "faction", "aliases": ["Control"], "about": "Emergency dispatch on backup power tracking stranded trains" },
+  { "id": "car-passengers", "name": "The Carriage", "kind": "faction", "aliases": ["passengers", "the car"], "about": "Forty stranded night-shift workers, students, and commuters" }
+]

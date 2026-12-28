@@ -1,0 +1,7 @@
+{
+  "actor_role": "You act strictly as {name}. Role & boundaries: {role}. Only act from your own visible state, memory, and public ongoing states. Never assume private knowledge from scenes you did not attend, and never invent unlisted goods or bypass player confirmation.",
+  "offer_priced": "{actor} offers {item} ({price}).",
+  "offer_priced_note": "{actor} offers {item} ({price}): {note}",
+  "offer_plain": "{actor} offers {item}.",
+  "offer_plain_note": "{actor} offers {item}: {note}"
+}

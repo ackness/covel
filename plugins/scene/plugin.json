@@ -1,0 +1,15 @@
+{
+  "id": "official.scene",
+  "title": {
+    "en": "Scene",
+    "zh": "场景",
+    "ja": "シーン",
+    "ru": "Сцена"
+  },
+  "summary": {
+    "en": "Tracks the current place, time-of-day backdrop, mood and characters present.",
+    "zh": "记录当前地点、随时间变化的背景、氛围与在场人物。",
+    "ja": "現在の場所、時間帯ごとの背景、雰囲気、登場人物を記録します。",
+    "ru": "Отслеживает место, фоны по времени суток, настроение и присутствующих."
+  }
+}
