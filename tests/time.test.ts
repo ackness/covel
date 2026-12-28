@@ -157,4 +157,8 @@ test("time keeps narrator prefix stable, supports time@1/skip, undo/branch/resto
   const t3 = await paced.turn("Chat 3");
   assert.equal((await paced.read()).part, "Noon");
   assert.ok(t3.messages.some((m) => m.includes("Noon")));
+  await paced.turn("Wait", "A day and two parts pass.", { name: "time@1/skip", input: { parts: 5 } });
+  assert.deepEqual(await paced.read(), { day: 18, part: "Morning", days: 2, elapsed: 6, year: 2026, month: "\u5341\u4e00\u6708" });
+  await paced.turn("Wait", "Still morning.", { name: "time@1/skip", input: { parts: 2, days: 1 } }, { name: "time@1/skip", input: { parts: 1, to: "Night" } });
+  assert.equal((await paced.read()).elapsed, 6, "ambiguous skips are refused and ordinary pacing resumes");
 });

@@ -62,17 +62,44 @@ Three small helper plugins sit around this loop:
 - **Recommended plugin order**: **`official.plot` → `official.time` → `official.watch` → `official.actors`** (optional). Plot conditions evaluate before the clock ticks; `watch` then reviews active states in batches and emits synchronous transactional `signals@1/changed` events; `actors` react afterward.
 - **Settings**: `initial[]` (pre-seeded watches, `grows: true`), `autoReview` (default `true`), and `maxActive` (`1..100`, default `40`).
 - **Scoped queries**: `watch@1/list({ scope: "player", extra })` resolves multilingual player targets, persona/character names (`persona@1/name`), current `place`/`placeName` (never hidden sheet values), `"world"`, equipped items, and `extra` names once for every consumer.
-- **Auto-review safety**: when both `official.agent` and `autoReview` are active, direct `model` calls to `watch@1/resolve` are blocked and `model` updates to existing states are staged for `after@1` verification via `agent@1/judge` (`0` calls when empty, rotating with a persisted cursor on large boards, skipping states created in the same turn). External plugins requesting `watch@1` are flagged as cost-bearing.
+- With `official.agent` and `autoReview` enabled, the model cannot call `watch@1/resolve` directly. Changes to an existing clock deadline are verified immediately. Other proposed edits go to `agent@1/judge` during `after@1`. Routine review skips new records, rotates through large lists and makes no calls on an empty list. External plugins requesting `watch@1` are flagged as cost-bearing.
 
 > Never store hidden plot conditions or character secrets inside `official.watch`—watches are public ongoing states. Keep secrets inside `official.plot` and `official.lore`.
+
+### Deadlines and absences
+
+To set up an ongoing state at the start, add it to `official.watch.initial[]`. During play, `watch@1/publish` accepts the same fields. For example, Haruka Academy has six clock parts a day. Starting at `elapsed: 0`, two days of leave end at part 12. Track the fever separately so it can outlast the leave.
+
+```json
+{
+  "official.watch": {
+    "initial": [
+      {
+        "id": "mio-leave", "target": "kamishiro-mio", "state": "On sick leave",
+        "absentFrom": ["classroom-2b", "literature-clubroom"],
+        "expiresAt": { "elapsed": 12 }, "endWhen": "The school approves an early return"
+      },
+      { "id": "mio-fever", "target": "kamishiro-mio", "state": "Has a fever", "endWhen": "Her temperature returns to normal" }
+    ]
+  }
+}
+```
+
+- `expiresAt` takes one **absolute** counter. Add the duration to `elapsed` from `time@1/now`, or use `{ "turn": 7 }` to end after the seventh player passage completed while `official.watch` is active. The opening, handoffs and combat actions do not increment the turn counter. Elapsed deadlines need a running world clock.
+- Reaching or skipping past a deadline emits one `expired` signal even with `autoReview: false` or no agent. A separate `endWhen` allows an evidence-based early ending. Omit it for a timer alone.
+- To extend leave, publish the same id, target and state with a later `expiresAt`. Omitted optional fields are preserved. Use `expiresAt: null` to cancel the deadline or `absentFrom: []` to lift only the location restriction.
+- With automatic review, a change to an existing clock deadline is verified before the next action. If time has already advanced past the deadline in this passage, the original restrictions apply again only after confirmation. A rejected or uncertain extension leaves the original deadline in force.
+- A queued description edit cannot revive a state that expired or was cured earlier in the passage. Only a state that reached its deadline can be extended after it ends. An extension cannot undo a cure. Later treatment can still satisfy an independent `endWhen` regardless of the extension decision.
+- For a separate occurrence, omit `id` to generate a new one. If a remedy needs the same stable id, use `{ "id": "venom", "newOccurrence": true, "target": "player", "state": "Bitten again" }`. This starts a fresh record with no inherited fields and cannot overwrite an active watch.
+- `maxActive` limits ordinary narrative records. Gameplay-managed records such as persistent poison remain available even when that list is full. Only gameplay plugins can mark a record `managed` or clear such a record.
 
 ## Cross-plugin semantic integration
 
 | Consumer | How it uses `agent@1` and `watch@1` |
 | --- | --- |
-| `official.combat-dnd` | Queries `watch@1/list({ scope: "player", extra: foeNames })` once at `takeOver` to evaluate usable equipped weapons and per-foe advantage/disadvantage/blocked status (cached until `signals@1/changed` fires). Persists lingering poison/fear in `watch`, lets players rest off temporary watches with `endWhen`, and runs scoped `watch@1/review` after rests. |
+| `official.combat-dnd` | Checks equipped weapons and attacks against each foe at `takeOver`. Confirmed rulings last until a relevant state changes. Rest triggers a player-scoped review. |
 | `official.checks` | Queries `watch@1/list({ scope: "player", extra: person ? [person] : [] })` on `check@1/attempt` and runs one `agent@1/judge` call only when relevant watches exist and the rule system supports `edge`. Applies advantage/disadvantage and displays the reason. |
-| `official.items` | Runs scoped `watch@1/review` (including the consumed item ID/name) after player `items@1/use` when `autoReview` is on and matching watches exist, letting antidotes or wards clear matching states immediately. |
+| `official.items` | Applies `effects.clears` immediately for both player and bookkeeper actions. For other consumables, automatic review includes the item ID and name even after the last copy leaves the bag. |
 | `official.plot` | Evaluates eligible public and hidden `when` conditions in separate isolated `agent@1/judge` batches inside `after@1`, preventing prompt-hijack self-completion. |
 | `official.studio` | Loads `official.agent` and `official.watch` in its isolated kernel to track draft requirements (`track_requirement`) and reviews them only after deterministic pack validation passes. |
 | `official.world-author` | Reuses `agent@1/judge` (`world-author@1/classify`) for pack-kind and gameplay preset recognition. |

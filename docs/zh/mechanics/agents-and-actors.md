@@ -62,17 +62,44 @@
 - **推荐插件顺序**：**`official.plot` → `official.time` → `official.watch` → `official.actors`**（可选）。这样会先判定当回合剧情，再推进时钟，然后批量复核持续状态并发出事务化 `signals@1/changed` 信号，最后唤醒自主角色。
 - **配置项**：`initial[]`（开局预置状态，支持 `grows: true`）、`autoReview`（默认 `true`）与 `maxActive`（`1..100`，默认 `40`）。
 - **作用域查询**：`watch@1/list({ scope: "player", extra })` 统一解析多语言玩家指代、人设/角色名（`persona@1/name`）、当前 `place`/`placeName`（不含隐藏数值）、`"world"`、已装备物品及额外目标。
-- **自动复核安全阀**：当 `official.agent` 与 `autoReview` 同时开启时，禁止模型直接调用 `watch@1/resolve`，模型对现有状态的修改也会暂存到 `after@1` 经 `agent@1/judge` 核验（状态列表为空时零调用；列表较大时通过持久化游标轮转，跳过本回合新建状态）。外部插件请求 `watch@1` 同样标为可能产生费用。
+- 同时启用 `official.agent` 与 `autoReview` 时，模型不能直接调用 `watch@1/resolve`。记录员对现有时段期限的修改会立即核验，其他修改由 `agent@1/judge` 在 `after@1` 中复核。回合末的例行复核跳过本回合新建的状态，列表较大时轮流检查，列表为空时不调用模型。外部插件请求 `watch@1` 时会提示可能产生费用。
 
 > 不要把隐藏剧情条件或角色秘密写进 `official.watch`——持续状态是公开信息。秘密应始终留在 `official.plot` 和 `official.lore`。
+
+### 到期时间与缺席地点
+
+开局时已有的状态写在 `official.watch.initial[]` 中，游玩时用 `watch@1/publish` 传入相同的状态字段。以《遥风学园》为例，每天有六个时段。从开局的 `elapsed: 0` 开始请两天病假，在第 12 个时段结束时销假。发烧单独记录，假期结束后仍可能发烧。
+
+```json
+{
+  "official.watch": {
+    "initial": [
+      {
+        "id": "mio-leave", "target": "kamishiro-mio", "state": "正在休病假",
+        "absentFrom": ["classroom-2b", "literature-clubroom"],
+        "expiresAt": { "elapsed": 12 }, "endWhen": "学校批准提前返校"
+      },
+      { "id": "mio-fever", "target": "kamishiro-mio", "state": "发烧", "endWhen": "体温恢复正常" }
+    ]
+  }
+}
+```
+
+- `expiresAt` 只填一种**绝对计数**。按时段计时，取 `time@1/now` 返回的 `elapsed` 加上持续时段数。按回合计时，`{ "turn": 7 }` 表示启用 `official.watch` 后的第七个玩家回合结束时到期。开场、插件接力和战斗动作不计入玩家回合。按时段计时需要启用世界时钟。
+- 即使设置了 `autoReview: false` 或没有启用语义代理，时钟走到或跳过截止时间也只会触发一次 `expired` 通知。需要提前解除时，另填 `endWhen` 说明条件。只按时间结束的状态可以省略它。
+- 续假时用原来的 id、target 和 state 再次发布，把 `expiresAt` 改为更晚的时间。省略的可选字段会保留。`expiresAt: null` 取消期限，`absentFrom: []` 仅解除地点限制。
+- 开启自动复核后，记录员对现有时段期限的修改会在下一项动作前核验。若同一段剧情先跳时、后续假，原有地点限制只在续假获批后恢复。续假被拒或无法确认时，仍按原期限销假。
+- 同一段剧情中，先前排好的描述修改不会让已到期或已治愈的状态重新生效。只有自然到期的状态才能在结束后申请延期。延期无法撤销治疗效果。无论延期是否获批，后续治疗仍可满足单独设置的 `endWhen`，提前解除状态。
+- 状态再次发生时，省略 `id` 即可生成新记录。若解药需要匹配原来的固定 id，可传入 `{ "id": "venom", "newOccurrence": true, "target": "player", "state": "再次被毒蛇咬伤" }`。新记录不继承旧字段，也不能覆盖仍然生效的状态。
+- `maxActive` 限制普通叙事记录的数量。列表已满时，仍能记录持续中毒等由玩法插件管理的状态。只有玩法插件可以标记 `managed` 或解除受保护的记录。
 
 ## 跨插件语义协同
 
 | 消费插件 | 如何使用 `agent@1` 与 `watch@1` |
 | --- | --- |
-| `official.combat-dnd` | 在 `takeOver` 时按 `watch@1/list({ scope: "player", extra: foeNames })` 执行一次判断，得出可用武器与逐敌人的优势/劣势/受阻状态（缓存至 `signals@1/changed` 触发时失效）；启用 `watch` 时跨战保留中毒/恐惧状态，允许休整带 `endWhen` 的临时状态并在休整后执行作用域复核。 |
+| `official.combat-dnd` | 开战时读取与玩家和敌人相关的状态，判断可用武器以及对每个敌人的攻击是否受阻或有优劣势。已确认的裁定会保留到相关状态发生变化。休整后立即复核与玩家相关的状态。 |
 | `official.checks` | 在支持 `edge` 的规则下，于 `check@1/attempt` 时查询玩家与目标相关状态；仅当存在相关状态时发起一次 `agent@1/judge` 调用，施加优劣势并展示原因。 |
-| `official.items` | 开启 `autoReview` 时，玩家 `items@1/use` 会带上消耗品 ID/名称触发作用域 `watch@1/review`，让解毒剂或一次性护符立即解除对应状态。 |
+| `official.items` | 无论玩家还是记录员使用物品，都会直接结算 `effects.clears`。其他消耗品在开启自动复核时按玩家和已用物品的作用范围复核，即使最后一份已用完也会提供物品 ID 和名称。 |
 | `official.plot` | 在 `after@1` 中把公开目标与隐藏事件的 `when` 分批隔离送入 `agent@1/judge` 核验，防止玩家靠话术自说自话完成任务。 |
 | `official.studio` | 在独立内核中加载 `official.agent` 与 `official.watch`，跟踪持久创作需求（`track_requirement`），且仅在确定性资源包校验通过后复核完成状态。 |
 | `official.world-author` | 复用 `agent@1/judge`（`world-author@1/classify`）识别资源包类型与玩法预设。 |

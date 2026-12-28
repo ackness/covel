@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { defineContract } from "#kernel";
+import { defineContract, fail } from "#kernel";
+import { watchIdSchema } from "./watch.ts";
 
 const DICE = /^(\d{0,2})[dD](\d{1,4})([+-]\d{1,3})?$/;
 
@@ -14,6 +15,16 @@ export function parseDice(spec: string): { count: number; sides: number; mod: nu
 
 export const diceSchema = z.string().trim().regex(DICE).refine((value) => parseDice(value) !== null, "invalid dice expression");
 
+/** Damage, recovery and consumables use the same dice. A critical doubles only the dice. */
+export function rollEffect(spec: number | string, random: () => number, crit = false, extra = 0): number {
+  if (typeof spec === "number") return spec;
+  const dice = parseDice(spec);
+  if (!dice) throw fail("invalid_input", `Invalid dice expression: ${spec}`);
+  let total = dice.mod + extra;
+  for (let i = 0; i < dice.count * (crit ? 2 : 1); i++) total += 1 + Math.floor(random() * dice.sides);
+  return Math.max(1, total);
+}
+
 export const publicItemEffectSchema = z.strictObject({
   damage: diceSchema.optional().describe("Weapon damage dice when equipped, such as 1d6 or 1d8+1"),
   armor: z.int().min(1).max(20).optional().describe("Armor class bonus when equipped"),
@@ -24,6 +35,7 @@ export const publicItemEffectSchema = z.strictObject({
   heal: z.union([z.int().min(1).max(1000), diceSchema]).optional().describe("Hit points restored when used, as an integer or dice like 2d4+2"),
 });
 export const itemEffectSchema = publicItemEffectSchema.extend({
+  clears: z.array(watchIdSchema).min(1).max(40).optional().describe("Active watch ids cleared on use, scoped to the player"),
   change: z.record(z.string(), z.int()).optional().describe("Numeric sheet values changed when used, by value id"),
   move: z.record(z.string(), z.string()).optional().describe("Staged sheet values moved when used, by value id"),
 });
@@ -67,7 +79,7 @@ export const items = defineContract("items@1", {
     },
     lose: {
       description:
-        "Something from the list of belongings has just left the player for good in this passage: given away, paid, used up, lost, broken or stolen. Not what is only used, shown or put down for a moment.",
+        "An item was given away, paid, lost, broken or stolen in this passage. For consuming a usable item call items@1/use alone. Ignore temporary use, display or placement.",
       input: z.object({
         id: z.string().describe("Its id from the list"),
         count: z.int().min(1).max(9999).default(1).describe("How many are gone"),
@@ -96,7 +108,7 @@ export const items = defineContract("items@1", {
       callers: ["plugin", "player", "model"],
     },
     use: {
-      description: "The player has just used up a consumable item from their belongings, such as a potion or ration.",
+      description: "The player just consumed an item such as a potion or ration. Apply this before any later check or fight in the passage. This also deducts the item.",
       input: z.object({
         id: z.string().describe("Its id from the list"),
         count: z.int().min(1).max(9999).default(1).describe("How many were used"),

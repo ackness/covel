@@ -10,6 +10,7 @@ Read your setting once for what the player knows at minute zero: where they stan
 - Trust, health, tide stage, or clocks → [`official.sheet`](mechanics/state-and-plot.md#numbers-stages-health-world-rules-officialsheet)
 - Road reopening on Day 6 or a hidden betrayal → [`official.plot`](mechanics/state-and-plot.md#plot-points-quests-stages-deadlines-officialplot)
 - Calendar dates and parts of day → [`official.time`](mechanics/state-and-plot.md#world-time-custom-calendars-officialtime)
+- Poison, sick leave and temporary restrictions → [`official.watch`](mechanics/agents-and-actors.md#deadlines-and-absences)
 
 Copy [`templates/world`](../templates/world/world.json) into `~/.covel/packs/` to start fast (folder names become pack IDs—use letters, digits, hyphens, and underscores):
 

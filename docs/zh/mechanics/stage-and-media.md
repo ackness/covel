@@ -44,6 +44,7 @@
 
 - **时段背景匹配**：启用 `official.time` 时，读取其 `part` 并按顺序匹配 `places[].images[]`：精确匹配 → 自定义 `times[]` 规则 → 内置多语言四时段（`morning`/`afternoon`/`evening`/`night`） → `day`/`night` 回退 → 默认 `place.image`。未启用 `official.time` 时使用 `start.timeOfDay` 或 `scene@1/move.timeOfDay`。
 - **视图与契约**：向 `place: "scene"` 输出卡片，首张为当前地点背景（含可选透明 `foreground`），其后依次为在场角色立绘。记录员通过 `scene@1/move` 与 `scene@1/cast` 更新舞台；运行时生成插件可通过 `scene@1/setMedia` 替换背景或立绘；`place` 与 `mood` 通过 `values@1` 和 `changes@1` 暴露。
+- `official.watch` 按角色和地点的确切 ID 限制出场。角色请假时如果已经在受限地点，会从在场名单中移除。`scene@1/move` 保留名单里其他可出场的角色，`scene@1/cast` 会拒绝受限角色进入，即使用别名也一样。所有相关限制都解除后，角色才能随剧情再次入场。发消息和在其他地点见面不受影响。
 - **翻译与校验**：资源包图片一律包在 `{"image":"file.webp"}` 中，由 `node cli/pack.ts check` 校验磁盘存在及跨语言一致。运行时允许 `webp`、`png`、`jpg`、`jpeg` 或 `asset-...`。`places[]` 与 `cast[]` 均支持局内增长（`grows: true`）。
 
 ## 随场景与氛围切换的背景音乐（`official.music`）

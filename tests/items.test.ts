@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { defineContract, definePlugin, every, type Json } from "#kernel";
+import { defineContract, definePlugin, every, fail, type Json } from "#kernel";
 import { items, type ItemView } from "#contracts/items";
+import { signals } from "#contracts/watch";
 import { createPluginHarness } from "./plugin-harness.ts";
 
 const gearRead = defineContract("gear-read@1", {
@@ -141,6 +142,34 @@ test("equip/unequip, use, drop, validation, missing providers, and undo work ato
   });
   assert.equal((await noHealth.game.call("items@1/use", { id: "pot" })).ok, false);
   assert.equal((await noHealth.list())[0]?.count, 2);
+});
+
+test("declared antidotes clear only matching player watches and roll back with the inventory on a listener failure", async () => {
+  let reject = true;
+  const listener = definePlugin({ id: "test.cure" }).provide(signals, {
+    async changed(ev) { if (reject && ev.kind === "cleared") throw fail("unavailable", "Try later"); return null; },
+  });
+  const h = await itemHarness({
+    "official.items": { start: [{ id: "dose", name: "Antidote", effects: { clears: ["venom", "npc"] } }] },
+    "official.watch": { autoReview: false, initial: [
+      { id: "venom", target: "player", state: "Poisoned" },
+      { id: "npc", target: "Mio", state: "Also poisoned" },
+    ] },
+  }, { include: ["official.watch"], extra: [listener] });
+  const use = () => h.game.call("items@1/use", { id: "dose" });
+  const statuses = () => h.game.call("watch@1/list", {});
+  const start = await statuses();
+  const rejected = await use();
+  assert.ok(!rejected.ok && rejected.error.code === "unavailable");
+  assert.equal((await h.list()).length, 1);
+  assert.deepEqual(await statuses(), start);
+  reject = false;
+  assert.ok((await use()).ok);
+  assert.deepEqual(await h.list(), []);
+  assert.deepEqual(await statuses(), await h.game.call("watch@1/list", { target: "Mio" }));
+  assert.ok((await h.game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await statuses(), start);
+  assert.equal((await h.list()).length, 1);
 });
 
 test("trading enforces currency bounds, secrecy, price integrity, id reuse, item currency, and equipped check modifiers", async () => {

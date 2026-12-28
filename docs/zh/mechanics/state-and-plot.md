@@ -186,6 +186,7 @@
 ```
 
 - **自动推进节奏**：在 `after@1` 中每经过 `turnsPerPart`（`1..20`，默认 `1`）个玩家回合自动推进一个时段（按 `official.plot` → `official.time` 排序可确保先判定当回合剧情再推进时间）。故事明确睡觉或跨天时，记录员也可调用 `time@1/skip`。
+- 要精确推进三个时段，可调用 `time@1/skip({ parts: 3 })`，即使跨过午夜也按三个时段计。`parts` 取值为 1 到 1000，不能与 `days` 或 `to` 同传。跳时后本回合不再自动推进，`turnsPerPart` 重新计数。时段的长度由世界定义。例如每天分成 48 个连续的半小时时段，就可以用一个时段表示半小时药效。
 - **读取时间**：玩家和插件可通过只读 `time@1/now`（返回 `{ day, part, days, elapsed, year?, month?, weekday?, era?, formatted, parts, rule? }`）或 CLI 命令 `/time` 读取。
 - **暴露数值**：`day`、`part`、`days`（已过整天数）、`elapsed`（已过时段数），以及声明后的 `weekday`、`month`、`year`，都可直接写在 `official.plot` 的 `if` 与 `deadline.if` 里。
 - **翻译约定**：跨语言翻译时保持 `months[].days`、`start`、`day`、`month`、`year` 与 `weekday` 一致，只翻译 `era`、`months[].name`、`weekdays`、`parts` 与 `rule`。

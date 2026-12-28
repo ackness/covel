@@ -47,5 +47,7 @@
   "sell_option": "{name} ×{count} ({price})",
   "sell_option_named": "{name} ×{count} ({price} {currency})",
   "watch_used": "The player used {count}x {name} ({about}).",
-  "watch_used_healed": "The player used {count}x {name} ({about}), recovering {healed} HP."
+  "watch_used_healed": "The player used {count}x {name} ({about}), recovering {healed} HP.",
+  "items@1/lose": "An item was given away, paid, lost, broken or stolen in this passage. For consuming a usable item call items@1/use alone. Ignore temporary use, display or placement.",
+  "items@1/use": "The player just consumed an item such as a potion or ration. Apply this before any later check or fight in the passage. This also deducts the item."
 }

@@ -136,17 +136,35 @@
 }
 ```
 
-- **派生战斗数值**：玩家 AC = `10 + armorAttr 修正 + 最优已装备护甲`（读自 `official.items`），攻击加值 = `attackAttrs 中最高修正 + proficiency`，武器伤害骰 = 最优已装备 `effects.damage`（徒手 `1d4`）。缺少 `official.character` 或 `official.items` 时自动降级。
+- **派生战斗数值**：玩家 AC = `10 + armorAttr 修正 + 最优已装备护甲`（读自 `official.items`），攻击加值 = `attackAttrs 中最高修正 + proficiency`，武器伤害骰 = 可用的已装备武器中最优的 `effects.damage`（徒手 `1d4`）。缺少 `official.character` 或 `official.items` 时自动降级。
 - **状态与暴击**：`prone`（倒地）让敌人攻击享有优势直到起身；`poisoned`/`frightened` 让你的攻击陷入劣势；`stunned` 跳过一回合行动。天然 20 双倍武器骰，天然 1 必失手，**防御**让敌人攻击陷入劣势。
 - **士气与交涉**：带 `morale` 的存活敌人血量降至该值及以下会溃逃。只要仍有允许 `parley: true` 的站立敌人，`encounter@1/parley` 会按先攻顺序判定（DC 12；若有敌人受伤或倒下则为 DC 10）。
-- **短休与长休（`encounter@1/rest`）**：满血、满生命骰且无遗留状态时隐藏休整面板。**短休**消耗一颗生命骰（`hitDie + restAttr 修正`）回血、清除非中毒状态并按 `shortRestParts`（`0..4`）推进时钟；**长休**回满生命、恢复一半最大生命骰（至少 1 颗）、清除包括中毒在内的全部状态并经 `time@1/skip` 推进 1 天。配置了 `restPlaces[]` 时，玩家主动发起长休需身处匹配地点，记录员仍可在野外给予扎营休整。
+- **攻击裁定** 启用 `official.agent` 且有相关持续状态时，遭遇战会分别裁定各个敌人和已装备的武器。被限制的武器仍保持装备。模型离线或无法判断时，对应攻击或武器会暂时停用。自动攻击会选已确认可用的最佳武器，不会因缺少裁定就自动改成徒手攻击。玩家可用 `encounter@1/reassess` 只重试待确认项，不掷骰也不消耗战斗轮。防御和撤退仍可用。
+- **休整** 战斗外需要恢复时，玩家和记录员都可以调用 `encounter@1/rest`。短休消耗一枚生命骰，按 `hitDie` 加 `restAttr` 修正值恢复生命并解除恐惧。配置了 `shortRestParts`（0 到 4）时还会推进指定的时段数。长休回满生命，恢复生命骰上限的一半（至少一枚），解除恐惧，启用 `official.time` 时还会推进一天。`restPlaces` 只限制玩家主动长休的地点，记录员仍可根据剧情安排异地扎营。
+
+### 中毒与解药
+
+默认的 `poison: "standard"` 沿用原有规则。战斗中首次中毒后，效果持续两轮，离场时仍生效的毒可能延续到战后，可用解药或长休解除。若要让中毒从首次豁免失败起一直持续，请启用 `official.watch`，并在 `settings` 中配置中毒规则和解药。
+
+```json
+{
+  "official.combat-dnd": { "poison": "untilCured" },
+  "official.items": {
+    "start": [
+      { "id": "antidote", "name": "解药", "effects": { "clears": ["combat-poisoned"] } }
+    ]
+  }
+}
+```
+
+`untilCured` 只允许明确的治疗效果解毒。`untilLongRest` 还允许通过长休解毒。两种模式下，敌人的 `onHit` 引发中毒且玩家豁免失败时，战斗插件会立即写入受玩法规则保护的 `combat-poisoned`。逃跑、存读档、再次遇敌或关闭战斗插件后，记录仍然有效。叙述者和 `official.checks` 读取同一条记录。中毒会直接使攻击处于劣势。战斗外，若检定系统支持优劣势，则由 `official.agent` 判断中毒是否妨碍这次检定。单靠口头宣称痊愈无法清除该记录。
 
 ## 深入理解：修正、持续状态与锁定协同
 
 三个契约在不耦合插件的前提下完成检定与战斗联动：
 
 - **`modifiers@1/forCheck`**：汇总 `official.character`（属性修正）、`official.items`（已装备 `effects.check`）与 `official.sheet`（低好感增难）。
-- **`watch@1` + `agent@1`**：`combat-dnd` 在 `takeOver` 时按 `watch@1/list({ scope: "player", extra: foeNames })` 执行一次评估，判定可用武器（`combat@1/attack` 可选 `weapon`）与逐敌人的优劣势/受阻状态，缓存至 `signals@1/changed` 触发时才失效；遗留的 `poisoned`/`frightened` 在启用 `official.watch` 时写入其中。`official.checks` 同样在支持 `edge` 的规则下于 `check@1/attempt` 时查询相关持续状态。
+- `combat-dnd` 在 `takeOver` 时调用 `watch@1/list({ scope: "player", extra: foeNames })`，结合 `agent@1` 的裁定限制攻击目标和 `combat@1/attack` 的可选 `weapon`。相关的 `signals@1/changed` 会使缓存的裁定失效。`official.checks` 在支持 `edge` 的规则下也会在 `check@1/attempt` 时查询相关状态。
 - **`activity@1`**：建角流程、多开场选择与战斗会持有独占锁，在完成前拦截 `items@1/buy`、`items@1/drop`、`plot@1/choose`、`sheet@1/set` 等旁路操作。
 
 完整样例见 [`worlds/lantern-barrow/`](../../../worlds/lantern-barrow/world.json) 与 [`worlds/last-train/`](../../../worlds/last-train/world.json)。

@@ -49,7 +49,8 @@
 ```
 
 - **装备（`equip` / `unequip`）**：带 `slot`、`equipped`、`equippable` 或 `effects.damage`/`armor`/`check` 的物品可穿戴与卸下；穿戴到已占用槽位时自动替换原装备。战斗与检定通过 `items@1/list` 与 `modifiers@1` 读取生效加成。
-- **消耗品（`use`）**：带 `usable: true`、`effects.heal`（整数或 `2d4+2` 之类骰子表达式，走 `health@1`）、`effects.change`（增减 `sheet` 数值）或 `effects.move`（推进 `sheet` 阶段）。满血时拒绝玩家使用纯治疗物品；任一数值变更失败时整步回滚且不扣除道具。若启用了 `official.watch` 且开启 `autoReview`，玩家 `items@1/use` 后会按作用域携带消耗品 ID/名称触发 `watch@1/review`，让解毒剂或护符立刻解除对应状态。
+- 带有 `usable: true`、`effects.heal`（整数或 `2d4+2` 等骰子表达式）、`effects.change`、`effects.move` 或 `effects.clears` 的物品都可用 `items@1/use` 消耗。`clears` 列出目标为 `"player"` 的持续状态 ID。满血时玩家无法使用纯回血物品，但仍能服用对应解药。若物品只能解除状态且没有匹配项，就不会扣除。任一效果执行失败，扣除、治疗与解除状态一起回滚。
+- 同一段剧情里先服药再攀爬时，记录员应先调用 `items@1/use`，再调用 `check@1/attempt`。`items@1/lose` 只移除物品。明确配置了 `clears` 的药物直接生效，无需模型判断。开启自动复核后，其他消耗品也会根据实际用药记录立即复核。休整也在动作完成时结算。检定读取动作完成后的状态和时钟，此时还没到回合末自动推进时间的环节。
 - **丢弃（`drop`）**：可丢弃非货币携带物品；标记 `"droppable": false` 的关键道具禁止玩家丢弃和出售（也从下拉框中隐藏），但叙事 `items@1/lose` 仍可移除。
 - **交易（`buy` / `sell`）**：`currency` 可绑定面板数值（`{ value: "gold", name: "金币" }`）或背包物品（`{ item: "coin", name: "铜币" }`）；`shopPlaces[]` 限定仅在匹配 `place` ID 时显示商店与允许交易。余额不足或无标价出售会干净拒绝，绝无部分扣款。独占 `activity@1` 锁定期间拦截一切玩家物品变更。
 

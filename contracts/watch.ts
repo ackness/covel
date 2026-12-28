@@ -14,12 +14,21 @@ export type WatchOutcome = z.infer<typeof watchOutcomeSchema>;
 export const signalKindSchema = z.enum(["published", "updated", "completed", "expired", "cleared"]);
 export type SignalKind = z.infer<typeof signalKindSchema>;
 
-export const watchRecordSchema = z.strictObject({
-  id: watchIdSchema,
-  target: z.string().trim().min(1).max(80),
-  state: z.string().trim().min(1).max(240),
+const deadline = z.union([z.strictObject({ elapsed: z.int().positive() }), z.strictObject({ turn: z.int().positive() })]);
+const places = z.array(z.string().trim().min(1).max(80)).max(32);
+
+export const initialWatchSchema = z.strictObject({
+  id: watchIdSchema.optional(),
+  target: z.string().trim().min(1).max(80).describe('Use "player", "world", or the affected character, place, item, faction or draft. For physical absences use the cast id.'),
+  state: z.string().trim().min(1).max(240).describe("Clear natural-language description of the ongoing state"),
   impact: z.string().trim().min(1).max(240).optional(),
   endWhen: z.string().trim().min(1).max(240).optional(),
+  expiresAt: deadline.optional(),
+  absentFrom: places.min(1).optional(),
+});
+export const watchRecordSchema = initialWatchSchema.extend({
+  id: watchIdSchema,
+  managed: z.literal(true).optional(),
   since: z.int().min(0),
   sinceTime: z.string().trim().min(1).max(120).optional(),
 });
@@ -37,12 +46,14 @@ export const watch = defineContract("watch@1", {
     publish: {
       description:
         "Record or update an active public ongoing state, restriction, temporary circumstance, or tracked goal (e.g. bound hands, lingering poison, temporary absence, alert status, or authoring requirement). Omit id to create a new record; pass an existing id to update or partially relax it. Never record hidden secrets or unrevealed spoilers here.",
-      input: z.strictObject({
+      input: initialWatchSchema.extend({
         id: watchIdSchema.optional().describe("Existing watch id to update, evolve, or partially relax, or a stable id when publishing; omit to generate one"),
-        target: z.string().trim().min(1).max(80).describe("Who or what this state applies to: use \"player\" for the player character, \"world\" for global conditions, or a specific character, place, item, faction, or draft"),
-        state: z.string().trim().min(1).max(240).describe("Clear natural-language description of the ongoing state"),
+        newOccurrence: z.boolean().optional().describe("Set true only to start a distinct occurrence with an inactive id. Never use for an edit or extension."),
         impact: z.string().trim().max(240).optional().describe("Optional practical effect while active; pass empty string when updating to clear"),
         endWhen: z.string().trim().max(240).optional().describe("Optional natural-language condition under which this state ends; pass empty string when updating to clear"),
+        expiresAt: deadline.nullish().describe("Absolute world clock part (elapsed) or completed player turn (turn). Use null to remove a deadline."),
+        absentFrom: places.optional().describe("Exact place ids the target cast member cannot physically visit while this state is active. Use [] to lift the restriction."),
+        managed: z.literal(true).optional().describe("Plugins only. Only a gameplay action may end this record."),
       }),
       output: watchRecordSchema,
       effect: "write",
@@ -113,8 +124,11 @@ export const signals = defineContract("signals@1", {
 /** Formats a watch record into a concise natural-language summary line for prompts and facts. */
 export function formatWatchLine(record: WatchRecord): string {
   const details = [
+    ...(record.managed ? ["managed: true"] : []),
     ...(record.impact ? [`impact: ${record.impact}`] : []),
     ...(record.endWhen ? [`ends when: ${record.endWhen}`] : []),
+    ...(record.expiresAt ? [`expiresAt: ${JSON.stringify(record.expiresAt)}`] : []),
+    ...(record.absentFrom ? [`absentFrom: ${record.absentFrom.join(", ")}`] : []),
     ...(record.sinceTime ? [`since: ${record.sinceTime}`] : []),
   ];
   return details.length > 0

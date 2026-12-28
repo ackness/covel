@@ -5,7 +5,7 @@ import { clipText, MAX_CONTEXT } from "#contracts/agent";
 import { character } from "#contracts/character";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
-import { itemEffectSchema, items, parseDice, type ItemView } from "#contracts/items";
+import { itemEffectSchema, items, rollEffect, type ItemView } from "#contracts/items";
 import { modifiers } from "#contracts/modifiers";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
@@ -68,7 +68,7 @@ const uses = { providers: every(values), sheet: every(sheet), health: every(heal
 const state = { held: z.array(heldSchema).nullable().default(null) };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
-const isUsable = (i: Item) => i.usable || i.effects?.heal !== undefined || i.effects?.change !== undefined || i.effects?.move !== undefined;
+const isUsable = (i: Item) => i.usable || !!(i.effects?.heal || i.effects?.change || i.effects?.move || i.effects?.clears);
 const isEquippable = (i: Item) => Boolean(i.equippable || i.equipped || i.slot || i.effects?.damage !== undefined || i.effects?.armor !== undefined || i.effects?.check !== undefined);
 const hasFeature = (i: Item) => Boolean(i.equipped || i.equippable || i.slot || isUsable(i) || i.price !== undefined || i.effects);
 const normalize = (i: RawItem): Item => ({ ...i, about: i.about ?? "", count: i.count ?? 1, equipped: Boolean(i.equipped), usable: Boolean(i.usable), droppable: i.droppable !== false });
@@ -233,15 +233,6 @@ const rowValue = (item: { slot?: string; about: string }): Text =>
 const priced = (key: string, values: Record<string, string | number>, currency?: string): Text =>
   currency ? { key: `${key}_named`, values: { ...values, currency } } : { key, values };
 
-function rollHeal(spec: number | string, random: () => number): number {
-  if (typeof spec === "number") return spec;
-  const parsed = parseDice(spec);
-  if (!parsed) throw fail("invalid_input", `Invalid heal dice ${spec}`);
-  let total = parsed.mod;
-  for (let i = 0; i < parsed.count; i++) total += 1 + Math.floor(random() * parsed.sides);
-  return Math.max(1, total);
-}
-
 /** What the player carries: belongings, equipped gear, consumables and trading. */
 export default definePlugin({ id: "official.items", uses, state, settings })
   .provide(modifiers, {
@@ -301,16 +292,20 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (!isUsable(item)) throw fail("not_allowed", `${item.name} cannot be used`);
       if (item.count < count) throw fail("not_allowed", `Only ${item.count} of ${item.name} left`);
       const needsHeal = item.effects?.heal !== undefined;
+      const watchSvc = ctx.use.watches[0], clears = item.effects?.clears;
+      if (clears && !watchSvc) throw fail("unavailable", "No ongoing state provider");
+      const cured = clears ? (await watchSvc!.list({ target: "player" })).filter(r => clears.includes(r.id)) : [];
       const needsSheet = Boolean((item.effects?.change && Object.keys(item.effects.change).length > 0) || (item.effects?.move && Object.keys(item.effects.move).length > 0));
       const healthProvider = ctx.use.health[0], sheetProvider = ctx.use.sheet[0];
       const hp = needsHeal && healthProvider ? await healthProvider.get(null) : null;
       if (needsHeal && !hp) throw fail("unavailable", "No health value is available to heal");
-      if (ctx.caller === "player" && needsHeal && !needsSheet && hp && hp.now >= hp.max) throw fail("not_allowed", "Health is already full");
+      if (!needsSheet && !cured.length && (clears || (ctx.caller === "player" && needsHeal)) && (!hp || hp.now >= hp.max))
+        throw fail("not_allowed", "Nothing to restore");
       if (needsSheet && !sheetProvider) throw fail("unavailable", "No sheet plugin is available for item effects");
       let healed: number | undefined, nextHp: number | undefined;
       if (needsHeal && hp) {
         let total = 0;
-        for (let i = 0; i < count; i++) total += rollHeal(item.effects!.heal!, ctx.random);
+        for (let i = 0; i < count; i++) total += rollEffect(item.effects!.heal!, ctx.random);
         nextHp = Math.min(hp.max, hp.now + total);
         healed = Math.max(0, nextHp - hp.now);
       }
@@ -320,9 +315,10 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (sheetProvider && item.effects?.change) for (const [valueId, by] of Object.entries(item.effects.change)) await sheetProvider.change({ id: valueId, by: by * count });
       if (sheetProvider && item.effects?.move) for (const [valueId, to] of Object.entries(item.effects.move)) await sheetProvider.move({ id: valueId, to });
       await ctx.show({ type: "text", text: healed && healed > 0 ? { key: "used_healed", values: { name: item.name, count, healed } } : { key: "used", values: { name: item.name, count } } });
-      const watchSvc = ctx.use.watches[0];
-      const extra = [...new Set([item.id, item.name].map((s) => s.trim()).filter((s) => s.length > 0 && s.length <= 80))];
-      if (ctx.caller === "player" && watchSvc && (await watchSvc.autoReview(null)) && (await watchSvc.list({ scope: "player", ...(extra.length ? { extra } : {}) })).length > 0) {
+      // Apply the actual consumption before any later tool in this passage rolls dice.
+      for (const { id } of cured) await watchSvc!.resolve({ id, outcome: "cleared", reason: clipText(item.name, 240) });
+      if (!clears && watchSvc && (await watchSvc.autoReview(null))) {
+        const extra = [item.id, item.name].filter(s => s.length <= 80);
         const about = clipText(item.about.trim(), 240) || "-";
         const context = clipText(
           healed && healed > 0
@@ -330,7 +326,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
             : ctx.t("watch_used", { count, name: clipText(item.name, 80), about }),
           MAX_CONTEXT,
         );
-        await watchSvc.review({ context, auto: true, scope: "player", ...(extra.length ? { extra } : {}) });
+        await watchSvc.review({ context, auto: true, scope: "player", extra });
       }
       return { name: item.name, ...(healed !== undefined ? { healed } : {}) };
     },

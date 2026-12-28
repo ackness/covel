@@ -8,7 +8,7 @@ import { plot } from "#contracts/plot";
 import { attitudeSchema, relations } from "#contracts/relations";
 import { scene } from "#contracts/scene";
 import { time } from "#contracts/time";
-import { formatWatchLine, signals, watch, watchIdSchema, watchOutcomeSchema, type WatchRecord } from "#contracts/watch";
+import { formatWatchLine, signals, watch, type WatchRecord } from "#contracts/watch";
 
 const actorActionSchema = z.enum([
   "publish_watch",
@@ -93,18 +93,8 @@ const mentions = (haystack: string, needles: readonly string[]) => {
   return needles.some((n) => n.trim().length > 0 && low.includes(n.trim().toLowerCase()));
 };
 
-const publishWatchArgs = z.strictObject({
-  id: watchIdSchema.optional(),
-  target: z.string().trim().min(1).max(80),
-  state: z.string().trim().min(1).max(240),
-  impact: z.string().trim().max(240).optional(),
-  endWhen: z.string().trim().max(240).optional(),
-});
-const resolveWatchArgs = z.strictObject({
-  id: watchIdSchema,
-  outcome: watchOutcomeSchema.default("cleared"),
-  reason: z.string().trim().max(240).default(""),
-});
+const publishWatchArgs = watch.methods.publish.input.omit({ managed: true });
+const resolveWatchArgs = watch.methods.resolve.input;
 const setRelationArgs = z.strictObject({
   to: z.string().trim().min(1).max(80),
   label: z.string().trim().min(1).max(60),
@@ -159,12 +149,13 @@ async function executeAction(
   try {
     if (action.name === "publish_watch" && ctx.use.watches[0]) {
       const args = publishWatchArgs.parse(action.input);
+      if (args.id && visibleWatches.some(w => w.id === args.id && w.managed)) return undefined;
       const rec = await ctx.use.watches[0].publish(args);
       return `watch:${rec.id}`;
     }
     if (action.name === "resolve_watch" && ctx.use.watches[0]) {
       const args = resolveWatchArgs.parse(action.input);
-      if (!visibleWatches.some((w) => w.id === args.id)) return undefined;
+      if (!visibleWatches.some((w) => w.id === args.id && !w.managed)) return undefined;
       await ctx.use.watches[0].resolve(args);
       return `resolved:${args.id}`;
     }

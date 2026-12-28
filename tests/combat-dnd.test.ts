@@ -3,13 +3,13 @@ import { test } from "node:test";
 import { definePlugin, fail, type Json } from "#kernel";
 import { items } from "#contracts/items";
 import { time } from "#contracts/time";
-import { createPluginHarness, faces } from "./plugin-harness.ts";
+import { createPluginHarness, faces, type HarnessOptions } from "./plugin-harness.ts";
 
 const DND_PLUGINS = ["official.character", "official.narrator", "official.bookkeeper", "official.sheet", "official.items", "official.combat-dnd"];
 const face = (sides: number, n: number) => faces(sides, n)[0]!;
 
-async function dndHarness(settings: Record<string, Record<string, Json>>, opts: { plugins?: string[]; language?: string; extra?: ReturnType<typeof definePlugin>[] } = {}) {
-  const h = await createPluginHarness(settings, { plugins: opts.plugins ?? DND_PLUGINS, language: opts.language, extraPlugins: opts.extra });
+async function dndHarness(settings: Record<string, Record<string, Json>>, opts: HarnessOptions = {}) {
+  const h = await createPluginHarness(settings, { plugins: DND_PLUGINS, ...opts });
   const startFight = async (input: Json, ...rolls: number[]) => {
     h.queue.push(...rolls);
     await h.turn("Draw blade", "Blades clash.", { name: "combat@1/start", input });
@@ -146,6 +146,82 @@ test("saving throws, conditions, consecutive stuns, morale routs, undead, and pa
   assert.match(JSON.stringify(mor.game.steps().at(-1)!.call.input), /"outcome":"parleyed"/);
 });
 
+test("world-defined persistent poison starts on a failed save and follows the same watch through flight, rest and cure", async () => {
+  for (const poison of ["untilCured", "untilLongRest"]) {
+    const h = await dndHarness({
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
+      "official.combat-dnd": { poison },
+      "official.watch": { maxActive: 1, initial: [{ id: "cold", target: "Mio", state: "Cold" }] },
+      "official.items": { start: [{ id: "dose", name: "Antidote", effects: { clears: ["combat-poisoned"] } }] },
+    }, {
+      plugins: [...DND_PLUGINS, "official.watch", "official.agent", "official.checks"],
+      onModel: ({ messages, tools }) => {
+        if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
+        const prompt = messages.at(-1)!.text;
+        const edge = prompt.includes('"id":"check_edge"') && prompt.includes("combat-poisoned");
+        const verdicts = edge ? [{ id: "check_edge", choice: "disadvantage", reason: "Venom" }]
+          : [{ id: "combat-poisoned", choice: "cleared", reason: "Unconfirmed cure" }];
+        return Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts } }] });
+      },
+    });
+    const poisons = async (g = h.game) => {
+      const active = await g.call("watch@1/list", { target: "player" });
+      assert.ok(active.ok);
+      return (active.value as { id: string }[]).map(r => r.id);
+    };
+    const poisoned = ["combat-poisoned"];
+    await h.startFight({ enemy: "Serpent", hp: 15, attack: 4, damage: "1d4", onHit: { condition: "poisoned", save: "might", dc: 15 } }, ...faces(20, 2, 18));
+    h.queue.push(...faces(20, 18), ...faces(4, 2), ...faces(20, 2, 18, 3));
+    assert.ok((await h.game.call("combat@1/attack", null)).ok);
+    assert.match(h.lastLines().at(-1)!, /miss Serpent \(3 /);
+    assert.deepEqual(await poisons(), poisoned, "published immediately, before the fight ends");
+    for (let r = 0; r < 2; r++) {
+      h.queue.push(...faces(20, 1, 1));
+      assert.ok((await h.game.call("combat@1/defend", null)).ok);
+    }
+    h.queue.push(...faces(20, 1), ...faces(2, 2));
+    assert.ok((await h.game.call("combat@1/flee", null)).ok);
+    assert.deepEqual(await poisons(), poisoned);
+    assert.ok((await h.game.call("encounter@1/rest", { kind: "long" })).ok);
+    assert.deepEqual(await poisons(), poison === "untilCured" ? poisoned : []);
+    if (poison === "untilCured") {
+      assert.doesNotMatch(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /encounter@1\/rest/);
+      assert.equal((await h.game.call("encounter@1/rest", { kind: "long" })).ok, false, "full recovery cannot be repeated to cure this poison");
+      await h.turn("Claim a cure", "No remedy in sight.",
+        { name: "watch@1/resolve", input: { id: "combat-poisoned" } },
+        { name: "watch@1/publish", input: { id: "combat-poisoned", target: "player", state: "Well" } });
+      assert.deepEqual(await poisons(), poisoned);
+      await h.startFight({ enemy: "Warden", hp: 10, attack: 1 }, ...faces(20, 18, 1));
+      h.queue.push(...faces(20, 18, 2, 1), ...faces(2, 2));
+      assert.ok((await h.game.call("combat@1/attack", null)).ok);
+      assert.match(h.lastLines()[0]!, /miss Warden \(2 /);
+      assert.ok((await h.game.call("combat@1/flee", null)).ok);
+      assert.ok((await h.game.call("kernel@1/change", { off: ["official.combat-dnd"] })).ok);
+      assert.deepEqual(await poisons(await h.roundTrip()), poisoned);
+      const climb = { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } };
+      h.queue.push(...faces(20, 15, 2, 15, 2));
+      const sick = await h.turn("Climb", "You reach for the ladder.", climb);
+      assert.match(JSON.stringify(sick.added), /"activeState":"Venom"/);
+      const well = await h.turn("Take the cure and climb", "You drink, then reach up.", { name: "items@1/use", input: { id: "dose" } }, climb);
+      assert.match(JSON.stringify(well.added), /"outcome":"success"/);
+      assert.deepEqual(h.queue, faces(20, 2), "only the first check rolls twice");
+      assert.deepEqual(await poisons(), []);
+    }
+  }
+});
+
+test("a fresh failed poison save replaces an ordinary poison timer with the world's persistent rule", async () => {
+  const h = await dndHarness({
+    "official.combat-dnd": { poison: "untilCured" },
+    "official.watch": { initial: [{ id: "combat-poisoned", target: "player", state: "Mild poison", expiresAt: { turn: 2 } }] },
+  }, { plugins: [...DND_PLUGINS, "official.watch"] });
+  await h.startFight({ enemy: "Serpent", hp: 15, attack: 4, damage: "1d4", onHit: { condition: "poisoned", save: "might", dc: 15 } }, ...faces(20, 2, 18));
+  h.queue.push(...faces(20, 18), ...faces(4, 2), ...faces(20, 2), ...faces(2, 2));
+  assert.ok((await h.game.call("combat@1/flee", null)).ok);
+  await h.turn("Wait", "Another turn passes.");
+  assert.match(JSON.stringify(await h.game.call("watch@1/list", {})), /"managed":true/);
+});
+
 test("short/long rests, 0-HP downed, zh localization, undo/branch/restore, and atomic provider failures work cleanly", async () => {
   // Short/long rests + Recovery panel + official.time skip.
   const rest = await dndHarness(
@@ -226,7 +302,7 @@ test("short/long rests, 0-HP downed, zh localization, undo/branch/restore, and a
     gain: async () => null, lose: async () => null, equip: async () => null, unequip: async () => null,
     use: async () => ({ name: "" }), drop: async () => null, buy: async () => null, sell: async () => null,
   });
-  const bi = await dndHarness({}, { plugins: ["official.narrator", "official.bookkeeper", "test.bi", "official.combat-dnd"], extra: [brokenItems] });
+  const bi = await dndHarness({}, { plugins: ["official.narrator", "official.bookkeeper", "test.bi", "official.combat-dnd"], extraPlugins: [brokenItems] });
   await bi.startFight({ enemy: "Wolf", hp: 5, attack: 2 });
   const attErr = await bi.game.call("combat@1/attack", null);
   assert.ok(!attErr.ok && attErr.error.code === "unavailable");
@@ -237,7 +313,7 @@ test("short/long rests, 0-HP downed, zh localization, undo/branch/restore, and a
   });
   const bt = await dndHarness(
     { "official.sheet": { values: [{ id: "hp", name: "HP", start: 10, min: 0, max: 20, health: true, rule: "HP." }] }, "official.combat-dnd": { hitDice: 2 } },
-    { plugins: ["official.narrator", "official.sheet", "test.bt", "official.combat-dnd"], extra: [brokenTime] },
+    { plugins: ["official.narrator", "official.sheet", "test.bt", "official.combat-dnd"], extraPlugins: [brokenTime] },
   );
   const restErr = await bt.game.call("encounter@1/rest", { kind: "long" });
   assert.ok(!restErr.ok && restErr.error.code === "unavailable");

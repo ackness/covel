@@ -25,11 +25,11 @@ Covel 共内置 **35 个官方插件**：25 个游戏插件（可在 `world.json
 | `official.relations` | `relations@1`、`facts@1`、`view@1` | `entities[]`、`relations[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
 | `official.checks` | `check@1`、`facts@1`、`view@1` | `system`、`kinds[]`、`costs[]`、`harder[]` | [检定与战斗](../mechanics/checks-and-combat.md) |
 | `official.combat` | `combat@1`、`main@1`、`activity@1`、`view@1` | *（无）* | [检定与战斗](../mechanics/checks-and-combat.md) |
-| `official.combat-dnd` | `combat@1`、`encounter@1`、`signals@1`、`facts@1`、`main@1`、`activity@1`、`view@1` | `foes[]`、`attackAttrs[]`、`armorAttr`、`restAttr`、`parleyAttr`、`hitDie`、`hitDice`、`proficiency`、`downed`、`shortRestParts`、`restPlaces[]` | [检定与战斗](../mechanics/checks-and-combat.md) |
-| `official.scene` | `scene@1`、`values@1`、`facts@1`、`view@1` | `places[]`、`cast[]`、`times[]`、`start` | [场景、配乐与媒体](../mechanics/stage-and-media.md) |
+| `official.combat-dnd` | `combat@1`、`encounter@1`、`signals@1`、`facts@1`、`main@1`、`activity@1`、`view@1` | `foes[]`、`attackAttrs[]`、`armorAttr`、`restAttr`、`parleyAttr`、`hitDie`、`hitDice`、`proficiency`、`downed`、`shortRestParts`、`restPlaces[]`、`poison` | [检定与战斗](../mechanics/checks-and-combat.md) |
+| `official.scene` | `scene@1`、`signals@1`、`values@1`、`facts@1`、`view@1` | `places[]`、`cast[]`、`times[]`、`start` | [场景、配乐与媒体](../mechanics/stage-and-media.md) |
 | `official.music` | `music@1`、`facts@1`、`view@1` | `tracks[]` | [场景、配乐与媒体](../mechanics/stage-and-media.md) |
 | `official.agent` | `agent@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
-| `official.watch` | `watch@1`、`after@1`、`facts@1`、`view@1` | `initial[]`、`autoReview`、`maxActive` | [代理与角色](../mechanics/agents-and-actors.md) |
+| `official.watch` | `watch@1`、`changes@1`、`review@1`、`after@1`、`facts@1`、`view@1` | `initial[]`、`autoReview`、`maxActive` | [代理与角色](../mechanics/agents-and-actors.md) |
 | `official.actors` | `signals@1`、`after@1` | `enabled`、`maxPerTurn`、`actors[]` | [代理与角色](../mechanics/agents-and-actors.md) |
 
 ## 宿主与工坊插件（10 个）
@@ -72,8 +72,8 @@ Covel 共内置 **35 个官方插件**：25 个游戏插件（可在 `world.json
 | `official.relations` | 可见实体与 SVG 关系图/列表 | 最新消息中的可见关系 | 可见实体/关系、`set`/`remove` |
 | `official.journal` | 核心记忆（按 `blocks` 或主题分组） | 最新消息中的核心记忆 | 分区、自由笔记、主题与 ID |
 | `official.checks` | 掷骰、修正、增难原因、状态优劣势、结果与代价 | 规则/暴击、惩罚、活跃状态说明、结果与代价 | `attempt` 工具与检定类别 |
-| `official.combat` / `combat-dnd` | 敌人、回合、AC、HP、状态、休整 | 战果、遗留状态、倒地规则 | 预设敌人、`start`、`rest` |
-| `official.watch` | 公开活跃持续状态卡 | 活跃状态（`watch/<id>`） | 活跃列表、`publish`（关闭 `agent`/`autoReview` 时含 `resolve`） |
+| `official.combat` / `combat-dnd` | 敌人、回合、AC、HP、状态、可用武器、待确认的裁定、休整 | 战果、遗留状态、倒地规则 | 预设敌人、`start`、`rest` |
+| `official.watch` | 持续状态、到期时间、缺席地点 | 活跃状态（`watch/<id>`） | 活跃列表、`publish`（关闭 `agent`/`autoReview` 时含 `resolve`） |
 | `official.actors` | 商人报价与校验后的领域动作 | 通过领域契约写回的变更 | *（在 `after@1` 中自主运行）* |
 
 ## 契约索引

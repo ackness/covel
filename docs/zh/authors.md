@@ -10,6 +10,7 @@ Covel 世界是一个可移植的文件夹，里面包含 `world.json`、Markdow
 - 信任、生命、潮汐阶段或危机时钟 → [`official.sheet`](mechanics/state-and-plot.md#数值阶段生命值与世界规则officialsheet)
 - 第 6 天重新通行的山路或隐藏背叛 → [`official.plot`](mechanics/state-and-plot.md#剧情节点任务主线与期限officialplot)
 - 日期与昼夜时段 → [`official.time`](mechanics/state-and-plot.md#世界时间与自定义历法officialtime)
+- 中毒、病假和临时限制 → [`official.watch`](mechanics/agents-and-actors.md#到期时间与缺席地点)
 
 从 [`templates/world`](../../templates/world/world.json) 复制一份到 `~/.covel/packs/` 最快上手（目录名即资源包 ID，仅用字母、数字、连字符和下划线）：
 

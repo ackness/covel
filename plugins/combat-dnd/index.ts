@@ -6,7 +6,7 @@ import { character } from "#contracts/character";
 import { combat, conditionSchema, encounter, onHitSchema, type Condition } from "#contracts/combat";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
-import { diceSchema, items, parseDice } from "#contracts/items";
+import { diceSchema, items, parseDice, rollEffect } from "#contracts/items";
 import { time } from "#contracts/time";
 import { readValues, values } from "#contracts/values";
 import { formatWatchLine, signals, watch, type WatchRecord } from "#contracts/watch";
@@ -22,6 +22,7 @@ const foeSettingSchema = z.strictObject({
   initiative: z.int().min(-10).max(20).default(0), parley: z.boolean().default(true), onHit: onHitSchema.optional(),
 });
 const settings = z.strictObject({
+  poison: z.enum(["standard", "untilCured", "untilLongRest"]).default("standard").describe("Poison duration: standard encounter rules, explicit cure only, or cure/long rest"),
   foes: z.array(foeSettingSchema).default([]).meta({ description: "Preset enemies for D&D-style encounters", grows: true }),
   attackAttrs: z.array(z.string().trim().min(1)).min(1).default(["might", "agility"]),
   armorAttr: z.string().trim().min(1).default("agility"),
@@ -39,13 +40,13 @@ const activeFoeSchema = z.object({
   initiative: z.int(), parley: z.boolean(), onHit: onHitSchema.optional(),
   status: z.enum(["up", "down", "fled"]),
 });
-const edgeSchema = z.enum(["normal", "adv", "dis", "blocked"]);
+const ruling = z.object({ id: z.string(), choice: z.string().nullable(), reason: z.string() });
 const tacticsSchema = z.object({
-  blockedWeapons: z.array(z.strictObject({ id: z.string(), reason: z.string() })).default([]),
-  attackEdge: edgeSchema.default("normal"),
-  foeEdges: z.record(z.string(), edgeSchema).optional(),
-  note: z.string().optional(),
+  foes: z.array(ruling).default([]),
+  weapons: z.array(ruling).default([]),
+  sources: z.array(z.string()), note: z.string(),
 });
+type Tactics = z.infer<typeof tacticsSchema>;
 const fightSchema = z.object({
   round: z.int().min(1), playerInit: z.int(), hp: z.int(), maxHp: z.int(),
   foes: z.array(activeFoeSchema).min(1),
@@ -69,19 +70,12 @@ const meanDice = (spec: string) => { const p = parseDice(spec); return p ? p.cou
 const modOf = (attrs: Attr[], id: string) => attrs.find((a) => same(a.id, id))?.mod ?? 0;
 const attrName = (attrs: Attr[], id: string) => attrs.find((a) => same(a.id, id))?.name ?? id;
 const loadAttrs = async (ctx: C): Promise<Attr[]> => (await ctx.use.character[0]?.attributes(null)) ?? [];
-const parseEdge = (c?: string | null): z.infer<typeof edgeSchema> => (c === "adv" || c === "dis" || c === "blocked" ? c : "normal");
-const foeEdgeOf = (t: z.infer<typeof tacticsSchema> | undefined, id: string) => t?.foeEdges?.[id] ?? t?.attackEdge ?? "normal";
-const fmtConds = (ctx: C, names: z.infer<typeof conditionSchema>[]) => names.map((c) => ctx.t(`cond_${c}`)).join(", ");
+const pending = (t?: Tactics) => t && [...t.foes, ...t.weapons].some(r => r.choice === null);
+const foeEdgeOf = (t: Tactics | undefined, id: string) => t ? t.foes.find(f => f.id === id)?.choice : "normal";
+const allowed = (edge?: string | null) => edge === "normal" || edge === "adv" || edge === "dis";
+const fmtConds = (ctx: C, names: Condition[]) => names.map((c) => ctx.t(`cond_${c}`)).join(", ");
 const isCombatWatch = (id: string) => id === COMBAT_WATCH.poisoned || id === COMBAT_WATCH.frightened;
-const restWatches = async (ctx: C) => (ctx.use.watches[0] && (await ctx.use.watches[0].autoReview(null)) ? ctx.use.watches[0].list({ scope: "player" }) : []);
-const hasWatchRest = (watches: readonly WatchRecord[]) => watches.some((w) => !isCombatWatch(w.id) && Boolean(w.endWhen));
-
-function rollDiceExpr(ctx: C, spec: string, crit = false, extra = 0): number {
-  const p = parseDice(spec) ?? { count: 1, sides: 4, mod: 0 };
-  let sum = p.mod + extra;
-  for (let i = 0; i < p.count * (crit ? 2 : 1); i++) sum += d(ctx, p.sides);
-  return Math.max(1, sum);
-}
+const playerWatchIds = async (ctx: C) => new Set((await ctx.use.watches[0]?.list({ target: "player" }))?.map(w => w.id));
 
 function rollAttack(ctx: C, bonus: number, ac: number, mode: "normal" | "adv" | "dis" = "normal") {
   const [a, b] = mode === "normal" ? [d(ctx, 20), 0] : [d(ctx, 20), d(ctx, 20)];
@@ -92,37 +86,39 @@ function rollAttack(ctx: C, bonus: number, ac: number, mode: "normal" | "adv" | 
 }
 
 async function playerStats(ctx: C) {
-  const [attrs, carried] = await Promise.all([
-    loadAttrs(ctx),
-    ctx.use.items[0] ? ctx.use.items[0].list(null) : Promise.resolve([]),
-  ]);
+  const [attrs, carried = []] = await Promise.all([loadAttrs(ctx), ctx.use.items[0]?.list(null)]);
   const atkMod = Math.max(...ctx.settings.attackAttrs.map((id) => modOf(attrs, id)));
   const equipped = carried.filter((i) => i.equipped);
   const armor = Math.max(0, ...equipped.map((i) => i.effects?.armor ?? 0));
   const weapons = equipped.filter((i) => Boolean(i.effects?.damage)).sort((a, b) => meanDice(b.effects!.damage!) - meanDice(a.effects!.damage!));
-  const weapon = weapons[0]?.effects?.damage ?? "1d4";
-  return { attrs, atkMod, atkBonus: atkMod + ctx.settings.proficiency, ac: 10 + modOf(attrs, ctx.settings.armorAttr) + armor, weapon, weapons };
+  return { attrs, atkMod, atkBonus: atkMod + ctx.settings.proficiency, ac: 10 + modOf(attrs, ctx.settings.armorAttr) + armor, weapons };
 }
 
 async function lingeringConds(ctx: C): Promise<Condition[]> {
-  const local = await ctx.state.get("conditions");
-  const watchSvc = ctx.use.watches[0];
-  if (!watchSvc) return local;
-  const ids = new Set((await watchSvc.list({})).map((w) => w.id));
+  const [local, ids] = await Promise.all([ctx.state.get("conditions"), playerWatchIds(ctx)]);
   const fromWatch = (["poisoned", "frightened"] as const).filter((c) => ids.has(COMBAT_WATCH[c]));
   return [...new Set([...fromWatch, ...local])];
+}
+
+async function publishCondition(ctx: C, name: keyof typeof COMBAT_WATCH) {
+  const managed = name === "poisoned" && ctx.settings.poison !== "standard";
+  const end = managed ? ctx.settings.poison : "end";
+  await ctx.use.watches[0]!.publish({
+    id: COMBAT_WATCH[name], target: "player", state: ctx.t(`watch_${name}_state`),
+    impact: ctx.t(`watch_${name}_impact`), endWhen: ctx.t(`watch_${name}_${end}`), ...(managed && { managed: true }),
+  });
 }
 
 async function syncLingering(ctx: C, next: Condition[]): Promise<void> {
   const watchSvc = ctx.use.watches[0];
   if (!watchSvc) { await ctx.state.set("conditions", next); return; }
-  const ids = new Set((await watchSvc.list({})).map((w) => w.id));
+  const ids = await playerWatchIds(ctx);
   const fallback: Condition[] = [];
   for (const name of ["poisoned", "frightened"] as const) {
     const id = COMBAT_WATCH[name];
     if (next.includes(name) && !ids.has(id)) {
       try {
-        await watchSvc.publish({ id, target: "player", state: ctx.t(`watch_${name}_state`), impact: ctx.t(`watch_${name}_impact`), endWhen: ctx.t(`watch_${name}_end`) });
+        await publishCondition(ctx, name);
       } catch (err) {
         if (toFailure(err).code === "conflict") fallback.push(name);
         else throw err;
@@ -136,57 +132,59 @@ async function syncLingering(ctx: C, next: Condition[]): Promise<void> {
 }
 
 async function relevantCombatWatches(ctx: C, fight: z.infer<typeof fightSchema>): Promise<WatchRecord[]> {
-  const watchSvc = ctx.use.watches[0];
-  if (!watchSvc) return [];
-  const extra = fight.foes.filter((f) => f.status === "up").map((f) => f.name.trim()).filter((n) => n.length > 0 && n.length <= 80).slice(0, 24);
-  const rel = await watchSvc.list({ scope: "player", ...(extra.length ? { extra } : {}) });
-  const has = (name: Condition) => fight.conditions.some((c) => c.name === name);
-  const owned = (w: WatchRecord) =>
-    (w.id === COMBAT_WATCH.poisoned && has("poisoned")) || (w.id === COMBAT_WATCH.frightened && has("frightened"));
-  return rel.every(owned) ? [] : rel;
+  const extra = fight.foes.filter(f => f.status === "up").map(f => f.name.trim()).filter(n => n && n.length <= 80);
+  const rel = await ctx.use.watches[0]?.list({ scope: "player", extra }) ?? [];
+  return rel.filter(w => w.target !== "player" || !isCombatWatch(w.id));
 }
 
-async function evaluateTactics(ctx: C, stats: Awaited<ReturnType<typeof playerStats>>, fight: z.infer<typeof fightSchema>): Promise<z.infer<typeof tacticsSchema> | undefined> {
+type Stats = Awaited<ReturnType<typeof playerStats>>;
+
+function arsenal(stats: Stats, tactics?: Tactics) {
+  const weapons = stats.weapons.filter(w => !tactics || tactics.weapons.some(v => v.id === w.id && v.choice === "usable"));
+  // A missing verdict must not turn a weapon attack into a free unarmed attack.
+  const unarmed = !tactics || stats.weapons.every(w => tactics.weapons.some(v => v.id === w.id && v.choice === "blocked"));
+  return { weapons, unarmed };
+}
+
+async function evaluateTactics(ctx: C, stats: Stats, fight: z.infer<typeof fightSchema>, mode: "judge" | "prune" = "judge"): Promise<Tactics | undefined> {
   const evaluator = ctx.use.agents[0];
-  if (!evaluator) return undefined;
-  const rel = await relevantCombatWatches(ctx, fight);
-  if (rel.length === 0) return undefined;
-  const lines = rel.map(formatWatchLine);
-  const standing = fight.foes.filter((f) => f.status === "up");
-  const perFoe = standing.length > 1;
-  const edgeChoices = ["normal", "adv", "dis", "blocked"];
-  const questions = [
-    ...(perFoe
-      ? standing.map((f, idx) => ({ id: `f${idx}`, question: clipText(ctx.t("tactics_foe_edge_q", { enemy: clipText(f.name, 80) }), MAX_QUESTION), choices: edgeChoices }))
-      : [{ id: "attack_edge", question: clipText(ctx.t("tactics_edge_q"), MAX_QUESTION), choices: edgeChoices }]),
-    ...stats.weapons.map((w, idx) => ({
-      id: `w${idx}`,
-      question: clipText(ctx.t("tactics_weapon_q", { name: clipText(w.name, 80), about: clipText(w.about || w.slot || "-", 160) }), MAX_QUESTION),
-      choices: ["usable", "blocked"],
-    })),
-  ];
-  const state = { weapons: stats.weapons.map((w) => ({ id: w.id, name: clipText(w.name, 80), about: clipText(w.about, 160), damage: w.effects?.damage })), activeStates: lines };
+  if (!evaluator) return;
+  const records = await relevantCombatWatches(ctx, fight);
+  // Removing a foe can drop foe-specific evidence, but must never reroll a standing restriction.
+  if (!records.length || (mode === "prune" && records.length !== fight.tactics?.sources.length)) return;
+  const lines = records.map(formatWatchLine);
+  const standing = fight.foes.filter(f => f.status === "up");
+  const targets = standing.map((f, i) => ({
+    id: standing.length === 1 ? "attack_edge" : `f${i}`, target: f, prior: fight.tactics?.foes.find(v => v.id === f.id),
+    question: standing.length === 1 ? ctx.t("tactics_edge_q") : ctx.t("tactics_foe_edge_q", { enemy: clipText(f.name, 80) }),
+    choices: ["normal", "adv", "dis", "blocked"],
+  }));
+  const gear = stats.weapons.map((w, i) => ({
+    id: `w${i}`, target: w, prior: fight.tactics?.weapons.find(v => v.id === w.id),
+    question: ctx.t("tactics_weapon_q", { name: clipText(w.name, 80), about: clipText(w.about || w.slot || "-", 160) }),
+    choices: ["usable", "blocked"],
+  }));
+  const questions = [...targets, ...gear].filter(q => mode === "judge" && !q.prior?.choice)
+    .map(({ id, question, choices }) => ({ id, question: clipText(question, MAX_QUESTION), choices }));
+  const state = { foes: standing.map(f => clipText(f.name, 80)), weapons: stats.weapons.map(w => ({ id: w.id, name: clipText(w.name, 80), about: clipText(w.about, 160), damage: w.effects?.damage })), activeStates: lines };
   const verdicts: AgentVerdict[] = [];
   for (let i = 0; i < questions.length; i += MAX_QUESTIONS) {
-    verdicts.push(...(await evaluator.judge({ role: ctx.t("tactics_role"), evidence: { state, context: clipText(lines.join("\n"), MAX_CONTEXT) }, questions: questions.slice(i, i + MAX_QUESTIONS), purpose: "judge" })));
+    verdicts.push(...await evaluator.judge({ role: ctx.t("tactics_role"), evidence: { state, context: clipText(lines.join("\n"), MAX_CONTEXT) }, questions: questions.slice(i, i + MAX_QUESTIONS) }));
   }
-  const byId = new Map(verdicts.map((v) => [v.id, v]));
-  const foeEdges = perFoe ? Object.fromEntries(standing.map((f, idx) => [f.id, parseEdge(byId.get(`f${idx}`)?.choice)])) : undefined;
-  const edgeV = perFoe ? undefined : byId.get("attack_edge");
-  const attackEdge = foeEdges ? (Object.values(foeEdges).every((e) => e === "blocked") ? "blocked" : "normal") : parseEdge(edgeV?.choice);
-  const blockedWeapons = stats.weapons.flatMap((w, idx) => {
-    const v = byId.get(`w${idx}`);
-    return v?.choice === "blocked" ? [{ id: w.id, reason: v.reason || ctx.t("weapon_blocked_default") }] : [];
-  });
-  const edgeNotes = perFoe
-    ? standing.flatMap((f, idx) => { const e = foeEdges![f.id]!, r = byId.get(`f${idx}`)?.reason; return e !== "normal" ? [`${f.name}: ${r || (e === "blocked" ? ctx.t("attack_blocked_default") : e)}`] : []; })
-    : attackEdge !== "normal" ? [edgeV?.reason || (attackEdge === "blocked" ? ctx.t("attack_blocked_default") : "")] : [];
-  const note = [...edgeNotes, ...blockedWeapons.map((b) => `${stats.weapons.find((w) => w.id === b.id)?.name ?? b.id}: ${b.reason}`)].filter(Boolean).join("; ") || undefined;
-  return { blockedWeapons, attackEdge, ...(foeEdges ? { foeEdges } : {}), ...(note ? { note } : {}) };
+  const notes: string[] = [];
+  const decide = ({ id, target, prior, choices }: (typeof targets | typeof gear)[number]) => {
+    const v = prior?.choice ? prior : verdicts.find(v => v.id === id);
+    const choice = v?.choice && choices.includes(v.choice) ? v.choice : null;
+    const reason = v?.reason || (choice === "blocked" ? ctx.t(id.startsWith("w") ? "weapon_blocked_default" : "attack_blocked_default") : "");
+    if (choice !== "normal" && choice !== "usable") notes.push(`${target.name}: ${choice ? reason || choice : ctx.t("pending")}`);
+    return { id: target.id, choice, reason };
+  };
+  return { sources: records.map(w => w.id), foes: targets.map(decide), weapons: gear.map(decide), note: notes.join("; ") };
 }
 
 async function liveFight(ctx: C) {
   const [fight, kept] = await Promise.all([ctx.state.get("fight"), ctx.use.health[0]?.get(null)]);
+  if (fight?.tactics && !fight.tactics.sources) fight.tactics = undefined;
   if (!fight || !kept) return { fight, kept };
   return { fight: { ...fight, hp: Math.max(0, kept.now), maxHp: kept.max }, kept };
 }
@@ -216,32 +214,23 @@ async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", ta
   if (action === "attack" && !target) throw fail("not_found", `No standing enemy ${targetId ?? ""}`);
   if (action === "parley" && !standing().some((f) => f.parley)) throw fail("not_allowed", "None of these enemies will parley");
   const stats = await playerStats(ctx);
-  let attackDamage = stats.weapon;
+  let attackDamage = "1d4";
   if (action === "attack") {
-    const refreshed = fight.tactics === undefined;
-    if (refreshed) fight.tactics = await evaluateTactics(ctx, stats, fight);
-    if (foeEdgeOf(fight.tactics, target!.id) === "blocked") {
-      const msg = fight.tactics?.note || ctx.t("attack_blocked_default");
-      if (!refreshed) throw fail("not_allowed", msg);
+    const explicit = weaponId ? stats.weapons.find(w => same(w.id, weaponId) || same(w.name, weaponId)) : undefined;
+    if (weaponId && !explicit) throw fail("not_found", `Equipped weapon "${weaponId}" not found`);
+    const refreshed = !fight.tactics;
+    fight.tactics ??= await evaluateTactics(ctx, stats, fight);
+    const { weapons, unarmed } = arsenal(stats, fight.tactics);
+    const chosen = explicit ?? weapons[0];
+    if (!allowed(foeEdgeOf(fight.tactics, target!.id)) || (chosen ? !weapons.includes(chosen) : !unarmed)) {
+      if (!refreshed) throw fail("not_allowed", "Attack unavailable");
       await ctx.state.set("fight", fight);
-      await ctx.show({ type: "text", text: { key: "tactics_notice", values: { note: msg } } });
       return null;
     }
-    const blockedSet = new Set(fight.tactics?.blockedWeapons.map((b) => b.id) ?? []);
-    if (weaponId) {
-      const chosen = stats.weapons.find((w) => same(w.id, weaponId) || same(w.name, weaponId));
-      if (!chosen) throw fail("not_found", `Equipped weapon "${weaponId}" not found`);
-      if (blockedSet.has(chosen.id)) throw fail("not_allowed", `Cannot use ${chosen.name} right now`);
-      attackDamage = chosen.effects!.damage!;
-    } else {
-      attackDamage = stats.weapons.find((w) => !blockedSet.has(w.id))?.effects?.damage ?? "1d4";
-    }
+    attackDamage = chosen?.effects?.damage ?? "1d4";
   }
-  const hasCond = (name: z.infer<typeof conditionSchema>) => fight.conditions.some((c) => c.name === name);
-  const setCond = (name: z.infer<typeof conditionSchema>, rounds: number) => {
-    const persists = fight.conditions.some((c) => c.name === name && c.persists);
-    fight.conditions = [...fight.conditions.filter((c) => c.name !== name), { name, rounds, ...(persists ? { persists: true } : {}) }];
-  };
+  const hasCond = (name: Condition) => fight.conditions.some(c => c.name === name);
+  let newPoison = false;
 
   const lines: Text[] = [];
   let outcome: "won" | "downed" | "fled" | "parleyed" | undefined;
@@ -254,7 +243,7 @@ async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", ta
     const roll = rollAttack(ctx, foe.attack, stats.ac, adv === dis ? "normal" : adv ? "adv" : "dis");
     const vals = rollVals(foe.name, foe.attack, stats.ac, roll);
     if (!roll.hit) { lines.push({ key: "foe_miss", values: vals }); return; }
-    const dmg = rollDiceExpr(ctx, foe.damage, roll.crit);
+    const dmg = rollEffect(foe.damage, ctx.random, roll.crit);
     fight.hp = Math.max(0, fight.hp - dmg);
     lines.push({ key: roll.crit ? "foe_crit" : "foe_hit", values: { ...vals, damage: dmg } });
     if (fight.hp === 0) { outcome = "downed"; return; }
@@ -262,7 +251,11 @@ async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", ta
     const bonus = modOf(stats.attrs, foe.onHit.save), nat = d(ctx, 20), total = nat + bonus;
     const saveVals = { save: attrName(stats.attrs, foe.onHit.save), nat, mod: fmtMod(bonus), total, dc: foe.onHit.dc, condition: ctx.t(`cond_${foe.onHit.condition}`) };
     if (total >= foe.onHit.dc) { lines.push({ key: "save_pass", values: saveVals }); return; }
-    setCond(foe.onHit.condition, foe.onHit.condition === "prone" || foe.onHit.condition === "stunned" ? 1 : 2);
+    const name = foe.onHit.condition;
+    if (name === "poisoned") newPoison = true;
+    const persists = (name === "poisoned" && ctx.settings.poison !== "standard") || fight.conditions.some(c => c.name === name && c.persists);
+    const rounds = name === "prone" || name === "stunned" ? 1 : 2;
+    fight.conditions = [...fight.conditions.filter(c => c.name !== name), { name, rounds, persists }];
     lines.push({ key: "save_fail", values: saveVals });
   };
 
@@ -292,14 +285,14 @@ async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", ta
         const vals = rollVals(target.name, stats.atkBonus, target.ac, roll);
         if (!roll.hit) lines.push({ key: "player_miss", values: vals });
         else {
-          const dmg = rollDiceExpr(ctx, attackDamage, roll.crit, stats.atkMod);
+          const dmg = rollEffect(attackDamage, ctx.random, roll.crit, stats.atkMod);
           target.hp = Math.max(0, target.hp - dmg);
           lines.push({ key: roll.crit ? "player_crit" : "player_hit", values: { ...vals, damage: dmg } });
           if (target.hp === 0 || (target.morale !== undefined && target.hp <= target.morale)) {
             target.status = target.hp === 0 ? "down" : "fled";
             lines.push({ key: target.status === "down" ? "foe_down" : "foe_fled", values: { enemy: target.name } });
             if (standing().length === 0) outcome = "won";
-            else fight.tactics = undefined;
+            else if (fight.tactics) fight.tactics = await evaluateTactics(ctx, stats, fight, "prune");
           }
         }
       }
@@ -307,6 +300,7 @@ async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", ta
     if (!outcome) fight.conditions = fight.conditions.map((c) => (!c.persists && (c.name === "poisoned" || c.name === "frightened") ? { ...c, rounds: c.rounds - 1 } : c)).filter((c) => c.persists || c.rounds > 0);
   }
   for (const foe of standing().filter((f) => f.initiative <= fight.playerInit)) if (!outcome && foe.status === "up") foeStrike(foe);
+  if (newPoison && ctx.settings.poison !== "standard") await publishCondition(ctx, "poisoned");
   for (const text of lines) await ctx.show({ type: "text", text });
   if (outcome) { await finish(ctx, fight, Boolean(kept), outcome); return null; }
   fight.round += 1;
@@ -321,71 +315,70 @@ async function canLongRestHere(ctx: C): Promise<boolean> {
   return typeof place === "string" && ctx.settings.restPlaces.some((p) => same(p, place));
 }
 
-async function advanceParts(ctx: C, count: number): Promise<void> {
-  const clock = ctx.use.time[0];
-  if (!clock || count <= 0) return;
-  const now = await clock.now(null);
-  if (now.parts.length === 0) return;
-  const target = Math.max(0, now.parts.findIndex((p) => same(p, now.part))) + count;
-  await clock.skip({ to: now.parts[target % now.parts.length]!, days: Math.floor(target / now.parts.length) });
+async function recovery(ctx: C, kept?: { now: number; max: number } | null) {
+  const watch = ctx.use.watches[0], maxDice = ctx.settings.hitDice;
+  const [saved, conds, auto] = await Promise.all([ctx.state.get("hitDice"), lingeringConds(ctx), watch?.autoReview(null)]);
+  const scoped = auto ? await watch!.list({ scope: "player" }) : [];
+  const dice = saved ?? maxDice;
+  const useful = (kept && kept.now < kept.max) || conds.some(c => c !== "poisoned") || scoped.some(w => !isCombatWatch(w.id) && !w.managed && w.endWhen);
+  const long = useful || dice < maxDice || (conds.includes("poisoned") && ctx.settings.poison !== "untilCured");
+  return { dice, maxDice, conds, short: useful && dice > 0, long, review: scoped.length > 0 };
 }
 
 async function takeRest(ctx: C, kind: "short" | "long"): Promise<null> {
   if (await ctx.state.get("fight")) throw fail("conflict", "Cannot rest during a fight");
   if (ctx.caller === "player") await requireUnlocked(ctx.use.activities);
-  const maxDice = ctx.settings.hitDice, healthSvc = ctx.use.health[0];
-  const [savedDice, kept, conds, scoped] = await Promise.all([ctx.state.get("hitDice"), healthSvc?.get(null), lingeringConds(ctx), ctx.caller === "player" ? restWatches(ctx) : Promise.resolve([] as WatchRecord[])]);
-  const dice = savedDice ?? maxDice, watchRest = hasWatchRest(scoped), hpNow = kept ? Math.max(0, kept.now) : 0;
+  const healthSvc = ctx.use.health[0], kept = await healthSvc?.get(null);
+  const { dice, maxDice, conds, short, long, review } = await recovery(ctx, kept);
+  if (kind === "short" && !dice) throw fail("not_allowed", "No hit dice left; take a long rest");
+  if (!(kind === "short" ? short : long)) throw fail("not_allowed", "Nothing to recover");
   let restContext: string;
   if (kind === "short") {
-    if (dice <= 0) throw fail("not_allowed", "No hit dice left; take a long rest");
-    const cleared = conds.filter((c) => c !== "poisoned");
-    if ((!kept || hpNow >= kept.max) && cleared.length === 0 && !watchRest) throw fail("not_allowed", "Nothing to recover");
-    const roll = rollDiceExpr(ctx, ctx.settings.hitDie, false, modOf(await loadAttrs(ctx), ctx.settings.restAttr));
+    const hpNow = kept ? Math.max(0, kept.now) : 0;
+    const roll = rollEffect(ctx.settings.hitDie, ctx.random, false, modOf(await loadAttrs(ctx), ctx.settings.restAttr));
     const healed = kept ? Math.min(kept.max, hpNow + roll) - hpNow : 0;
     if (kept) await healthSvc!.set({ now: hpNow + healed });
     await ctx.state.set("hitDice", dice - 1);
-    if (cleared.length > 0) await syncLingering(ctx, conds.filter((c) => c === "poisoned"));
-    await advanceParts(ctx, ctx.settings.shortRestParts);
+    if (conds.some(c => c !== "poisoned")) await syncLingering(ctx, conds.filter((c) => c === "poisoned"));
+    if (ctx.settings.shortRestParts) await ctx.use.time[0]?.skip({ parts: ctx.settings.shortRestParts });
     await ctx.show({ type: "text", text: { key: "short_rest", values: { healed, dice: dice - 1, maxDice } } });
     restContext = ctx.t("watch_short_rest", { healed });
   } else {
     if (ctx.caller === "player" && !(await canLongRestHere(ctx))) throw fail("not_allowed", "Cannot take a long rest here");
-    if ((!kept || hpNow >= kept.max) && dice >= maxDice && conds.length === 0 && !watchRest) throw fail("not_allowed", "Nothing to recover");
     const nextDice = Math.min(maxDice, dice + Math.max(1, Math.floor(maxDice / 2)));
     if (kept) await healthSvc!.set({ now: kept.max });
     await ctx.state.set("hitDice", nextDice);
-    if (conds.length > 0) await syncLingering(ctx, []);
+    const keep = conds.filter(c => c === "poisoned" && ctx.settings.poison === "untilCured");
+    if (conds.length > keep.length) await syncLingering(ctx, keep);
     if (ctx.use.time[0]) await ctx.use.time[0].skip({ days: 1 });
-    await ctx.show({ type: "text", text: { key: "long_rest", values: { dice: nextDice, maxDice } } });
+    await ctx.show({ type: "text", text: { key: keep.length ? "long_rest_poisoned" : "long_rest", values: { dice: nextDice, maxDice } } });
     restContext = ctx.t(ctx.use.time[0] ? "watch_long_rest_day" : "watch_long_rest");
   }
-  if (ctx.caller === "player" && ctx.use.watches[0] && scoped.length > 0) await ctx.use.watches[0].review({ context: clipText(restContext, MAX_CONTEXT), auto: true, scope: "player" });
+  if (review) await ctx.use.watches[0]!.review({ context: clipText(restContext, MAX_CONTEXT), auto: true, scope: "player" });
   return null;
 }
 
 /** D&D-style multi-enemy encounter plugin behind combat@1. */
 export default definePlugin({ id: ID, uses, state, settings })
   .provide(combat, {
-    async start(input, ctx) {
+    async start({ enemies, enemy, hp: fallbackHp, attack: fallbackAttack, ...single }, ctx) {
       if (await ctx.state.get("fight")) throw fail("conflict", "A fight is already going on");
-      const rawFoes = input.enemies ?? [{
-        name: input.enemy, ac: input.ac, damage: input.damage, morale: input.morale,
-        initiative: input.initiative, parley: input.parley, onHit: input.onHit,
-      }];
+      const rawFoes: NonNullable<typeof enemies> = enemies ?? [{ name: enemy, ...single }];
       const [attrs, kept, lingering] = await Promise.all([loadAttrs(ctx), ctx.use.health[0]?.get(null), lingeringConds(ctx)]);
       const playerInit = d(ctx, 20) + modOf(attrs, ctx.settings.armorAttr);
       const foes = rawFoes.map((entry, idx) => {
         const preset = ctx.settings.foes.find((f) => same(f.id, entry.name) || same(f.name, entry.name));
-        const hp = entry.hp ?? preset?.hp ?? input.hp;
+        const hp = entry.hp ?? preset?.hp ?? fallbackHp;
         return {
           id: `foe-${idx + 1}`, name: preset?.name ?? entry.name, hp, maxHp: hp,
-          ac: entry.ac ?? preset?.ac ?? 12, attack: entry.attack ?? preset?.attack ?? input.attack,
+          ac: entry.ac ?? preset?.ac ?? 12, attack: entry.attack ?? preset?.attack ?? fallbackAttack,
           damage: entry.damage ?? preset?.damage ?? "1d6", morale: entry.morale ?? preset?.morale,
           initiative: d(ctx, 20) + (entry.initiative ?? preset?.initiative ?? 0),
           parley: entry.parley ?? preset?.parley ?? true, onHit: entry.onHit ?? preset?.onHit, status: "up" as const,
         };
       }).sort((a, b) => b.initiative - a.initiative);
+      if (ctx.settings.poison !== "standard" && !ctx.use.watches[0] && foes.some(f => f.onHit?.condition === "poisoned"))
+        throw fail("unavailable", "Persistent poison requires watch@1");
       await ctx.state.set("fight", {
         round: 1, playerInit, hp: kept?.now ?? PLAYER_HP, maxHp: kept?.max ?? PLAYER_HP,
         foes, conditions: lingering.map((name) => ({ name, rounds: 2, persists: true })),
@@ -397,6 +390,12 @@ export default definePlugin({ id: ID, uses, state, settings })
     flee: (_, ctx) => round(ctx, "flee"),
   })
   .provide(encounter, {
+    async reassess(_, ctx) {
+      const { fight } = await liveFight(ctx);
+      if (!fight || !pending(fight.tactics)) throw fail("not_allowed", "No pending decisions");
+      await ctx.state.set("fight", { ...fight, tactics: await evaluateTactics(ctx, await playerStats(ctx), fight) });
+      return null;
+    },
     parley: (_, ctx) => round(ctx, "parley"),
     rest: ({ kind }, ctx) => takeRest(ctx, kind),
   })
@@ -404,10 +403,15 @@ export default definePlugin({ id: ID, uses, state, settings })
     async changed(ev, ctx) {
       const fight = await ctx.state.get("fight");
       if (!fight) return null;
-      const clearedName = ev.kind !== "published" && ev.kind !== "updated"
-        ? (ev.record.id === COMBAT_WATCH.poisoned ? "poisoned" : ev.record.id === COMBAT_WATCH.frightened ? "frightened" : undefined)
-        : undefined;
-      await ctx.state.set("fight", { ...fight, tactics: undefined, ...(clearedName ? { conditions: fight.conditions.filter((c) => c.name !== clearedName) } : {}) });
+      const { id, target } = ev.record;
+      const active = ev.kind === "published" || ev.kind === "updated";
+      if (!active && target === "player" && isCombatWatch(id)) {
+        const name = id === COMBAT_WATCH.poisoned ? "poisoned" : "frightened";
+        fight.conditions = fight.conditions.filter(c => c.name !== name);
+      } else if (fight.tactics?.sources?.includes(id) || (fight.tactics && active && (await relevantCombatWatches(ctx, fight)).some(w => w.id === id))) {
+        fight.tactics = undefined;
+      } else return null;
+      await ctx.state.set("fight", fight);
       return null;
     },
   })
@@ -442,23 +446,15 @@ export default definePlugin({ id: ID, uses, state, settings })
     async show(_, ctx) {
       const { fight, kept } = await liveFight(ctx);
       if (fight) {
-        const [stats, relWatches] = await Promise.all([playerStats(ctx), relevantCombatWatches(ctx, fight)]);
+        const stats = await playerStats(ctx);
         const standing = fight.foes.filter((f) => f.status === "up");
-        const attackable = standing.filter((f) => foeEdgeOf(fight.tactics, f.id) !== "blocked");
-        const blocked = new Set(fight.tactics?.blockedWeapons.map((b) => b.id) ?? []);
-        const usable = stats.weapons.filter((w) => !blocked.has(w.id));
-        const defaultAttacks = attackable.map((f) => ({
-          label: standing.length > 1 ? ({ key: "attack_target", values: { enemy: f.name } } as Text) : ({ key: "attack" } as Text),
-          call: "combat@1/attack", input: { target: f.id },
-        }));
-        // Hide unverified per-weapon choices while tactics are stale only when an agent evaluator is active to refresh them.
-        const showWeapons = (fight.tactics !== undefined || ctx.use.agents.length === 0 || relWatches.length === 0) && (stats.weapons.length > 1 || blocked.size > 0) && usable.length > 0;
-        const attacks: { label: Text; call: string; input: { target: string; weapon?: string } }[] = showWeapons
-          ? attackable.flatMap((f) => usable.map((w) => ({
-              label: standing.length > 1 ? ({ key: "attack_target_weapon", values: { enemy: f.name, weapon: w.name } } as Text) : ({ key: "attack_weapon", values: { weapon: w.name } } as Text),
-              call: "combat@1/attack", input: { target: f.id, weapon: w.id },
-            })))
-          : defaultAttacks;
+        const { weapons, unarmed } = arsenal(stats, fight.tactics);
+        const showWeapons = stats.weapons.length > 1 && (fight.tactics || !ctx.use.agents.length || !(await relevantCombatWatches(ctx, fight)).length);
+        const choices = showWeapons && weapons.length ? weapons : weapons.length || unarmed ? [undefined] : [];
+        const attacks = standing.filter(f => allowed(foeEdgeOf(fight.tactics, f.id))).flatMap(f => choices.map(w => ({
+          label: { key: `attack${standing.length > 1 ? "_target" : ""}${w ? "_weapon" : ""}`, values: { enemy: f.name, weapon: w?.name ?? "" } },
+          call: "combat@1/attack", input: { target: f.id, ...(w && { weapon: w.id }) },
+        })));
         const rows = [
           { name: { key: "you" }, value: `${fight.hp}/${fight.maxHp} (AC ${stats.ac})`, share: fight.maxHp > 0 ? fight.hp / fight.maxHp : 0 },
           ...(fight.conditions.length > 0 ? [{ name: { key: "conditions" }, value: fmtConds(ctx, fight.conditions.map((c) => c.name)) }] : []),
@@ -467,6 +463,7 @@ export default definePlugin({ id: ID, uses, state, settings })
         ];
         const options = [
           ...attacks,
+          ...(pending(fight.tactics) ? [{ label: { key: "reassess" }, call: "encounter@1/reassess", input: null }] : []),
           { label: { key: "defend" }, call: "combat@1/defend", input: null },
           ...(standing.some((f) => f.parley) ? [{ label: { key: "parley" }, call: "encounter@1/parley", input: null }] : []),
           { label: { key: "flee" }, call: "combat@1/flee", input: null },
@@ -477,17 +474,16 @@ export default definePlugin({ id: ID, uses, state, settings })
         }));
         return [{ place: "focus" as const, block: { type: "card" as const, title: { key: "fight", values: { round: fight.round } }, rows } }, ...choiceBlocks];
       }
-      const [savedDice, conds, scoped] = await Promise.all([ctx.state.get("hitDice"), lingeringConds(ctx), restWatches(ctx)]);
-      const dice = savedDice ?? ctx.settings.hitDice, wounded = Boolean(kept && kept.now < kept.max), watchRest = hasWatchRest(scoped);
-      if (!wounded && dice >= ctx.settings.hitDice && conds.length === 0 && !watchRest) return [];
+      const { dice, conds, short, long } = await recovery(ctx, kept);
+      if (!short && !long && !conds.length) return [];
       const rows: Extract<Block, { type: "card" }>["rows"] = [
         ...(kept ? [{ name: { key: "you" }, value: `${Math.max(0, kept.now)}/${kept.max}`, share: kept.max > 0 ? Math.max(0, kept.now) / kept.max : 0 }] : []),
         { name: { key: "hit_dice" }, value: `${dice}/${ctx.settings.hitDice} (${ctx.settings.hitDie})`, share: dice / ctx.settings.hitDice },
         ...(conds.length > 0 ? [{ name: { key: "conditions" }, value: fmtConds(ctx, conds) }] : []),
       ];
-      const allowLong = await canLongRestHere(ctx);
+      const allowLong = long && await canLongRestHere(ctx);
       const options = [
-        ...(dice > 0 && (wounded || conds.some((c) => c !== "poisoned") || watchRest) ? [{ label: { key: "short_rest_btn" }, call: "encounter@1/rest", input: { kind: "short" } }] : []),
+        ...(short ? [{ label: { key: "short_rest_btn" }, call: "encounter@1/rest", input: { kind: "short" } }] : []),
         ...(allowLong ? [{ label: { key: "long_rest_btn" }, call: "encounter@1/rest", input: { kind: "long" } }] : []),
       ];
       return [

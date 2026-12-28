@@ -59,5 +59,12 @@
   "watch_cleared": "Recovered during rest or combat resolution",
   "watch_short_rest": "The player completed a short rest, recovering {healed} HP.",
   "watch_long_rest": "The player completed a long rest, fully recovering HP.",
-  "watch_long_rest_day": "The player completed a long rest, fully recovering HP and advancing to the next day."
+  "watch_long_rest_day": "The player completed a long rest, fully recovering HP and advancing to the next day.",
+  "reassess": "Retry pending attack rulings",
+  "watch_poisoned_untilCured": "Only an explicit cure removes the poison",
+  "watch_poisoned_untilLongRest": "An explicit cure or a long rest removes the poison",
+  "long_rest_poisoned": "Long rest: HP fully restored. You are still poisoned ({dice}/{maxDice} hit dice).",
+  "pending": "pending",
+  "encounter@1/rest": "Apply a completed short or long rest before any later check or fight. Recovery and time passage follow the world's rules. Do not skip the same time again.",
+  "settings.poison": "Poison duration"
 }

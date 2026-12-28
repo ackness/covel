@@ -25,11 +25,11 @@ Covel ships **35 official plugins**: 25 game plugins (selectable in `world.json`
 | `official.relations` | `relations@1`, `facts@1`, `view@1` | `entities[]`, `relations[]` | [Items, Lore & Relations](../mechanics/world-systems.md) |
 | `official.checks` | `check@1`, `facts@1`, `view@1` | `system`, `kinds[]`, `costs[]`, `harder[]` | [Checks & Combat](../mechanics/checks-and-combat.md) |
 | `official.combat` | `combat@1`, `main@1`, `activity@1`, `view@1` | *(none)* | [Checks & Combat](../mechanics/checks-and-combat.md) |
-| `official.combat-dnd` | `combat@1`, `encounter@1`, `signals@1`, `facts@1`, `main@1`, `activity@1`, `view@1` | `foes[]`, `attackAttrs[]`, `armorAttr`, `restAttr`, `parleyAttr`, `hitDie`, `hitDice`, `proficiency`, `downed`, `shortRestParts`, `restPlaces[]` | [Checks & Combat](../mechanics/checks-and-combat.md) |
-| `official.scene` | `scene@1`, `values@1`, `facts@1`, `view@1` | `places[]`, `cast[]`, `times[]`, `start` | [Scene, Music & Media](../mechanics/stage-and-media.md) |
+| `official.combat-dnd` | `combat@1`, `encounter@1`, `signals@1`, `facts@1`, `main@1`, `activity@1`, `view@1` | `foes[]`, `attackAttrs[]`, `armorAttr`, `restAttr`, `parleyAttr`, `hitDie`, `hitDice`, `proficiency`, `downed`, `shortRestParts`, `restPlaces[]`, `poison` | [Checks & Combat](../mechanics/checks-and-combat.md) |
+| `official.scene` | `scene@1`, `signals@1`, `values@1`, `facts@1`, `view@1` | `places[]`, `cast[]`, `times[]`, `start` | [Scene, Music & Media](../mechanics/stage-and-media.md) |
 | `official.music` | `music@1`, `facts@1`, `view@1` | `tracks[]` | [Scene, Music & Media](../mechanics/stage-and-media.md) |
 | `official.agent` | `agent@1` | *(none)* | [Agents & Actors](../mechanics/agents-and-actors.md) |
-| `official.watch` | `watch@1`, `after@1`, `facts@1`, `view@1` | `initial[]`, `autoReview`, `maxActive` | [Agents & Actors](../mechanics/agents-and-actors.md) |
+| `official.watch` | `watch@1`, `changes@1`, `review@1`, `after@1`, `facts@1`, `view@1` | `initial[]`, `autoReview`, `maxActive` | [Agents & Actors](../mechanics/agents-and-actors.md) |
 | `official.actors` | `signals@1`, `after@1` | `enabled`, `maxPerTurn`, `actors[]` | [Agents & Actors](../mechanics/agents-and-actors.md) |
 
 ## Host & Studio plugins (10)
@@ -72,8 +72,8 @@ Direct readers only (the narrator may repeat what it learns; players can always 
 | `official.relations` | Visible entities & SVG graph/list | Visible ties in latest message | Visible entities/ties, `set`/`remove` |
 | `official.journal` | Core memory notes (grouped by `blocks` or topic) | Core memory notes in newest message | Blocks, free notes, topics, IDs |
 | `official.checks` | Roll, modifiers, `harder` reason, active-state edge, result, cost | Dice/crit rules, penalties, active-state note, outcome, cost | `attempt` tool & check kinds |
-| `official.combat` / `combat-dnd` | Enemy, round, AC, HP, conditions, rests | Outcome, lingering conditions, downed rule | Preset foes, `start`, `rest` |
-| `official.watch` | Public active ongoing-state cards | Active states (`watch/<id>`) | Active list, `publish` (`resolve` only when `agent`/`autoReview` off) |
+| `official.combat` / `combat-dnd` | Enemy, round, AC, HP, conditions, available weapons, pending rulings, rests | Outcome, lingering conditions, downed rule | Preset foes, `start`, `rest` |
+| `official.watch` | Public states, deadlines and physical absences | Active states (`watch/<id>`) | Active list, `publish` (`resolve` only when `agent`/`autoReview` off) |
 | `official.actors` | Merchant offers & validated domain actions | Updates written via domain contracts | *(runs autonomously in `after@1`)* |
 
 ## Contracts index

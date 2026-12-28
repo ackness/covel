@@ -35,6 +35,78 @@ async function currentScene(game: Game): Promise<SceneState> {
   return res.value as SceneState;
 }
 
+test("absence belongs to an active watch and excludes only that character at the named places", async () => {
+  const h = await createPluginHarness({
+    "official.scene": sceneSettings,
+    "official.watch": { autoReview: false },
+  }, { plugins: ["official.narrator", "official.bookkeeper", "official.scene", "official.time", "official.watch"] });
+  const present = async (g = h.game) => (await currentScene(g)).present.map(p => p.id);
+  const enter = { name: "scene@1/cast", input: { enter: ["Mio"] } };
+  await h.turn("Read notice", "Mio takes leave.", { name: "watch@1/publish", input: {
+    id: "leave", target: "mio", state: "Home on leave", absentFrom: ["classroom"], expiresAt: { elapsed: 3 },
+  } });
+  assert.deepEqual(await present(), []);
+  assert.ok((await h.game.call("scene@1/move", { place: "library", present: ["mio"] })).ok);
+  assert.deepEqual(await present(), ["mio"]);
+  assert.ok((await h.game.call("scene@1/move", { place: "Homeroom", present: ["Mio", "rin"] })).ok);
+  assert.deepEqual(await present(), ["rin"]);
+  await h.turn("Look", "Rin waves.", enter);
+  assert.ok(h.asked.some(r => r.last.includes("[refused]")));
+  assert.deepEqual(await present(), ["rin"]);
+  const save = await h.roundTrip();
+  await h.turn("Wait", "The leave has ended.");
+  assert.deepEqual(await present(), ["rin"], "expiry does not force the absent person back");
+  await h.turn("Knock", "Mio arrives.", enter);
+  assert.deepEqual(await present(), ["rin", "mio"]);
+  assert.deepEqual(await present(save), ["rin"]);
+});
+
+test("initial and overlapping absences use exact cast ids and never force a return on early release", async () => {
+  const h = await createPluginHarness({
+    "official.scene": {
+      ...sceneSettings, cast: [{ id: "mio", name: "Mio" }, { id: "other", name: "Mio" }],
+      start: { place: "classroom", present: ["mio", "other"] },
+    },
+    "official.watch": { autoReview: false, initial: [
+      { id: "leave", target: "mio", state: "On leave", absentFrom: ["classroom"], expiresAt: { turn: 8 } },
+      { id: "ban", target: "mio", state: "Suspended", absentFrom: ["classroom"] },
+    ] },
+  }, { plugins: ["official.narrator", "official.bookkeeper", "official.scene", "official.watch"] });
+  const present = async () => (await currentScene(h.game)).present.map(p => p.id);
+  const enter = { name: "scene@1/cast", input: { enter: ["mio"] } };
+  assert.deepEqual(await present(), ["other"]);
+  await h.turn("End leave", "Mio's leave ends.", { name: "watch@1/resolve", input: { id: "leave" } }, enter);
+  assert.deepEqual(await present(), ["other"], "the separate suspension still applies");
+  await h.turn("Appeal", "Mio can attend class again.", {
+    name: "watch@1/publish", input: { id: "ban", target: "mio", state: "On probation", absentFrom: [] },
+  });
+  assert.deepEqual(await present(), ["other"]);
+  await h.turn("Welcome Mio", "Mio returns.", enter);
+  assert.deepEqual(await present(), ["other", "mio"]);
+});
+
+test("a character can enter after a time skip ends leave in the same passage", async () => {
+  const h = await createPluginHarness({
+    "official.scene": sceneSettings,
+    "official.watch": { initial: [{ target: "mio", state: "Away", absentFrom: ["classroom"], expiresAt: { elapsed: 1 } }] },
+  }, { plugins: ["official.narrator", "official.bookkeeper", "official.scene", "official.watch", "official.time"] });
+  assert.deepEqual((await currentScene(h.game)).present, []);
+  await h.turn("Wait", "Mio returns to class.", { name: "time@1/skip", input: { parts: 1 } }, { name: "scene@1/cast", input: { enter: ["mio"] } });
+  assert.deepEqual((await currentScene(h.game)).present.map(p => p.id), ["mio"]);
+});
+
+test("a mid-game absence followed directly by a long rest cannot silently restore the old cast", async () => {
+  const h = await createPluginHarness({
+    "official.scene": sceneSettings,
+    "official.sheet": { values: [{ id: "hp", name: "HP", start: 5, min: 0, max: 10, health: true, rule: "Health" }] },
+  }, { plugins: ["official.narrator", "official.scene", "official.sheet", "official.time", "official.watch", "official.combat-dnd"] });
+  const absence = { id: "leave", target: "mio", state: "At home", absentFrom: ["classroom"], expiresAt: { elapsed: 1 } };
+  assert.ok((await h.game.call("kernel@1/change", { add: { "official.watch": { initial: [absence] } } })).ok);
+  assert.deepEqual((await currentScene(h.game)).present, []);
+  assert.ok((await h.game.call("encounter@1/rest", { kind: "long" })).ok);
+  assert.deepEqual((await currentScene(h.game)).present, []);
+});
+
 test("scene tracks time-of-day backdrops, view@1 card order, bilingual parts, custom rules, and no-clock fallback", async () => {
   const h = await createPluginHarness(
     { "official.narrator": { world: "Spring term." }, "official.scene": sceneSettings, "official.plot": { points: [] } },

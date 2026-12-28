@@ -119,12 +119,14 @@ export default definePlugin({ id: "official.time", uses, state, settings })
     values: async (_, ctx) => snapshot(ctx, await ctx.state.get("elapsed")),
   })
   .provide(time, {
-    async skip({ to, days }, ctx) {
-      if (days === 0 && to === undefined) throw fail("invalid_input", "Give days or a part of the day to skip to");
+    async skip({ to, days: requested, parts: count }, ctx) {
+      if (count && (requested !== undefined || to)) throw fail("invalid_input", "Give parts alone or a destination");
+      const days = requested ?? 0;
+      if (!count && !days && !to) throw fail("invalid_input", "Give days or a part of the day to skip to");
       const parts = partsOf(ctx);
       const elapsed = await ctx.state.get("elapsed");
       const { partIndex } = at(ctx, elapsed);
-      let delta = days * parts.length;
+      let delta = count ?? days * parts.length;
       if (to !== undefined) {
         const target = parts.findIndex((p) => p === to || p.toLowerCase() === to.toLowerCase());
         if (target < 0) throw fail("invalid_input", `Unknown part "${to}"; expected one of: ${parts.join(", ")}`);

@@ -136,17 +136,35 @@ Both plugins implement `combat@1`, so worlds pick one (never both):
 }
 ```
 
-- **Derived combat stats**: player AC = `10 + armorAttr mod + best equipped armor` (from `official.items`), attack bonus = `best attackAttrs mod + proficiency`, weapon dice = best equipped `effects.damage` (or `1d4` unarmed). Missing `official.character` or `official.items` degrades cleanly.
+- **Derived combat stats**: player AC = `10 + armorAttr mod + best equipped armor` (from `official.items`), attack bonus = `best attackAttrs mod + proficiency`, weapon dice = best usable equipped `effects.damage` (or `1d4` unarmed). Missing `official.character` or `official.items` degrades cleanly.
 - **Conditions & crits**: `prone` grants foes advantage until you stand up; `poisoned` / `frightened` impose disadvantage on your attacks; `stunned` skips one action. Natural 20 doubles weapon dice, natural 1 always misses, and **Defend** imposes disadvantage on foe attacks.
 - **Morale & parley**: living foes with `morale` flee at or below that HP. When any standing foe allows `parley: true`, `encounter@1/parley` resolves in initiative order against DC 12 (DC 10 once any foe is wounded or down).
-- **Rests (`encounter@1/rest`)**: the Recovery panel stays hidden at full HP, full hit dice, and no lingering conditions. **Short rest** spends one hit die (`hitDie + restAttr mod`), clears non-poison conditions, and advances `shortRestParts` (`0..4`) clock parts. **Long rest** restores full HP, recovers half max hit dice (min 1), clears all conditions (including poison), and advances 1 day via `time@1/skip`. If `restPlaces[]` is set, player-initiated long rests require matching scene `place`, while the bookkeeper can still grant camp rests.
+- **Attack rulings.** With `official.agent` and relevant watches, the encounter checks each foe and equipped weapon. A blocked weapon remains equipped. If the model is offline or uncertain, the affected target or weapon stays pending and unavailable. Automatic attacks use the best confirmed weapon and never fall back to unarmed damage just because a ruling is missing. Use `encounter@1/reassess` to retry only pending decisions without rolling dice or spending a round. Defending and fleeing remain available.
+- **Rest.** Players and the bookkeeper can call `encounter@1/rest` outside combat when there is something to recover. A short rest spends one hit die (`hitDie` plus the `restAttr` modifier), clears lingering fear and advances `shortRestParts` (0 to 4) if configured. A long rest restores full HP and half the maximum hit dice (at least one), clears fear and advances one day with `official.time`. `restPlaces` restricts player-initiated long rests. The bookkeeper can grant a narrative camp rest elsewhere.
+
+### Poison and antidotes
+
+The default `poison: "standard"` uses the existing two-round combat rule for new poison. Poison still active at the end of combat can linger until a cure or long rest. For poison that must persist from the first failed save, enable `official.watch` and set `poison` in `settings` as follows.
+
+```json
+{
+  "official.combat-dnd": { "poison": "untilCured" },
+  "official.items": {
+    "start": [
+      { "id": "antidote", "name": "Antidote", "effects": { "clears": ["combat-poisoned"] } }
+    ]
+  }
+}
+```
+
+With `untilCured`, only an explicit cure ends the poison. With `untilLongRest`, a long rest also works. Both modes publish a gameplay-managed `combat-poisoned` watch on a failed `onHit` poison save. It survives fleeing, saving, re-entering combat and disabling the combat plugin. The narrator and `official.checks` read the same record. Attack disadvantage is automatic. For noncombat checks, `official.agent` judges whether poison matters when the check system supports advantage and disadvantage. A narrated claim of recovery cannot clear this record.
 
 ## Deep dive: modifier, watch & lock composition
 
 Three contracts coordinate checks and combat without coupling plugins together:
 
 - **`modifiers@1/forCheck`**: aggregates bonuses from `official.character` (attribute scores), `official.items` (equipped `effects.check`), and `official.sheet` (low-affinity difficulty shifts).
-- **`watch@1` + `agent@1`**: at `combat-dnd` `takeOver`, it queries `watch@1/list({ scope: "player", extra: foeNames })` once to assess usable equipped weapons (`combat@1/attack` optional `weapon`) and per-foe advantage/disadvantage/blocked status, cached until `signals@1/changed` invalidates it. Lingering `poisoned`/`frightened` persist into `official.watch` when active. `official.checks` similarly queries scoped watches on `check@1/attempt` when edge is enabled.
+- At `takeOver`, `combat-dnd` calls `watch@1/list({ scope: "player", extra: foeNames })` and uses `agent@1` rulings to restrict attack targets and the optional `weapon` in `combat@1/attack`. Relevant `signals@1/changed` events invalidate these rulings. `official.checks` also queries scoped watches on `check@1/attempt` when `edge` is enabled.
 - **`activity@1`**: active character setup, multi-opening selection, and combat hold an exclusive lock that blocks side actions like `items@1/buy`, `items@1/drop`, `plot@1/choose`, and `sheet@1/set` until finished.
 
 See [`worlds/lantern-barrow/`](../../worlds/lantern-barrow/world.json) and [`worlds/last-train/`](../../worlds/last-train/world.json) for complete working examples.

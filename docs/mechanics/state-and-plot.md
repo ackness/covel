@@ -186,6 +186,7 @@ Include `official.time` whenever a story tracks dates or parts of the day. With 
 ```
 
 - **Automatic pacing**: advances one part every `turnsPerPart` (`1..20`, default `1`) player turns inside `after@1` (after plot evaluation when ordered `official.plot` → `official.time`). The bookkeeper can also call `time@1/skip` when the narrative explicitly sleeps or skips days.
+- Use `time@1/skip({ parts: 3 })` for an exact number of clock parts, even across midnight. Supply `parts` alone, from 1 to 1000. A skip replaces the ordinary tick for that passage and resets the `turnsPerPart` count. The world defines the granularity. For a half-hour dose, a clock with 48 half-hour parts per day can express it as one part.
 - **Reading time**: players and plugins read `time@1/now` (returns `{ day, part, days, elapsed, year?, month?, weekday?, era?, formatted, parts, rule? }`) or type `/time` in the CLI.
 - **Exposed values**: `day`, `part`, `days` (whole days elapsed), `elapsed` (parts elapsed), plus `weekday`, `month`, and `year` when declared. All work directly in `official.plot` `if` and `deadline.if`.
 - **Translations**: keep `months[].days`, `start`, `day`, `month`, `year`, and `weekday` identical across languages while translating `era`, `months[].name`, `weekdays`, `parts`, and `rule`.

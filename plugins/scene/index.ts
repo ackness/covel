@@ -5,6 +5,7 @@ import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { scene, type PresentPerson, type SceneState } from "#contracts/scene";
 import { readValues, values } from "#contracts/values";
+import { signals, watch } from "#contracts/watch";
 
 const uniqueIds = (items: { id: string }[]) => new Set(items.map((i) => i.id.toLowerCase())).size === items.length;
 const nonEmpty = z.string().trim().min(1);
@@ -51,7 +52,7 @@ const settings = z.strictObject({
 
 type PlaceDef = z.infer<typeof placeSchema>;
 type Stored = { place: string | null; present: string[]; expressions: Record<string, string>; mood: string | null; timeOfDay: string | null };
-const uses = { providers: every(values), listeners: every(changes), activities: every(activity) };
+const uses = { providers: every(values), listeners: every(changes), activities: every(activity), watches: every(watch) };
 const placeMediaSchema = z.object({ backdrop: z.string().optional(), foreground: z.string().nullable().optional() });
 const castMediaSchema = z.object({ image: z.string().optional(), expressions: z.record(z.string(), z.string()).default({}) });
 const state = {
@@ -110,8 +111,29 @@ function resolvePlaceMedia(ctx: C, place: PlaceDef | undefined, timeOfDay: strin
   return finish();
 }
 
-async function resolveScene(ctx: C): Promise<{ state: SceneState; placeDef?: PlaceDef; fromClock: boolean }> {
-  const [stored, placeMedia, castMedia] = await Promise.all([readStored(ctx), ctx.state.get("placeMedia"), ctx.state.get("castMedia")]);
+// Match canonical ids only. A shared alias or an absence elsewhere cannot exclude another actor.
+async function available(ctx: C, place: string | null, people: string[]) {
+  if (!place || !people.length || !ctx.use.watches[0]) return people;
+  const active = await ctx.use.watches[0].list({});
+  return people.filter(id => !active.some(w => w.target === id && w.absentFrom?.includes(place)));
+}
+
+function withCast(before: Stored, present: string[]) {
+  const expressions = Object.fromEntries(Object.entries(before.expressions).filter(([id]) => present.includes(id)));
+  return { ...before, present, expressions };
+}
+
+async function currentCast(ctx: C, persist: boolean) {
+  const before = await readStored(ctx);
+  const present = await available(ctx, before.place, before.present);
+  if (present.length === before.present.length) return before;
+  const next = withCast(before, present);
+  if (persist) await commitState(ctx, before, next);
+  return next;
+}
+
+async function resolveScene(ctx: C, persist = false): Promise<{ state: SceneState; placeDef?: PlaceDef; fromClock: boolean }> {
+  const [stored, placeMedia, castMedia] = await Promise.all([currentCast(ctx, persist), ctx.state.get("placeMedia"), ctx.state.get("castMedia")]);
   const rawPart = (await readValues(ctx.use.providers)).get("part");
   const part = typeof rawPart === "string" ? rawPart : null;
   const timeOfDay = part ?? stored.timeOfDay;
@@ -183,6 +205,15 @@ const sceneCard = (title: string, image: string | undefined, text: string | unde
 
 /** Tracks the current scene, time-of-day backdrop, mood and characters present for stage-capable clients. */
 export default definePlugin({ id: "official.scene", uses, state, settings })
+  .provide(signals, {
+    async changed({ record }, ctx) {
+      if (!record.absentFrom) return null;
+      // An absence added to a running game may expire before the next narrated scene.
+      const before = await readStored(ctx);
+      if (!before.place || !record.absentFrom.includes(before.place) || !before.present.includes(record.target)) return null;
+      return commitState(ctx, before, withCast(before, before.present.filter(id => id !== record.target)));
+    },
+  })
   .provide(values, {
     async values(_, ctx): Promise<Record<string, number | string>> {
       const stored = await readStored(ctx);
@@ -201,30 +232,30 @@ export default definePlugin({ id: "official.scene", uses, state, settings })
       const nextPlace = found?.id ?? place;
       const moved = nextPlace !== before.place;
       const nextPresent = present !== undefined ? [...new Set(present.map((item) => resolvePersonId(ctx, item)))] : moved ? [] : [...before.present];
-      const nextExpressions = Object.fromEntries(Object.entries(before.expressions).filter(([id]) => nextPresent.includes(id)));
+      const cast = withCast(before, await available(ctx, nextPlace, nextPresent));
       const nextMood = mood !== undefined ? (mood || null) : moved && found?.mood ? found.mood : before.mood;
-      return commitState(ctx, before, { place: nextPlace, present: nextPresent, expressions: nextExpressions, mood: nextMood, timeOfDay: timeOfDay ?? before.timeOfDay });
+      return commitState(ctx, before, { ...cast, place: nextPlace, mood: nextMood, timeOfDay: timeOfDay ?? before.timeOfDay });
     },
     async cast({ enter, leave, expressions, mood }, ctx) {
       const before = await readStored(ctx);
-      const present = [...before.present];
-      for (const item of enter) { const id = resolvePersonId(ctx, item); if (!present.includes(id)) present.push(id); }
+      const entering = enter.map(item => resolvePersonId(ctx, item));
+      const present = await available(ctx, before.place, [...new Set([...before.present, ...entering])]);
+      if (entering.some(id => !present.includes(id))) throw fail("not_allowed", "An ongoing absence prevents entering this place");
       const leaving = new Set(leave.map((item) => resolvePersonId(ctx, item)));
-      const nextPresent = present.filter((id) => !leaving.has(id));
-      const nextExpressions = Object.fromEntries(Object.entries(before.expressions).filter(([id]) => nextPresent.includes(id)));
+      const next = withCast(before, present.filter(id => !leaving.has(id)));
       for (const [who, expr] of Object.entries(expressions)) {
         const id = resolvePersonId(ctx, who);
-        if (!nextPresent.includes(id)) throw fail("invalid_input", `${id} is not present in the scene`);
-        if (!expr) { delete nextExpressions[id]; continue; }
+        if (!next.present.includes(id)) throw fail("invalid_input", `${id} is not present in the scene`);
+        if (!expr) { delete next.expressions[id]; continue; }
         const def = ctx.settings.cast.find((p) => p.id === id);
         if (def?.expressions.length) {
           const low = expr.toLowerCase();
           const found = def.expressions.find((e) => e.id.toLowerCase() === low) ?? def.expressions.find((e) => e.name?.toLowerCase() === low);
           if (!found) throw fail("invalid_input", `Unknown expression "${expr}" for ${id}; expected one of: ${def.expressions.map((e) => e.id).join(", ")}`);
-          nextExpressions[id] = found.id;
-        } else nextExpressions[id] = expr;
+          next.expressions[id] = found.id;
+        } else next.expressions[id] = expr;
       }
-      return commitState(ctx, before, { ...before, present: nextPresent, expressions: nextExpressions, mood: mood !== undefined ? (mood || null) : before.mood });
+      return commitState(ctx, before, { ...next, mood: mood !== undefined ? (mood || null) : before.mood });
     },
     async setMedia({ place, backdrop, foreground, person, expression, portrait }, ctx) {
       if (place && (backdrop || foreground !== undefined)) {
@@ -248,7 +279,7 @@ export default definePlugin({ id: "official.scene", uses, state, settings })
   })
   .provide(facts, {
     async tell(_, ctx): Promise<Record<string, string>> {
-      const { state: curr, fromClock } = await resolveScene(ctx);
+      const { state: curr, fromClock } = await resolveScene(ctx, true);
       if (!curr.place && !curr.present.length && !curr.mood) return {};
       return { "scene/current": summarize(ctx, curr, false, !fromClock) };
     },
