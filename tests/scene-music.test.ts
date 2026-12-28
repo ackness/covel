@@ -85,6 +85,16 @@ test("initial and overlapping absences use exact cast ids and never force a retu
   assert.deepEqual(await present(), ["other", "mio"]);
 });
 
+test("a character can enter after a time skip ends leave in the same passage", async () => {
+  const h = await createPluginHarness({
+    "official.scene": sceneSettings,
+    "official.watch": { initial: [{ target: "mio", state: "Away", absentFrom: ["classroom"], expiresAt: { elapsed: 1 } }] },
+  }, { plugins: ["official.narrator", "official.bookkeeper", "official.scene", "official.watch", "official.time"] });
+  assert.deepEqual((await currentScene(h.game)).present, []);
+  await h.turn("Wait", "Mio returns to class.", { name: "time@1/skip", input: { parts: 1 } }, { name: "scene@1/cast", input: { enter: ["mio"] } });
+  assert.deepEqual((await currentScene(h.game)).present.map(p => p.id), ["mio"]);
+});
+
 test("a mid-game absence followed directly by a long rest cannot silently restore the old cast", async () => {
   const h = await createPluginHarness({
     "official.scene": sceneSettings,

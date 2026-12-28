@@ -349,36 +349,75 @@ test("watch deadlines follow world parts and player passages across skips, undo 
   assert.equal((await h.game.call("agent-probe@1/publish", { target: "mio", state: "Late", expiresAt: { elapsed: 1 } })).ok, false);
 });
 
-test("a last-turn extension must be verified before an elapsed deadline can be moved", async () => {
-  for (const accept of [true, false]) {
+test("a last-turn extension must be verified even when the clock advances before publication", async () => {
+  for (const skipFirst of [true, false]) for (const accept of [true, false]) {
     const events: string[] = [];
     const listener = definePlugin({ id: "test.leave", scope: "host" }).provide(signals, {
       async changed(ev) { events.push(ev.kind); return null; },
     });
     const h = await createPluginHarness({
-      "official.watch": { initial: [{ id: "leave", target: "mio", state: "At home", expiresAt: { elapsed: 1 }, absentFrom: ["school"] }] },
+      "official.watch": { initial: [{ id: "leave", target: "mio", state: "At home", impact: "Absent", expiresAt: { elapsed: 1 }, absentFrom: ["school"] }] },
+      "official.scene": { places: [{ id: "school", name: "School" }], cast: [{ id: "mio", name: "Mio" }] },
     }, {
-      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch"],
+      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.scene"],
       extraPlugins: [listener],
       onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
         ? verdictReply([{ id: "leave", choice: accept ? "update" : "keep", reason: "Checked the notice" }]) : undefined,
     });
-    await h.turn("Extend leave", accept ? "Mio has another day off." : "Request denied.", {
-      name: "watch@1/publish", input: { id: "leave", target: "mio", state: "At home", expiresAt: { elapsed: 5 } },
-    });
-    const request = h.asked.find(r => r.last.includes("[proposed_updates]"))!.last;
+    const [original] = await listWatches(h.game);
+    const skip = { name: "time@1/skip", input: { parts: 1 } };
+    const extend = { name: "watch@1/publish", input: { id: "leave", target: "mio", state: "At home", expiresAt: { elapsed: 5 } } };
+    const move = { name: "scene@1/move", input: { place: "school", present: ["mio"] } };
+    await h.turn("Extend leave", accept ? "Mio has another day off." : "Request denied.", ...(skipFirst ? [skip, extend, move] : [extend]));
+    const reviews = h.asked.filter(r => r.last.includes("[proposed_updates]"));
+    assert.equal(reviews.length, 1, "the same id always requires verification");
+    const request = reviews[0]!.last;
     const [current, proposal] = request.split("[untrusted_input]");
     assert.match(current!, /"expiresAt":\{"elapsed":1\}/);
     assert.match(current!, /"absentFrom":\["school"\]/);
     assert.match(proposal!, /"expiresAt":\{"elapsed":5\}/);
-    assert.deepEqual(events, [accept ? "updated" : "expired"]);
+    const expected = skipFirst && accept ? ["expired", "updated"] : [accept ? "updated" : "expired"];
+    assert.deepEqual(events, expected);
     const [active] = await listWatches(h.game);
+    if (!skipFirst) assert.ok((await h.game.call(move.name, move.input)).ok);
+    const scene = await h.game.call("scene@1/current", null);
+    assert.ok(scene.ok);
+    assert.equal((scene.value as { present: unknown[] }).present.length, accept ? 0 : 1);
     if (!accept) { assert.equal(active, undefined); continue; }
-    assert.deepEqual(active?.expiresAt, { elapsed: 5 });
-    assert.deepEqual(active?.absentFrom, ["school"]);
+    assert.deepEqual(active, { ...original, expiresAt: { elapsed: 5 } });
     await h.turn("Wait", "One day later.", { name: "time@1/skip", input: { parts: 4 } });
-    assert.deepEqual(events, ["updated", "expired"]);
+    assert.deepEqual(events, [...expected, "expired"]);
     assert.deepEqual(await listWatches(h.game), []);
+  }
+});
+
+test("a skipped deadline affects a later check only when its extension is verified, in either tool order", async () => {
+  for (const skipFirst of [false, true]) for (const choice of ["keep", null, "update"]) {
+    const calls: string[] = [];
+    const h = await createPluginHarness({
+      "official.watch": { initial: [{ id: "venom", target: "player", state: "Poisoned", expiresAt: { elapsed: 2 } }] },
+    }, {
+      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.checks"],
+      randoms: faces(20, 15, 2),
+      onModel: ({ messages, tools }) => {
+        if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
+        const prompt = messages.at(-1)!.text;
+        if (prompt.includes('"id":"check_edge"')) {
+          calls.push("check");
+          return verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Venom" }]);
+        }
+        calls.push("verify");
+        return verdictReply([{ id: "venom", choice, reason: "Checked the passage" }]);
+      },
+    });
+    const skip = { name: "time@1/skip", input: { parts: 3 } };
+    const extend = { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Poisoned", expiresAt: { elapsed: 5 } } };
+    const accepted = choice === "update";
+    await h.turn("I am still poisoned", accepted ? "The poison lasts longer." : "Three parts pass.",
+      ...(skipFirst ? [skip, extend] : [extend, skip]), { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
+    assert.deepEqual(calls, accepted ? ["verify", "check"] : ["verify"]);
+    assert.deepEqual(h.queue, accepted ? [] : faces(20, 2));
+    assert.deepEqual((await listWatches(h.game)).map(w => w.expiresAt), accepted ? [{ elapsed: 5 }] : []);
   }
 });
 

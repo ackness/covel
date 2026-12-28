@@ -6,6 +6,7 @@ import { changes } from "#contracts/changes";
 import { persona } from "#contracts/character";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
+import { review } from "#contracts/review";
 import { scene } from "#contracts/scene";
 import { sheet } from "#contracts/sheet";
 import { time } from "#contracts/time";
@@ -52,6 +53,7 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 const dispatching = new WeakSet<AbortSignal>();
 const touchedInStep = new WeakMap<AbortSignal, Set<string>>();
 const pendingUpdates = new WeakMap<AbortSignal, Map<string, WatchRecord>>();
+const passages = new WeakMap<AbortSignal, ReturnType<typeof passageEvidence>>();
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const optStr = (v?: string) => (v && v.trim() ? v.trim() : undefined);
@@ -80,7 +82,15 @@ function initialId(index: number, raw?: string): string {
   return raw ?? `init-${index + 1}`;
 }
 
-async function records(ctx: C, settle = false) {
+function passageEvidence({ before, news, story }: z.infer<typeof review.methods.review.input>) {
+  const input = news.startsWith("[player]") ? news.slice("[player]".length).trim() : undefined;
+  const context = [
+    before && `[before]\n${before}`, !input && news, story && `[narrator]\n${story}`,
+  ].filter(Boolean).join("\n\n");
+  return { context, ...(input && { input }), expired: new Map<string, WatchRecord>(), verified: 0 };
+}
+
+async function records(ctx: C, settle = false, reviewing?: ReadonlyMap<string, WatchRecord>) {
   const [count, map] = await Promise.all([ctx.state.get("seededCount"), ctx.state.get("items")]);
   const { initial } = ctx.settings;
   if (count < initial.length) {
@@ -98,10 +108,13 @@ async function records(ctx: C, settle = false) {
   if (timed.length) {
     const due = await deadlineCheck(ctx);
     for (const r of timed) {
-      // Only a proposal that would still be active can defer expiry until after@1.
-      const proposed = pendingUpdates.get(ctx.signal)?.get(r.id);
+      // Only the verifier may see a due original with a proposed future deadline.
+      const proposed = reviewing?.get(r.id);
       if (!due(r) || (proposed && !due(proposed))) continue;
-      if (settle) await end(ctx, r, "expired");
+      if (settle) {
+        await end(ctx, r, "expired");
+        passages.get(ctx.signal)?.expired.set(r.id, r);
+      }
       delete map[r.id];
     }
   }
@@ -113,7 +126,6 @@ async function end(ctx: C, record: WatchRecord, kind: WatchOutcome, reason?: str
   const ev = { kind, record, ...(reason ? { reason } : {}) };
   await ctx.state.del("items", record.id);
   await notify(ctx, ev);
-  // An enclosing tool may still roll back. Review only consults proposals for live records.
   return ev;
 }
 
@@ -122,8 +134,8 @@ async function deadlineCheck(ctx: C) {
   return ({ expiresAt }: WatchRecord) => expiresAt && ("turn" in expiresAt ? turn >= expiresAt.turn : clock && clock.elapsed >= expiresAt.elapsed);
 }
 
-async function readActive(ctx: C, settle = false) {
-  return Object.values(await records(ctx, settle)).sort((a, b) => a.since - b.since || a.id.localeCompare(b.id));
+async function readActive(ctx: C, settle = false, reviewing?: ReadonlyMap<string, WatchRecord>) {
+  return Object.values(await records(ctx, settle, reviewing)).sort((a, b) => a.since - b.since || a.id.localeCompare(b.id));
 }
 
 /** Scope and evidence must use the same public snapshot, including after an item was consumed. */
@@ -179,40 +191,39 @@ function buildReviewBatches(ordered: readonly WatchRecord[], staged?: ReadonlyMa
   return batches;
 }
 
+type ReviewInput = z.input<typeof watch.methods.review.input>;
+
 async function runReview(
   ctx: C,
-  input: { context: string; input?: string; state?: Json; auto?: boolean; scope?: "player"; extra?: readonly string[] },
+  input: ReviewInput,
   skipIds?: ReadonlySet<string>,
   staged?: ReadonlyMap<string, WatchRecord>,
   stagedOnly = false,
 ): Promise<{ checked: number; changed: WatchSignal[] }> {
   if (input.auto && !ctx.settings.autoReview) return { checked: 0, changed: [] };
   assertNotDispatching(ctx);
-  const evaluator = ctx.use.agents[0];
-  let all = (await readActive(ctx, true)).filter(r => !r.managed && (
+  let all = (await readActive(ctx, true, staged)).filter(r => !r.managed && (
     staged?.has(r.id) || (!stagedOnly && !skipIds?.has(r.id) && (!r.expiresAt || r.endWhen))
   ));
-  if (!evaluator || !all.length) return { checked: 0, changed: [] };
+  if (!ctx.use.agents.length || !all.length) return { checked: 0, changed: [] };
   const current = input.scope ? await snapshot(ctx) : undefined;
   if (current) all = playerScope(ctx, all, current, input.extra);
   if (!all.length) return { checked: 0, changed: [] };
 
   // Always review staged model updates first, then rotate remaining records (prioritizing endWhen) with a persisted cursor.
-  const stagedList = staged ? all.filter((r) => staged.has(r.id)) : [];
-  const rest = staged ? all.filter((r) => !staged.has(r.id)) : all;
-  const rankedRest = [...rest.filter((r) => Boolean(r.endWhen)), ...rest.filter((r) => !r.endWhen)];
-  let ordered = [...stagedList, ...rankedRest];
-  if (input.scope !== "player") {
-    const room = Math.max(0, MAX_REVIEW_PER_CALL - stagedList.length);
-    let orderedRest: WatchRecord[] = [];
-    if (rankedRest.length > 0 && room > 0) {
-      const cursor = (await ctx.state.get("reviewCursor")) % rankedRest.length;
-      orderedRest = [...rankedRest.slice(cursor), ...rankedRest.slice(0, cursor)].slice(0, room);
-      await ctx.state.set("reviewCursor", rankedRest.length > room ? (cursor + orderedRest.length) % rankedRest.length : 0);
-    }
-    ordered = [...stagedList, ...orderedRest].slice(0, MAX_REVIEW_PER_CALL);
+  const stagedList = all.filter(r => staged?.has(r.id));
+  let rest = all.filter(r => !staged?.has(r.id)).sort((a, b) => Number(!!b.endWhen) - Number(!!a.endWhen));
+  const room = input.scope === "player" ? rest.length : MAX_REVIEW_PER_CALL - stagedList.length - (passages.get(ctx.signal)?.verified ?? 0);
+  if (input.scope !== "player" && rest.length && room > 0) {
+    const cursor = (await ctx.state.get("reviewCursor")) % rest.length;
+    rest = [...rest.slice(cursor), ...rest.slice(0, cursor)];
+    await ctx.state.set("reviewCursor", rest.length > room ? (cursor + room) % rest.length : 0);
   }
 
+  return judgeRecords(ctx, input, [...stagedList, ...rest.slice(0, room)], staged, current);
+}
+
+async function judgeRecords(ctx: C, input: ReviewInput, ordered: WatchRecord[], staged?: ReadonlyMap<string, WatchRecord>, current?: Snapshot) {
   const authoritativeState = input.state ?? await evidence(ctx, current ?? await snapshot(ctx));
   const clippedContext = clipText(input.context, MAX_CONTEXT);
   const clippedInput = input.input ? clipText(input.input, MAX_INPUT) : undefined;
@@ -243,10 +254,10 @@ async function runReview(
         choices: ["keep", ...(hasProposal ? ["update"] : []), ...(!rec.expiresAt || rec.endWhen ? ["cleared", "completed"] : []), ...(!rec.expiresAt ? ["expired"] : [])],
       };
     });
-    const verdicts = await evaluator.judge({
+    const verdicts = await ctx.use.agents[0]!.judge({
       role: ctx.t("review_role"),
       evidence: {
-        state: batch.some(r => r.expiresAt || r.absentFrom) ? { current: authoritativeState, active: batch.map(proposalPayload) } : authoritativeState,
+        state: batch.some(r => r.expiresAt || r.absentFrom) ? { current: authoritativeState, originals: batch.map(proposalPayload) } : authoritativeState,
         context: clippedContext,
         ...(batchInput ? { input: batchInput } : {}),
       },
@@ -259,9 +270,9 @@ async function runReview(
       const record = byId.get(v.id);
       if (!record) continue;
       const live = await ctx.state.entry("items", record.id);
-      if (!live) continue;
       const proposed = staged?.get(record.id);
       if (v.choice === "update" && proposed) {
+        if (!live && !passages.get(ctx.signal)?.expired.has(record.id)) continue;
         await ctx.state.put("items", record.id, proposed);
         const ev: WatchSignal = { kind: "updated", record: proposed, ...(v.reason ? { reason: v.reason } : {}) };
         await notify(ctx, ev);
@@ -269,7 +280,7 @@ async function runReview(
         continue;
       }
       const outcome = watchOutcomeSchema.safeParse(v.choice);
-      if (outcome.success) changed.push(await end(ctx, live, outcome.data, v.reason));
+      if (live && outcome.success) changed.push(await end(ctx, live, outcome.data, v.reason));
     }
   }
   return { checked: ordered.length, changed };
@@ -284,14 +295,17 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
     async publish(input, ctx) {
       assertNotDispatching(ctx);
       const existingMap = await records(ctx, true);
-      const existing = input.id ? existingMap[input.id] : undefined;
+      const passage = ctx.caller === "model" ? passages.get(ctx.signal) : undefined;
+      const active = input.id ? existingMap[input.id] : undefined;
+      const expired = input.id && !active ? passage?.expired.get(input.id) : undefined;
+      const existing = expired && (await deadlineCheck(ctx))(expired) ? expired : active;
       if (ctx.caller === "model" && (input.managed || existing?.managed)) throw fail("not_allowed", "This state is managed by gameplay");
       const base = existing && (pendingUpdates.get(ctx.signal)?.get(existing.id) ?? existing);
       if (ctx.caller === "model" && existing && !same(existing.target, input.target)) {
         throw fail("not_allowed", "Cannot retarget an existing ongoing state");
       }
       // An already incurred gameplay effect must remain visible and curable even on a full board.
-      if (!existing && !input.managed && Object.values(existingMap).filter(r => !r.managed).length >= ctx.settings.maxActive) {
+      if (!active && !input.managed && Object.values(existingMap).filter(r => !r.managed).length >= ctx.settings.maxActive) {
         throw fail("conflict", `At most ${ctx.settings.maxActive} active watched states are allowed`);
       }
       const id = input.id ?? ctx.id("watch", (candidate) => Object.hasOwn(existingMap, candidate));
@@ -317,19 +331,26 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
         if (`[proposed_updates]\n${JSON.stringify([proposalPayload(record)])}`.length > MAX_INPUT) {
           throw fail("invalid_input", "Proposed ongoing state update is too large to review safely");
         }
-        let map = pendingUpdates.get(ctx.signal);
-        if (!map) {
-          map = new Map();
-          pendingUpdates.set(ctx.signal, map);
-        }
-        if (!map.has(id) && map.size >= MAX_REVIEW_PER_CALL) {
+        const map = pendingUpdates.get(ctx.signal) ?? new Map<string, WatchRecord>();
+        if (!map.has(id) && map.size + (passage?.verified ?? 0) >= MAX_REVIEW_PER_CALL) {
           throw fail("conflict", `At most ${MAX_REVIEW_PER_CALL} ongoing state updates can be verified per turn`);
         }
+        // A skip may come before or after this proposal, followed immediately by a check.
+        if (passage && existing.expiresAt && "elapsed" in existing.expiresAt && input.expiresAt !== undefined) {
+          const { changed } = await judgeRecords(ctx, passage, [existing], new Map([[id, record]]));
+          if (changed[0]?.kind === "updated") passage.expired.delete(id);
+          passage.verified++;
+          map.delete(id);
+          markTouched(ctx, id);
+          return changed[0]?.record ?? existing;
+        }
         map.set(id, record);
+        pendingUpdates.set(ctx.signal, map);
         return record;
       }
       await ctx.state.put("items", id, record);
       await notify(ctx, { kind: existing ? "updated" : "published", record });
+      passages.get(ctx.signal)?.expired.delete(id);
       pendingUpdates.get(ctx.signal)?.delete(id);
       markTouched(ctx, id);
       return record;
@@ -362,26 +383,25 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       return null;
     },
   })
+  .provide(review, {
+    async review(payload, ctx) {
+      passages.set(ctx.signal, passageEvidence(payload));
+      return null;
+    },
+  })
   .provide(after, {
-    async after({ before, news, story }, ctx) {
-      if (news.startsWith("[player]")) {
-        await ctx.state.set("turns", (await ctx.state.get("turns")) + 1);
-        await records(ctx, true);
-      }
+    async after(payload, ctx) {
+      const input = passages.get(ctx.signal) ?? passageEvidence(payload);
+      if (payload.news.startsWith("[player]")) await ctx.state.set("turns", (await ctx.state.get("turns")) + 1);
       const staged = pendingUpdates.get(ctx.signal);
       try {
-        const startup = isStartNews(news);
-        if (!ctx.settings.autoReview || (startup && !staged?.size)) return null;
-        const playerInput = news.startsWith("[player]") ? news.slice("[player]".length).trim() : undefined;
-        const context = [
-          before ? `[before]\n${before}` : "",
-          !playerInput && news ? news : "",
-          story ? `[narrator]\n${story}` : "",
-        ].filter(Boolean).join("\n\n");
-        if (!context) return null;
-        await runReview(ctx, { context, ...(playerInput ? { input: playerInput } : {}) }, touchedInStep.get(ctx.signal), staged, startup);
+        const startup = isStartNews(payload.news);
+        if (autoVerified(ctx) && input.context && (!startup || staged?.size))
+          await runReview(ctx, input, touchedInStep.get(ctx.signal), staged, startup);
+        else await records(ctx, true);
         return null;
       } finally {
+        passages.delete(ctx.signal);
         pendingUpdates.delete(ctx.signal);
         if (staged?.size) await records(ctx, true);
       }
