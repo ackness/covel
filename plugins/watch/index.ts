@@ -220,7 +220,7 @@ function buildReviewBatches(ordered: readonly WatchRecord[], staged?: ReadonlyMa
 
 async function runReview(
   ctx: C,
-  input: { context: string; input?: string; state?: Json; auto?: boolean; scope?: "player" },
+  input: { context: string; input?: string; state?: Json; auto?: boolean; scope?: "player"; extra?: readonly string[] },
   skipIds?: ReadonlySet<string>,
   staged?: ReadonlyMap<string, WatchRecord>,
   stagedOnly = false,
@@ -230,7 +230,7 @@ async function runReview(
   await ensureSeeded(ctx);
   const evaluator = ctx.use.agents[0];
   let all = (await readActive(ctx)).filter((r) => staged?.has(r.id) || (!stagedOnly && !skipIds?.has(r.id)));
-  if (input.scope === "player") all = await filterPlayerScope(ctx, all);
+  if (input.scope === "player") all = await filterPlayerScope(ctx, all, input.extra);
   if (!evaluator || all.length === 0) return { checked: 0, changed: [] };
 
   // Always review staged model updates first, then rotate remaining records (prioritizing endWhen) with a persisted cursor.
@@ -417,6 +417,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
     },
 
     review: (input, ctx) => runReview(ctx, input),
+    autoReview: (_, ctx) => Promise.resolve(autoVerified(ctx)),
   })
   .provide(after, {
     async after({ before, news, story }, ctx) {

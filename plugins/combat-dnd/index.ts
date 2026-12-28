@@ -73,8 +73,8 @@ const parseEdge = (c?: string | null): z.infer<typeof edgeSchema> => (c === "adv
 const foeEdgeOf = (t: z.infer<typeof tacticsSchema> | undefined, id: string) => t?.foeEdges?.[id] ?? t?.attackEdge ?? "normal";
 const fmtConds = (ctx: C, names: z.infer<typeof conditionSchema>[]) => names.map((c) => ctx.t(`cond_${c}`)).join(", ");
 const isCombatWatch = (id: string) => id === COMBAT_WATCH.poisoned || id === COMBAT_WATCH.frightened;
-const restWatches = (ctx: C) => (ctx.use.watches[0] ? ctx.use.watches[0].list({ scope: "player" }) : Promise.resolve([] as WatchRecord[]));
-const hasWatchRest = (ctx: C, watches: readonly WatchRecord[]) => ctx.use.agents.length > 0 && watches.some((w) => !isCombatWatch(w.id) && Boolean(w.endWhen));
+const restWatches = async (ctx: C) => (ctx.use.watches[0] && (await ctx.use.watches[0].autoReview(null)) ? ctx.use.watches[0].list({ scope: "player" }) : []);
+const hasWatchRest = (watches: readonly WatchRecord[]) => watches.some((w) => !isCombatWatch(w.id) && Boolean(w.endWhen));
 
 function rollDiceExpr(ctx: C, spec: string, crit = false, extra = 0): number {
   const p = parseDice(spec) ?? { count: 1, sides: 4, mod: 0 };
@@ -335,7 +335,7 @@ async function takeRest(ctx: C, kind: "short" | "long"): Promise<null> {
   if (ctx.caller === "player") await requireUnlocked(ctx.use.activities);
   const maxDice = ctx.settings.hitDice, healthSvc = ctx.use.health[0];
   const [savedDice, kept, conds, scoped] = await Promise.all([ctx.state.get("hitDice"), healthSvc?.get(null), lingeringConds(ctx), ctx.caller === "player" ? restWatches(ctx) : Promise.resolve([] as WatchRecord[])]);
-  const dice = savedDice ?? maxDice, watchRest = hasWatchRest(ctx, scoped), hpNow = kept ? Math.max(0, kept.now) : 0;
+  const dice = savedDice ?? maxDice, watchRest = hasWatchRest(scoped), hpNow = kept ? Math.max(0, kept.now) : 0;
   let restContext: string;
   if (kind === "short") {
     if (dice <= 0) throw fail("not_allowed", "No hit dice left; take a long rest");
@@ -478,7 +478,7 @@ export default definePlugin({ id: ID, uses, state, settings })
         return [{ place: "focus" as const, block: { type: "card" as const, title: { key: "fight", values: { round: fight.round } }, rows } }, ...choiceBlocks];
       }
       const [savedDice, conds, scoped] = await Promise.all([ctx.state.get("hitDice"), lingeringConds(ctx), restWatches(ctx)]);
-      const dice = savedDice ?? ctx.settings.hitDice, wounded = Boolean(kept && kept.now < kept.max), watchRest = hasWatchRest(ctx, scoped);
+      const dice = savedDice ?? ctx.settings.hitDice, wounded = Boolean(kept && kept.now < kept.max), watchRest = hasWatchRest(scoped);
       if (!wounded && dice >= ctx.settings.hitDice && conds.length === 0 && !watchRest) return [];
       const rows: Extract<Block, { type: "card" }>["rows"] = [
         ...(kept ? [{ name: { key: "you" }, value: `${Math.max(0, kept.now)}/${kept.max}`, share: kept.max > 0 ? Math.max(0, kept.now) / kept.max : 0 }] : []),

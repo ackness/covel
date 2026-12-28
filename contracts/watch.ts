@@ -77,19 +77,23 @@ export const watch = defineContract("watch@1", {
     },
     review: {
       description: "Batch-evaluate active watched states against current context and authoritative state, resolving any whose end condition is clearly satisfied.",
-      input: z.strictObject({
-        context: z.string().max(16_000),
-        input: z.string().max(4_000).optional(),
-        state: json.optional(),
-        auto: z.boolean().default(false),
-        scope: z.enum(["player"]).optional(),
-      }),
-      output: z.strictObject({
-        checked: z.int().min(0),
-        changed: z.array(watchSignalSchema),
-      }),
+      input: z
+        .strictObject({
+          context: z.string().max(16_000),
+          input: z.string().max(4_000).optional(),
+          state: json.optional(),
+          auto: z.boolean().default(false),
+          scope: z.enum(["player"]).optional(),
+          extra: z.array(z.string().trim().min(1).max(80)).max(24).optional(),
+        })
+        .refine((v) => !v.extra || v.scope !== undefined, "extra requires scope"),
+      output: z.strictObject({ checked: z.int().min(0), changed: z.array(watchSignalSchema) }),
       effect: "write",
       callers: ["plugin"],
+    },
+    autoReview: {
+      description: "Report whether automatic semantic watch review is active.",
+      input: z.null(), output: z.boolean(), effect: "read", callers: ["plugin"],
     },
   },
 });

@@ -1152,16 +1152,22 @@ test("checks evaluate scoped player/scene/person watches, isolate hidden sheet v
   });
   assert.equal(checkJudgeCalls, 1);
 
-  // Scoped remedy review on items@1/use evaluates all 17 player-scoped watches without dropping #17 or reviewing unrelated NPC watches.
+  // Scoped remedy review on items@1/use evaluates all 17 player-scoped watches AND a consumed equipped item's own watch without reviewing unrelated NPC watches.
   const reviewedByRemedy = new Set<string>();
   const remedy17 = await createPluginHarness(
     {
-      "official.items": { start: [{ id: "antidote", name: "Antidote", about: "Cures poison", usable: true, count: 1 }] },
+      "official.items": {
+        start: [
+          { id: "antidote", name: "Antidote", about: "Cures poison", usable: true, count: 1 },
+          { id: "ward-charm", name: "Ward Charm", slot: "charm", equipped: true, usable: true, about: "Breaks ward on final use", count: 1 },
+        ],
+      },
       "official.watch": {
         initial: [
           ...Array.from({ length: 16 }, (_, i) => ({ id: `p-${String(i).padStart(2, "0")}`, target: "player", state: `Minor ${i}`, endWhen: "Ends later" })),
           { id: "npc-unrelated", target: "Mio", state: "Sick leave", endWhen: "Two days" },
           { id: "poison-17", target: "player", state: "Viper venom", endWhen: "Drink antidote" },
+          { id: "ward-active", target: "Ward Charm", state: "Protective ward active", endWhen: "Last charge of Ward Charm is used" },
         ],
       },
     },
@@ -1169,10 +1175,16 @@ test("checks evaluate scoped player/scene/person watches, isolate hidden sheet v
       plugins: ["official.narrator", "official.agent", "official.items", "official.watch"],
       onModel: ({ purpose, messages, tools }) => {
         if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
-        const m = /\[questions\]\n([\s\S]+)$/.exec(messages.at(-1)!.text);
+        const text = messages.at(-1)!.text;
+        const m = /\[questions\]\n([\s\S]+)$/.exec(text);
         const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
         for (const q of qs) reviewedByRemedy.add(q.id);
-        return verdictReply(qs.map((q) => ({ id: q.id, choice: q.id === "poison-17" ? "cleared" : "keep", reason: "checked" })));
+        const ctxPart = text.split("[context]")[1]?.split("[questions]")[0] ?? "";
+        return verdictReply(qs.map((q) => ({
+          id: q.id,
+          choice: (q.id === "poison-17" && ctxPart.includes("Antidote")) || (q.id === "ward-active" && ctxPart.includes("Ward Charm")) ? "cleared" : "keep",
+          reason: "checked",
+        })));
       },
     },
   );
@@ -1180,6 +1192,11 @@ test("checks evaluate scoped player/scene/person watches, isolate hidden sheet v
   assert.equal(reviewedByRemedy.has("poison-17"), true, "17th player-scoped watch is reviewed on direct remedy use");
   assert.equal(reviewedByRemedy.has("npc-unrelated"), false, "unrelated NPC watch is excluded from player-scoped remedy review");
   assert.equal((await listWatches(remedy17.game)).some((w) => w.id === "poison-17"), false);
+  // Consuming the final copy of an equipped item still includes the consumed item's own watch via extra.
+  reviewedByRemedy.clear();
+  assert.ok((await remedy17.game.call("items@1/use", { id: "ward-charm", count: 1 })).ok);
+  assert.equal(reviewedByRemedy.has("ward-active"), true, "final use of equipped item still reviews its own watch");
+  assert.equal((await listWatches(remedy17.game)).some((w) => w.id === "ward-active"), false);
 });
 
 test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence, multi-foe invalidation, rest review, and combat-only poison fast path", async () => {
@@ -1333,6 +1350,19 @@ test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence,
   assert.match(oathFocus, /Attack Wolf/);
   assert.equal((await oath.game.call("combat@1/attack", { target: "foe-1" })).ok, false);
   assert.ok((await oath.game.call("combat@1/attack", { target: "foe-2" })).ok);
+
+  // 6. With autoReview: false, a watch-only ailment at full HP & hit dice neither shows Recovery nor allows wasting a rest.
+  const noAutoRest = await createPluginHarness(
+    {
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
+      "official.watch": { autoReview: false, initial: [{ id: "tired", target: "player", state: "Exhausted", endWhen: "After a rest" }] },
+      "official.combat-dnd": { foes: [] },
+    },
+    { plugins: ["official.narrator", "official.agent", "official.sheet", "official.watch", "official.combat-dnd"] },
+  );
+  assert.doesNotMatch(JSON.stringify(await noAutoRest.viewsOf(noAutoRest.game, "en", "panel")), /encounter@1\/rest/);
+  assert.equal((await noAutoRest.game.call("encounter@1/rest", { kind: "short" })).ok, false);
+  assert.equal((await noAutoRest.game.call("encounter@1/rest", { kind: "long" })).ok, false);
 });
 
 test("watch stages model updates to existing records for anti-hijack after@1 verification, blocks retarget/resolve bypass, and bundled worlds enable plot->time->watch", async () => {
