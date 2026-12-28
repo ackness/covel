@@ -421,11 +421,14 @@ tbody tr:last-child td { border-bottom: 0; }
   .toc { display: none; }
 }
 
+.sidebar-mobile-links { display: none; }
+
 @media (max-width: 52rem) {
-  .topbar { padding: 0 0.75rem; gap: 0.45rem; }
+  .topbar { padding: 0 0.75rem; gap: 0.4rem; }
   .menu-toggle { display: inline-flex; }
-  .github-link, .demo-link { display: none; }
-  .action-link, .mode-toggle, .menu-toggle { padding: 0.28rem 0.55rem; font-size: 0.82rem; }
+  .home-link, .github-link, .demo-link { display: none; }
+  .sidebar-mobile-links { display: block; margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }
+  .action-link, .mode-toggle, .menu-toggle { padding: 0.28rem 0.5rem; font-size: 0.8rem; }
   .layout {
     grid-template-columns: minmax(0, 1fr);
     padding: 1rem 0.9rem 3rem;
@@ -443,6 +446,13 @@ tbody tr:last-child td { border-bottom: 0; }
   .prose h1 { font-size: 1.65rem; }
   .pager { grid-template-columns: minmax(0, 1fr); }
   .pager-link.next { text-align: left; }
+}
+
+@media (max-width: 24rem) {
+  .topbar { padding: 0 0.5rem; gap: 0.3rem; }
+  .brand { font-size: 0.88rem; gap: 0.35rem; }
+  .brand img { width: 20px; height: 20px; }
+  .action-link, .mode-toggle, .menu-toggle { padding: 0.24rem 0.42rem; font-size: 0.76rem; }
 }
 
 @media (forced-colors: active) {

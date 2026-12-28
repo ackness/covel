@@ -10,7 +10,7 @@
   if (queryLang === "en" || queryLang === "zh") {
     try { localStorage.setItem(LANG_KEY, queryLang); } catch {}
     if (queryLang !== currentLocale && altHref) {
-      window.location.replace(altHref);
+      window.location.replace(altHref + window.location.hash);
       return;
     }
   } else if (currentLocale === "en" && altHref) {
@@ -19,7 +19,7 @@
     const langs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""];
     const prefersZh = langs.some((tag) => String(tag).toLowerCase().startsWith("zh"));
     if (saved === "zh" || (!saved && prefersZh)) {
-      window.location.replace(altHref);
+      window.location.replace(altHref + window.location.hash);
       return;
     }
   }
@@ -151,14 +151,29 @@
   let cfg;
   try { cfg = JSON.parse(dlCard.dataset.dlConfig || "{}"); } catch { return; }
 
-  const detectPlatform = () => {
+  // Only return a platform when OS and CPU architecture compatibility with our builds (macOS arm64, Windows x64) are confirmed.
+  const detectCompatiblePlatform = async () => {
     const uaData = navigator.userAgentData;
-    if (uaData?.mobile) return null;
-    const plat = uaData?.platform || "";
     const ua = navigator.userAgent || "";
-    if (/iPhone|iPad|iPod|Android/i.test(ua)) return null;
-    if (/mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua)) return "mac";
-    if (/win/i.test(plat) || /Windows/i.test(ua)) return "windows";
+    if (uaData?.mobile || /iPhone|iPad|iPod|Android/i.test(ua)) return null;
+    let plat = uaData?.platform || "";
+    let arch = "";
+    let bitness = "";
+    if (typeof uaData?.getHighEntropyValues === "function") {
+      try {
+        const hi = await uaData.getHighEntropyValues(["architecture", "bitness", "platform"]);
+        if (hi.platform) plat = hi.platform;
+        if (hi.architecture) arch = String(hi.architecture).toLowerCase();
+        if (hi.bitness) bitness = String(hi.bitness);
+      } catch {}
+    }
+    if (/mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua)) {
+      return arch === "arm" ? "mac" : null;
+    }
+    if (/win/i.test(plat) || /Windows/i.test(ua)) {
+      if (arch) return arch === "x86" && (!bitness || bitness === "64") ? "windows" : null;
+      return /\b(?:WOW64|Win64|x64|x86_64|AMD64)\b/i.test(ua) ? "windows" : null;
+    }
     return null;
   };
 
@@ -225,10 +240,10 @@
     dlBody.appendChild(wrap);
   };
 
-  const renderReady = (release, files) => {
+  const renderReady = (release, files, detected) => {
     dlBody.replaceChildren();
-    const detected = detectPlatform();
-    const primary = detected ? files.find((f) => f.platform === detected && f.kind === "installer") : files[0];
+    const primary = detected ? files.find((f) => f.platform === detected && f.kind === "installer") : null;
+    const releaseHref = isHttpsUrl(release.html_url) ? release.html_url : cfg.releasesUrl;
 
     const meta = makeEl("div", "dl-release-meta");
     if (release.tag_name) meta.appendChild(makeEl("span", "badge-tint num", String(release.tag_name)));
@@ -238,19 +253,25 @@
     }
     dlBody.appendChild(meta);
 
+    const row = makeEl("div", "dl-primary-row");
     if (primary) {
-      const row = makeEl("div", "dl-primary-row");
       const btn = makeEl("a", "btn-primary", `${cfg.downloadAction} · ${primary.label}`);
       btn.href = primary.url;
       btn.rel = "noopener noreferrer";
       row.appendChild(btn);
       const allLink = makeEl("a", "inline-link", cfg.openReleases);
-      allLink.href = isHttpsUrl(release.html_url) ? release.html_url : cfg.releasesUrl;
+      allLink.href = releaseHref;
       allLink.target = "_blank";
       allLink.rel = "noopener noreferrer";
       row.appendChild(allLink);
-      dlBody.appendChild(row);
+    } else {
+      const allBtn = makeEl("a", "btn-secondary", cfg.openReleases);
+      allBtn.href = releaseHref;
+      allBtn.target = "_blank";
+      allBtn.rel = "noopener noreferrer";
+      row.appendChild(allBtn);
     }
+    dlBody.appendChild(row);
 
     const table = makeEl("table", "dl-table");
     const tbody = document.createElement("tbody");
@@ -284,7 +305,8 @@
       const valid = releases.filter((r) => r && !r.draft);
       const modern = valid.find((r) => is01OrNewer(r.tag_name) && extractAssets(r).length > 0);
       if (modern) {
-        renderReady(modern, extractAssets(modern));
+        const detected = await detectCompatiblePlatform();
+        renderReady(modern, extractAssets(modern), detected);
         return;
       }
       const hasLegacy = valid.some((r) => extractAssets(r).length > 0);

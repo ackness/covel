@@ -16,6 +16,8 @@ const BUNDLED_FONTS = [
   "geist-latin-wght-normal.woff2",
   "newsreader-latin-wght-normal.woff2",
   "newsreader-latin-wght-italic.woff2",
+  "LICENSE-Geist.txt",
+  "LICENSE-Newsreader.txt",
 ];
 const GUIDE_ORDER = ["authors", "themes", "deployment", "updates"];
 
@@ -198,6 +200,14 @@ function renderShell(options: {
     <div class="layout">
       <nav id="docs-nav" class="sidebar" aria-label="${escapeHtml(ui.docsGroup)}">
         ${navHtml}
+        <div class="sidebar-mobile-links">
+          <p class="nav-group">${escapeHtml(ui.siteTitle)}</p>
+          <ul>
+            <li><a href="${escapeHtml(siteHomeHref)}">${escapeHtml(ui.siteHome)}</a></li>
+            <li><a href="${DEMO_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(ui.tryOnline)}</a></li>
+            <li><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(ui.github)}</a></li>
+          </ul>
+        </div>
       </nav>
       <main id="doc-content" class="content">
         <article class="prose">

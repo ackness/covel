@@ -16,6 +16,7 @@ on:
       - "worlds/*/cover.webp"
       - "web/icon.png"
       - "themes/default/*.woff2"
+      - "themes/default/LICENSE-*.txt"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 

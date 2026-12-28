@@ -49,6 +49,8 @@ test("site builds bilingual showcase homepage and /docs/ (zh) + /docs/en/ (en), 
     "home.js",
     "icon.png",
     "fonts/geist-latin-wght-normal.woff2",
+    "fonts/LICENSE-Geist.txt",
+    "fonts/LICENSE-Newsreader.txt",
     "worlds/mistport/cover.webp",
     "docs/images/home.jpg",
   ]) {
