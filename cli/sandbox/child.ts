@@ -61,6 +61,7 @@ async function start(id: number, digest: string, language: string) {
     if (vm.getLinearMemorySize() > limit.snapshot) throw Error("Sandbox snapshot too large");
     if (images.size >= limit.vms) images.delete(images.keys().next().value!);
     images.set(digest, vm.snapshot());
+    budget = turnBudget(Math.min(limit.computation, Math.max(0, budget.left())));
   }
   for (const name of ["translate", "draw"]) {
     const fn = vm.newFunction(name, arg => {
@@ -84,9 +85,9 @@ process.on("disconnect", () => process.exit());
 // Serialize turns of the job loop, never the wait for a host reply.
 let queue = Promise.resolve();
 process.on("message", data => { queue = queue.then(() => dispatch(data)); });
-async function dispatch({ id, message, digest, pack }: any) {
+async function dispatch({ id, message, digest, pack, cold }: any) {
   if (!message) return close(id);
-  budget = turnBudget(active.get(id)?.remaining, digest && !images.has(digest) ? limit.start - limit.grace : limit.cpu);
+  budget = digest && !images.has(digest) ? turnBudget(limit.start - limit.grace, limit.start - limit.grace) : turnBudget(active.get(id)?.remaining);
   let raw: string;
   try {
     if (pack) packs.set(digest, pack);
@@ -104,5 +105,5 @@ async function dispatch({ id, message, digest, pack }: any) {
     close(id);
     raw = wire({ error: { code: "unavailable", message: String(e).slice(0, 500), retryable: true } });
   }
-  process.send!({ id, raw, rss: process.memoryUsage.rss() });
+  process.send!({ id, raw, rss: process.memoryUsage.rss(), ...(cold ? { warm: [...images.keys()] } : {}) });
 }

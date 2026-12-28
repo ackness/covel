@@ -324,6 +324,41 @@ test("worker IPC: malformed description, one pack per child, idle replacement, V
     assert.ok(!failed.ok && failed.error.code === "unavailable" && failed.error.retryable);
   }
   assert.deepEqual(await read(game), initial);
+
+  // Evicted snapshot rebuild keeps the shared worker alive for other pending calls, while cold method turns still enforce limit.cpu.
+  const slowBoot = await load(`
+    const until = Date.now() + 1350; while (Date.now() < until) {}
+    const ping = defineContract("ping@1", { methods: {
+      ok: { input: z.null(), output: z.string(), effect: "read", callers: ["player"] },
+      slow: { input: z.null(), output: z.string(), effect: "read", callers: ["player"] },
+    } });
+    export default definePlugin({ id: "test.slowboot" })
+      .provide(main, { takeOver: async () => null, respond: async () => null })
+      .provide(ping, {
+        ok: async () => "ok",
+        slow: async () => { const t = Date.now() + 1350; while (Date.now() < t) {} return "late"; },
+      });
+  `, "test.slowboot");
+  const kSlow = createKernel({ plugins: [storageSqlite(":memory:"), slowBoot] });
+  const gSlow = await kSlow.create({ id: "slow", main: slowBoot.id, plugins: [slowBoot.id] });
+  await gSlow.resume();
+  const resumeEvict = Promise.withResolvers<string>();
+  const createEvict = await setup(resumeEvict.promise);
+  const peer = await waitInGuest(await createEvict("evict-peer"));
+  for (let i = 0; i < limit.vms; i++) {
+    const code = `import { definePlugin } from "#kernel"; export default definePlugin({ id: "test.evict${i}" });`;
+    await sandbox(`test.evict${i}`, createHash("sha256").update(code).digest("hex"), new Map([["index.ts", Buffer.from(code)]]), {});
+  }
+  assert.deepEqual(await gSlow.call("ping@1/ok", null), { ok: true, value: "ok" });
+  resumeEvict.resolve("survived");
+  assert.deepEqual(await peer.result, { ok: true, value: "survived" });
+
+  // Retire worker so the very next call compiles cold, then verify a 1.35s method still hits limit.cpu (1s).
+  limit.idle = 0;
+  try { assert.deepEqual(await read(other), initial); } finally { limit.idle = idle; }
+  const coldSlow = await gSlow.call("ping@1/slow", null);
+  assert.ok(!coldSlow.ok && /interrupted|CPU limit/i.test(coldSlow.error.message), JSON.stringify(coldSlow));
+  assert.deepEqual(await gSlow.call("ping@1/ok", null), { ok: true, value: "ok" });
 });
 
 test("sandboxed player settings, refinements, outer-false metadata, scene/sound views, and tightened-cap undo/goto", async () => {

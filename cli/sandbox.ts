@@ -20,8 +20,8 @@ function launch() {
   const worker = fork(join(import.meta.dirname, "sandbox/child.ts"), {
     env: {}, execArgv: ["--permission", ...reads], stdio: "ignore",
   });
-  const sent = new Set<string>(), budgets: number[] = [];
-  let retire = false, timer: NodeJS.Timeout;
+  const sent = new Set<string>(), warm = new Set<string>(), budgets: number[] = [];
+  let retire = false, coldPending = 0, timer: NodeJS.Timeout;
   const lost = () => {
     clearTimeout(timer);
     if (post !== child) return;
@@ -32,14 +32,16 @@ function launch() {
   };
   function post(id: number, message?: string, pack?: Pack) {
     if (!message && retire && !calls.size) return lost();
-    const digest = pack?.digest, fresh = Boolean(digest && !sent.has(digest));
-    if (message && budgets.push(!sent.size || fresh ? limit.start : limit.cpu + limit.grace) === 1) timer = setTimeout(lost, budgets[0]!);
-    worker.send({ id, message, digest, pack: fresh ? pack : undefined });
+    const digest = pack?.digest, fresh = Boolean(digest && !sent.has(digest)), cold = Boolean(message && digest && !warm.has(digest));
+    if (cold) { if (warm.size + coldPending >= limit.vms && warm.size) warm.delete(warm.values().next().value!); coldPending++; }
+    if (message && budgets.push(cold ? limit.start : limit.cpu + limit.grace) === 1) timer = setTimeout(lost, budgets[0]!);
+    worker.send({ id, message, digest, pack: fresh ? pack : undefined, cold });
     if (digest) sent.add(digest);
   }
-  worker.on("error", lost).on("exit", lost).on("message", ({ id, raw, rss }: any) => {
+  worker.on("error", lost).on("exit", lost).on("message", ({ id, raw, rss, warm: cached }: any) => {
     if (child !== post) return;
     clearTimeout(timer);
+    if (cached) { coldPending--; warm.clear(); for (const d of cached.slice(Math.max(0, cached.length + coldPending - limit.vms))) warm.add(d); }
     budgets.shift(); if (budgets.length) timer = setTimeout(lost, budgets[0]!);
     retire ||= rss > limit.idle;
     calls.get(id)?.receive(raw);
