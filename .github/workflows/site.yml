@@ -13,7 +13,7 @@ on:
       - "README.zh-CN.md"
       - "package.json"
       - "worlds/*/world.json"
-      - "worlds/*/cover.webp"
+      - "worlds/*/*.webp"
       - "web/icon.png"
       - "themes/default/*.woff2"
       - "themes/default/LICENSE-*.txt"

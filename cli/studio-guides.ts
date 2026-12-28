@@ -9,14 +9,7 @@ import { pluginSchemasFor } from "./world-author.ts";
 const REPO_ROOT = join(import.meta.dirname, "..");
 
 type GuideSource = { id: string; title: string; path: string; kind: "md" | "dir" };
-const GUIDE_SOURCES: readonly GuideSource[] = [
-  { id: "world.skill", title: "World authoring workflow & checklist", path: ".claude/skills/create-world/SKILL.md", kind: "md" },
-  { id: "world.authors", title: "Official plugins, fields, visibility, secrets & localization", path: "docs/authors.md", kind: "md" },
-  { id: "world.template", title: "Minimal world pack starter files", path: "templates/world", kind: "dir" },
-  { id: "theme.guide", title: "Theme packs, tokens, settings, Safe Mode & data-slot catalog", path: "docs/themes.md", kind: "md" },
-  { id: "plugin.skill", title: "Plugin authoring workflow & QuickJS sandbox rules", path: ".claude/skills/create-plugin/SKILL.md", kind: "md" },
-  { id: "plugin.template", title: "Minimal plugin pack starter files", path: "templates/plugin", kind: "dir" },
-];
+const GUIDE_SOURCES = JSON.parse(readFileSync(join(import.meta.dirname, "studio-guides.json"), "utf8")) as readonly GuideSource[];
 export const STUDIO_GUIDE_PATHS: readonly string[] = GUIDE_SOURCES.map((g) => g.path);
 
 type Section = { heading: string; body: string };

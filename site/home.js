@@ -1,322 +1,301 @@
 (() => {
   const root = document.documentElement;
-  const LANG_KEY = "covel-site-lang";
+  if (root.dataset.page !== "home") return;
 
-  // Respect explicit ?lang= and saved choice; on the root English page only, honor zh browser preference on first visit.
-  const currentLocale = root.dataset.locale || "en";
-  const altHref = root.dataset.altHref || "";
-  const params = new URLSearchParams(window.location.search);
-  const queryLang = params.get("lang");
-  if (queryLang === "en" || queryLang === "zh") {
-    try { localStorage.setItem(LANG_KEY, queryLang); } catch {}
-    if (queryLang !== currentLocale && altHref) {
-      window.location.replace(altHref + window.location.hash);
-      return;
-    }
-  } else if (currentLocale === "en" && altHref) {
-    let saved = null;
-    try { saved = localStorage.getItem(LANG_KEY); } catch {}
-    const langs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""];
-    const prefersZh = langs.some((tag) => String(tag).toLowerCase().startsWith("zh"));
-    if (saved === "zh" || (!saved && prefersZh)) {
-      window.location.replace(altHref + window.location.hash);
-      return;
-    }
+  const reduced = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // 1. Sticky nav active section indicator
+  const navLinks = [...document.querySelectorAll('.header-nav a[href^="#"]')];
+  const sectionIds = navLinks.map((a) => a.getAttribute("href").slice(1));
+  if (sectionIds.length > 0) {
+    const syncNav = () => {
+      let current = sectionIds[0];
+      for (const id of sectionIds) {
+        const el = document.getElementById(id);
+        if (el && el.getBoundingClientRect().top <= 160) current = id;
+      }
+      for (const a of navLinks) {
+        if (a.getAttribute("href") === `#${current}`) a.setAttribute("aria-current", "location");
+        else a.removeAttribute("aria-current");
+      }
+    };
+    syncNav();
+    window.addEventListener("scroll", syncNav, { passive: true });
   }
 
-  for (const link of document.querySelectorAll("[data-set-lang]")) {
-    link.addEventListener("click", () => {
-      const target = link.getAttribute("data-set-lang");
-      if (target === "en" || target === "zh") {
-        try { localStorage.setItem(LANG_KEY, target); } catch {}
+  // 2. Hero mode showcase tabs + plugin rack highlighting + optional autoplay
+  const hero = document.getElementById("top");
+  const modeTabs = [...document.querySelectorAll("[data-mode-tab]")];
+  const modeWords = [...document.querySelectorAll(".mode-word[data-visual]")];
+  const modeDescs = [...document.querySelectorAll(".hero-desc[data-visual]")];
+  const modeScenes = [...document.querySelectorAll(".preview-scene[data-visual]")];
+  const rackChips = [...document.querySelectorAll(".rack-chip[data-plugin]")];
+  const pauseBtn = document.querySelector(".showcase-pause");
+  const frameIndex = document.querySelector(".preview-index");
+  const frameTitle = document.querySelector(".preview-title");
+  const rackPack = document.querySelector(".rack-pack-label");
+
+  if (hero && modeTabs.length > 0) {
+    let activeIdx = 0;
+    let paused = reduced();
+    let hovered = false;
+    let timer;
+
+    const applyMode = (idx) => {
+      activeIdx = (idx + modeTabs.length) % modeTabs.length;
+      const tab = modeTabs[activeIdx];
+      const visual = tab.dataset.modeTab;
+      const lit = new Set((tab.dataset.plugins || "").split(",").filter(Boolean));
+      hero.dataset.visual = visual;
+      modeTabs.forEach((t, i) => {
+        t.setAttribute("aria-selected", String(i === activeIdx));
+        t.tabIndex = i === activeIdx ? 0 : -1;
+      });
+      for (const w of modeWords) w.dataset.active = String(w.dataset.visual === visual);
+      for (const d of modeDescs) d.dataset.active = String(d.dataset.visual === visual);
+      for (const s of modeScenes) s.dataset.active = String(s.dataset.visual === visual);
+      for (const chip of rackChips) chip.dataset.lit = String(lit.has(chip.dataset.plugin));
+      if (frameIndex) frameIndex.textContent = `${String(activeIdx + 1).padStart(2, "0")} / ${String(modeTabs.length).padStart(2, "0")}`;
+      if (frameTitle && tab.dataset.title) frameTitle.textContent = tab.dataset.title;
+      if (rackPack && tab.dataset.pack) rackPack.textContent = tab.dataset.pack;
+    };
+
+    const stopTimer = () => { if (timer) { window.clearInterval(timer); timer = undefined; } };
+    const startTimer = () => {
+      stopTimer();
+      if (paused || hovered || reduced()) return;
+      timer = window.setInterval(() => applyMode(activeIdx + 1), 6500);
+    };
+
+    const syncPauseBtn = () => {
+      if (!pauseBtn) return;
+      pauseBtn.setAttribute("aria-pressed", String(paused));
+      pauseBtn.setAttribute("aria-label", paused ? (pauseBtn.dataset.play || "Play") : (pauseBtn.dataset.pause || "Pause"));
+      pauseBtn.textContent = paused ? "▶" : "❚❚";
+    };
+
+    modeTabs.forEach((tab, i) => {
+      tab.addEventListener("click", () => { paused = true; stopTimer(); syncPauseBtn(); applyMode(i); });
+      tab.addEventListener("keydown", (ev) => {
+        const next = ev.key === "ArrowRight" ? i + 1 : ev.key === "ArrowLeft" ? i - 1 : ev.key === "Home" ? 0 : ev.key === "End" ? modeTabs.length - 1 : undefined;
+        if (next === undefined) return;
+        ev.preventDefault();
+        paused = true; stopTimer(); syncPauseBtn();
+        applyMode(next);
+        modeTabs[(next + modeTabs.length) % modeTabs.length].focus();
+      });
+    });
+
+    const showcaseWrap = document.querySelector(".showcase-frame");
+    if (showcaseWrap) {
+      showcaseWrap.addEventListener("mouseenter", () => { hovered = true; stopTimer(); });
+      showcaseWrap.addEventListener("mouseleave", () => { hovered = false; startTimer(); });
+    }
+    if (pauseBtn) {
+      pauseBtn.addEventListener("click", () => { paused = !paused; syncPauseBtn(); startTimer(); });
+    }
+    applyMode(0);
+    syncPauseBtn();
+    startTimer();
+  }
+
+  // 3. Interactive Plugin Workbench tabs
+  const wbTabs = [...document.querySelectorAll(".workbench-tabs [role='tab']")];
+  const wbPanels = [...document.querySelectorAll(".workbench-panel[role='tabpanel']")];
+  wbTabs.forEach((tab, idx) => {
+    const activate = () => {
+      const target = tab.getAttribute("aria-controls");
+      wbTabs.forEach((t) => {
+        const on = t === tab;
+        t.setAttribute("aria-selected", String(on));
+        t.tabIndex = on ? 0 : -1;
+      });
+      for (const p of wbPanels) p.hidden = p.id !== target;
+    };
+    tab.addEventListener("click", activate);
+    tab.addEventListener("keydown", (ev) => {
+      const next = ev.key === "ArrowRight" ? idx + 1 : ev.key === "ArrowLeft" ? idx - 1 : undefined;
+      if (next === undefined) return;
+      ev.preventDefault();
+      const el = wbTabs[(next + wbTabs.length) % wbTabs.length];
+      el.focus();
+      el.click();
+    });
+  });
+
+  // 3a. Dice check demo
+  const rollBtn = document.querySelector("[data-wb-roll]");
+  const dieNum = document.querySelector("[data-wb-die]");
+  const dieTotal = document.querySelector("[data-wb-total]");
+  const dieOutcome = document.querySelector("[data-wb-outcome]");
+  const dieDetail = document.querySelector("[data-wb-detail]");
+  if (rollBtn && dieNum && dieTotal && dieOutcome && dieDetail) {
+    rollBtn.addEventListener("click", () => {
+      const roll = 1 + Math.floor(Math.random() * 20);
+      const total = roll + 4;
+      const target = 16;
+      dieNum.textContent = String(roll);
+      dieTotal.textContent = `= ${total}`;
+      if (roll === 20) {
+        dieOutcome.textContent = rollBtn.dataset.critOk || "Critical success";
+        dieDetail.textContent = `${roll} + 4 = ${total} / DC ${target} — ${rollBtn.dataset.msgOk || ""}`;
+      } else if (total >= target) {
+        dieOutcome.textContent = rollBtn.dataset.ok || "Success";
+        dieDetail.textContent = `${roll} + 4 = ${total} / DC ${target} — ${rollBtn.dataset.msgOk || ""}`;
+      } else if (total >= target - 3) {
+        dieOutcome.textContent = rollBtn.dataset.partial || "Success with a cost";
+        dieDetail.textContent = `${roll} + 4 = ${total} / DC ${target} — ${rollBtn.dataset.msgPartial || ""}`;
+      } else {
+        dieOutcome.textContent = rollBtn.dataset.fail || "Failure";
+        dieDetail.textContent = `${roll} + 4 = ${total} / DC ${target} — ${rollBtn.dataset.msgFail || ""}`;
       }
+      rollBtn.textContent = rollBtn.dataset.again || rollBtn.textContent;
     });
   }
 
-  // Reusable arrow-key navigation for tablists.
-  function wireTablist(tablist, onSelect) {
-    const tabs = [...tablist.querySelectorAll('[role="tab"]')];
-    if (tabs.length === 0) return;
-    const activate = (tab, moveFocus) => {
-      for (const t of tabs) t.setAttribute("aria-selected", String(t === tab));
-      if (moveFocus) tab.focus();
-      onSelect(tab);
+  // 3b. Quests & secret unlock demo
+  const questSteps = [...document.querySelectorAll(".wb-quest-step")];
+  const secretBox = document.querySelector("[data-wb-secret]");
+  if (questSteps.length > 0 && secretBox) {
+    const syncQuests = () => {
+      let done = 0;
+      for (const b of questSteps) {
+        const isDone = b.dataset.done === "true";
+        if (isDone) done++;
+        const st = b.querySelector(".status");
+        if (st) st.textContent = isDone ? (b.dataset.labelDone || "Done") : (b.dataset.labelOpen || "Open");
+      }
+      secretBox.hidden = done < questSteps.length;
     };
-    for (const tab of tabs) {
-      tab.addEventListener("click", () => activate(tab, false));
-      tab.addEventListener("keydown", (ev) => {
-        const idx = tabs.indexOf(tab);
-        if (idx < 0) return;
-        let next = -1;
-        if (ev.key === "ArrowRight") next = (idx + 1) % tabs.length;
-        else if (ev.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
-        else if (ev.key === "Home") next = 0;
-        else if (ev.key === "End") next = tabs.length - 1;
-        if (next >= 0) {
-          ev.preventDefault();
-          activate(tabs[next], true);
-        }
+    for (const b of questSteps) {
+      b.addEventListener("click", () => {
+        b.dataset.done = String(b.dataset.done !== "true");
+        syncQuests();
       });
     }
+    syncQuests();
   }
 
-  // Hero interactive screenshot switcher + optional GIF toggle.
-  const shotImg = document.getElementById("showcase-img");
-  const shotCaption = document.getElementById("showcase-caption");
-  const demoToggle = document.querySelector(".demo-toggle");
-  let activeShot = null;
+  // 3c. Relationship graph node focus
+  const graphNodes = [...document.querySelectorAll(".wb-graph .node")];
+  const graphEdges = [...document.querySelectorAll(".wb-graph line[data-sides]")];
+  const graphNote = document.querySelector("[data-wb-graph-note]");
+  if (graphNodes.length > 0) {
+    const focusNode = (id) => {
+      for (const n of graphNodes) {
+        const active = n.dataset.id === id;
+        n.dataset.active = String(active);
+        if (active && graphNote && n.dataset.note) graphNote.textContent = n.dataset.note;
+      }
+      for (const e of graphEdges) {
+        const sides = (e.dataset.sides || "").split(",");
+        e.dataset.hot = String(sides.includes(id));
+      }
+    };
+    for (const n of graphNodes) {
+      n.addEventListener("click", () => focusNode(n.dataset.id));
+      n.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); focusNode(n.dataset.id); }
+      });
+    }
+    focusNode(graphNodes[0].dataset.id);
+  }
 
-  const setDemoMode = (playing) => {
-    if (!demoToggle || !shotImg) return;
-    demoToggle.setAttribute("aria-pressed", String(playing));
-    const labelSpan = demoToggle.querySelector("span");
-    if (labelSpan) {
-      labelSpan.textContent = playing
-        ? demoToggle.dataset.hideLabel || "Back to stills"
-        : demoToggle.dataset.showLabel || "Watch animated tour";
-    }
-    if (playing) {
-      shotImg.src = demoToggle.dataset.gifSrc || shotImg.src;
-      shotImg.alt = demoToggle.dataset.gifAlt || shotImg.alt;
-      if (shotCaption) shotCaption.textContent = demoToggle.dataset.gifAlt || "";
-    } else if (activeShot) {
-      shotImg.src = activeShot.src;
-      shotImg.alt = activeShot.alt;
-      if (shotCaption) shotCaption.textContent = activeShot.caption;
-    }
-  };
-
-  const showcaseTablist = document.querySelector(".showcase .seg-control");
-  if (showcaseTablist && shotImg) {
-    const first = showcaseTablist.querySelector('[role="tab"]');
-    if (first) {
-      activeShot = {
-        src: first.dataset.shotSrc || shotImg.src,
-        alt: first.dataset.shotAlt || shotImg.alt,
-        caption: first.dataset.shotCaption || "",
-      };
-    }
-    wireTablist(showcaseTablist, (tab) => {
-      activeShot = {
-        src: tab.dataset.shotSrc || shotImg.src,
-        alt: tab.dataset.shotAlt || shotImg.alt,
-        caption: tab.dataset.shotCaption || "",
-      };
-      if (demoToggle?.getAttribute("aria-pressed") === "true") setDemoMode(false);
-      else {
-        shotImg.src = activeShot.src;
-        shotImg.alt = activeShot.alt;
-        if (shotCaption) shotCaption.textContent = activeShot.caption;
+  // 3d. Codex almanac filter
+  const codexChips = [...document.querySelectorAll("[data-codex-filter]")];
+  const codexCards = [...document.querySelectorAll(".wb-codex-card[data-cat]")];
+  codexChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const cat = chip.dataset.codexFilter;
+      codexChips.forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+      for (const card of codexCards) {
+        card.hidden = cat !== "all" && card.dataset.cat !== cat;
       }
     });
-  }
+  });
 
-  if (demoToggle) {
-    demoToggle.addEventListener("click", () => {
-      const playing = demoToggle.getAttribute("aria-pressed") === "true";
-      setDemoMode(!playing);
-    });
-  }
-
-  // Quickstart tabs + copy buttons.
-  const qsTablist = document.querySelector(".qs-card .seg-control");
-  if (qsTablist) {
-    wireTablist(qsTablist, (tab) => {
-      const id = tab.dataset.qsTab;
-      for (const panel of document.querySelectorAll(".qs-panel")) {
-        panel.hidden = panel.id !== `panel-qs-${id}`;
-      }
-    });
-  }
-
-  for (const btn of document.querySelectorAll(".copy-btn")) {
-    btn.addEventListener("click", async () => {
-      const text = btn.dataset.copyText || "";
-      const span = btn.querySelector("span");
-      const copyLabel = btn.dataset.copyLabel || "Copy";
-      const copiedLabel = btn.dataset.copiedLabel || "Copied";
-      try {
-        await navigator.clipboard.writeText(text);
-        if (span) span.textContent = copiedLabel;
-        window.setTimeout(() => { if (span) span.textContent = copyLabel; }, 1600);
-      } catch {}
-    });
-  }
-
-  // Desktop Releases loader with OS detection, 0.1-aware version matching, and honest error/retry states.
-  const dlCard = document.getElementById("desktop-download");
-  const dlBody = document.getElementById("desktop-download-body");
-  if (!dlCard || !dlBody) return;
-
+  // 4. Desktop release catalog lookup (strict HTTPS + arch gating, safe DOM APIs)
+  const dlNode = document.getElementById("downloads-data");
+  const dlStatus = document.querySelector("[data-dl-status]");
+  if (!dlNode) return;
   let cfg;
-  try { cfg = JSON.parse(dlCard.dataset.dlConfig || "{}"); } catch { return; }
+  try { cfg = JSON.parse(dlNode.textContent || "{}"); } catch { return; }
 
-  // Only return a platform when OS and CPU architecture compatibility with our builds (macOS arm64, Windows x64) are confirmed.
-  const detectCompatiblePlatform = async () => {
-    const uaData = navigator.userAgentData;
-    const ua = navigator.userAgent || "";
-    if (uaData?.mobile || /iPhone|iPad|iPod|Android/i.test(ua)) return null;
-    let plat = uaData?.platform || "";
-    let arch = "";
-    let bitness = "";
-    if (typeof uaData?.getHighEntropyValues === "function") {
-      try {
-        const hi = await uaData.getHighEntropyValues(["architecture", "bitness", "platform"]);
-        if (hi.platform) plat = hi.platform;
-        if (hi.architecture) arch = String(hi.architecture).toLowerCase();
-        if (hi.bitness) bitness = String(hi.bitness);
-      } catch {}
-    }
-    if (/mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua)) {
-      return arch === "arm" ? "mac" : null;
-    }
-    if (/win/i.test(plat) || /Windows/i.test(ua)) {
-      if (arch) return arch === "x86" && (!bitness || bitness === "64") ? "windows" : null;
-      return /\b(?:WOW64|Win64|x64|x86_64|AMD64)\b/i.test(ua) ? "windows" : null;
-    }
-    return null;
+  const isHttpsUrl = (value) => {
+    if (typeof value !== "string") return false;
+    try { const u = new URL(value); return u.protocol === "https:" && Boolean(u.host); } catch { return false; }
+  };
+  const is01OrNewer = (tag) => {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(String(tag || "").trim());
+    return Boolean(m && (Number(m[1]) > 0 || Number(m[2]) >= 1));
   };
 
-  const isHttpsUrl = (raw) => {
-    try { return new URL(raw).protocol === "https:"; } catch { return false; }
-  };
+  const specs = [
+    { key: "mac-installer", re: /darwin.*\.dmg$|mac.*\.dmg$|arm64.*\.dmg$/i },
+    { key: "mac-archive", re: /darwin.*\.zip$|mac.*\.zip$|arm64.*\.zip$/i },
+    { key: "win-installer", re: /(?:setup|installer).*\.exe$|win.*x64.*\.exe$/i },
+    { key: "win-archive", re: /win.*\.zip$/i },
+    { key: "win-portable", re: /portable.*\.exe$/i },
+  ];
 
-  const is01OrNewer = (tag) => /^v?(?:0\.[1-9]\d*|[1-9]\d*\.\d+)\.\d+/.test(String(tag || ""));
-
-  const extractAssets = (release) => {
-    const list = Array.isArray(release?.assets) ? release.assets : [];
-    const safe = list.filter((a) => a && typeof a.name === "string" && typeof a.browser_download_url === "string" && isHttpsUrl(a.browser_download_url));
-    const specs = [
-      { platform: "mac", kind: "installer", label: cfg.macLabel, kindText: cfg.kindInstaller, re: /-mac-arm64\.dmg$/ },
-      { platform: "mac", kind: "archive", label: cfg.macLabel, kindText: cfg.kindArchive, re: /-mac-arm64\.zip$/ },
-      { platform: "windows", kind: "installer", label: cfg.winLabel, kindText: cfg.kindInstaller, re: /-win-x64\.exe$/ },
-      { platform: "windows", kind: "portable", label: cfg.winLabel, kindText: cfg.kindPortable, re: /-win-x64-portable\.exe$/ },
-      { platform: "windows", kind: "archive", label: cfg.winLabel, kindText: cfg.kindArchive, re: /-win-x64\.zip$/ },
-    ];
-    return specs
-      .map((spec) => {
-        const hit = safe.find((a) => spec.re.test(a.name));
-        return hit ? { ...spec, name: hit.name, url: hit.browser_download_url } : null;
-      })
-      .filter(Boolean);
-  };
-
-  const makeEl = (tag, cls, text) => {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text !== undefined) el.textContent = text;
-    return el;
-  };
-
-  const renderFallback = (message, isError) => {
-    dlBody.replaceChildren();
-    const note = makeEl("p", isError ? "dl-notice is-error" : "dl-notice", message);
-    const actions = makeEl("div", "dl-actions");
-    const link = makeEl("a", "btn-primary", cfg.openReleases);
-    link.href = cfg.releasesUrl;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    actions.appendChild(link);
-    if (isError) {
-      const retryBtn = makeEl("button", "btn-secondary", cfg.retry);
-      retryBtn.type = "button";
-      retryBtn.addEventListener("click", () => { void loadReleases(); });
-      actions.appendChild(retryBtn);
+  const applyPending = (msg) => {
+    if (dlStatus) dlStatus.textContent = msg;
+    for (const el of document.querySelectorAll("[data-dl-slot]")) {
+      const badge = document.createElement("span");
+      badge.className = "dl-pending";
+      badge.textContent = cfg.notPublished || "See releases";
+      el.replaceChildren(badge);
     }
-    dlBody.append(note, actions);
   };
 
-  const renderLoading = () => {
-    dlBody.replaceChildren();
-    const wrap = makeEl("div", "dl-loading");
-    wrap.setAttribute("role", "status");
-    wrap.setAttribute("aria-busy", "true");
-    wrap.append(
-      makeEl("span", "sr-only forced-visible", cfg.loadingText),
-      makeEl("div", "skel skel-btn"),
-      makeEl("div", "skel skel-row"),
-      makeEl("div", "skel skel-row"),
-    );
-    dlBody.appendChild(wrap);
-  };
-
-  const renderReady = (release, files, detected) => {
-    dlBody.replaceChildren();
-    const primary = detected ? files.find((f) => f.platform === detected && f.kind === "installer") : null;
-    const releaseHref = isHttpsUrl(release.html_url) ? release.html_url : cfg.releasesUrl;
-
-    const meta = makeEl("div", "dl-release-meta");
-    if (release.tag_name) meta.appendChild(makeEl("span", "badge-tint num", String(release.tag_name)));
-    if (release.prerelease) meta.appendChild(makeEl("span", "meta-chip", cfg.prereleaseTag));
-    if (typeof release.published_at === "string" && /^\d{4}-\d{2}-\d{2}/.test(release.published_at)) {
-      meta.appendChild(makeEl("span", "num", release.published_at.slice(0, 10)));
-    }
-    dlBody.appendChild(meta);
-
-    const row = makeEl("div", "dl-primary-row");
-    if (primary) {
-      const btn = makeEl("a", "btn-primary", `${cfg.downloadAction} · ${primary.label}`);
-      btn.href = primary.url;
-      btn.rel = "noopener noreferrer";
-      row.appendChild(btn);
-      const allLink = makeEl("a", "inline-link", cfg.openReleases);
-      allLink.href = releaseHref;
-      allLink.target = "_blank";
-      allLink.rel = "noopener noreferrer";
-      row.appendChild(allLink);
-    } else {
-      const allBtn = makeEl("a", "btn-secondary", cfg.openReleases);
-      allBtn.href = releaseHref;
-      allBtn.target = "_blank";
-      allBtn.rel = "noopener noreferrer";
-      row.appendChild(allBtn);
-    }
-    dlBody.appendChild(row);
-
-    const table = makeEl("table", "dl-table");
-    const tbody = document.createElement("tbody");
-    for (const file of files) {
-      const tr = document.createElement("tr");
-      const tdPlat = makeEl("td", "", `${file.label} · ${file.kindText}`);
-      const tdLink = document.createElement("td");
-      const a = makeEl("a", "dl-file-name", file.name);
-      a.href = file.url;
-      a.rel = "noopener noreferrer";
-      tdLink.appendChild(a);
-      tr.append(tdPlat, tdLink);
-      tbody.appendChild(tr);
-    }
-    table.appendChild(tbody);
-    dlBody.appendChild(table);
-  };
-
-  async function loadReleases() {
-    renderLoading();
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
+  const loadReleases = async () => {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 8000);
     try {
       const res = await fetch("https://api.github.com/repos/ackness/covel/releases?per_page=10", {
         headers: { Accept: "application/vnd.github+json" },
-        signal: controller.signal,
+        signal: ctrl.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const releases = await res.json();
-      if (!Array.isArray(releases)) throw new Error("Invalid payload");
-      const valid = releases.filter((r) => r && !r.draft);
-      const modern = valid.find((r) => is01OrNewer(r.tag_name) && extractAssets(r).length > 0);
-      if (modern) {
-        const detected = await detectCompatiblePlatform();
-        renderReady(modern, extractAssets(modern), detected);
+      if (!Array.isArray(releases)) throw new Error("Invalid");
+      const valid = releases.filter((r) => r && !r.draft && Array.isArray(r.assets));
+      const release = valid.find((r) => is01OrNewer(r.tag_name) && r.assets.length > 0);
+      if (!release) {
+        applyPending(cfg.pre01Notice || cfg.fallbackStatus || "");
         return;
       }
-      const hasLegacy = valid.some((r) => extractAssets(r).length > 0);
-      renderFallback(hasLegacy ? cfg.pre01Notice : cfg.fallbackStatus, false);
+      const safeAssets = release.assets.filter((a) => a && typeof a.name === "string" && isHttpsUrl(a.browser_download_url));
+      if (dlStatus) {
+        const tag = release.tag_name ? String(release.tag_name) : "";
+        const date = typeof release.published_at === "string" && /^\d{4}-\d{2}-\d{2}/.test(release.published_at) ? release.published_at.slice(0, 10) : "";
+        dlStatus.textContent = [cfg.latestPrefix, tag, date].filter(Boolean).join(" · ");
+      }
+      for (const spec of specs) {
+        const slot = document.querySelector(`[data-dl-slot="${spec.key}"]`);
+        if (!slot) continue;
+        const hit = safeAssets.find((a) => spec.re.test(a.name));
+        if (hit) {
+          const link = document.createElement("a");
+          link.className = "dl-action";
+          link.href = hit.browser_download_url;
+          link.rel = "noopener noreferrer";
+          if (spec.key === "mac-installer" || spec.key === "win-installer") link.dataset.primary = "true";
+          link.textContent = cfg.downloadAction || "Download";
+          slot.replaceChildren(link);
+        } else {
+          const pending = document.createElement("span");
+          pending.className = "dl-pending";
+          pending.textContent = cfg.notPublished || "Unavailable";
+          slot.replaceChildren(pending);
+        }
+      }
     } catch {
-      renderFallback(cfg.errorStatus, true);
+      applyPending(cfg.errorStatus || "");
     } finally {
       window.clearTimeout(timer);
     }
-  }
+  };
 
   void loadReleases();
 })();

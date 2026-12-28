@@ -14,12 +14,40 @@ const SITE_MARKER = ".covel-site";
 const SITE_MARKER_CONTENT = "covel-docs-site\n";
 const BUNDLED_FONTS = [
   "geist-latin-wght-normal.woff2",
+  "fraunces-latin-opsz-normal.woff2",
+  "fraunces-latin-opsz-italic.woff2",
   "newsreader-latin-wght-normal.woff2",
   "newsreader-latin-wght-italic.woff2",
   "LICENSE-Geist.txt",
+  "LICENSE-Fraunces.txt",
   "LICENSE-Newsreader.txt",
 ];
-const GUIDE_ORDER = ["authors", "themes", "deployment", "updates"];
+const PREVIEW_ASSETS = [
+  "worlds/haruka-academy/library-day.webp",
+  "worlds/haruka-academy/library-night.webp",
+  "worlds/haruka-academy/kamishiro-mio.webp",
+  "worlds/lantern-barrow/bronze-tomb-doors.webp",
+  "worlds/mistport/tide-clocktower.webp",
+  "worlds/last-train/stalled-carriage-interior.webp",
+];
+type NavGroupKey = "navStart" | "navMechanics" | "navAuthoring" | "navReference" | "navOperations" | "docsGroup";
+const NAV_GROUPS: readonly { key: NavGroupKey; slugs: readonly string[] }[] = [
+  { key: "navStart", slugs: ["start/quickstart", "start/gameplay"] },
+  {
+    key: "navMechanics",
+    slugs: [
+      "mechanics/state-and-plot",
+      "mechanics/checks-and-combat",
+      "mechanics/world-systems",
+      "mechanics/stage-and-media",
+      "mechanics/agents-and-actors",
+    ],
+  },
+  { key: "navAuthoring", slugs: ["authors", "plugins", "themes", "packs"] },
+  { key: "navReference", slugs: ["reference/plugins", "reference/cli-and-models"] },
+  { key: "navOperations", slugs: ["deployment", "updates"] },
+];
+const GUIDE_ORDER = NAV_GROUPS.flatMap((group) => group.slugs);
 
 function isSameOrParent(candidate: string, target: string): boolean {
   const rel = relative(candidate, target);
@@ -342,6 +370,13 @@ export async function buildSite(options: BuildOptions = {}): Promise<BuildResult
       await mkdir(dirname(dest), { recursive: true });
       await copyFile(join(repoRoot, world.coverRel), dest);
     }
+    for (const rel of PREVIEW_ASSETS) {
+      const src = join(repoRoot, rel);
+      if (!existsSync(src)) continue;
+      const dest = join(outDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      await copyFile(src, dest);
+    }
 
     const enGuides = pages.filter((p) => p.locale === "en" && !p.isHome).sort(sortGuides);
     const zhGuides = pages.filter((p) => p.locale === "zh" && !p.isHome).sort(sortGuides);
@@ -371,9 +406,23 @@ export async function buildSite(options: BuildOptions = {}): Promise<BuildResult
 
       const navSections: string[] = [];
       if (home) navSections.push(`<ul>${linkItem(home, ui.home)}</ul>`);
-      if (docEntries.length > 0) {
+      const groupedSlugs = new Set<string>();
+      for (const group of NAV_GROUPS) {
+        const items = group.slugs
+          .map((slug) => docEntries.find((entry) => entry.target.slug === slug))
+          .filter((entry): entry is { target: SourcePage; fallbackEn: boolean } => entry !== undefined);
+        if (items.length === 0) continue;
+        for (const item of items) groupedSlugs.add(item.target.slug);
         navSections.push(
-          `<p class="nav-group">${escapeHtml(ui.docsGroup)}</p><ul>${docEntries
+          `<p class="nav-group">${escapeHtml(ui[group.key])}</p><ul>${items
+            .map(({ target, fallbackEn }) => linkItem(target, rendered.get(target)!.title, fallbackEn))
+            .join("")}</ul>`,
+        );
+      }
+      const ungrouped = docEntries.filter((entry) => !groupedSlugs.has(entry.target.slug));
+      if (ungrouped.length > 0) {
+        navSections.push(
+          `<p class="nav-group">${escapeHtml(ui.docsGroup)}</p><ul>${ungrouped
             .map(({ target, fallbackEn }) => linkItem(target, rendered.get(target)!.title, fallbackEn))
             .join("")}</ul>`,
         );
