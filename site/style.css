@@ -183,6 +183,7 @@ a:hover { text-decoration: underline; }
 }
 
 .menu-toggle { display: none; }
+html:not(.js) .mode-toggle { display: none; }
 
 .layout {
   max-width: 82rem;
@@ -425,8 +426,8 @@ tbody tr:last-child td { border-bottom: 0; }
 
 @media (max-width: 52rem) {
   .topbar { padding: 0 0.75rem; gap: 0.4rem; }
-  .menu-toggle { display: inline-flex; }
-  .home-link, .github-link, .demo-link { display: none; }
+  html.has-menu .menu-toggle { display: inline-flex; }
+  html.has-menu .home-link, .github-link, .demo-link { display: none; }
   .sidebar-mobile-links { display: block; margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }
   .action-link, .mode-toggle, .menu-toggle { padding: 0.28rem 0.5rem; font-size: 0.8rem; }
   .layout {
@@ -434,7 +435,6 @@ tbody tr:last-child td { border-bottom: 0; }
     padding: 1rem 0.9rem 3rem;
   }
   .sidebar {
-    display: none;
     position: static;
     max-height: none;
     padding: 0.75rem;
@@ -442,7 +442,8 @@ tbody tr:last-child td { border-bottom: 0; }
     box-shadow: var(--card-shadow);
     border-radius: var(--radius-md);
   }
-  .sidebar.open { display: block; }
+  html.has-menu .sidebar { display: none; }
+  html.has-menu .sidebar.open { display: block; }
   .prose h1 { font-size: 1.65rem; }
   .pager { grid-template-columns: minmax(0, 1fr); }
   .pager-link.next { text-align: left; }

@@ -1,5 +1,6 @@
 (() => {
   const root = document.documentElement;
+  root.classList.add("js");
   try {
     const saved = localStorage.getItem("covel-docs-mode");
     if (saved === "light" || saved === "dark") root.dataset.mode = saved;
@@ -26,6 +27,7 @@
     const targetId = menuBtn?.getAttribute("aria-controls");
     const nav = targetId ? document.getElementById(targetId) : null;
     if (menuBtn && nav) {
+      root.classList.add("has-menu");
       menuBtn.addEventListener("click", () => {
         const open = nav.classList.toggle("open");
         menuBtn.setAttribute("aria-expanded", String(open));
