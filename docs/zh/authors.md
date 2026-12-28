@@ -47,11 +47,11 @@ cp -R templates/world ~/.covel/packs/pass
 | `official.bookkeeper` · 无配置 | 工具执行结果 | 下一段正文生效的新事实 | 正文、事实与工具 |
 | `official.journal` · 可选 `blocks[]`（`id`、`name`、`hint`） | 核心记忆笔记（按声明 `blocks` 或主题分组） | 最新消息中的核心记忆 | 声明区块、自由笔记、主题与 ID |
 | `official.guide` · 无配置 | 每段正文后额外请求生成的行动建议 | — | — |
-| `official.checks` · 可选 `system`、`kinds[]`、`costs[]`、`harder[]` | 掷骰结果、修正值、增难原因、判定结果与代价 | 掷骰规则、大成功/大失败规则、生效惩罚、结果与已结算代价 | `attempt` 工具与检定类别 |
+| `official.checks` · 可选 `system`、`kinds[]`、`costs[]`、`harder[]` | 掷骰结果、修正值、增难原因、持续状态优劣势、判定结果与代价 | 掷骰规则、大成功/大失败规则、生效惩罚、活跃状态说明、结果与已结算代价 | `attempt` 工具与检定类别（启用 `official.watch` 时通过 `agent@1/judge` 评估玩家/场景/目标相关状态） |
 | `official.combat` · 无配置 | 敌人、生命值与行动选项 | 战斗结果 | 开战工具 |
 | `official.combat-dnd` · 可选 `foes[]`、`attackAttrs[]`、`armorAttr`、`restAttr`、`parleyAttr`、`hitDie`、`hitDice`、`proficiency`、`downed`、`shortRestParts`、`restPlaces[]` | 回合数、AC、状态、武器攻击选项、战术状态、敌人与受伤时的休整面板 | 战果、遗留状态（启用 `official.watch` 时存入其中）与倒地规则 | 预设敌人、开战工具与 `encounter@1/rest` |
 | `official.agent` · 无配置 | — | — | 共享的 `agent@1/judge` 与 `agent@1/act` 语义判断服务（绝不持有 `kernel.useTool`；对外部插件标记为敏感计费契约） |
-| `official.watch` · 可选 `initial[]`、`autoReview`、`maxActive` | 面板中的自然语言持续状态卡 | 活跃持续状态（`watch/<id>`） | 活跃列表与 `watch@1/publish`/`resolve` 工具（仅公开事实；在 `after@1` 批量复核并事务化发送 `signals@1/changed`） |
+| `official.watch` · 可选 `initial[]`、`autoReview`、`maxActive` | 面板中的自然语言持续状态卡 | 活跃持续状态（`watch/<id>`） | 活跃列表与 `watch@1/publish`（关闭 `official.agent` 或 `autoReview` 时提供 `watch@1/resolve`；两者均开启时每回合自动经 `agent@1/judge` 核验结束条件并发出 `signals@1/changed`） |
 | `official.actors` · 可选 `enabled`、`maxPerTurn`、`actors[]`（`id`、`name`、`role`、`goals[]`、`when`、`actions[]`、`presentOnly`、`inventory[]`） | 商人报价行与校验后的领域动作 | 通过 `watch@1`、`relations@1`、`plot@1` 或 `scene@1` 写回的变更 | 可选自主角色代理，可在任意叙述模式下按在场或 `signals@1` 唤醒（关闭时零调用） |
 | `official.author` · 无配置 | 待审批的补充提案 | 批准后的内容遵循所属插件规则 | 同左 |
 
@@ -353,7 +353,7 @@ node cli/play.ts --demo --new --world watch --language zh
 
 1. **共享语义代理（`official.agent` / `agent@1`）**：提供批量多选裁决 `agent@1/judge`（不确定返回 `null`）与受限工具提案 `agent@1/act`，严格区分 `[authoritative_state]`、`[context]` 与 `[untrusted_input]`，防止玩家话术自说自话完成任务。
 2. **自然语言持续状态（`official.watch` / `watch@1` + `signals@1`）**：在步骤状态中追踪公开的持续状况、限制或提醒，推荐插件顺序为 **`official.plot` → `official.time` → `official.watch`**（可选 `official.actors` 在后），每回合末尾批量复核并发出事务化 `signals@1/changed`。
-3. **跨插件协同**：`official.combat-dnd` 在开战时结合活跃状态判定可用武器与优劣势；`official.plot` 分批隔离核验公开与隐藏 `when` 条件；创作工坊（`official.studio`）在其独立内核中追踪创作需求。
+3. **跨插件协同**：`official.combat-dnd` 开战时按 `watch@1/list({ scope: "player", extra: foeNames })` 判定可用武器与逐敌人优劣势/受阻状态，并在休整后复核玩家持续状态；`official.checks` 在 `check@1/attempt` 中结合玩家/目标状态施加优劣势并展示原因；`official.items` 在 `items@1/use` 后按作用域复核匹配状态；`official.plot` 分批隔离核验公开与隐藏 `when` 条件；创作工坊（`official.studio`）在其独立内核中追踪创作需求。
 4. **自主角色代理（`official.actors`）**：可选开启，兼容任意叙述模式，按在场或 `signals@1/changed` 唤醒，仅读取自身秘密与私有记忆，并通过受校验的领域契约行动。
 
 ## 随场景与氛围切换的背景音乐
