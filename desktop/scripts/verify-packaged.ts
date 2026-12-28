@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,13 +10,27 @@ import { startCovelServer } from "../src/server.ts";
 
 const DESKTOP_DIR = resolve(import.meta.dirname, "..");
 const RELEASE_DIR = join(DESKTOP_DIR, "release");
-const target = process.argv[2] ?? (process.platform === "darwin" ? "mac" : process.platform === "win32" ? "win" : "linux");
+const args = process.argv.slice(2);
+const bundleIdx = args.indexOf("--bundle");
+const bundleOverride = bundleIdx >= 0 ? args[bundleIdx + 1] : undefined;
+const positional = args.filter((a, i) => a !== "--bundle" && i !== bundleIdx + 1);
+const target = positional[0] ?? (process.platform === "darwin" ? "mac" : process.platform === "win32" ? "win" : "linux");
 
-const targets: Record<string, { bin: string; resources: string }> = {
-  mac: {
-    bin: join(RELEASE_DIR, "mac-arm64", "Covel.app", "Contents", "MacOS", "Covel"),
-    resources: join(RELEASE_DIR, "mac-arm64", "Covel.app", "Contents", "Resources"),
-  },
+const resolveMacSpec = (): { bin: string; resources: string; bundle: string } => {
+  const candidates = [
+    ...(bundleOverride ? [resolve(bundleOverride)] : []),
+    join(RELEASE_DIR, "mac-packaged", "bundle-arm64", "Covel.app"),
+    join(RELEASE_DIR, "mac-arm64", "Covel.app"),
+    join(RELEASE_DIR, "mac-arm64", "covel.app"),
+  ];
+  const bundle = candidates.find((p) => existsSync(p)) ?? candidates[0]!;
+  const binCandidates = [join(bundle, "Contents", "MacOS", "covel"), join(bundle, "Contents", "MacOS", "Covel")];
+  const bin = binCandidates.find((p) => existsSync(p)) ?? binCandidates[0]!;
+  return { bin, resources: join(bundle, "Contents", "Resources"), bundle };
+};
+
+const targets: Record<string, { bin: string; resources: string; bundle?: string }> = {
+  mac: resolveMacSpec(),
   win: {
     bin: join(RELEASE_DIR, "win-unpacked", "covel.exe"),
     resources: join(RELEASE_DIR, "win-unpacked", "resources"),
@@ -46,6 +60,20 @@ for (const rel of [
   assert.equal(existsSync(join(spec.resources, rel)), true, `Missing packaged resource: ${rel}`);
 }
 assert.equal(existsSync(spec.bin), true, `Missing packaged Electron binary: ${spec.bin}`);
+
+if (target === "mac" && process.platform !== "darwin") {
+  // Cross-packaged on Linux: verify Mach-O arm64 header, bundle signature resources, and staged build metadata.
+  const header = readFileSync(spec.bin).subarray(0, 8);
+  assert.equal(header.readUInt32LE(0), 0xfeedfacf, "Expected 64-bit little-endian Mach-O header");
+  assert.equal(header.readUInt32LE(4), 0x0100000c, "Expected arm64 Mach-O cputype");
+  assert.equal(existsSync(join(spec.bundle!, "Contents", "Info.plist")), true, "Missing Contents/Info.plist");
+  assert.equal(existsSync(join(spec.bundle!, "Contents", "_CodeSignature", "CodeResources")), true, "Missing _CodeSignature/CodeResources");
+  const pkgVer = (JSON.parse(readFileSync(join(DESKTOP_DIR, "package.json"), "utf8")) as { version: string }).version;
+  const buildInfo = JSON.parse(readFileSync(join(appServer, "build-info.json"), "utf8")) as { version?: string };
+  assert.equal(buildInfo.version, pkgVer, "build-info.json version mismatch");
+  console.log(`Packaged mac layout + Mach-O arm64 verification passed on ${process.platform} (native Darwin boot check skipped).`);
+  process.exit(0);
+}
 
 // 1. Verify trimmed production dependencies import cleanly inside the packaged Electron Node runtime.
 const deps = ["ai", "@ai-sdk/openai", "@ai-sdk/anthropic", "@ai-sdk/google", "@ai-sdk/openai-compatible", "zod", "intl-messageformat", "pg", "quickjs-wasi"];

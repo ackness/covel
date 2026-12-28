@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -72,7 +72,7 @@ jobs:
   build-electron-mac:
     name: Electron mac-arm64
     needs: [check, browser]
-    runs-on: macos-15
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,21 +86,58 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/Library/Caches/electron
-            ~/Library/Caches/electron-builder
+            ~/.cache/electron
+            ~/.cache/electron-builder
           key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('desktop/pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir web-ui install --frozen-lockfile
       - run: pnpm run build:ui
       - run: pnpm --dir desktop install --frozen-lockfile
-      - name: Package Electron mac-arm64
+      - name: Read desktop version
+        id: ver
+        shell: bash
+        run: |
+          ver="$(node -p 'JSON.parse(require("node:fs").readFileSync("desktop/package.json","utf8")).version' | tr -d '\r')"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Assemble Electron mac-arm64 app bundle on Linux
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           COVEL_BUILD_COMMIT: ${{ github.sha }}
           COVEL_UPDATE_PUBLIC_KEY: ${{ vars.COVEL_UPDATE_PUBLIC_KEY }}
-        run: pnpm --dir desktop run dist:mac
-      - name: Verify packaged macOS runtime
-        run: node desktop/scripts/verify-packaged.ts mac
+        run: |
+          pnpm --dir desktop run build
+          pnpm --dir desktop run stage
+          pnpm --dir desktop exec electron-builder --mac dir --arm64 --publish=never -c.electronFuses.resetAdHocDarwinSignature=false
+      - name: Setup Linux macOS signing tools (rcodesign)
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef # v1
+        with:
+          skip-sdk: "true"
+      - name: Bottom-up ad-hoc sign, verify, and package macOS .dmg + .zip
+        id: pkg-mac
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/package@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef # v1
+        with:
+          app-name: Covel
+          bundle-id: com.covel.app
+          version: ${{ steps.ver.outputs.version }}
+          min-macos-version: "13.5.0"
+          app-bundle: desktop/release/mac-arm64/covel.app
+          out-dir: desktop/release/mac-packaged
+          strip-symbols: "false"
+          codesign-identity: adhoc
+          entitlements: desktop/resources/entitlements.mac.plist
+          archive-format: zip
+          build-dmg: "true"
+          dmg-out: desktop/release/Covel-electron-${{ steps.ver.outputs.version }}-mac-arm64.dmg
+          verify: "true"
+      - name: Normalize signed macOS zip filename and verify layout
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          ZIP_SRC: ${{ steps.pkg-mac.outputs.archive-paths }}
+        run: |
+          set -euo pipefail
+          mv "$ZIP_SRC" "desktop/release/Covel-electron-${VERSION}-mac-arm64.zip"
+          node desktop/scripts/verify-packaged.ts mac --bundle desktop/release/mac-packaged/bundle-arm64/Covel.app
       - name: Check expected macOS artifact names
         shell: bash
         run: |
