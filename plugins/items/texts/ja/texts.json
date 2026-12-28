@@ -45,5 +45,7 @@
   "buy_option": "{name}（{price}）",
   "buy_option_named": "{name}（{price} {currency}）",
   "sell_option": "{name} ×{count}（{price}）",
-  "sell_option_named": "{name} ×{count}（{price} {currency}）"
+  "sell_option_named": "{name} ×{count}（{price} {currency}）",
+  "watch_used": "プレイヤーは「{name}」を {count} 個使った（{about}）。",
+  "watch_used_healed": "プレイヤーは「{name}」を {count} 個使い（{about}）、HPを {healed} 回復した。"
 }

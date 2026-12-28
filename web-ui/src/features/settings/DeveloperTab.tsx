@@ -2,7 +2,7 @@ import { ChevronDown, RefreshCw, Terminal, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { postApi, type DebugReportView } from "@/api/client.ts";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
-import { EmptyState, MeterBar, PanelSection, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
+import { EmptyState, ListSkeleton, MeterBar, PanelSection, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -49,13 +49,14 @@ const ALL_GAMES = "__covel_all_games__";
 const DAY_PRESETS = [1, 7, 30, 90];
 const MAX_PRESETS = [100, 500, 2000];
 
-const fmtTime = (iso: string) => {
+const fmtTime = (iso: string, language: string) => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  if (Number.isNaN(d.getTime())) return iso;
+  try { return new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(d); } catch { return iso; }
 };
 
 export function DeveloperTab() {
-  const { info, gameId, t } = useApp();
+  const { info, language, gameId, t } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
 
@@ -178,6 +179,8 @@ export function DeveloperTab() {
 
         {errorMsg ? <Alert variant="destructive">{errorMsg}</Alert> : null}
 
+        {loading && !report ? <ListSkeleton label={t("loading")} /> : null}
+
         {report ? (
           <SurfaceCard level="raised" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -208,22 +211,22 @@ export function DeveloperTab() {
         ) : null}
 
         {report && report.calls.length > 0 ? (
-          <div className="space-y-2">
+          <div className="divide-y divide-border/70 border-t border-border/70">
             {report.calls.map((c) => (
-              <SurfaceCard key={`${c.game}:${c.step}:${c.id}:${c.time}`} className="space-y-1 py-2.5">
+              <div key={`${c.game}:${c.step}:${c.id}:${c.time}`} className="space-y-1 py-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <strong className="text-xs font-semibold text-foreground">{c.purpose}</strong>
-                    {c.model ? <Badge variant="secondary" className="covel-tabular">{c.model}</Badge> : null}
+                    {c.model ? <Badge variant="secondary" className="covel-tabular font-mono">{c.model}</Badge> : null}
                     {!c.ok ? <StatusBadge tone="danger">{c.error ? t(c.error) : t("unavailable")}</StatusBadge> : null}
                   </div>
-                  <span className="covel-tabular text-xs text-muted-foreground">{fmtTime(c.time)}</span>
+                  <span className="covel-tabular text-xs text-muted-foreground">{fmtTime(c.time, language)}</span>
                 </div>
                 <div className="covel-tabular text-xs text-muted-foreground">
                   {`${t("debug_input", { count: c.input })} / ${t("debug_output", { count: c.output })} | ${t("debug_cache")} ${c.cacheShare}% | ${c.ms} ms | ${fmtCost(c.cost)}`}
                 </div>
                 <TraceDetailDisclosure detail={c.detail} t={t} />
-              </SurfaceCard>
+              </div>
             ))}
           </div>
         ) : null}

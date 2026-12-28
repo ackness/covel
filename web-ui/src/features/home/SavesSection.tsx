@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { Button, IconButton } from "@/components/ui/button.tsx";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
 import { downloadBrowserSave, isLiveOnServer } from "@/lib/headless.ts";
+import { formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 
 export type SavedGameItem = Start["games"][number];
@@ -32,7 +33,6 @@ export function SavesSection({
 
   if (games.length === 0 && !restoreError) return null;
 
-  const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
   const titleById = new Map((allGames ?? games).map((g) => [g.id, g.title || g.id]));
 
   const handleDelete = async (gameId: string) => {
@@ -58,7 +58,7 @@ export function SavesSection({
       {games.length > 0 ? (
         <>
           <div className="flex items-center justify-between gap-2">
-            <h2 className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <h2 className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground">
               <span>{t("saves")}</span>
               <Badge variant="outline" className="covel-tabular">{games.length}</Badge>
             </h2>
@@ -66,9 +66,7 @@ export function SavesSection({
 
           <nav aria-label={t("continue")} data-slot="saves-list" className="divide-y divide-border/60 border-t border-border/60">
             {games.map((game) => {
-              const formattedTime = (() => {
-                try { return when.format(new Date(game.time)); } catch { return game.time; }
-              })();
+              const formattedTime = formatDateTime(game.time, language);
               const removedWorld = game.world !== null && !knownWorlds.has(game.world);
               const forkedFrom = game.forkedFrom;
               const forkSource = forkedFrom ? (titleById.get(forkedFrom.game) ?? forkedFrom.game) : undefined;
@@ -110,7 +108,7 @@ export function SavesSection({
                       ) : null}
                     </span>
                     <span className="covel-tabular w-full truncate text-xs text-muted-foreground">
-                      {game.title ? `${formattedTime} \u00b7 ${game.id}` : game.id}
+                      {game.title ? (<>{formattedTime} {"\u00b7"} <span className="font-mono">{game.id}</span></>) : <span className="font-mono">{game.id}</span>}
                     </span>
                   </button>
 

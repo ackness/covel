@@ -8,10 +8,10 @@ const alertVariants = cva(
   {
     variants: {
       variant: {
-        info: "border-info/35 bg-info/10 text-foreground [&_svg]:text-info",
-        warning: "border-warning/40 bg-warning/10 text-foreground [&_svg]:text-warning",
-        destructive: "border-destructive/40 bg-destructive/10 text-destructive [&_svg]:text-destructive",
-        success: "border-success/40 bg-success/10 text-foreground [&_svg]:text-success",
+        info: "border-info/35 bg-info/10 text-[color-mix(in_srgb,var(--accent-2)_26%,var(--text))] [&_svg]:text-info",
+        warning: "border-warning/40 bg-warning/10 text-[color-mix(in_srgb,var(--warn)_26%,var(--text))] [&_svg]:text-warning",
+        destructive: "border-destructive/40 bg-destructive/10 text-[color-mix(in_srgb,var(--danger)_34%,var(--text))] [&_svg]:text-destructive",
+        success: "border-success/40 bg-success/10 text-[color-mix(in_srgb,var(--good)_26%,var(--text))] [&_svg]:text-success",
       },
     },
     defaultVariants: {
@@ -49,7 +49,7 @@ export function Alert({ className, variant = "info", title, action, hideIcon = f
       {!hideIcon ? <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> : null}
       <div className="min-w-0 flex-1 space-y-0.5">
         {title ? <AlertTitle>{title}</AlertTitle> : null}
-        {children ? <div className="text-xs leading-relaxed text-muted-foreground">{children}</div> : null}
+        {children ? <div className="text-xs leading-relaxed opacity-90">{children}</div> : null}
       </div>
       {action ? <div className="flex shrink-0 items-center gap-1.5">{action}</div> : null}
     </div>
@@ -57,5 +57,5 @@ export function Alert({ className, variant = "info", title, action, hideIcon = f
 }
 
 export function AlertTitle({ className, ...props }: ComponentProps<"div">) {
-  return <div data-slot="alert-title" className={cn("font-medium text-foreground", className)} {...props} />;
+  return <div data-slot="alert-title" className={cn("font-semibold text-current", className)} {...props} />;
 }

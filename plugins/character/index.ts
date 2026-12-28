@@ -2,7 +2,7 @@ import { z } from "zod";
 import { definePlugin, every, fail, kernel, main, view, type BlockInput, type Ctx } from "#kernel";
 import { activity } from "#contracts/activity";
 import { changes } from "#contracts/changes";
-import { character } from "#contracts/character";
+import { character, persona } from "#contracts/character";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 import { modifiers } from "#contracts/modifiers";
@@ -202,6 +202,9 @@ export default definePlugin({ id: "official.character", uses, state, settings })
   })
   .provide(values, {
     values: async (_, ctx) => { const { attributes, scores } = await current(ctx); return Object.fromEntries(attributes.map((a) => [a.id, scores[a.id]!])); },
+  })
+  .provide(persona, {
+    name: async (_, ctx) => (await current(ctx)).profile?.name?.trim() || null,
   })
   .provide(modifiers, {
     forCheck: async ({ kind, system }, ctx) => { const { attributes, scores } = await current(ctx); return attributeModifier(attributes, scores, kind, system); },

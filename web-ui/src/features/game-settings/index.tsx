@@ -17,7 +17,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Switch } from "@/components/ui/switch.tsx";
 import { useScopedTheme } from "@/hooks/use-scoped-theme.ts";
 import type { AppearanceScope } from "@/lib/headless.ts";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 import { PortraitsPanel } from "./PortraitsPanel.tsx";
@@ -69,11 +69,6 @@ export default function GameSettingsSheet() {
   };
 
   const gameId = routeGameId ?? "";
-
-  const when = useMemo(
-    () => new Intl.DateTimeFormat(language, { dateStyle: "short", timeStyle: "short" }),
-    [language],
-  );
 
   useEffect(() => {
     if (gameSettingsOpen) void refreshStart();
@@ -360,10 +355,7 @@ export default function GameSettingsSheet() {
                   {views.branches.length > 1 ? (
                     <div className="space-y-2">
                       {views.branches.map((b) => {
-                        const formatted = (() => {
-                          const d = new Date(b.time);
-                          return Number.isNaN(d.getTime()) ? b.time : when.format(d);
-                        })();
+                        const formatted = formatDateTime(b.time, language);
                         return (
                           <SurfaceCard
                             key={b.seq}

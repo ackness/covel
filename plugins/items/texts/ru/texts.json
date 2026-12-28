@@ -45,5 +45,7 @@
   "buy_option": "{name} ({price})",
   "buy_option_named": "{name} ({price} {currency})",
   "sell_option": "{name} ×{count} ({price})",
-  "sell_option_named": "{name} ×{count} ({price} {currency})"
+  "sell_option_named": "{name} ×{count} ({price} {currency})",
+  "watch_used": "Игрок использовал {count}× «{name}» ({about}).",
+  "watch_used_healed": "Игрок использовал {count}× «{name}» ({about}) и восстановил {healed} ОЗ."
 }

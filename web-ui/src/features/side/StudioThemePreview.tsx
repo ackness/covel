@@ -62,10 +62,10 @@ export function StudioThemePreview({
   return (
     <section
       data-slot="side-card"
-      className="card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-border bg-card p-3 shadow-[var(--card-shadow)]"
+      className="card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-transparent bg-card p-3 shadow-[var(--card-shadow)]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xs font-semibold tracking-tight text-foreground">{t("studio_theme_preview")}</h2>
+        <h2 className="text-xs font-semibold text-foreground">{t("studio_theme_preview")}</h2>
         {modes.length > 1 ? (
           <SegmentedControl
             size="sm"

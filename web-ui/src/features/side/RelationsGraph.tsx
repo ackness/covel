@@ -332,9 +332,9 @@ export function RelationsGraph({ data, title, pluginId }: { data: RelationsGraph
 
   return (
     <>
-      <section role="region" aria-label={title} data-slot="relations-graph" data-plugin={pluginId ?? "official.relations"} className="card rel-graph-card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-border bg-card p-3 shadow-[var(--card-shadow)]">
+      <section role="region" aria-label={title} data-slot="relations-graph" data-plugin={pluginId ?? "official.relations"} className="card rel-graph-card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-transparent bg-card p-3 shadow-[var(--card-shadow)]">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">{title}</h2>
+          <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
           <div className="flex shrink-0 items-center gap-0.5">
             {hasOffsets ? <IconButton variant="ghost" size="icon-sm" aria-label={t("graph_fit")} onClick={resetOffsets}><RotateCcw aria-hidden="true" /></IconButton> : null}
             <IconButton variant="ghost" size="icon-sm" aria-label={`${title}: ${t("expand")}`} data-slot="relations-expand" onClick={() => setExpanded(true)}><Maximize2 aria-hidden="true" /></IconButton>

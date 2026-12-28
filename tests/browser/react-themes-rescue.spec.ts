@@ -236,18 +236,30 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
       const el = document.documentElement;
       const probe = document.createElement("div");
       document.body.appendChild(probe);
-      const toRgb = (expr: string): [number, number, number] => {
+      const toRgba = (expr: string): [number, number, number, number] => {
         probe.style.color = "";
         probe.style.color = expr;
-        const m = getComputedStyle(probe).color.match(/[\d.]+/g);
-        return m ? [Number(m[0]), Number(m[1]), Number(m[2])] : [0, 0, 0];
+        const c = getComputedStyle(probe).color;
+        const m = c.match(/[\d.]+/g);
+        if (!m) return [0, 0, 0, 1];
+        const scale = c.startsWith("color(") ? 1 : 255;
+        return [Number(m[0]) / scale, Number(m[1]) / scale, Number(m[2]) / scale, m[3] !== undefined ? Number(m[3]) : 1];
       };
+      const blend = (fg: [number, number, number, number], bg: [number, number, number]): [number, number, number] => [
+        fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+        fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+        fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+      ];
       const lum = ([r, g, b]: [number, number, number]) => {
-        const f = (c: number) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+        const f = (s: number) => (s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
         return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
       };
       const ratio = (a: string, b: string) => {
-        const la = lum(toRgb(a)), lb = lum(toRgb(b));
+        const bgRgba = toRgba(b);
+        const pageRgb: [number, number, number] = el.dataset.mode === "light" ? [1, 1, 1] : [0, 0, 0];
+        const bg = blend(bgRgba, pageRgb);
+        const fg = blend(toRgba(a), bg);
+        const la = lum(fg), lb = lum(bg);
         return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
       };
       const bad: string[] = [];
@@ -262,9 +274,13 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
               warn: ratio("var(--warn)", "var(--dialog-bg)"),
               danger: ratio("var(--danger)", "var(--dialog-bg)"),
               primaryBtn: ratio("var(--on-accent)", "var(--accent)"),
+              alertDanger: ratio("color-mix(in srgb, var(--danger) 34%, var(--text))", "color-mix(in srgb, var(--danger) 10%, var(--dialog-bg))"),
+              badgeWarn: ratio("color-mix(in srgb, var(--warn) 82%, var(--text))", "color-mix(in srgb, var(--warn) 12%, var(--dialog-bg))"),
             };
+            const borderRatio = ratio("var(--line-strong)", "var(--input-bg)");
             const tag = `${theme}/${mode}${attr ? `[${attr[1]}]` : ""}`;
             for (const [k, r] of Object.entries(checks)) if (r < 4.5) bad.push(`${tag}.${k}=${r.toFixed(2)}`);
+            if (borderRatio < 3.0) bad.push(`${tag}.inputBorder=${borderRatio.toFixed(2)}`);
           }
         }
       } finally {
@@ -530,7 +546,7 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   await page.clock.runFor(16_000);
   await trialBanner.waitFor({ state: "detached" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
-  await page.locator('[data-slot="toast"]').filter({ hasText: "Reverted to the previous theme." }).first().waitFor({ state: "visible" });
+  await page.locator('[data-slot="toast"]').filter({ hasText: "Reverted to the previous theme" }).first().waitFor({ state: "visible" });
 
   // Layer 4a: 300ms DOM visibility sentinel auto-reverts Evil Blank (which hides <main> & settings-trigger)!
   await dialog.getByRole("button", { name: "Evil Blank", exact: true }).click();
@@ -739,7 +755,7 @@ test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), s
   await dialog.locator('[data-slot="alert"][role="alert"]').waitFor({ state: "visible" });
   await page.waitForTimeout(150);
   assert.equal(downloaded, false, "overflow export must not trigger a download");
-  assert.equal(await page.locator('[data-slot="toast"]').filter({ hasText: "Settings exported." }).count(), 0);
+  assert.equal(await page.locator('[data-slot="toast"]').filter({ hasText: "Settings exported" }).count(), 0);
   await page.evaluate(() => {
     for (let i = 0; i < 65; i++) localStorage.removeItem(`appearanceGame:ov${100 + i}`);
   });

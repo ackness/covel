@@ -18,13 +18,12 @@ export function NotFoundView({ title, description, path, onReturnHome }: { title
       aria-labelledby="not-found-heading"
       className="anim-view-swap covel-scroll relative flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-10 sm:px-8"
     >
-      <div className="relative w-full max-w-md overflow-hidden rounded-[var(--radius-lg)] border border-border bg-card/95 px-6 py-9 text-center shadow-[var(--shadow-md)] backdrop-blur-sm sm:px-9 sm:py-11">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-primary/10 to-transparent" />
+      <div className="relative w-full max-w-md overflow-hidden rounded-[var(--radius-lg)] bg-card px-6 py-9 text-center shadow-[var(--shadow-md)] sm:px-9 sm:py-11">
         <div className="relative flex flex-col items-center">
-          <div className="mb-5 flex size-16 items-center justify-center rounded-full border border-primary/25 bg-primary/10 text-primary shadow-[var(--shadow-sm)]">
+          <div className="mb-5 flex size-16 items-center justify-center rounded-full border border-primary/25 bg-primary/10 text-primary">
             <Compass className="size-7" aria-hidden="true" />
           </div>
-          <p className="covel-tabular font-mono text-xs font-semibold tracking-[0.22em] text-primary/85 uppercase">404</p>
+          <p className="covel-tabular font-mono text-xs font-semibold text-primary">404</p>
           <h1 id="not-found-heading" className="mt-2 text-balance font-serif text-2xl font-semibold tracking-tight text-foreground sm:text-[1.75rem]">{heading}</h1>
           {body ? <p className="mt-3 max-w-sm text-balance text-sm leading-relaxed text-muted-foreground">{body}</p> : null}
           {path ? (

@@ -53,3 +53,15 @@ export const character = defineContract("character@1", {
     },
   },
 });
+
+export const persona = defineContract("persona@1", {
+  methods: {
+    name: {
+      description: "Read the player character's display name, if set.",
+      input: z.null(),
+      output: z.string().nullable(),
+      effect: "read",
+      callers: ["plugin", "player"],
+    },
+  },
+});

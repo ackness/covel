@@ -57,7 +57,7 @@ export function SelectContent({
         data-slot="select-content"
         position={position}
         className={cn(
-          "covel-popover z-[var(--z-popover)] max-h-80 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-[var(--shadow-md)]",
+          "covel-popover z-[var(--z-popover)] max-h-80 min-w-[8rem] overflow-hidden rounded-md bg-popover text-popover-foreground shadow-[var(--shadow-md)]",
           position === "popper" && "max-w-[calc(100vw-1.5rem)] translate-y-1",
           className,
         )}
@@ -80,7 +80,7 @@ export function SelectItem({ className, children, ...props }: ComponentProps<typ
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex w-full cursor-pointer select-none items-center rounded-sm py-1.5 ps-7 pe-2.5 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        "relative flex w-full cursor-pointer select-none items-center rounded-[var(--radius-inner)] py-1.5 ps-7 pe-2.5 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         className,
       )}
       {...props}

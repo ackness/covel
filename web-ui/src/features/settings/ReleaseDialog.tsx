@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReleaseNotes } from "../../../../web/messages.ts";
 import { postApi, withLanguage } from "@/api/client.ts";
+import { ListSkeleton } from "@/components/patterns.tsx";
+import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
@@ -29,22 +31,34 @@ export function UpdateButtons({ notes = false }: { notes?: boolean }) {
   if (!notes) return null;
   if (st.state === "downloading") {
     const total = st.appliedMode === "full" ? st.fullBytes : st.downloadBytes;
-    return <Button size="xs" loading>{t("update_downloading")} {total ? Math.min(100, Math.floor(100 * (st.downloadedBytes ?? 0) / total)) + "%" : null}</Button>;
+    return <Button size="xs" loading className="covel-tabular">{t("update_downloading")} {total ? Math.min(100, Math.floor(100 * (st.downloadedBytes ?? 0) / total)) + "%" : null}</Button>;
   }
   return st.releaseUrl ? <Button size="xs" variant="primary" asChild><a href={st.releaseUrl} target="_blank" rel="noopener noreferrer">{t("notes_page")}</a></Button> : null;
 }
 
 function Contents() {
   const { t, language } = useApp();
-  const [data, setData] = useState<ReleaseNotes | null>();
+  const [state, setState] = useState<{ kind: "loading" } | { kind: "error" } | { kind: "ready"; data: ReleaseNotes }>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const ac = new AbortController();
+    setState({ kind: "loading" });
     void fetch(withLanguage("/update?notes", language), { signal: ac.signal })
-      .then(async r => r.ok ? await r.json() as ReleaseNotes : null).catch(() => null)
-      .then(value => { if (!ac.signal.aborted) setData(value); });
+      .then(async r => r.ok ? { kind: "ready" as const, data: await r.json() as ReleaseNotes } : { kind: "error" as const })
+      .catch(() => ({ kind: "error" as const }))
+      .then(value => { if (!ac.signal.aborted) setState(value); });
     return () => ac.abort();
-  }, [language]);
-  if (!data?.items?.length) return <p role="status" className="p-5 text-sm text-muted-foreground">{t(data === undefined ? "loading" : "notes_empty")}</p>;
+  }, [language, attempt]);
+  if (state.kind === "loading") return <ListSkeleton label={t("loading")} className="p-5" />;
+  if (state.kind === "error") return (
+    <div className="p-5">
+      <Alert variant="destructive" action={<Button variant="secondary" size="xs" onClick={() => setAttempt(n => n + 1)}>{t("retry")}</Button>}>
+        {t("unavailable")}
+      </Alert>
+    </div>
+  );
+  const { data } = state;
+  if (!data.items?.length) return <p role="status" className="p-5 text-sm text-muted-foreground">{t("notes_empty")}</p>;
   const groups = ["features", "improvements", "performance", "fixes", "other"].flatMap(id => {
     const items = data.items.filter(i => i.category === id);
     const areas = Array.from(Map.groupBy(items, i => i.area ?? ""), ([name, rows], n) => ({ name, rows, key: id + n }));
@@ -52,13 +66,13 @@ function Contents() {
   });
   const jump = (id: string, label: string, count?: number) => (
     <button key={id} type="button"
-      className="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-accent hover:text-foreground"
+      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-accent hover:text-foreground"
       onClick={() => {
         const target = document.getElementById("notes-" + id);
         target?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
         target?.focus({ preventScroll: true });
       }}>
-      {count ? <>{label}<Badge>{count}</Badge></> : <span className="ps-3">{label}</span>}
+      {count ? <>{label}<Badge className="covel-tabular">{count}</Badge></> : <span className="ps-3">{label}</span>}
     </button>
   );
   return <div className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)] [overflow-wrap:anywhere] sm:grid-cols-[12rem_minmax(0,1fr)] sm:grid-rows-1">
@@ -66,17 +80,17 @@ function Contents() {
       {groups.map(g => <div key={g.id}>{jump(g.id, g.label, g.count)}{g.areas.map(a => a.name && jump(a.key, a.name))}</div>)}
     </nav>
     <div data-slot="release-body" tabIndex={0} className="space-y-5 overflow-auto scroll-pt-4 px-5 py-4 text-sm">
-      {data.total > 1 ? <p className="text-xs text-muted-foreground">{t("notes_range", {
+      {data.total > 1 ? <p className="covel-tabular text-xs text-muted-foreground">{t("notes_range", {
         count: data.total, names: data.versions.length,
       })}{" \u00b7 v" + data.versions.at(-1) + " \u2013 v" + data.versions[0]}</p> : null}
       {groups.map(g => <section key={g.id} className="space-y-3">
-        <h3 id={"notes-" + g.id} tabIndex={-1} className="flex items-center gap-2 font-semibold outline-none">{g.label}<Badge>{g.count}</Badge></h3>
+        <h3 id={"notes-" + g.id} tabIndex={-1} className="flex items-center gap-2 font-semibold outline-none">{g.label}<Badge className="covel-tabular">{g.count}</Badge></h3>
         {g.areas.map(a => <div key={a.key}>
           {a.name ? <h4 id={"notes-" + a.key} tabIndex={-1} className="mb-1 text-xs font-medium text-muted-foreground outline-none">{a.name}</h4> : null}
           <ul className="list-disc space-y-2 ps-4 marker:text-muted-foreground">
             {a.rows.map((i, n) => <li key={n}>{i.summary}
               {i.details.length ? <span className="text-muted-foreground">{t("notes_details", { names: new Intl.ListFormat(language).format(i.details) })}</span> : null}
-              <small className="ms-2 text-muted-foreground">v{i.version}{i.pr ? " #" + i.pr : ""}</small>
+              <small className="covel-tabular ms-2 font-mono text-muted-foreground">v{i.version}{i.pr ? " #" + i.pr : ""}</small>
             </li>)}
           </ul>
         </div>)}

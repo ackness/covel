@@ -4,8 +4,8 @@
   --rail-bg: #090d11; --header-bg: #0b0f13; --input-bg: #10161d; --hover-bg: rgb(240 109 61 / 0.12);
   --text: #ebf0f4; --muted: #8b9ba9; --accent: #f06d3d; --accent-2: #58b8ad; --em-color: #ff9c78; --on-accent: #0b0f13; --accent-bg: var(--accent);
   --said-bg: #151f27; --said-line: #2d404f; --track: #1f2933; --fill: var(--accent);
-  --line: #202a34; --line-strong: #3e5061;
-  --page-bg: var(--ground); --card-shadow: none; --hero-shadow: 0 8px 22px -10px rgb(240 109 61 / 0.36);
+  --line: #202a34; --line-strong: #596f84;
+  --page-bg: var(--ground); --card-shadow: 0 0 0 1px rgb(255 255 255 / 0.07); --hero-shadow: 0 1px 2px rgb(0 0 0 / 0.26), inset 0 1px 0 rgb(255 255 255 / 0.16);
   --radius-sm: 0.15rem; --radius: 0.25rem; --radius-lg: 0.3rem; --story-width: 46rem; --panel-width: 21rem;
   --display: var(--sans); --serif: "Newsreader", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
   --stage-radius: 0.25rem; --stage-border: var(--line-strong); --stage-box-radius: 0.25rem;
@@ -17,17 +17,17 @@ html[data-mode="light"] {
   color-scheme: light;
   --ground: #f6f6f2; --surface: #ffffff; --raised: #eaeee9; --dialog-bg: #ffffff;
   --rail-bg: #f0f1ec; --header-bg: #f6f6f2; --input-bg: #ffffff; --hover-bg: rgb(221 87 40 / 0.08);
-  --text: #141c21; --muted: #52616a; --accent: #be4218; --accent-2: #1f6b64; --em-color: #9e3512; --on-accent: #ffffff;
+  --text: #141c21; --muted: #52616a; --accent: #ae3b14; --accent-2: #1f6b64; --em-color: #9e3512; --on-accent: #ffffff;
   --said-bg: #edf2ee; --said-line: #cbd6cf; --track: #dde2dc; --fill: var(--accent);
-  --line: #dde1da; --line-strong: #9ca8a4; --card-shadow: none;
+  --line: #dde1da; --line-strong: #7d8b87; --card-shadow: 0 0 0 1px rgb(20 28 33 / 0.08), 0 1px 2px rgb(20 28 33 / 0.05);
   --stage-box-bg: rgb(255 255 255 / 0.94); --stage-hud-bg: rgb(255 255 255 / 0.9);
 }
 
 /* Declarative settings: signal lamp color, subtle drafting grid & corner geometry */
 html[data-theme-signal="cyan"] { --accent: #4ec4e6; --accent-2: #7db4f2; --em-color: #9ce0f5; }
-html[data-mode="light"][data-theme-signal="cyan"] { --accent: #0e6e8f; --accent-2: #1565ad; --em-color: #0a546e; }
+html[data-mode="light"][data-theme-signal="cyan"] { --accent: #0b6482; --accent-2: #1565ad; --em-color: #0a546e; }
 html[data-theme-signal="crimson"] { --accent: #f06570; --accent-2: #e8b85c; --em-color: #ffa3ab; }
-html[data-mode="light"][data-theme-signal="crimson"] { --accent: #b52b38; --accent-2: #9a5e18; --em-color: #8f1f2a; }
+html[data-mode="light"][data-theme-signal="crimson"] { --accent: #a82431; --accent-2: #9a5e18; --em-color: #8f1f2a; }
 html[data-theme-grid="true"] [data-slot="shell"] {
   background: linear-gradient(to right, color-mix(in srgb, var(--line) 32%, transparent) 1px, transparent 1px) 0 0 / 28px 28px,
     linear-gradient(to bottom, color-mix(in srgb, var(--line) 32%, transparent) 1px, transparent 1px) 0 0 / 28px 28px, var(--ground);
@@ -74,7 +74,7 @@ body:has(.game) [data-slot="backdrop"] { display: none; }
 [data-slot="composer"] { border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--input-bg); }
 [data-slot="composer"]:focus-within { border-color: var(--accent); }
 [data-slot="choice-btn"], [data-slot="ideas-bar"] .choices button {
-  border: 1px solid var(--line); border-inline-start: 2.5px solid var(--accent); border-radius: var(--radius-sm);
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
   background: var(--surface); transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 [data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover { border-color: var(--accent); background: var(--hover-bg); transform: translateX(2px); }

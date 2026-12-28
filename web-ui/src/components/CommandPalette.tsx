@@ -150,7 +150,7 @@ export function CommandPalette() {
             <div role="listbox" aria-label={t("cmd_palette")} className="space-y-2">
               {grouped.map(({ group, labelKey, entries }) => (
                 <div key={group} data-slot="command-palette-group" className="space-y-0.5">
-                  <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{t(labelKey)}</div>
+                  <div className="px-2.5 py-1 text-xs font-medium text-muted-foreground">{t(labelKey)}</div>
                   {entries.map(({ item, flatIndex }) => {
                     const active = flatIndex === clampedIdx;
                     return (
@@ -169,7 +169,7 @@ export function CommandPalette() {
                           <span className="shrink-0 text-muted-foreground">{item.icon}</span>
                           <span className="truncate">{item.label}</span>
                         </span>
-                        {item.hint ? <span className="covel-tabular shrink-0 text-[11px] text-muted-foreground">{item.hint}</span> : null}
+                        {item.hint ? <span className="covel-tabular shrink-0 font-mono text-[11px] text-muted-foreground">{item.hint}</span> : null}
                       </button>
                     );
                   })}

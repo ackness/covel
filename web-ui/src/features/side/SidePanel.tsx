@@ -301,14 +301,14 @@ export function SidePanel({
       return (
         <section
           data-slot="side-card"
-          className="card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-border bg-card p-3.5 shadow-[var(--card-shadow)]"
+          className="card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-transparent bg-card p-3.5 shadow-[var(--card-shadow)]"
         >
           {world.cover ? (
             <div className="overflow-hidden rounded-sm border border-border/60">
               <img src={`/worlds/${world.cover}`} alt="" className="world-tab-cover aspect-[16/10] w-full object-cover" />
             </div>
           ) : null}
-          <h2 className="break-words text-sm font-semibold tracking-tight text-foreground">{world.title}</h2>
+          <h2 className="break-words text-sm font-semibold text-foreground">{world.title}</h2>
           {world.summary ? <p className="break-words text-xs leading-relaxed text-muted-foreground">{world.summary}</p> : null}
         </section>
       );
@@ -431,7 +431,7 @@ export function SidePanel({
           ref={asideRef}
           aria-label={t("panel")}
           data-slot="side-panel"
-          className="covel-side-panel relative hidden min-h-0 shrink-0 flex-col border-s border-border bg-card/75 backdrop-blur-sm lg:flex"
+          className="covel-side-panel relative hidden min-h-0 shrink-0 flex-col border-s border-border bg-card lg:flex"
         >
           {/* Tactile start-edge drag & RTL-aware keyboard resize handle (double-click or Home resets to theme --panel-width) */}
           <div

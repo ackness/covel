@@ -443,9 +443,9 @@ export function AppearanceTab({
       <div
         ref={previewRef}
         data-slot="appearance-preview"
-        className="rounded-lg border border-border bg-[var(--ground)] p-4 text-[var(--text)] shadow-[var(--shadow-sm)]"
+        className="rounded-lg bg-[var(--ground)] p-3 text-[var(--text)] shadow-[var(--card-shadow)]"
       >
-        <div className="rounded-md border border-border bg-[var(--surface)] p-4">
+        <div className="rounded-md bg-[var(--surface)] p-4 shadow-[var(--card-shadow)]">
           <div className="mb-2 flex items-center justify-between gap-2">
             <strong className="text-sm font-semibold text-[var(--text)]">{t("preview_title")}</strong>
             <span className="covel-accent-fill rounded-full px-2.5 py-0.5 text-xs font-medium text-[var(--on-accent)]">
@@ -516,7 +516,7 @@ export function AppearanceTab({
                     onChange={(e) => commitOverrides({ [c.key]: e.target.value })}
                     className="h-7 w-10 shrink-0 cursor-pointer rounded-sm border border-input bg-transparent p-0.5"
                   />
-                  <span className="covel-tabular truncate text-xs text-muted-foreground">{computedColors.hex[c.key]}</span>
+                  <span className="covel-tabular truncate font-mono text-xs text-muted-foreground">{computedColors.hex[c.key]}</span>
                 </div>
               </label>
             ))}
