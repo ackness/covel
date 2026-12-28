@@ -787,7 +787,15 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                   {musicMenu && musicMenu.tracks.length > 0 ? (() => {
                     const cls = "flex w-full cursor-pointer select-none items-center gap-2 rounded-[var(--radius-inner)] px-2.5 py-1.5 text-start text-xs hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50";
                     return (
-                      <div role="menu" aria-label={t("music_tracks")}>
+                      <div role="menu" aria-label={t("music_tracks")} onKeyDown={(e) => {
+                        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+                        const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
+                        if (!items.length) return;
+                        e.preventDefault();
+                        const i = items.indexOf(document.activeElement as HTMLButtonElement);
+                        const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
+                        items[next]?.focus();
+                      }}>
                         <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/auto", null)} className={cls}><Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" /><span>{t("music_auto")}</span></button>
                         <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/silence", null)} className={cls}><Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" /><span>{t("music_silence")}</span></button>
                         <div className="-mx-1 my-1 h-px bg-border" />

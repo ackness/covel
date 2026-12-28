@@ -158,6 +158,12 @@ test("MediaLightbox, Topbar sound toggle, Relations shapes/curves/pan/zoom/fit, 
   const beforeVol = Number(await mobileSlider.inputValue());
   await page.keyboard.press(beforeVol >= 100 ? "ArrowLeft" : "ArrowRight");
   assert.notEqual(Number(await mobileSlider.inputValue()), beforeVol, "keyboard arrow keys must adjust mobile soundtrack volume");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Auto (by scene)");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Silence BGM", "ArrowDown must move focus inside soundtrack menu");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Auto (by scene)", "ArrowUp must move focus back inside soundtrack menu");
   await page.keyboard.press("Escape");
   await mobileSlider.waitFor({ state: "hidden" });
   await page.setViewportSize(VIEWPORTS.desktop);
