@@ -9,22 +9,7 @@ import { pluginSchemasFor } from "./world-author.ts";
 const REPO_ROOT = join(import.meta.dirname, "..");
 
 type GuideSource = { id: string; title: string; path: string; kind: "md" | "dir" };
-const GUIDE_SOURCES: readonly GuideSource[] = [
-  { id: "world.skill", title: "World authoring workflow & checklist", path: ".claude/skills/create-world/SKILL.md", kind: "md" },
-  { id: "world.authors", title: "World manifest, localization, extensions, secrets & validation", path: "docs/authors.md", kind: "md" },
-  { id: "world.gameplay", title: "Gameplay presets, narrators, openings, style & compaction", path: "docs/start/gameplay.md", kind: "md" },
-  { id: "world.state", title: "Sheet values, affinity, world rules, plot, deadlines & time", path: "docs/mechanics/state-and-plot.md", kind: "md" },
-  { id: "world.checks", title: "Character point buy, persona, checks, clocks & combat", path: "docs/mechanics/checks-and-combat.md", kind: "md" },
-  { id: "world.systems", title: "Items, trading, lore almanac, journal & relations graph", path: "docs/mechanics/world-systems.md", kind: "md" },
-  { id: "world.media", title: "Scene stage, music tracks, assets & multimodal media", path: "docs/mechanics/stage-and-media.md", kind: "md" },
-  { id: "world.agents", title: "Turn pipeline, agent@1, watch@1, signals@1 & actors", path: "docs/mechanics/agents-and-actors.md", kind: "md" },
-  { id: "world.reference", title: "All 35 official plugins, contracts & visibility matrix", path: "docs/reference/plugins.md", kind: "md" },
-  { id: "world.template", title: "Minimal world pack starter files", path: "templates/world", kind: "dir" },
-  { id: "theme.guide", title: "Theme packs, tokens, settings, Safe Mode & data-slot catalog", path: "docs/themes.md", kind: "md" },
-  { id: "plugin.skill", title: "Plugin authoring workflow & QuickJS sandbox rules", path: ".claude/skills/create-plugin/SKILL.md", kind: "md" },
-  { id: "plugin.guide", title: "Sandboxed plugins, views, forms, limits & testing", path: "docs/plugins.md", kind: "md" },
-  { id: "plugin.template", title: "Minimal plugin pack starter files", path: "templates/plugin", kind: "dir" },
-];
+const GUIDE_SOURCES = JSON.parse(readFileSync(join(import.meta.dirname, "studio-guides.json"), "utf8")) as readonly GuideSource[];
 export const STUDIO_GUIDE_PATHS: readonly string[] = GUIDE_SOURCES.map((g) => g.path);
 
 type Section = { heading: string; body: string };

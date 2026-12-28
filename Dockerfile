@@ -34,10 +34,10 @@ COPY --from=ui --chown=node:node /app/web-ui/dist ./web-ui/dist
 COPY --chown=node:node plugins ./plugins
 COPY --chown=node:node worlds ./worlds
 COPY --chown=node:node themes ./themes
-COPY --chown=node:node docs/authors.md docs/plugins.md docs/themes.md docs/packs.md ./docs/
-COPY --chown=node:node docs/start ./docs/start
-COPY --chown=node:node docs/mechanics ./docs/mechanics
-COPY --chown=node:node docs/reference ./docs/reference
+COPY --chown=node:node docs/authors.md docs/plugins.md docs/themes.md ./docs/
+COPY --chown=node:node docs/start/gameplay.md ./docs/start/
+COPY --chown=node:node docs/mechanics/state-and-plot.md docs/mechanics/checks-and-combat.md docs/mechanics/world-systems.md docs/mechanics/stage-and-media.md docs/mechanics/agents-and-actors.md ./docs/mechanics/
+COPY --chown=node:node docs/reference/plugins.md ./docs/reference/
 COPY --chown=node:node templates/world ./templates/world
 COPY --chown=node:node templates/plugin ./templates/plugin
 COPY --chown=node:node .claude/skills/create-world/SKILL.md ./.claude/skills/create-world/SKILL.md
