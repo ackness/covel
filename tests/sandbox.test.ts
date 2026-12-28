@@ -248,6 +248,11 @@ test("host contract preservation, schema/method/snapshot guards, formatting limi
   let budget = turnBudget();
   now += 1_000;
   assert.ok(budget.expired());
+  budget = turnBudget(undefined, limit.start - limit.grace);
+  now += 1_000;
+  assert.ok(!budget.expired());
+  now += limit.start - limit.grace - 1_000;
+  assert.ok(budget.expired());
   budget = turnBudget();
   for (let i = 0; i < 19; i++) {
     now += 500;

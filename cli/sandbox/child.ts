@@ -86,7 +86,7 @@ let queue = Promise.resolve();
 process.on("message", data => { queue = queue.then(() => dispatch(data)); });
 async function dispatch({ id, message, digest, pack }: any) {
   if (!message) return close(id);
-  budget = turnBudget(active.get(id)?.remaining);
+  budget = turnBudget(active.get(id)?.remaining, digest && !images.has(digest) ? limit.start - limit.grace : limit.cpu);
   let raw: string;
   try {
     if (pack) packs.set(digest, pack);

@@ -13,7 +13,11 @@ const RELEASE_DIR = join(DESKTOP_DIR, "release");
 const args = process.argv.slice(2);
 const bundleIdx = args.indexOf("--bundle");
 const bundleOverride = bundleIdx >= 0 ? args[bundleIdx + 1] : undefined;
-const positional = args.filter((a, i) => a !== "--bundle" && i !== bundleIdx + 1);
+if (bundleIdx >= 0 && (!bundleOverride || bundleOverride.startsWith("-"))) {
+  console.error("Usage: node desktop/scripts/verify-packaged.ts <mac|win|linux> [--bundle <path>]");
+  process.exit(1);
+}
+const positional = bundleIdx < 0 ? args : args.filter((_, i) => i !== bundleIdx && i !== bundleIdx + 1);
 const target = positional[0] ?? (process.platform === "darwin" ? "mac" : process.platform === "win32" ? "win" : "linux");
 
 const resolveMacSpec = (): { bin: string; resources: string; bundle: string } => {
