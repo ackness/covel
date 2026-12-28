@@ -1,0 +1,74 @@
+# CLI、模型配置与存档
+
+查阅终端游玩（`cli/play.ts`）、资源包工具（`cli/pack.ts`）、`models.json` 配置（含 `decision@1` 与 Vercel AI Gateway）、仅追加步骤树存档，以及 Web HTTP/SSE 接口摘要。
+
+## `cli/play.ts` 参数与斜杠命令
+
+| 参数 | 作用 |
+| --- | --- |
+| `--world <id\|folder>` | 起始世界（默认 `mistport`）。 |
+| `--with <id\|folder>` | 开局叠加扩展包（可重复传入）。 |
+| `--gameplay <pack>` | 使用 `cli/gameplay.json` 中的玩法预设覆盖默认配置。 |
+| `--plugins <ids>` / `--without <ids>` | 显式覆盖或移除插件 ID（支持逗号分隔或重复传参）。 |
+| `--persona-name <n>` / `--persona <text>` | 为未启用 `official.character` 的世界设置 `official.persona`。 |
+| `--game <name>` / `--new` | 打开指定存档（默认 `"default"`）或生成全新 ID。 |
+| `--save <file>` / `--restore <file>` | 导出存档到文件后退出，或从文件导入为新副本。 |
+| `--language <tag>` | 选择阅读语言及新开局语言。 |
+| `--demo` / `--models <file>` / `--debug <file>` | 启用演示回复、指定 `models.json` 路径，或追加私有 JSONL 调用日志。 |
+
+游戏内斜杠命令：
+
+| 命令 | 功能 |
+| --- | --- |
+| `/quit` | 退出终端会话。 |
+| `/undo` | 撤销上一步（`kernel@1/undo`）。 |
+| `/retry` | 重试上次失败的调用或恢复中断回合。 |
+| `/fork [step]` | 从当前分支（或指定 `step`）派生为独立新存档。 |
+| `/add <text>` | 调用 `official.author` 根据自然语言生成追加提案（`propose@1/propose`）。 |
+| `/set <plugin> <field> <value>` | 修改 `.meta({ player: true })` 玩家可调设置（合法 JSON 自动解析）。 |
+| `/roll <expr> [label]`（或 `/r`） | 只读掷骰工具（`check@1/roll`），不影响存档或撤销栈。 |
+| `/time` | 读取当前世界时间（`time@1/now`）。 |
+| `/search [query]` | 查看章节目录或全文搜索历史对话（`history@1/search`）。 |
+| `/expand <from> [until]` | 按从 1 开始的回合号展开原文切片（`history@1/expand`）。 |
+| `/form <n> [args]` | 提交当前第 `n` 个可见的 `type: "form"` 表单块。 |
+| `/auto [count]` | 在 `official.narrator-spectator` 下自动推进 `1..20` 回合（默认 `3`）。 |
+
+## `cli/pack.ts` 子命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `list` | 列出已发现的资源包，绝不执行代码。 |
+| `check <folder>` | 校验清单、Schema、引用、图片并跑通开场与一轮演示回合。 |
+| `trust <id>` | 审阅 `uses` 与摘要后将授权记录写入 `trusted.json`。 |
+| `install <source>` | 从 ZIP、`owner/repo[@ref]` 或受信任目录 URL 安装（支持 `--id`、`--entry`、`--subpath`）。 |
+| `update <slug>` / `remove <slug>` | 更新（支持 `--zip <file>`）或卸载资源包并撤销授权。 |
+| `sources [add\|remove <s>]` | 查看或维护受信任的 GitHub/目录源（`sources.json`）。 |
+| `create <prompt>` | 对话生成纯数据世界包（`--id`、`--gameplay`、`--language`、`--models`）。 |
+| `revise <id> <request>` | 原子修改已有纯数据世界包。 |
+| `translate <id> <lang>` | 翻译已有纯数据世界包并校验跨语言结构一致。 |
+
+## 模型配置与 `decision@1`
+
+推荐在**设置 → 模型**中配置（密钥存入 `models.json` 旁受权限保护的侧车文件），也可直接编辑 `~/.covel/models.json`。若想从环境变量读取密钥，将 `"key"` 字段设为环境变量名即可（如 `"OPENAI_API_KEY"`）。
+
+- **支持的提供方类型**：`"openai"`、`"anthropic"`、`"google"`、`"vercel"`（Vercel AI Gateway，默认地址 `https://ai-gateway.vercel.sh/v4/ai`），以及 `"openai-compatible"`（OpenRouter、DeepSeek、通义千问、Ollama、本地网关）。
+- **可选任务槽位**：可分别为 `"default"`、`"decision"`、`"speech"`、`"transcribe"`、`"image"` 或自定义用途（如 `"plan"`、`"compact"`、`"author"`、`"judge"`）指定模型。媒体与决策槽位**绝不**回退到 `"default"`。
+- **决策模型（`decision@1/decide`）**：针对共享 `state` 执行快速的 `choice`、`score`、`boolean` 结构化裁决。仅支持 `"openai"`、`"anthropic"`、`"google"` 或 `"vercel"`（`"openai-compatible"` 返回 `not_allowed`）。可在**设置 → 模型**点击内联按钮测试，或调用 `POST /models/test`（`kind: "decision"`）。`official.model-demo` 提供离线确定性回退。
+
+## 仅追加步骤树与派生独立存档（Fork）
+
+每个已提交步骤保存 `{ v: 1, seq, parent, time, call, result, changes, shows }`：
+
+- `seq` 单调递增，`parent` 指向该步骤接续的父步骤。
+- 相同的 `request` ID 会直接返回首次结果，不会重复执行（重启后依然生效）。
+- `goto`、`undo`、多版回复与分支都是在旧父节点上追加新步骤，游玩过程中绝不删改历史。
+- **派生独立存档（Fork）**：`POST /games/:id/fork`（`{ step?, mode?: "line" | "all" }`）或 CLI `/fork [step]` 会创建独立存档，在第 0 步记录 `forkedFrom: { game, step }`，并克隆引用的 `assets@1` 文件，此后删除或修改任一存档互不影响。
+
+## HTTP 与 SSE 接口摘要（供自定义客户端）
+
+`web/serve.ts` 提供精简核心协议与管理接口（完整约定见 `dev/spec.md` §4）：
+
+- **对局与流**：`POST /games/:id/call`（携带 `name`、`input`、`request`、`seen`，旧屏幕点击返回 `expired`）、`POST /games/:id/stop`，以及 `POST /games/:id/events?language=...`（采用 POST 承载 SSE，避免免费隧道缓冲 GET 响应）。
+- **发现与存档**：`GET /start`、`POST /games`、`GET /games/:id/save`、`POST /games/:id/rename`、`POST /games/:id/fork`、`POST /games/:id/remove`、`POST /restore`。
+- **静态资源与媒体**：`/worlds/:id/:file`、`/themes/:id/:file`、`/assets`、`/assets/:id`、`/assets/upload`、`POST /speech`、`POST /transcribe`、`POST /image`。
+- **私有管理接口**：`/models`、`/models/test`、`/models/discover`、`/network`、`/packs`、`/permissions`、`/debug`、`GET/POST /update`、`/worlds/author/*`、`/worlds/editor/*`、`/studio/*`，以及免鉴权的 `GET /healthz`。
