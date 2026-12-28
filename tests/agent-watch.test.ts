@@ -402,6 +402,42 @@ test("a description change or already elapsed extension cannot defer expiry past
   }
 });
 
+test("a refused multi-cure does not discard an earlier extension or leak it to a new watch with the same id", async () => {
+  let reject = true;
+  const listener = definePlugin({ id: "test.refuse-cure", scope: "host" }).provide(signals, {
+    async changed(ev) {
+      if (reject && ev.kind === "cleared" && ev.record.id === "b") throw fail("unavailable", "Try later");
+      return null;
+    },
+  });
+  const h = await createPluginHarness({
+    "official.items": { start: [{ id: "dose", name: "Cure", effects: { clears: ["a", "b"] } }] },
+    "official.watch": { initial: [
+      { id: "a", target: "player", state: "First", expiresAt: { turn: 1 } },
+      { id: "b", target: "player", state: "Second" },
+    ] },
+  }, {
+    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.watch", "official.items"],
+    extraPlugins: [listener],
+    onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
+      ? verdictReply([{ id: "a", choice: "update", reason: "Confirmed" }]) : undefined,
+  });
+  const extend = { name: "watch@1/publish", input: { id: "a", target: "player", state: "Extended", expiresAt: { turn: 4 } } };
+  const cure = { name: "items@1/use", input: { id: "dose" } };
+  await h.turn("Try a cure", "Symptoms linger for longer. The cure fails.", extend, cure);
+  const remaining = await listWatches(h.game);
+  assert.deepEqual(remaining.map(r => r.id), ["a", "b"]);
+  assert.deepEqual(remaining[0]?.expiresAt, { turn: 4 });
+  reject = false;
+  await h.turn("Try again", "Cured, then a different symptom appears.",
+    { name: extend.name, input: { ...extend.input, impact: "Old symptom" } }, cure,
+    { name: extend.name, input: { id: "a", target: "player", state: "New" } });
+  const [fresh] = await listWatches(h.game);
+  assert.equal(fresh?.state, "New");
+  assert.equal(fresh?.impact, undefined);
+  assert.equal(fresh?.expiresAt, undefined);
+});
+
 test("a clock deadline cannot be guessed away, and removing it keeps an independent early cure", async () => {
   const h = await createPluginHarness({
     "official.watch": { initial: [

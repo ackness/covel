@@ -47,5 +47,7 @@
   "sell_option": "{name} ×{count}（{price}）",
   "sell_option_named": "{name} ×{count}（{price} {currency}）",
   "watch_used": "プレイヤーは「{name}」を {count} 個使った（{about}）。",
-  "watch_used_healed": "プレイヤーは「{name}」を {count} 個使い（{about}）、HPを {healed} 回復した。"
+  "watch_used_healed": "プレイヤーは「{name}」を {count} 個使い（{about}）、HPを {healed} 回復した。",
+  "items@1/lose": "この場面で譲渡、支払い、紛失、破損、盗難によって失った物品を記録します。消耗品を使った場合は items@1/use だけを呼んでください。一時的な使用や提示、置いただけの場合は除きます。",
+  "items@1/use": "プレイヤーが薬や食料などを消費しました。同じ場面でその後に行う判定や戦闘より先に呼んでください。所持数も減ります。"
 }
