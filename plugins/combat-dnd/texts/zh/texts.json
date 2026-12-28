@@ -72,5 +72,7 @@
   "combat@1/start.parley": "是否可以通过交涉停战（可选）",
   "combat@1/start.onHit": "命中后要求豁免检定的异常状态（可选）",
   "encounter@1/rest": "在非战斗状态下进行短休或长休，恢复生命值并清除异常状态。",
-  "encounter@1/rest.kind": "休整类型：short（短休）或 long（长休）"
+  "encounter@1/rest.kind": "休整类型：short（短休）或 long（长休）",
+  "reassess": "重新判定待确认的攻击",
+  "pending": "待确认"
 }

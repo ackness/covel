@@ -59,5 +59,7 @@
   "watch_cleared": "休憩または戦闘解決により解除",
   "watch_short_rest": "プレイヤーは小休憩を終え、HPを {healed} 回復した。",
   "watch_long_rest": "プレイヤーは大休憩を終え、HPが全快した。",
-  "watch_long_rest_day": "プレイヤーは大休憩を終え、HPが全快して翌日へ進んだ。"
+  "watch_long_rest_day": "プレイヤーは大休憩を終え、HPが全快して翌日へ進んだ。",
+  "reassess": "未確定の攻撃判定を再試行",
+  "pending": "判定待ち"
 }

@@ -882,7 +882,7 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
           const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
           return Promise.resolve({
             text: "",
-            toolCalls: [{ name: "submit_verdicts", input: { verdicts: qs.map((q) => ({ id: q.id, choice: q.id === "attack_edge" ? "normal" : q.id === "w0" ? "blocked" : "usable", reason: "ok" })) } }],
+            toolCalls: [{ name: "submit_verdicts", input: { verdicts: qs.map((q) => ({ id: q.id, choice: q.choices.includes("normal") ? "normal" : q.id === "w0" ? "blocked" : "usable", reason: "ok" })) } }],
           });
         }
         return undefined;
@@ -893,6 +893,7 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
   await heavy.turn("Charge", "Rats swarm!", { name: "combat@1/start", input: { enemy: "Rat 1", hp: 4, attack: 1, enemies: eightFoes } });
   assert.equal(batchCount, 2, "17 questions split cleanly into 2 agent@1/judge batches");
   const focusBlocks = (await heavy.viewsOf(heavy.game, "en", "focus")).filter((v) => v.block.type === "choices");
+  assert.equal(focusBlocks.flatMap(v => v.block.type === "choices" ? v.block.options : []).filter(o => o.call === "combat@1/attack").length, 120);
   assert.ok(focusBlocks.length >= 2 && focusBlocks.every((b) => b.block.type === "choices" && b.block.options.length <= 100), "120+ attack choices chunk cleanly <= 100");
 
   // Signal invalidation while watch remains active hides per-weapon buttons until refreshed.
@@ -1342,6 +1343,97 @@ test("checks evaluate scoped player/scene/person watches, isolate hidden sheet v
   assert.equal((await listWatches(remedy17.game)).some((w) => w.id === "ward-active"), false);
 });
 
+test("unknown weapon verdicts never authorize a stronger blade or silently fall back to unarmed damage", async () => {
+  let mode = "offline", queries = 0;
+  const h = await createPluginHarness({
+    "official.items": { start: [
+      { id: "left", name: "Left blade", slot: "L", equipped: true, effects: { damage: "2d4" } },
+      { id: "right", name: "Right blade", slot: "R", equipped: true, effects: { damage: "1d4" } },
+    ] },
+    "official.watch": { autoReview: false, initial: [{ id: "ropes", target: "player", state: "Left hand tied" }] },
+  }, {
+    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.items", "official.watch", "official.combat-dnd"],
+    onModel: ({ tools }) => {
+      if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
+      queries++;
+      if (mode === "offline") return Promise.reject(new Error("offline"));
+      return verdictReply([
+        { id: "attack_edge", choice: "normal", reason: "" },
+        { id: "w0", choice: null, reason: "" },
+        { id: "w1", choice: mode === "partial" ? "usable" : null, reason: "" },
+      ]);
+    },
+  });
+  const choices = async () => (await h.viewsOf(h.game, "en", "focus")).flatMap(v => v.block.type === "choices" ? v.block.options : []);
+  await h.turn("Brace", "A guard attacks.", { name: "combat@1/start", input: { enemy: "Guard", hp: 11, attack: 1 } });
+  const pending = await choices();
+  assert.ok(pending.some(o => o.call === "encounter@1/reassess"));
+  assert.ok(!pending.some(o => o.call === "combat@1/attack"));
+  for (const action of ["defend", "flee"]) assert.ok(pending.some(o => o.call === "combat@1/" + action));
+  assert.equal(queries, 1, "views are read only");
+  mode = "unsure";
+  assert.ok((await h.game.call("encounter@1/reassess", null)).ok);
+  h.queue.push(...faces(20, 15), ...faces(4, 2), ...faces(20, 1));
+  assert.equal((await h.game.call("combat@1/attack", null)).ok, false);
+  assert.equal(h.queue.length, 3, "pending damage consumes no dice");
+  mode = "partial";
+  assert.ok((await h.game.call("encounter@1/reassess", null)).ok);
+  assert.deepEqual((await choices()).filter(o => o.call === "combat@1/attack").map(o => o.input), [{ target: "foe-1", weapon: "right" }]);
+  assert.equal((await h.game.call("combat@1/attack", { weapon: "left" })).ok, false);
+  assert.ok((await h.game.call("combat@1/attack", null)).ok);
+  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "focus")), /9\/11/);
+  assert.equal(queries, 3, "only explicit reassessment retries pending verdicts");
+});
+
+test("reassessment keeps confirmed rulings across unrelated signals and retries only unresolved targets", async () => {
+  const asked: string[][] = [];
+  const h = await createPluginHarness({
+    "official.items": { start: [
+      { id: "left", name: "Left blade", slot: "L", equipped: true, effects: { damage: "2d4" } },
+      { id: "right", name: "Right blade", slot: "R", equipped: true, effects: { damage: "1d4" } },
+    ] },
+    "official.watch": { autoReview: false, initial: [{ id: "ropes", target: "player", state: "Left hand tied" }] },
+  }, {
+    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.items", "official.watch", "official.combat-dnd"],
+    extraPlugins: [probePlugin()],
+    onModel: ({ messages, tools }) => {
+      if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
+      const questions: AgentQuestion[] = JSON.parse(messages.at(-1)!.text.split("[questions]\n")[1]!);
+      asked.push(questions.map(q => q.id));
+      const choices: Record<string, string> = asked.length === 1 ? { f0: "normal", w0: "blocked" }
+        : asked.length === 2 ? { f1: "normal", w1: "usable" } : { attack_edge: "normal", w0: "usable", w1: "blocked" };
+      return verdictReply(questions.map(q => ({ id: q.id, choice: choices[q.id] ?? null, reason: "" })));
+    },
+  });
+  await h.turn("Brace", "A pair of guards attack.", {
+    name: "combat@1/start", input: { enemy: "Ada", hp: 11, attack: 1, enemies: [{ name: "Ada", hp: 1 }, { name: "Ben" }] },
+  });
+  const focus = async () => JSON.stringify(await h.viewsOf(h.game, "en", "focus"));
+  assert.match(await focus(), /Ben: pending/);
+  assert.match(await focus(), /Right blade: pending/);
+  assert.ok((await h.game.call("agent-probe@1/publish", { id: "cold", target: "Mio", state: "Feeling cold" })).ok);
+  assert.ok((await h.game.call("agent-probe@1/resolve", { id: "cold" })).ok);
+  assert.ok((await h.game.call("encounter@1/reassess", null)).ok);
+  assert.deepEqual(asked, [["f0", "f1", "w0", "w1"], ["f1", "w1"]]);
+  assert.doesNotMatch(await focus(), /"weapon":"left"|encounter@1\/reassess/);
+  assert.match(await focus(), /"weapon":"right"/);
+  assert.equal((await h.game.call("encounter@1/reassess", null)).ok, false);
+  assert.equal((await h.game.call("combat@1/attack", { weapon: "left" })).ok, false);
+  h.queue.push(...faces(20, 15), ...faces(4, 2), ...faces(20, 1));
+  assert.ok((await h.game.call("combat@1/attack", { target: "foe-1" })).ok);
+  assert.match(await focus(), /"weapon":"right"/, "defeating one foe does not invalidate the same wrist restraint");
+  assert.equal((await h.game.call("combat@1/attack", { target: "foe-2", weapon: "left" })).ok, false);
+  assert.equal(asked.length, 2);
+  assert.ok((await h.game.call("agent-probe@1/publish", { id: "ropes", target: "player", state: "Right hand tied" })).ok);
+  h.queue.push(...faces(20, 17));
+  const right = () => h.game.call("combat@1/attack", { target: "foe-2", weapon: "right" });
+  assert.ok((await right()).ok, "a stale explicit choice commits the new ruling without attacking");
+  assert.equal((await right()).ok, false);
+  assert.match(await focus(), /"weapon":"left"/);
+  assert.equal(asked.length, 3, "the blocked weapon cannot be judged repeatedly");
+  assert.deepEqual(h.queue, faces(20, 17));
+});
+
 test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence, multi-foe invalidation, rest review, and combat-only poison fast path", async () => {
   let tacticsCalls = 0;
   let mode: "blocked" | "adv" | "normal" | "rest-clear" = "blocked";
@@ -1423,6 +1515,9 @@ test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence,
   fVal.tactics = { usableWeapons: ["right-blade"], blockedWeapons: [{ id: "left-blade", reason: "Legacy" }], attackEdge: "normal" };
   const legacyKernel = createKernel({ plugins: [storageMemory(), modelDemo(), probePlugin(), ...official.plugins], texts: official.texts });
   const legacyGame = await legacyKernel.restore("legacy-combat", savedSteps);
+  assert.ok((await legacyGame.call("combat@1/attack", { weapon: "left-blade" })).ok);
+  assert.match(JSON.stringify(await c.viewsOf(legacyGame, "en", "focus")), /encounter@1\/reassess/);
+  assert.equal((await legacyGame.call("combat@1/attack", null)).ok, false, "offline refresh cannot upgrade an old blocked weapon");
   assert.ok((await legacyGame.call("combat@1/defend", null)).ok, "legacy tactics with usableWeapons continues combat cleanly");
 
   // 3. Flee -> unwounded full-HP / full-hit-dice player sees Recovery panel and can long-rest to clear a temporary watched ailment; once cleared, Recovery hides and another rest is refused.

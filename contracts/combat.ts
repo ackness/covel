@@ -61,6 +61,7 @@ export const combat = defineContract("combat@1", {
 
 export const encounter = defineContract("encounter@1", {
   methods: {
+    reassess: action("Retry unresolved attack and weapon judgements without spending a combat round."),
     parley: action("Try to talk the fight to a stop."),
     rest: {
       description: "Take a short or long rest outside combat to recover hit points and clear conditions.",

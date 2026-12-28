@@ -59,5 +59,7 @@
   "watch_cleared": "Recovered during rest or combat resolution",
   "watch_short_rest": "The player completed a short rest, recovering {healed} HP.",
   "watch_long_rest": "The player completed a long rest, fully recovering HP.",
-  "watch_long_rest_day": "The player completed a long rest, fully recovering HP and advancing to the next day."
+  "watch_long_rest_day": "The player completed a long rest, fully recovering HP and advancing to the next day.",
+  "reassess": "Retry pending attack rulings",
+  "pending": "pending"
 }
