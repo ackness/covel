@@ -1151,6 +1151,35 @@ test("checks evaluate scoped player/scene/person watches, isolate hidden sheet v
     input: { what: "persuade Mio", difficulty: "normal", kind: "persuade", person: "Mio", edge: "none", helps: "", hinders: "" },
   });
   assert.equal(checkJudgeCalls, 1);
+
+  // Scoped remedy review on items@1/use evaluates all 17 player-scoped watches without dropping #17 or reviewing unrelated NPC watches.
+  const reviewedByRemedy = new Set<string>();
+  const remedy17 = await createPluginHarness(
+    {
+      "official.items": { start: [{ id: "antidote", name: "Antidote", about: "Cures poison", usable: true, count: 1 }] },
+      "official.watch": {
+        initial: [
+          ...Array.from({ length: 16 }, (_, i) => ({ id: `p-${String(i).padStart(2, "0")}`, target: "player", state: `Minor ${i}`, endWhen: "Ends later" })),
+          { id: "npc-unrelated", target: "Mio", state: "Sick leave", endWhen: "Two days" },
+          { id: "poison-17", target: "player", state: "Viper venom", endWhen: "Drink antidote" },
+        ],
+      },
+    },
+    {
+      plugins: ["official.narrator", "official.agent", "official.items", "official.watch"],
+      onModel: ({ purpose, messages, tools }) => {
+        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+        const m = /\[questions\]\n([\s\S]+)$/.exec(messages.at(-1)!.text);
+        const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
+        for (const q of qs) reviewedByRemedy.add(q.id);
+        return verdictReply(qs.map((q) => ({ id: q.id, choice: q.id === "poison-17" ? "cleared" : "keep", reason: "checked" })));
+      },
+    },
+  );
+  assert.ok((await remedy17.game.call("items@1/use", { id: "antidote", count: 1 })).ok);
+  assert.equal(reviewedByRemedy.has("poison-17"), true, "17th player-scoped watch is reviewed on direct remedy use");
+  assert.equal(reviewedByRemedy.has("npc-unrelated"), false, "unrelated NPC watch is excluded from player-scoped remedy review");
+  assert.equal((await listWatches(remedy17.game)).some((w) => w.id === "poison-17"), false);
 });
 
 test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence, multi-foe invalidation, rest review, and combat-only poison fast path", async () => {
@@ -1236,13 +1265,14 @@ test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence,
   const legacyGame = await legacyKernel.restore("legacy-combat", savedSteps);
   assert.ok((await legacyGame.call("combat@1/defend", null)).ok, "legacy tactics with usableWeapons continues combat cleanly");
 
-  // 3. Flee -> wounded long rest triggers watch@1/review({ auto: true }) and clears non-combat watch; combat-only poison skips tactics judge.
+  // 3. Flee -> unwounded full-HP / full-hit-dice player sees Recovery panel and can long-rest to clear a temporary watched ailment; once cleared, Recovery hides and another rest is refused.
   assert.ok((await c.game.call("combat@1/flee", null)).ok);
-  assert.ok((await c.game.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
-  assert.ok((await c.game.call("sheet@1/set", { id: "hp", value: 12 })).ok);
+  assert.match(JSON.stringify(await c.viewsOf(c.game, "en", "panel")), /encounter@1\/rest.*"long"/);
   mode = "rest-clear";
   assert.ok((await c.game.call("encounter@1/rest", { kind: "long" })).ok);
   assert.deepEqual(await listWatches(c.game), []);
+  assert.doesNotMatch(JSON.stringify(await c.viewsOf(c.game, "en", "panel")), /encounter@1\/rest/);
+  assert.equal((await c.game.call("encounter@1/rest", { kind: "long" })).ok, false);
 
   assert.ok((await c.game.call("agent-probe@1/publish", { id: "combat-poisoned", target: "player", state: "Poisoned from combat" })).ok);
   tacticsCalls = 0;
@@ -1270,6 +1300,39 @@ test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence,
   // Viper is down; Wolf has no matching watches -> 0 extra LLM calls and normal roll kills Wolf!
   assert.ok((await c.game.call("combat@1/attack", { target: "foe-2" })).ok);
   assert.equal(tacticsCalls, 1);
+
+  // 5. Player-targeted watch restricting only one foe in a multi-foe fight still evaluates per-foe tactics (blocks Viper, allows Wolf).
+  const oath = await createPluginHarness(
+    {
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
+      "official.watch": { autoReview: false, initial: [{ id: "oath", target: "player", state: "Curse prevents striking Viper", endWhen: "Curse lifted" }] },
+      "official.combat-dnd": { foes: [] },
+    },
+    {
+      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.sheet", "official.watch", "official.combat-dnd"],
+      randoms: [...faces(20, 20, 5, 5), ...faces(20, 15), ...faces(4, 4), ...faces(20, 1)],
+      onModel: ({ purpose, messages, tools }) => {
+        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+        const text = messages.at(-1)!.text;
+        if (text.includes('"id":"f0"')) {
+          return verdictReply([
+            { id: "f0", choice: "blocked", reason: "Curse forbids striking Viper" },
+            { id: "f1", choice: "normal", reason: "Wolf unaffected" },
+          ]);
+        }
+        return undefined;
+      },
+    },
+  );
+  await oath.turn("Stand off", "Viper and Wolf close in.", {
+    name: "combat@1/start",
+    input: { enemy: "Viper", hp: 10, attack: 1, enemies: [{ name: "Viper", hp: 10, ac: 12, attack: 1, damage: "1d4", initiative: 1, parley: false }, { name: "Wolf", hp: 10, ac: 12, attack: 1, damage: "1d4", initiative: 1, parley: false }] },
+  });
+  const oathFocus = JSON.stringify(await oath.viewsOf(oath.game, "en", "focus"));
+  assert.doesNotMatch(oathFocus, /Attack Viper/);
+  assert.match(oathFocus, /Attack Wolf/);
+  assert.equal((await oath.game.call("combat@1/attack", { target: "foe-1" })).ok, false);
+  assert.ok((await oath.game.call("combat@1/attack", { target: "foe-2" })).ok);
 });
 
 test("watch stages model updates to existing records for anti-hijack after@1 verification, blocks retarget/resolve bypass, and bundled worlds enable plot->time->watch", async () => {
@@ -1338,19 +1401,52 @@ test("watch stages model updates to existing records for anti-hijack after@1 ver
   );
   assert.equal((await listWatches(h.game))[0]!.state, "Both hands bound tightly", "reverted proposal must not commit stale staged update");
 
-  // 4. Narrator-confirmed partial release + same-turn create-then-update both pass through staged after@1 review!
+  // 4. Narrator-confirmed multi-call staged update preserves earlier impact field + same-turn create-then-update both pass through staged after@1 review!
   sigs.length = 0;
   await h.turn(
     "Cut my right wrist free",
     "Your ally slices the right rope; your left hand remains tied and bruised.",
-    { name: "watch@1/publish", input: { id: "hands", target: "player", state: "Only left hand still bound", impact: "Left hand unusable" } },
+    { name: "watch@1/publish", input: { id: "hands", target: "player", state: "Right wrist free", impact: "Left hand unusable" } },
+    { name: "watch@1/publish", input: { id: "hands", target: "player", state: "Only left hand still bound" } },
     { name: "watch@1/publish", input: { id: "fresh-1", target: "player", state: "Initial draft" } },
     { name: "watch@1/publish", input: { id: "fresh-1", target: "player", state: "Updated in same turn" } },
   );
   const afterBoth = await listWatches(h.game);
   assert.equal(afterBoth.find((w) => w.id === "hands")?.state, "Only left hand still bound");
+  assert.equal(afterBoth.find((w) => w.id === "hands")?.impact, "Left hand unusable", "second staged call omitting impact preserves earlier staged impact");
   assert.equal(afterBoth.find((w) => w.id === "fresh-1")?.state, "Updated in same turn", "create-then-update same id is reviewed instead of skipped by touchedInStep");
   assert.equal(sigs.some((s) => s.kind === "updated" && s.record.id === "hands"), true);
+
+  // 4b. Generated opening updating an initial watch verifies ONLY the staged update (preserving startup fast path for untouched watches).
+  const openingReviewed: string[] = [];
+  const openH = await createPluginHarness(
+    {
+      "official.watch": {
+        initial: [
+          { id: "init-wrists", target: "player", state: "Both wrists bound", endWhen: "Untied" },
+          { id: "init-untouched", target: "world", state: "Storm overhead", endWhen: "Dawn" },
+        ],
+      },
+    },
+    {
+      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.watch"],
+      onModel: ({ purpose, messages, tools }) => {
+        if (purpose === "narrate") return Promise.resolve({ text: "You wake as a friend slices your right wrist free." });
+        if (purpose === "judge" && tools.some((t) => t.name === "watch@1/publish")) {
+          return Promise.resolve({ text: "", toolCalls: [{ name: "watch@1/publish", input: { id: "init-wrists", target: "player", state: "Only left wrist bound" } }] });
+        }
+        if (purpose === "judge" && tools.some((t) => t.name === "submit_verdicts")) {
+          const m = /\[questions\]\n([\s\S]+)$/.exec(messages.at(-1)!.text);
+          const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
+          openingReviewed.push(...qs.map((q) => q.id));
+          return verdictReply(qs.map((q) => ({ id: q.id, choice: "update", reason: "Opening freed right wrist" })));
+        }
+        return undefined;
+      },
+    },
+  );
+  assert.deepEqual(openingReviewed, ["init-wrists"], "generated opening verifies staged update without reviewing untouched initial watches");
+  assert.equal((await listWatches(openH.game)).find((w) => w.id === "init-wrists")?.state, "Only left wrist bound");
 
   // 5. >16 distinct staged updates in one turn explicitly rejects the 17th with conflict instead of silently dropping it.
   const cap17 = await createPluginHarness(

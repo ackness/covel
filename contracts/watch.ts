@@ -82,6 +82,7 @@ export const watch = defineContract("watch@1", {
         input: z.string().max(4_000).optional(),
         state: json.optional(),
         auto: z.boolean().default(false),
+        scope: z.enum(["player"]).optional(),
       }),
       output: z.strictObject({
         checked: z.int().min(0),

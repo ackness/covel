@@ -321,7 +321,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (sheetProvider && item.effects?.move) for (const [valueId, to] of Object.entries(item.effects.move)) await sheetProvider.move({ id: valueId, to });
       await ctx.show({ type: "text", text: healed && healed > 0 ? { key: "used_healed", values: { name: item.name, count, healed } } : { key: "used", values: { name: item.name, count } } });
       const watchSvc = ctx.use.watches[0];
-      if (ctx.caller === "player" && watchSvc && (await watchSvc.list({})).length > 0) {
+      if (ctx.caller === "player" && watchSvc && (await watchSvc.list({ scope: "player" })).length > 0) {
         const about = clipText(item.about.trim(), 240) || "-";
         const context = clipText(
           healed && healed > 0
@@ -329,7 +329,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
             : ctx.t("watch_used", { count, name: clipText(item.name, 80), about }),
           MAX_CONTEXT,
         );
-        await watchSvc.review({ context, auto: true });
+        await watchSvc.review({ context, auto: true, scope: "player" });
       }
       return { name: item.name, ...(healed !== undefined ? { healed } : {}) };
     },

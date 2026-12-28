@@ -72,6 +72,9 @@ const loadAttrs = async (ctx: C): Promise<Attr[]> => (await ctx.use.character[0]
 const parseEdge = (c?: string | null): z.infer<typeof edgeSchema> => (c === "adv" || c === "dis" || c === "blocked" ? c : "normal");
 const foeEdgeOf = (t: z.infer<typeof tacticsSchema> | undefined, id: string) => t?.foeEdges?.[id] ?? t?.attackEdge ?? "normal";
 const fmtConds = (ctx: C, names: z.infer<typeof conditionSchema>[]) => names.map((c) => ctx.t(`cond_${c}`)).join(", ");
+const isCombatWatch = (id: string) => id === COMBAT_WATCH.poisoned || id === COMBAT_WATCH.frightened;
+const restWatches = (ctx: C) => (ctx.use.watches[0] ? ctx.use.watches[0].list({ scope: "player" }) : Promise.resolve([] as WatchRecord[]));
+const hasWatchRest = (ctx: C, watches: readonly WatchRecord[]) => ctx.use.agents.length > 0 && watches.some((w) => !isCombatWatch(w.id) && Boolean(w.endWhen));
 
 function rollDiceExpr(ctx: C, spec: string, crit = false, extra = 0): number {
   const p = parseDice(spec) ?? { count: 1, sides: 4, mod: 0 };
@@ -150,7 +153,7 @@ async function evaluateTactics(ctx: C, stats: Awaited<ReturnType<typeof playerSt
   if (rel.length === 0) return undefined;
   const lines = rel.map(formatWatchLine);
   const standing = fight.foes.filter((f) => f.status === "up");
-  const perFoe = standing.length > 1 && standing.some((f) => rel.some((w) => same(w.target, f.name)));
+  const perFoe = standing.length > 1;
   const edgeChoices = ["normal", "adv", "dis", "blocked"];
   const questions = [
     ...(perFoe
@@ -330,17 +333,14 @@ async function advanceParts(ctx: C, count: number): Promise<void> {
 async function takeRest(ctx: C, kind: "short" | "long"): Promise<null> {
   if (await ctx.state.get("fight")) throw fail("conflict", "Cannot rest during a fight");
   if (ctx.caller === "player") await requireUnlocked(ctx.use.activities);
-  const maxDice = ctx.settings.hitDice;
-  const dice = (await ctx.state.get("hitDice")) ?? maxDice;
-  const healthSvc = ctx.use.health[0];
-  const kept = await healthSvc?.get(null);
-  const conds = await lingeringConds(ctx);
-  const hpNow = kept ? Math.max(0, kept.now) : 0;
+  const maxDice = ctx.settings.hitDice, healthSvc = ctx.use.health[0];
+  const [savedDice, kept, conds, scoped] = await Promise.all([ctx.state.get("hitDice"), healthSvc?.get(null), lingeringConds(ctx), ctx.caller === "player" ? restWatches(ctx) : Promise.resolve([] as WatchRecord[])]);
+  const dice = savedDice ?? maxDice, watchRest = hasWatchRest(ctx, scoped), hpNow = kept ? Math.max(0, kept.now) : 0;
   let restContext: string;
   if (kind === "short") {
     if (dice <= 0) throw fail("not_allowed", "No hit dice left; take a long rest");
     const cleared = conds.filter((c) => c !== "poisoned");
-    if ((!kept || hpNow >= kept.max) && cleared.length === 0) throw fail("not_allowed", "Nothing to recover");
+    if ((!kept || hpNow >= kept.max) && cleared.length === 0 && !watchRest) throw fail("not_allowed", "Nothing to recover");
     const roll = rollDiceExpr(ctx, ctx.settings.hitDie, false, modOf(await loadAttrs(ctx), ctx.settings.restAttr));
     const healed = kept ? Math.min(kept.max, hpNow + roll) - hpNow : 0;
     if (kept) await healthSvc!.set({ now: hpNow + healed });
@@ -351,7 +351,7 @@ async function takeRest(ctx: C, kind: "short" | "long"): Promise<null> {
     restContext = ctx.t("watch_short_rest", { healed });
   } else {
     if (ctx.caller === "player" && !(await canLongRestHere(ctx))) throw fail("not_allowed", "Cannot take a long rest here");
-    if ((!kept || hpNow >= kept.max) && dice >= maxDice && conds.length === 0) throw fail("not_allowed", "Nothing to recover");
+    if ((!kept || hpNow >= kept.max) && dice >= maxDice && conds.length === 0 && !watchRest) throw fail("not_allowed", "Nothing to recover");
     const nextDice = Math.min(maxDice, dice + Math.max(1, Math.floor(maxDice / 2)));
     if (kept) await healthSvc!.set({ now: kept.max });
     await ctx.state.set("hitDice", nextDice);
@@ -360,8 +360,7 @@ async function takeRest(ctx: C, kind: "short" | "long"): Promise<null> {
     await ctx.show({ type: "text", text: { key: "long_rest", values: { dice: nextDice, maxDice } } });
     restContext = ctx.t(ctx.use.time[0] ? "watch_long_rest_day" : "watch_long_rest");
   }
-  const watchSvc = ctx.use.watches[0];
-  if (ctx.caller === "player" && watchSvc && (await watchSvc.list({})).length > 0) await watchSvc.review({ context: clipText(restContext, MAX_CONTEXT), auto: true });
+  if (ctx.caller === "player" && ctx.use.watches[0] && scoped.length > 0) await ctx.use.watches[0].review({ context: clipText(restContext, MAX_CONTEXT), auto: true, scope: "player" });
   return null;
 }
 
@@ -478,10 +477,9 @@ export default definePlugin({ id: ID, uses, state, settings })
         }));
         return [{ place: "focus" as const, block: { type: "card" as const, title: { key: "fight", values: { round: fight.round } }, rows } }, ...choiceBlocks];
       }
-      const [savedDice, conds] = await Promise.all([ctx.state.get("hitDice"), lingeringConds(ctx)]);
-      const dice = savedDice ?? ctx.settings.hitDice;
-      const wounded = Boolean(kept && kept.now < kept.max);
-      if (!wounded && dice >= ctx.settings.hitDice && conds.length === 0) return [];
+      const [savedDice, conds, scoped] = await Promise.all([ctx.state.get("hitDice"), lingeringConds(ctx), restWatches(ctx)]);
+      const dice = savedDice ?? ctx.settings.hitDice, wounded = Boolean(kept && kept.now < kept.max), watchRest = hasWatchRest(ctx, scoped);
+      if (!wounded && dice >= ctx.settings.hitDice && conds.length === 0 && !watchRest) return [];
       const rows: Extract<Block, { type: "card" }>["rows"] = [
         ...(kept ? [{ name: { key: "you" }, value: `${Math.max(0, kept.now)}/${kept.max}`, share: kept.max > 0 ? Math.max(0, kept.now) / kept.max : 0 }] : []),
         { name: { key: "hit_dice" }, value: `${dice}/${ctx.settings.hitDice} (${ctx.settings.hitDie})`, share: dice / ctx.settings.hitDice },
@@ -489,7 +487,7 @@ export default definePlugin({ id: ID, uses, state, settings })
       ];
       const allowLong = await canLongRestHere(ctx);
       const options = [
-        ...(dice > 0 && (wounded || conds.some((c) => c !== "poisoned")) ? [{ label: { key: "short_rest_btn" }, call: "encounter@1/rest", input: { kind: "short" } }] : []),
+        ...(dice > 0 && (wounded || conds.some((c) => c !== "poisoned") || watchRest) ? [{ label: { key: "short_rest_btn" }, call: "encounter@1/rest", input: { kind: "short" } }] : []),
         ...(allowLong ? [{ label: { key: "long_rest_btn" }, call: "encounter@1/rest", input: { kind: "long" } }] : []),
       ];
       return [

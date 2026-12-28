@@ -220,29 +220,34 @@ function buildReviewBatches(ordered: readonly WatchRecord[], staged?: ReadonlyMa
 
 async function runReview(
   ctx: C,
-  input: { context: string; input?: string; state?: Json; auto?: boolean },
+  input: { context: string; input?: string; state?: Json; auto?: boolean; scope?: "player" },
   skipIds?: ReadonlySet<string>,
   staged?: ReadonlyMap<string, WatchRecord>,
+  stagedOnly = false,
 ): Promise<{ checked: number; changed: WatchSignal[] }> {
   if (input.auto && !ctx.settings.autoReview) return { checked: 0, changed: [] };
   assertNotDispatching(ctx);
   await ensureSeeded(ctx);
   const evaluator = ctx.use.agents[0];
-  const all = (await readActive(ctx)).filter((r) => staged?.has(r.id) || !skipIds?.has(r.id));
+  let all = (await readActive(ctx)).filter((r) => staged?.has(r.id) || (!stagedOnly && !skipIds?.has(r.id)));
+  if (input.scope === "player") all = await filterPlayerScope(ctx, all);
   if (!evaluator || all.length === 0) return { checked: 0, changed: [] };
 
   // Always review staged model updates first, then rotate remaining records (prioritizing endWhen) with a persisted cursor.
   const stagedList = staged ? all.filter((r) => staged.has(r.id)) : [];
   const rest = staged ? all.filter((r) => !staged.has(r.id)) : all;
   const rankedRest = [...rest.filter((r) => Boolean(r.endWhen)), ...rest.filter((r) => !r.endWhen)];
-  const room = Math.max(0, MAX_REVIEW_PER_CALL - stagedList.length);
-  let orderedRest: WatchRecord[] = [];
-  if (rankedRest.length > 0 && room > 0) {
-    const cursor = (await ctx.state.get("reviewCursor")) % rankedRest.length;
-    orderedRest = [...rankedRest.slice(cursor), ...rankedRest.slice(0, cursor)].slice(0, room);
-    await ctx.state.set("reviewCursor", rankedRest.length > room ? (cursor + orderedRest.length) % rankedRest.length : 0);
+  let ordered = [...stagedList, ...rankedRest];
+  if (input.scope !== "player") {
+    const room = Math.max(0, MAX_REVIEW_PER_CALL - stagedList.length);
+    let orderedRest: WatchRecord[] = [];
+    if (rankedRest.length > 0 && room > 0) {
+      const cursor = (await ctx.state.get("reviewCursor")) % rankedRest.length;
+      orderedRest = [...rankedRest.slice(cursor), ...rankedRest.slice(0, cursor)].slice(0, room);
+      await ctx.state.set("reviewCursor", rankedRest.length > room ? (cursor + orderedRest.length) % rankedRest.length : 0);
+    }
+    ordered = [...stagedList, ...orderedRest].slice(0, MAX_REVIEW_PER_CALL);
   }
-  const ordered = [...stagedList, ...orderedRest].slice(0, MAX_REVIEW_PER_CALL);
 
   const authoritativeState = input.state ?? (await collectPublicState(ctx));
   const clippedContext = clipText(input.context, MAX_CONTEXT);
@@ -337,6 +342,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       await ensureSeeded(ctx);
       const existingMap = await ctx.state.get("items");
       const existing = input.id ? existingMap[input.id] : undefined;
+      const base = (input.id ? pendingUpdates.get(ctx.signal)?.get(input.id) : undefined) ?? existing;
       if (ctx.caller === "model" && existing && !same(existing.target, input.target)) {
         throw fail("not_allowed", "Cannot retarget an existing ongoing state");
       }
@@ -344,8 +350,8 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
         throw fail("conflict", `At most ${ctx.settings.maxActive} active watched states are allowed`);
       }
       const id = input.id ?? ctx.id("watch", (candidate) => Object.hasOwn(existingMap, candidate));
-      const impact = input.impact === undefined ? existing?.impact : optStr(input.impact);
-      const endWhen = input.endWhen === undefined ? existing?.endWhen : optStr(input.endWhen);
+      const impact = input.impact === undefined ? base?.impact : optStr(input.impact);
+      const endWhen = input.endWhen === undefined ? base?.endWhen : optStr(input.endWhen);
       const now = existing ? undefined : await ctx.use.time[0]?.now(null);
       const sinceTime = existing ? existing.sinceTime : (() => { const f = now?.formatted; return f ? clipText(f, 120) : undefined; })();
       const record: WatchRecord = {
@@ -416,7 +422,8 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
     async after({ before, news, story }, ctx) {
       const staged = pendingUpdates.get(ctx.signal);
       try {
-        if (!ctx.settings.autoReview || isStartNews(news)) return null;
+        const startup = isStartNews(news);
+        if (!ctx.settings.autoReview || (startup && !staged?.size)) return null;
         const playerInput = news.startsWith("[player]") ? news.slice("[player]".length).trim() : undefined;
         const context = [
           before ? `[before]\n${before}` : "",
@@ -424,7 +431,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
           story ? `[narrator]\n${story}` : "",
         ].filter(Boolean).join("\n\n");
         if (!context) return null;
-        await runReview(ctx, { context, ...(playerInput ? { input: playerInput } : {}) }, touchedInStep.get(ctx.signal), staged);
+        await runReview(ctx, { context, ...(playerInput ? { input: playerInput } : {}) }, touchedInStep.get(ctx.signal), staged, startup);
         return null;
       } finally {
         pendingUpdates.delete(ctx.signal);
