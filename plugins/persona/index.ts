@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { definePlugin, every, view, type Ctx } from "#kernel";
-import { character } from "#contracts/character";
+import { character, persona } from "#contracts/character";
 import { facts } from "#contracts/facts";
 
 const uses = { characters: every(character) };
@@ -27,6 +27,9 @@ function tellText(ctx: C): string {
 
 /** Supplies a reusable player name and short profile for worlds without bespoke character creation. */
 export default definePlugin({ id: "official.persona", uses, settings })
+  .provide(persona, {
+    name: async (_, ctx) => (ctx.use.characters.length === 0 && ctx.settings.name ? ctx.settings.name : null),
+  })
   .provide(facts, {
     async tell(_, ctx): Promise<Record<string, string>> {
       if (ctx.use.characters.length > 0) return {};

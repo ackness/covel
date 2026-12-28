@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { definePlugin, every, fail, view, type Block, type BlockInput, type Ctx, type Text } from "#kernel";
 import { activity, requireUnlocked } from "#contracts/activity";
+import { clipText, MAX_CONTEXT } from "#contracts/agent";
 import { character } from "#contracts/character";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
@@ -8,6 +9,7 @@ import { itemEffectSchema, items, parseDice, type ItemView } from "#contracts/it
 import { modifiers } from "#contracts/modifiers";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
+import { watch } from "#contracts/watch";
 
 const itemSchema = z.strictObject({
   id: z.string().trim().min(1).max(60).optional(),
@@ -61,7 +63,7 @@ const settings = z
     return new Set(slots).size === slots.length;
   }, "two starting items are equipped in the same slot");
 
-const uses = { providers: every(values), sheet: every(sheet), health: every(health), character: every(character), activities: every(activity) };
+const uses = { providers: every(values), sheet: every(sheet), health: every(health), character: every(character), activities: every(activity), watches: every(watch) };
 /** Null until something changes. */
 const state = { held: z.array(heldSchema).nullable().default(null) };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
@@ -318,6 +320,17 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (sheetProvider && item.effects?.change) for (const [valueId, by] of Object.entries(item.effects.change)) await sheetProvider.change({ id: valueId, by: by * count });
       if (sheetProvider && item.effects?.move) for (const [valueId, to] of Object.entries(item.effects.move)) await sheetProvider.move({ id: valueId, to });
       await ctx.show({ type: "text", text: healed && healed > 0 ? { key: "used_healed", values: { name: item.name, count, healed } } : { key: "used", values: { name: item.name, count } } });
+      const watchSvc = ctx.use.watches[0];
+      if (ctx.caller === "player" && watchSvc && (await watchSvc.list({})).length > 0) {
+        const about = clipText(item.about.trim(), 240) || "-";
+        const context = clipText(
+          healed && healed > 0
+            ? ctx.t("watch_used_healed", { count, name: clipText(item.name, 80), about, healed })
+            : ctx.t("watch_used", { count, name: clipText(item.name, 80), about }),
+          MAX_CONTEXT,
+        );
+        await watchSvc.review({ context, auto: true });
+      }
       return { name: item.name, ...(healed !== undefined ? { healed } : {}) };
     },
     async drop({ id, count }, ctx) {

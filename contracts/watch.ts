@@ -38,8 +38,8 @@ export const watch = defineContract("watch@1", {
       description:
         "Record or update an active public ongoing state, restriction, temporary circumstance, or tracked goal (e.g. bound hands, lingering poison, temporary absence, alert status, or authoring requirement). Omit id to create a new record; pass an existing id to update or partially relax it. Never record hidden secrets or unrevealed spoilers here.",
       input: z.strictObject({
-        id: watchIdSchema.optional().describe("Existing watch id to update or partially relax, or a stable id when publishing; omit to generate one"),
-        target: z.string().trim().min(1).max(80).describe("Who or what this state applies to, such as player, a character name/id, a place, a faction, or draft"),
+        id: watchIdSchema.optional().describe("Existing watch id to update, evolve, or partially relax, or a stable id when publishing; omit to generate one"),
+        target: z.string().trim().min(1).max(80).describe("Who or what this state applies to: use \"player\" for the player character, \"world\" for global conditions, or a specific character, place, item, faction, or draft"),
         state: z.string().trim().min(1).max(240).describe("Clear natural-language description of the ongoing state"),
         impact: z.string().trim().max(240).optional().describe("Optional practical effect while active; pass empty string when updating to clear"),
         endWhen: z.string().trim().max(240).optional().describe("Optional natural-language condition under which this state ends; pass empty string when updating to clear"),
@@ -61,8 +61,16 @@ export const watch = defineContract("watch@1", {
       callers: ["model", "plugin"],
     },
     list: {
-      description: "Read currently active watched states, optionally filtered by target.",
-      input: z.strictObject({ target: z.string().trim().min(1).max(80).optional() }).default({}),
+      description: "Read currently active watched states, optionally filtered by target or player-relevant scope.",
+      input: z
+        .strictObject({
+          target: z.string().trim().min(1).max(80).optional(),
+          scope: z.enum(["player"]).optional(),
+          extra: z.array(z.string().trim().min(1).max(80)).max(24).optional(),
+        })
+        .refine((v) => !(v.target && v.scope), "target and scope cannot be combined")
+        .refine((v) => !v.extra || v.scope !== undefined, "extra requires scope")
+        .default({}),
       output: z.array(watchRecordSchema),
       effect: "read",
       callers: ["player", "plugin"],
@@ -73,6 +81,7 @@ export const watch = defineContract("watch@1", {
         context: z.string().max(16_000),
         input: z.string().max(4_000).optional(),
         state: json.optional(),
+        auto: z.boolean().default(false),
       }),
       output: z.strictObject({
         checked: z.int().min(0),

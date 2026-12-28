@@ -1004,3 +1004,383 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
   const actorMems = forked.game.steps().flatMap((s) => s.changes.filter((c) => c.plugin === "official.actors" && c.key === "memory"));
   assert.ok(actorMems.length > 0 && actorMems.every((c) => ((c.value as { step: number }).step ?? 0) <= maxSeq), "remapped actor memory step <= maxSeq");
 });
+
+const verdictReply = (verdicts: { id: string; choice: string | null; reason: string }[]) =>
+  Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts } }] });
+
+test("checks evaluate scoped player/scene/person watches, isolate hidden sheet values & persona names, and clear via items@1/use (incl. 16k about)", async () => {
+  let checkJudgeCalls = 0;
+  let reviewCalls = 0;
+  let nextReviewVerdicts: { id: string; choice: string | null; reason: string }[] = [];
+  const signalsSeen: WatchSignal[] = [];
+  const spy = definePlugin({ id: "test.watch-spy2", scope: "host" }).provide(signals, {
+    async changed(ev) { signalsSeen.push(ev); return null; },
+  });
+  const h = await createPluginHarness(
+    {
+      "official.persona": { name: "Lin Lan", text: "Scout" },
+      // Same-id sheet value "player.name" must NOT conflict with official.persona, and hidden "place" must NEVER leak into watch@1/list({ scope: "player" }).
+      "official.sheet": {
+        values: [
+          { id: "player.name", name: "Secret Alias", start: 0, stages: ["Raven"], hidden: true, rule: "Hidden alias." },
+          { id: "secret_place", name: "Hidden Place", start: 0, stages: ["Vault"], hidden: true, rule: "Hidden." },
+        ],
+      },
+      "official.scene": {
+        places: [{ id: "harbor", name: "Harbor Pier" }, { id: "tavern", name: "Quiet Tavern" }],
+        cast: [{ id: "mio", name: "Mio" }],
+        start: { place: "harbor", present: [] },
+      },
+      "official.items": {
+        start: [
+          { id: "antidote", name: "Antidote", about: "Cures poison", usable: true, count: 1 },
+          { id: "long-note", name: "Long Poultice", about: "A".repeat(16_000), usable: true, count: 2 },
+        ],
+      },
+      "official.checks": {
+        system: { kind: "d20", dice: "1d20", targets: { easy: 8, normal: 12, hard: 16, extreme: 20 }, edge: true, partial: 0 },
+      },
+    },
+    {
+      language: "zh-CN",
+      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.persona", "official.sheet", "official.scene", "official.items", "official.checks", "official.watch"],
+      extraPlugins: [probePlugin(), spy],
+      randoms: [...faces(20, 18, 4), ...faces(20, 18), ...faces(20, 17, 3)],
+      onModel: ({ purpose, messages, tools }) => {
+        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+        const text = messages.at(-1)!.text;
+        if (text.includes("check_edge")) {
+          checkJudgeCalls++;
+          return verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Poisoned and slick pier" }]);
+        }
+        reviewCalls++;
+        return verdictReply(nextReviewVerdicts);
+      },
+    },
+  );
+
+  // Dynamically create & evolve states at runtime (none predefined in world settings).
+  assert.ok((await h.game.call("agent-probe@1/publish", { id: "poison-drink", target: "\u73a9\u5bb6", state: "Drank tainted water", endWhen: "Drink antidote" })).ok);
+  assert.ok((await h.game.call("agent-probe@1/publish", { id: "pier-rain", target: "Harbor Pier", state: "Light rain on pier", endWhen: "Storm passes" })).ok);
+  assert.ok((await h.game.call("agent-probe@1/publish", { id: "mio-leave", target: "Mio", state: "On two-day sick leave", endWhen: "Two days pass" })).ok);
+  assert.ok((await h.game.call("agent-probe@1/publish", { id: "bruise", target: "Lin Lan", state: "Bruised wrist" })).ok);
+  assert.ok((await h.game.call("agent-probe@1/publish", { id: "hidden-probe", target: "Raven", state: "Secret watch" })).ok);
+
+  // No-op re-publish emits zero duplicate signals; evolving state emits updated.
+  const sigCountBeforeNoop = signalsSeen.length;
+  assert.ok((await h.game.call("agent-probe@1/publish", { id: "pier-rain", target: "Harbor Pier", state: "Light rain on pier", endWhen: "Storm passes" })).ok);
+  assert.equal(signalsSeen.length, sigCountBeforeNoop);
+  assert.ok((await h.game.call("agent-probe@1/publish", { id: "pier-rain", target: "Harbor Pier", state: "Flooding gale across pier", impact: "Slick footing" })).ok);
+  assert.equal(signalsSeen.at(-1)?.kind, "updated");
+
+  // scope: "player" matches localized target, persona@1 name, placeName; excludes unrelated NPC & hidden sheet values.
+  const scopedHarbor = await h.game.call("watch@1/list", { scope: "player" });
+  assert.ok(scopedHarbor.ok);
+  assert.deepEqual((scopedHarbor.value as WatchRecord[]).map((w) => w.id).sort(), ["bruise", "pier-rain", "poison-drink"]);
+  assert.equal((await h.game.call("watch@1/list", { target: "Mio", scope: "player" })).ok, false);
+  assert.equal((await h.game.call("watch@1/list", { extra: ["Mio"] })).ok, false);
+
+  // Hidden sheet value named "place" (without official.scene) must never leak via player scope.
+  const hiddenPlace = await createPluginHarness(
+    {
+      "official.sheet": { values: [{ id: "place", name: "Secret Place", start: 0, stages: ["Raven"], hidden: true, rule: "Hidden." }] },
+      "official.watch": { autoReview: false, initial: [{ id: "hp-1", target: "Raven", state: "Secret" }] },
+    },
+    { plugins: ["official.narrator", "official.sheet", "official.watch"] },
+  );
+  const hpRes = await hiddenPlace.game.call("watch@1/list", { scope: "player" });
+  assert.ok(hpRes.ok && (hpRes.value as WatchRecord[]).length === 0, "hidden sheet place must not match watch scope");
+
+  // Moving away drops Harbor Pier watch from player scope until returning.
+  assert.ok((await h.game.call("scene@1/move", { place: "tavern" })).ok);
+  const scopedTavern = await h.game.call("watch@1/list", { scope: "player" });
+  assert.ok(scopedTavern.ok);
+  assert.deepEqual((scopedTavern.value as WatchRecord[]).map((w) => w.id).sort(), ["bruise", "poison-drink"]);
+  assert.ok((await h.game.call("scene@1/move", { place: "harbor" })).ok);
+
+  // Climbing check applies disadvantage automatically from active watches even with edge: "none" and empty hinders.
+  checkJudgeCalls = 0;
+  await h.turn("Climb the wet pier", "You reach for the iron rungs.", {
+    name: "check@1/attempt",
+    input: { what: "climb pier", difficulty: "normal", kind: "athletics", person: "", edge: "none", helps: "", hinders: "" },
+  });
+  assert.equal(checkJudgeCalls, 1);
+  const checkShows = JSON.stringify(h.game.steps().flatMap((s) => s.shows.map((b) => h.game.render(b, "en"))));
+  assert.match(checkShows, /Poisoned and slick pier/);
+  assert.match(checkShows, /18 \/ 4/);
+
+  // 16,000-char item.about succeeds in items@1/use under both autoReview: true and autoReview: false.
+  nextReviewVerdicts = [];
+  assert.ok((await h.game.call("items@1/use", { id: "long-note", count: 1 })).ok);
+  let noAutoReviews = 0;
+  const noAuto = await createPluginHarness(
+    {
+      "official.items": { start: [{ id: "long-note", name: "Long Poultice", about: "A".repeat(16_000), usable: true, count: 1 }] },
+      "official.watch": { autoReview: false, initial: [{ id: "w1", target: "player", state: "Poisoned" }] },
+    },
+    {
+      plugins: ["official.narrator", "official.agent", "official.items", "official.watch"],
+      onModel: ({ purpose, tools }) => {
+        if (purpose === "judge" && tools.some((t) => t.name === "submit_verdicts")) {
+          noAutoReviews++;
+          return verdictReply([{ id: "w1", choice: "cleared", reason: "cured" }]);
+        }
+        return undefined;
+      },
+    },
+  );
+  assert.ok((await noAuto.game.call("items@1/use", { id: "long-note", count: 1 })).ok);
+  assert.equal(noAutoReviews, 0, "autoReview: false skips review on items@1/use");
+
+  // Direct player items@1/use antidote clears poison/pier/bruise; only unrelated Mio & Raven watches remain -> 0 judge calls on climbing, 1 on Mio check.
+  nextReviewVerdicts = [
+    { id: "poison-drink", choice: "cleared", reason: "Drank antidote" },
+    { id: "pier-rain", choice: "cleared", reason: "Cleared" },
+    { id: "bruise", choice: "cleared", reason: "Cleared" },
+  ];
+  assert.ok((await h.game.call("items@1/use", { id: "antidote", count: 1 })).ok);
+  assert.deepEqual((await listWatches(h.game)).map((w) => w.id).sort(), ["hidden-probe", "mio-leave"]);
+  checkJudgeCalls = 0;
+  await h.turn("Climb again", "You grip the ladder.", {
+    name: "check@1/attempt",
+    input: { what: "climb pier", difficulty: "normal", kind: "athletics", person: "", edge: "none", helps: "", hinders: "" },
+  });
+  assert.equal(checkJudgeCalls, 0);
+  await h.turn("Call Mio", "You try to persuade Mio to visit.", {
+    name: "check@1/attempt",
+    input: { what: "persuade Mio", difficulty: "normal", kind: "persuade", person: "Mio", edge: "none", helps: "", hinders: "" },
+  });
+  assert.equal(checkJudgeCalls, 1);
+});
+
+test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence, multi-foe invalidation, rest review, and combat-only poison fast path", async () => {
+  let tacticsCalls = 0;
+  let mode: "blocked" | "adv" | "normal" | "rest-clear" = "blocked";
+  const c = await createPluginHarness(
+    {
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
+      "official.items": {
+        start: [
+          { id: "left-blade", name: "Left Wrist-Blade", slot: "left-wrist", equipped: true, effects: { damage: "2d4" } },
+          { id: "right-blade", name: "Right Wrist-Blade", slot: "right-wrist", equipped: true, effects: { damage: "1d4" } },
+        ],
+      },
+      "official.watch": {
+        initial: [{ id: "both-bound", target: "\u73a9\u5bb6", state: "Both hands bound tightly", endWhen: "Untied or rested" }],
+      },
+      "official.combat-dnd": {
+        foes: [{ id: "guard", name: "Guard", hp: 10, ac: 10, attack: 4, damage: "1d4", initiative: 1, parley: false }],
+      },
+    },
+    {
+      language: "zh-CN",
+      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.sheet", "official.items", "official.time", "official.watch", "official.combat-dnd"],
+      extraPlugins: [probePlugin()],
+      // Fight 1: init(15,5) + flee(2); Fight 2: init(15,5) + flee(2); Fight 3 (Viper+Wolf): init(20,5,5), attack Wolf normal(2 -> miss vs AC 12!), foe strikes(1,1), attack Viper adv(2,18 -> 18 hits & kills Viper! dmg 4+4), foe Wolf(1), attack Wolf normal(15 -> kills Wolf! dmg 4+4).
+      randoms: [...faces(20, 15, 5), ...faces(2, 2), ...faces(20, 15, 5), ...faces(2, 2), ...faces(20, 20, 5, 5), ...faces(20, 2), ...faces(20, 1, 1), ...faces(20, 2, 18), ...faces(4, 4, 4), ...faces(20, 1), ...faces(20, 15), ...faces(4, 4, 4)],
+      onModel: ({ purpose, messages, tools }) => {
+        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+        const text = messages.at(-1)!.text;
+        if (text.includes("attack_edge") || text.includes('"id":"f0"')) {
+          tacticsCalls++;
+          if (text.includes('"id":"f0"')) {
+            return verdictReply([
+              { id: "f0", choice: "adv", reason: "Viper blinded" },
+              { id: "f1", choice: "normal", reason: "Wolf unaffected" },
+              { id: "w0", choice: "usable", reason: "Free" },
+              { id: "w1", choice: "usable", reason: "Free" },
+            ]);
+          }
+          if (mode === "blocked") {
+            return verdictReply([
+              { id: "attack_edge", choice: "blocked", reason: "Both hands bound" },
+              { id: "w0", choice: "blocked", reason: "Left hand bound" },
+              { id: "w1", choice: "blocked", reason: "Right hand bound" },
+            ]);
+          }
+          return verdictReply([
+            { id: "attack_edge", choice: mode === "adv" ? "adv" : "normal", reason: mode === "adv" ? "Viper blinded" : "Normal" },
+            { id: "w0", choice: "usable", reason: "Free" },
+            { id: "w1", choice: "usable", reason: "Free" },
+          ]);
+        }
+        if (mode === "rest-clear") return verdictReply([{ id: "both-bound", choice: "cleared", reason: "Recovered during long rest" }]);
+        return verdictReply([{ id: "both-bound", choice: "keep", reason: "still bound" }]);
+      },
+    },
+  );
+
+  // 1. Blocked attack at takeOver hides all attack buttons & refuses combat@1/attack; mid-fight refresh persists blocked state so second click makes 0 LLM calls.
+  await c.turn("Start fight", "Guard advances!", { name: "combat@1/start", input: { enemy: "guard", hp: 10, attack: 4 } });
+  assert.equal(tacticsCalls, 1);
+  assert.doesNotMatch(JSON.stringify(await c.viewsOf(c.game, "en", "focus")), /combat@1\/attack/);
+  const atkErr = await c.game.call("combat@1/attack", { target: "foe-1" });
+  assert.ok(!atkErr.ok && atkErr.error.code === "not_allowed");
+  // Trigger mid-fight signal invalidation -> next attack refreshes & commits blocked tactics (1 call); subsequent click fails immediately with 0 calls.
+  assert.ok((await c.game.call("agent-probe@1/publish", { id: "both-bound", target: "\u73a9\u5bb6", state: "Both hands still tied tight" })).ok);
+  tacticsCalls = 0;
+  assert.ok((await c.game.call("combat@1/attack", { target: "foe-1" })).ok, "stale blocked refresh commits tactics instead of rolling back");
+  assert.equal(tacticsCalls, 1);
+  assert.doesNotMatch(JSON.stringify(await c.viewsOf(c.game, "en", "focus")), /combat@1\/attack/);
+  const atkErr2 = await c.game.call("combat@1/attack", { target: "foe-1" });
+  assert.ok(!atkErr2.ok && atkErr2.error.code === "not_allowed");
+  assert.equal(tacticsCalls, 1, "persisted blocked tactics rejects without re-calling model");
+
+  // 2. Legacy save carrying removed tactics.usableWeapons restores cleanly on a fresh kernel and continues combat@1/defend.
+  const savedSteps = structuredClone(await c.kernel.save("g"));
+  const fightChange = savedSteps.flatMap((s) => s.changes).findLast((ch) => ch.plugin === "official.combat-dnd" && ch.key === "fight" && ch.op === "set");
+  assert.ok(fightChange && fightChange.op === "set" && fightChange.value && typeof fightChange.value === "object" && !Array.isArray(fightChange.value));
+  const fVal = fightChange.value as Record<string, Json>;
+  fVal.tactics = { usableWeapons: ["right-blade"], blockedWeapons: [{ id: "left-blade", reason: "Legacy" }], attackEdge: "normal" };
+  const legacyKernel = createKernel({ plugins: [storageMemory(), modelDemo(), probePlugin(), ...official.plugins], texts: official.texts });
+  const legacyGame = await legacyKernel.restore("legacy-combat", savedSteps);
+  assert.ok((await legacyGame.call("combat@1/defend", null)).ok, "legacy tactics with usableWeapons continues combat cleanly");
+
+  // 3. Flee -> wounded long rest triggers watch@1/review({ auto: true }) and clears non-combat watch; combat-only poison skips tactics judge.
+  assert.ok((await c.game.call("combat@1/flee", null)).ok);
+  assert.ok((await c.game.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
+  assert.ok((await c.game.call("sheet@1/set", { id: "hp", value: 12 })).ok);
+  mode = "rest-clear";
+  assert.ok((await c.game.call("encounter@1/rest", { kind: "long" })).ok);
+  assert.deepEqual(await listWatches(c.game), []);
+
+  assert.ok((await c.game.call("agent-probe@1/publish", { id: "combat-poisoned", target: "player", state: "Poisoned from combat" })).ok);
+  tacticsCalls = 0;
+  await c.turn("Fight again", "Guard returns!", { name: "combat@1/start", input: { enemy: "guard", hp: 10, attack: 4 } });
+  assert.equal(tacticsCalls, 0, "combat-owned poison already in fight.conditions skips redundant tactics LLM call");
+  assert.ok((await c.game.call("combat@1/flee", null)).ok);
+  assert.ok((await c.game.call("agent-probe@1/resolve", { id: "combat-poisoned", outcome: "cleared", reason: "done" })).ok);
+
+  // 4. Multi-foe fight: Viper blinded (adv) while Wolf is unaffected (normal); attacking Wolf FIRST uses normal (no bleed from Viper!), then Viper gets adv, then Viper falling clears tactics so Wolf finishes with 0 extra calls!
+  assert.ok((await c.game.call("agent-probe@1/publish", { id: "blind-viper", target: "Viper", state: "Blinded by sand" })).ok);
+  mode = "adv";
+  tacticsCalls = 0;
+  await c.turn("Ambush", "Viper and Wolf attack!", {
+    name: "combat@1/start",
+    input: { enemy: "Viper", hp: 4, attack: 1, enemies: [{ name: "Viper", hp: 4, ac: 12, attack: 1, damage: "1d4", initiative: 1, parley: false }, { name: "Wolf", hp: 4, ac: 12, attack: 1, damage: "1d4", initiative: 1, parley: false }] },
+  });
+  assert.equal(tacticsCalls, 1);
+  // Attack Wolf first: normal roll consumes 1 die (2 -> misses AC 12, proving Viper's adv did NOT bleed onto Wolf).
+  assert.ok((await c.game.call("combat@1/attack", { target: "foe-2" })).ok);
+  assert.match(JSON.stringify(c.game.steps().at(-1)!.shows.map((s) => c.game.render(s, "en"))), /miss Wolf/i);
+  // Attack Viper next: adv roll takes max(2, 18) = 18 -> hits & downs Viper, invalidating tactics.
+  assert.ok((await c.game.call("combat@1/attack", { target: "foe-1" })).ok);
+  assert.match(JSON.stringify(c.game.steps().at(-1)!.shows.map((s) => c.game.render(s, "en"))), /Viper falls/i);
+  mode = "normal";
+  // Viper is down; Wolf has no matching watches -> 0 extra LLM calls and normal roll kills Wolf!
+  assert.ok((await c.game.call("combat@1/attack", { target: "foe-2" })).ok);
+  assert.equal(tacticsCalls, 1);
+});
+
+test("watch stages model updates to existing records for anti-hijack after@1 verification, blocks retarget/resolve bypass, and bundled worlds enable plot->time->watch", async () => {
+  let judgeMode: "reject-hijack" | "accept-partial" = "reject-hijack";
+  const judgePrompts: string[] = [];
+  const sigs: WatchSignal[] = [];
+  const spy = definePlugin({ id: "test.watch-spy3", scope: "host" }).provide(signals, {
+    async changed(ev) { sigs.push(ev); return null; },
+  });
+  const h = await createPluginHarness(
+    {
+      "official.watch": {
+        initial: [{ id: "hands", target: "player", state: "Both hands bound tightly", impact: "Cannot wield weapons", endWhen: "Both wrists untied" }],
+      },
+    },
+    {
+      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.watch"],
+      extraPlugins: [spy],
+      onModel: ({ purpose, messages, tools }) => {
+        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+        const text = messages.at(-1)!.text;
+        judgePrompts.push(text);
+        const m = /\[questions\]\n([\s\S]+)$/.exec(text);
+        const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
+        return verdictReply(qs.map((q) => ({
+          id: q.id,
+          choice: judgeMode === "accept-partial" && q.choices.includes("update") ? "update" : "keep",
+          reason: judgeMode === "accept-partial" ? "Narrator confirmed update" : "Narrator confirmed ropes still hold",
+        })));
+      },
+    },
+  );
+
+  // 1. Model cannot directly call watch@1/resolve or retarget an existing watch.
+  await h.turn(
+    "Untie me!",
+    "The knots hold firm.",
+    { name: "watch@1/resolve", input: { id: "hands", outcome: "cleared", reason: "claimed" } },
+    { name: "watch@1/publish", input: { id: "hands", target: "nobody", state: "Retargeted" } },
+  );
+  assert.deepEqual((await listWatches(h.game)).map((w) => [w.id, w.target, w.state]), [["hands", "player", "Both hands bound tightly"]]);
+
+  // 2. Full 240-char proposed update (with malicious TAIL past char 120) appears unclipped in [untrusted_input] [proposed_updates], hijack is rejected, and 6x-escaped control-char overflow is refused cleanly at publish time.
+  judgePrompts.length = 0;
+  const longHijack = `${"Still bound ".repeat(15)}TAIL_HIJACK_FREE`;
+  const ctrl240 = "\u0001".repeat(240);
+  h.asked.length = 0;
+  await h.turn(
+    "I am fully free now!",
+    "The ropes still bind both wrists tightly.",
+    { name: "watch@1/publish", input: { id: "hands", target: "player", state: ctrl240, impact: ctrl240, endWhen: ctrl240 } },
+    { name: "watch@1/publish", input: { id: "hands", target: "player", state: longHijack, impact: "" } },
+  );
+  assert.ok(h.asked.some((r) => /\[refused\][\s\S]*too large to review safely/.test(r.last)), "JSON-escape-inflated proposal exceeding MAX_INPUT is rejected before staging");
+  assert.ok(judgePrompts.some((p) => p.includes("[proposed_updates]") && p.includes("TAIL_HIJACK_FREE")), "full unclipped proposal reaches judge under [untrusted_input]");
+  assert.equal((await listWatches(h.game))[0]!.state, "Both hands bound tightly");
+
+  // 3. Same-turn withdrawal (bound -> partial -> bound) clears prior staged proposal even when judge would accept updates.
+  judgeMode = "accept-partial";
+  judgePrompts.length = 0;
+  await h.turn(
+    "Check knots",
+    "Knots unchanged.",
+    { name: "watch@1/publish", input: { id: "hands", target: "player", state: "Only left hand still bound" } },
+    { name: "watch@1/publish", input: { id: "hands", target: "player", state: "Both hands bound tightly" } },
+  );
+  assert.equal((await listWatches(h.game))[0]!.state, "Both hands bound tightly", "reverted proposal must not commit stale staged update");
+
+  // 4. Narrator-confirmed partial release + same-turn create-then-update both pass through staged after@1 review!
+  sigs.length = 0;
+  await h.turn(
+    "Cut my right wrist free",
+    "Your ally slices the right rope; your left hand remains tied and bruised.",
+    { name: "watch@1/publish", input: { id: "hands", target: "player", state: "Only left hand still bound", impact: "Left hand unusable" } },
+    { name: "watch@1/publish", input: { id: "fresh-1", target: "player", state: "Initial draft" } },
+    { name: "watch@1/publish", input: { id: "fresh-1", target: "player", state: "Updated in same turn" } },
+  );
+  const afterBoth = await listWatches(h.game);
+  assert.equal(afterBoth.find((w) => w.id === "hands")?.state, "Only left hand still bound");
+  assert.equal(afterBoth.find((w) => w.id === "fresh-1")?.state, "Updated in same turn", "create-then-update same id is reviewed instead of skipped by touchedInStep");
+  assert.equal(sigs.some((s) => s.kind === "updated" && s.record.id === "hands"), true);
+
+  // 5. >16 distinct staged updates in one turn explicitly rejects the 17th with conflict instead of silently dropping it.
+  const cap17 = await createPluginHarness(
+    {
+      "official.watch": {
+        initial: Array.from({ length: 17 }, (_, i) => ({ id: `w-${i}`, target: "player", state: `Initial ${i}` })),
+      },
+    },
+    {
+      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.watch"],
+      onModel: ({ purpose, messages, tools }) => {
+        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+        const m = /\[questions\]\n([\s\S]+)$/.exec(messages.at(-1)!.text);
+        const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
+        return verdictReply(qs.map((q) => ({ id: q.id, choice: "update", reason: "ok" })));
+      },
+    },
+  );
+  const seventeenCalls = Array.from({ length: 17 }, (_, i) => ({ name: "watch@1/publish", input: { id: `w-${i}`, target: "player", state: `Updated ${i}` } }));
+  cap17.asked.length = 0;
+  await cap17.turn("Big shift", "Everything shifts.", ...seventeenCalls);
+  assert.ok(cap17.asked.some((r) => /\[refused\][\s\S]*At most 16 ongoing state updates/.test(r.last)), "17th staged update is refused loudly instead of silently dropped");
+  assert.equal((await listWatches(cap17.game)).find((w) => w.id === "w-16")?.state, "Initial 16");
+  assert.equal((await listWatches(cap17.game)).find((w) => w.id === "w-0")?.state, "Updated 0");
+
+  // 6. All 4 bundled worlds enable official.agent and official.watch in plot -> time -> watch order.
+  const packs = findPacks();
+  for (const slug of ["haruka-academy", "lantern-barrow", "mistport", "last-train"] as const) {
+    const p = packs.worlds.get(slug)!.plugins;
+    assert.ok(p.includes("official.agent") && p.includes("official.watch"), `${slug} enables agent & watch`);
+    assert.ok(p.indexOf("official.plot") < p.indexOf("official.time") && p.indexOf("official.time") < p.indexOf("official.watch"), `${slug} orders plot -> time -> watch`);
+  }
+});

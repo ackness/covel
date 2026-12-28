@@ -22,6 +22,7 @@
   "plugins": [
     "official.character",
     "official.narrator",
+    "official.agent",
     "official.author",
     "official.bookkeeper",
     "official.lore",
@@ -29,6 +30,7 @@
     "official.plot",
     "official.items",
     "official.time",
+    "official.watch",
     "official.relations",
     "official.scene",
     "official.music",
