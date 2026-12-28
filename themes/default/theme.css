@@ -5,9 +5,9 @@
   --rail-bg: #0c1118; --header-bg: #0b1017; --input-bg: #101620; --hover-bg: #222b38;
   --text: #eef2f6; --muted: #8f9ead; --accent: #9b87f5; --accent-2: #6eb8f2; --em-color: #cabdff;
   --good: #72d6a4; --warn: #f0b45a; --danger: #f0726c; --on-accent: #0b0f15; --accent-bg: var(--accent); --fill: var(--accent);
-  --said-bg: #1c1f35; --said-line: #363864; --track: #202835; --line: #1f2733; --line-strong: #374355;
-  --page-bg: radial-gradient(ellipse 68% 44% at 18% -8%, rgb(155 135 245 / 0.09), transparent 62%), var(--ground);
-  --card-shadow: 0 6px 20px -10px rgb(0 0 0 / 0.5); --hero-shadow: 0 10px 26px -10px rgb(155 135 245 / 0.42);
+  --said-bg: #1c1f35; --said-line: #363864; --track: #202835; --line: #1f2733; --line-strong: #58677e;
+  --page-bg: var(--ground);
+  --card-shadow: 0 0 0 1px rgb(255 255 255 / 0.08); --hero-shadow: 0 1px 2px rgb(0 0 0 / 0.24), inset 0 1px 0 rgb(255 255 255 / 0.16);
   --radius-sm: 0.45rem; --radius: 0.7rem; --radius-lg: 0.9rem; --story-width: 47.5rem; --panel-width: 21.5rem;
   --display: var(--sans); --serif: "Newsreader", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif, ui-serif;
   --stage-box-bg: rgb(16 22 31 / 0.86); --stage-box-border: rgb(255 255 255 / 0.14);
@@ -19,10 +19,10 @@ html[data-mode="light"] {
   --ground: #f6f7f8; --surface: #ffffff; --raised: #edf0f4; --dialog-bg: #ffffff;
   --rail-bg: #eff1f4; --header-bg: #f6f7f8; --input-bg: #ffffff; --hover-bg: #e5e9f0;
   --text: #141922; --muted: #556070; --accent: #5946c8; --accent-2: #2468b8; --em-color: #4534ab;
-  --good: #22764f; --warn: #ad650c; --danger: #c03b35; --on-accent: #ffffff;
-  --said-bg: #edeafc; --said-line: #d3ccf6; --track: #e1e5ed; --line: #dde1e8; --line-strong: #8d97a8;
-  --page-bg: radial-gradient(ellipse 68% 44% at 18% -8%, rgb(89 70 200 / 0.05), transparent 62%), var(--ground);
-  --card-shadow: 0 1px 3px rgb(20 25 34 / 0.06); --hero-shadow: 0 10px 24px -10px rgb(89 70 200 / 0.36);
+  --good: #1e6e48; --warn: #995508; --danger: #b5322c; --on-accent: #ffffff;
+  --said-bg: #edeafc; --said-line: #d3ccf6; --track: #e1e5ed; --line: #dde1e8; --line-strong: #7f8a9c;
+  --page-bg: var(--ground);
+  --card-shadow: 0 0 0 1px rgb(20 25 34 / 0.07), 0 1px 2px rgb(20 25 34 / 0.05), 0 4px 12px -2px rgb(20 25 34 / 0.04); --hero-shadow: 0 1px 2px rgb(20 25 34 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.18);
   --stage-box-bg: rgb(255 255 255 / 0.9); --stage-box-border: rgb(20 25 34 / 0.12); --stage-hud-bg: rgb(255 255 255 / 0.84);
 }
 
@@ -32,7 +32,7 @@ html[data-mode="light"][data-theme-accent="ocean"] { --accent: #1369ad; --accent
 html[data-theme-accent="emerald"] { --accent: #5fd9a6; --accent-2: #6dc4dc; --em-color: #9beed0; --said-bg: #132a22; --said-line: #265444; }
 html[data-mode="light"][data-theme-accent="emerald"] { --accent: #157a55; --accent-2: #1f6f8a; --em-color: #115f42; --said-bg: #e7f7ef; --said-line: #b7e3cd; }
 html[data-theme-accent="amber"] { --accent: #ebb054; --accent-2: #e88e74; --em-color: #f6cc89; --said-bg: #2b2114; --said-line: #544024; }
-html[data-mode="light"][data-theme-accent="amber"] { --accent: #a45412; --accent-2: #8a3c2b; --em-color: #84400c; --said-bg: #faf0e1; --said-line: #e8cfa8; }
+html[data-mode="light"][data-theme-accent="amber"] { --accent: #92490d; --accent-2: #8a3c2b; --em-color: #84400c; --said-bg: #faf0e1; --said-line: #e8cfa8; }
 html[data-theme-density="compact"] { --story-width: 44rem; --panel-width: 18.5rem; --gutter: 0.75rem; }
 html[data-theme-density="compact"] [data-slot="side-card"] { padding: 0.65rem 0.75rem; }
 html[data-theme-density="spacious"] { --story-width: 51rem; --panel-width: 24rem; --gutter: 1.5rem; }
@@ -50,4 +50,4 @@ html[data-theme-home-layout="workbench"] [data-slot="world-card"] { border-radiu
 html[data-theme-home-layout="workbench"] [data-slot="save-row"] { border-radius: var(--radius-sm); padding-block: 0.55rem; }
 
 body:has(.game) [data-slot="backdrop"] { display: none; }
-[data-slot="floating-panel"] { box-shadow: var(--shadow-lg); border: 1px solid var(--line-strong); }
+[data-slot="floating-panel"] { box-shadow: var(--shadow-lg); border: 0; }

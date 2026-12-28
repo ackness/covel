@@ -524,7 +524,7 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   const exportedJson = readFileSync((await exportDl.path())!, "utf8");
   assert.equal(exportedJson.includes(secretA), false, "Settings export must never contain browser-local API key");
   await dataDlg.getByRole("button", { name: "Back up now" }).click();
-  await a.page.locator('[data-slot="toast"]', { hasText: "Local backup updated." }).waitFor({ state: "visible" });
+  await a.page.locator('[data-slot="toast"]', { hasText: "Local backup updated" }).waitFor({ state: "visible" });
   assert.equal((await a.page.evaluate(() => localStorage.getItem("settingsBackup") ?? "")).includes(secretA), false, "Settings backup must never contain API key");
   await dataDlg.getByRole("button", { name: "Close" }).click();
 
@@ -551,7 +551,7 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
 
   await a.page.reload({ waitUntil: "domcontentloaded" });
   await a.page.waitForFunction(() => document.documentElement.dataset.theme === "ink-mist" && document.documentElement.dataset.state === "idle");
-  await a.page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await a.page.locator('.game header [data-slot="dropdown-menu-trigger"]').last().click();
   await a.page.locator('[data-slot="fork-save-item"]').click();
   await a.page.locator('[data-slot="toast"]', { hasText: /Forked/i }).last().waitFor({ state: "visible" });
   await a.page.waitForFunction(
@@ -567,7 +567,7 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   await a.page.getByRole("button", { name: "Begin" }).click();
   await a.page.waitForFunction(() => location.hash.startsWith("#/haruka-academy-") && document.documentElement.dataset.state === "idle");
   await waitForIdbText(a.page, "Mock prose from demo-a.");
-  await a.page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await a.page.locator('.game header [data-slot="dropdown-menu-trigger"]').last().click();
   await a.page.getByRole("menuitem", { name: "Delete" }).click();
   await a.page.locator('[data-slot="confirm-dialog"]').getByRole("button", { name: "Delete" }).click();
   await a.page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });

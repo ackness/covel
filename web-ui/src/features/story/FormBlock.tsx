@@ -596,14 +596,14 @@ export function FormBlock({
         data-plugin={plugin}
         onSubmit={handleSubmit}
         className={cn(
-          "card min-w-0 space-y-3 rounded-md border border-border bg-card p-3.5 shadow-[var(--card-shadow)] sm:p-4",
+          "card min-w-0 space-y-3 rounded-md border border-transparent bg-card p-3.5 shadow-[var(--card-shadow)] sm:p-4",
           className,
         )}
       >
         <div data-slot="point-buy" className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             {block.title ? (
-              <h2 className="min-w-0 break-words text-sm font-semibold tracking-tight text-foreground">
+              <h2 className="min-w-0 break-words text-sm font-semibold text-foreground">
                 {block.title}
               </h2>
             ) : (
@@ -653,7 +653,7 @@ export function FormBlock({
                     </Badge>
                   ) : null}
                   {budget.costs && canStepUp && Number.isFinite(nextCost) ? (
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="covel-tabular text-[11px] text-muted-foreground">
                       {t("form_next_cost", { count: nextCost })}
                     </span>
                   ) : null}
@@ -752,12 +752,12 @@ export function FormBlock({
       data-plugin={plugin}
       onSubmit={handleSubmit}
       className={cn(
-        "card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-border bg-card p-3 shadow-[var(--card-shadow)]",
+        "card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-transparent bg-card p-3 shadow-[var(--card-shadow)]",
         className,
       )}
     >
       {block.title ? (
-        <h2 className="break-words text-xs font-semibold tracking-tight text-foreground">{block.title}</h2>
+        <h2 className="break-words text-xs font-semibold text-foreground">{block.title}</h2>
       ) : null}
 
       <div className={cn("min-w-0", !block.inline && numberFields.length === 0 && block.fields.length >= 2 ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "flex flex-col gap-2")}>

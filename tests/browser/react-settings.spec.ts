@@ -310,11 +310,11 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   const confirmDlg = page.locator('[data-slot="confirm-dialog"]');
   await confirmDlg.waitFor({ state: "visible" });
   await confirmDlg.getByRole("button", { name: "Confirm" }).click();
-  await dialog.getByText("No stored media files.").waitFor({ state: "visible" });
+  await dialog.getByText("No stored media files").waitFor({ state: "visible" });
 
   // 7. Developer tab: fetches /debug only when opened, updates retention, and survives reload.
   await clickTab("Developer");
-  await dialog.getByText("No model calls recorded yet.").waitFor({ state: "visible" });
+  await dialog.getByText("No model calls recorded yet").waitFor({ state: "visible" });
   assert.ok(debugRequests.includes("/debug"));
   await selectRadixOption(page, dialog.getByRole("combobox", { name: "Keep records" }), "30 days");
 
@@ -350,7 +350,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "General" }).click();
   await dlg1.getByRole("switch", { name: "Developer mode" }).click();
   await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "Developer" }).click();
-  await dlg1.getByRole("tabpanel").getByText("No model calls recorded yet.").waitFor({ state: "visible" });
+  await dlg1.getByRole("tabpanel").getByText("No model calls recorded yet").waitFor({ state: "visible" });
   assert.equal(await readFile(corruptServer.modelsPath, "utf8"), "{ broken json");
   assert.deepEqual(await s1.getCsp(), []);
   s1.assertNoErrors();

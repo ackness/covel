@@ -14,14 +14,14 @@ export type ToastItem = {
 };
 
 const toastVariants = cva(
-  "covel-toast pointer-events-auto flex w-full items-start gap-2.5 rounded-md border bg-popover px-3.5 py-2.5 text-sm text-popover-foreground shadow-[var(--shadow-md)]",
+  "covel-toast pointer-events-auto flex w-full items-start gap-2.5 rounded-md bg-popover px-3.5 py-2.5 text-sm text-popover-foreground shadow-[var(--shadow-md)]",
   {
     variants: {
       variant: {
-        default: "border-border [&_svg.toast-icon]:text-info",
-        success: "border-success/40 [&_svg.toast-icon]:text-success",
-        warning: "border-warning/40 [&_svg.toast-icon]:text-warning",
-        destructive: "border-destructive/45 [&_svg.toast-icon]:text-destructive",
+        default: "[&_svg.toast-icon]:text-info",
+        success: "ring-1 ring-success/35 [&_svg.toast-icon]:text-success",
+        warning: "ring-1 ring-warning/35 [&_svg.toast-icon]:text-warning",
+        destructive: "ring-1 ring-destructive/40 [&_svg.toast-icon]:text-destructive",
       },
     },
     defaultVariants: {

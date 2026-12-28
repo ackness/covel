@@ -532,7 +532,7 @@ test("Hardening: no-Web-Locks IDB lease & rev/rename/delete races, quota live/of
   await qPage.goto(`${pubServer.url}/#/${encodeURIComponent(qId)}`, { waitUntil: "domcontentloaded" });
   await waitForState(qPage, "idle");
   await qPage.evaluate(() => { (window as unknown as { __forceQuota?: boolean }).__forceQuota = true; });
-  await qPage.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await qPage.locator('.game header [data-slot="dropdown-menu-trigger"]').last().click();
   await qPage.getByRole("menuitem", { name: "Delete" }).click();
   const delDlg = qPage.locator('[data-slot="confirm-dialog"]');
   await delDlg.getByRole("button", { name: "Delete" }).click();

@@ -436,7 +436,7 @@ export function StoryView({
             ) : null}
             <div aria-hidden="true" className="covel-reading-scene-scrim pointer-events-none absolute inset-0" />
             <div className="covel-reading-scene-caption relative z-10 mx-auto flex w-full max-w-[var(--measure)] flex-col justify-end px-4 pb-4 pt-12 sm:px-6">
-              {placeMeta ? <span className="covel-reading-scene-meta text-[11px] font-semibold uppercase tracking-[0.14em]">{placeMeta}</span> : null}
+              {placeMeta ? <span className="covel-reading-scene-meta text-xs font-medium">{placeMeta}</span> : null}
               {placeCard.title ? <h2 className="covel-reading-scene-title mt-1 font-display text-2xl font-semibold tracking-tight sm:text-3xl">{placeCard.title}</h2> : null}
             </div>
           </div>
@@ -444,7 +444,7 @@ export function StoryView({
         {compactStatus.length > 0 ? (
           <div data-slot="status-summary" className="covel-status-summary mx-auto flex w-full max-w-[var(--measure)] flex-wrap items-center gap-2 px-4 pt-3 sm:px-6">
             {compactStatus.map((pill, i) => (
-              <span key={i} className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--radius-sm)] border border-border/80 bg-card/85 px-2.5 py-1 text-xs backdrop-blur-sm">
+              <span key={i} className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--radius-sm)] border border-border/80 bg-card px-2.5 py-1 text-xs">
                 {pill.label ? <span className="text-muted-foreground">{pill.label}</span> : null}
                 <span className="truncate font-medium text-foreground">{pill.value}</span>
               </span>

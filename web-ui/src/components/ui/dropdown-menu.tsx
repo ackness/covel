@@ -23,7 +23,7 @@ export function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         className={cn(
-          "covel-popover z-[var(--z-popover)] min-w-[11rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-[var(--shadow-md)]",
+          "covel-popover z-[var(--z-popover)] min-w-[11rem] overflow-hidden rounded-md bg-popover p-1 text-popover-foreground shadow-[var(--shadow-md)]",
           className,
         )}
         {...props}
@@ -44,7 +44,7 @@ export function DropdownMenuItem({
     <DropdownPrimitive.Item
       data-slot="dropdown-menu-item"
       className={cn(
-        "relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2.5 py-1.5 text-sm outline-none transition-colors data-[highlighted]:bg-accent data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4",
+        "relative flex cursor-pointer select-none items-center gap-2 rounded-[var(--radius-inner)] px-2.5 py-1.5 text-sm outline-none transition-colors data-[highlighted]:bg-accent data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4",
         destructive && "text-destructive data-[highlighted]:bg-destructive/12 data-[highlighted]:text-destructive",
         className,
       )}

@@ -6,7 +6,7 @@
   --said-bg: rgb(142 227 213 / 0.06); --said-line: #233842; --track: rgb(255 255 255 / 0.14); --fill: var(--accent);
   --line: #1c2e38; --line-strong: #688692; --seal: #b8483c; --seal-ink: #faf8f4;
   --page-bg: radial-gradient(ellipse 82% 44% at 50% -10%, rgb(142 227 213 / 0.08), transparent 62%), var(--ground);
-  --blur: blur(12px); --shadow: none; --card-shadow: none; --hero-shadow: 0 10px 26px -10px rgb(142 227 213 / 0.36);
+  --blur: blur(12px); --shadow: none; --card-shadow: 0 0 0 1px rgb(255 255 255 / 0.07); --hero-shadow: 0 1px 2px rgb(0 0 0 / 0.24), inset 0 1px 0 rgb(255 255 255 / 0.16);
   --radius-sm: 0.35rem; --radius: 0.55rem; --radius-lg: 0.75rem;
   --gutter: clamp(1rem, 3.5vw, 2rem); --story-width: 44rem; --panel-width: 18rem;
   --serif: "Newsreader", "Songti SC", "Noto Serif CJK SC", Georgia, serif; --display: var(--sans);
@@ -22,7 +22,7 @@ html[data-mode="light"] {
   --text: #1b2126; --muted: #4d5b61; --accent: #1d6468; --accent-2: #8a5d2e; --em-color: #164f53;
   --on-accent: #f7faf9; --said-bg: rgb(29 100 104 / 0.05); --said-line: #c7d1cb; --track: rgb(27 33 38 / 0.14);
   --line: #d3d9d2; --line-strong: #1b2126; --seal: #a8392d; --seal-ink: #faf8f4;
-  --page-bg: radial-gradient(ellipse 82% 44% at 50% -10%, rgb(29 100 104 / 0.06), transparent 62%), var(--ground);
+  --page-bg: radial-gradient(ellipse 82% 44% at 50% -10%, rgb(29 100 104 / 0.06), transparent 62%), var(--ground); --card-shadow: 0 0 0 1px rgb(27 33 38 / 0.08), 0 1px 2px rgb(27 33 38 / 0.05);
   --stage-box-bg: rgb(250 251 248 / 0.94); --stage-hud-bg: rgb(250 251 248 / 0.9);
   --stage-border: var(--line-strong); --stage-box-border: var(--line-strong);
 }
@@ -39,7 +39,7 @@ body:has(.game) [data-slot="backdrop"] { display: none; }
 [data-slot="reading-scene"] { min-height: clamp(13rem, 34dvh, 21rem); }
 [data-slot="reading-scene"] .covel-reading-scene-title { font-family: var(--serif); letter-spacing: 0.02em; }
 [data-slot="prose-block"] + [data-slot="prose-block"] { padding-top: 1.1rem; border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent); }
-[data-slot="said-block"] { max-width: 82%; border: 1px solid var(--said-line); border-inline-start: 2px solid var(--accent); border-radius: var(--radius-sm); background: var(--said-bg); box-shadow: none; }
+[data-slot="said-block"] { max-width: 82%; border: 1px solid var(--said-line); border-radius: var(--radius-sm); background: var(--said-bg); box-shadow: none; }
 [data-slot="composer-dock"] { background: color-mix(in srgb, var(--ground) 92%, transparent); border-top: 1px solid var(--line); }
 [data-slot="composer"] { background: var(--input-bg); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: none; }
 [data-slot="composer"]:focus-within { border-color: var(--accent); }

@@ -70,7 +70,7 @@ export function SheetHeader({ className, ...props }: ComponentProps<"div">) {
 }
 
 export function SheetTitle({ className, ...props }: ComponentProps<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title data-slot="sheet-title" className={cn("text-sm font-semibold tracking-tight text-foreground", className)} {...props} />;
+  return <DialogPrimitive.Title data-slot="sheet-title" className={cn("text-sm font-semibold text-foreground", className)} {...props} />;
 }
 
 export function SheetDescription({ className, ...props }: ComponentProps<typeof DialogPrimitive.Description>) {

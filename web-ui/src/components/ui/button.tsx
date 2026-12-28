@@ -5,11 +5,11 @@ import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
 export const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] cursor-pointer select-none active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] cursor-pointer select-none active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        primary: "border border-transparent [background:var(--accent-bg)] text-primary-foreground shadow-[var(--hero-shadow)] hover:opacity-92 disabled:border-border disabled:[background:var(--raised)] disabled:text-muted-foreground disabled:shadow-none disabled:opacity-80",
+        primary: "border border-transparent [background:var(--accent-bg)] text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:opacity-92 disabled:border-border disabled:[background:var(--raised)] disabled:text-muted-foreground disabled:shadow-none disabled:opacity-80",
         secondary: "border border-border bg-secondary text-secondary-foreground hover:bg-accent hover:border-input",
         outline: "border border-input bg-transparent text-foreground hover:bg-accent",
         ghost: "border border-transparent bg-transparent text-foreground hover:bg-accent",

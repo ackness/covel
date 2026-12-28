@@ -155,7 +155,7 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   assert.match(mdText, /^# Mistport/);
   assert.match(mdText, /> Walk along the foggy pier\./);
   assert.doesNotMatch(mdText, /<[a-z!/]/i);
-  await page.locator('[data-slot="toast"]', { hasText: "Story exported as Markdown." }).waitFor({ state: "visible" });
+  await page.locator('[data-slot="toast"]', { hasText: "Story exported as Markdown" }).waitFor({ state: "visible" });
 
   // Chained overlay close: opening Settings from Ctrl+K CommandPalette must keep focus inside Settings (not yanked back to composer), and Escape restores focus cleanly.
   const composer = page.locator('[data-slot="composer"] textarea');
@@ -452,14 +452,14 @@ test("Settings General displays version, commit hash GitHub link, update dot, in
   assert.ok(getCount >= 2, "UI must poll GET /update when startup check is still in checking state");
 
   const notes = page.locator('[data-slot="release-notes"]');
-  await notes.getByText("No release notes available.").waitFor();
+  await notes.getByText("No release notes available").waitFor();
   await notes.getByRole("button", { name: "Later" }).click();
   await settingsBtn.click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Release notes" }).click();
   await notes.getByRole("button", { name: "Install update" }).waitFor();
-  await notes.getByText("No release notes available.").waitFor();
+  await notes.getByText("No release notes available").waitFor();
   await page.keyboard.press("Escape");
   await dialog.getByText("Version & updates").waitFor({ state: "visible" });
   await dialog.getByText(/^v\d+\.\d+\.\d+/).waitFor({ state: "visible" });
@@ -577,10 +577,14 @@ test("Release notes remember dismissal, follow new versions and stay readable ac
 });
 
 test("Release notes keep install, download progress and restart usable without remote text", async t => {
-  const { page, assertClean } = await openApp(t, { browser });
+  const { page, assertClean } = await openApp(t, { browser, allowHttpErrors: true });
   const actions: unknown[] = [];
+  let notesAttempt = 0;
   const status = { channel: "github", state: "available", currentVersion: "0.1.0", latestVersion: "0.2.0", canApply: true };
-  await page.route("**/update?notes*", route => route.fulfill({ json: { total: 0, items: [], versions: [] } }));
+  await page.route("**/update?notes*", route =>
+    ++notesAttempt === 1
+      ? route.fulfill({ status: 500, body: "boom" })
+      : route.fulfill({ json: { total: 0, items: [], versions: [] } }));
   await page.route("**/update", async route => {
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON();
@@ -592,6 +596,10 @@ test("Release notes keep install, download progress and restart usable without r
   });
   await page.reload();
   const notes = page.locator('[data-slot="release-notes"]');
+  await notes.locator('[data-slot="alert"]').waitFor({ state: "visible" });
+  assert.equal(await notes.getByText("No release notes available").count(), 0);
+  await notes.getByRole("button", { name: "Try again" }).click();
+  await notes.getByText("No release notes available").waitFor({ state: "visible" });
   await notes.getByRole("button", { name: "Install update" }).click();
   await notes.getByText(/Downloading.*45%/).waitFor();
   status.state = "ready";

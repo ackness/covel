@@ -2,7 +2,7 @@ import { Archive, Download, HardDrive, RotateCcw, Trash2, Upload } from "lucide-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AssetImage } from "@/components/AssetImage.tsx";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
-import { EmptyState, MeterBar, PanelSection, SurfaceCard } from "@/components/patterns.tsx";
+import { EmptyState, ListSkeleton, MeterBar, PanelSection, SurfaceCard } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -12,7 +12,7 @@ import {
   parseSettingsJson, pluginSchemasOf, prepareSettingsExport, readSettingsBackup, resetSettings, restoreSettingsBackup,
   type SettingsBundle,
 } from "@/lib/headless.ts";
-import { downloadBlob } from "@/lib/utils";
+import { downloadBlob, formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
@@ -253,8 +253,8 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
             />
           </div>
 
-          <p className="text-xs text-muted-foreground">
-            {snap ? `${t("data_backup_at")}: ${new Date(snap.savedAt).toLocaleString(language)}` : t("data_no_backup")}
+          <p className="covel-tabular text-xs text-muted-foreground">
+            {snap ? `${t("data_backup_at")}: ${formatDateTime(snap.savedAt, language)}` : t("data_no_backup")}
           </p>
         </SurfaceCard>
 
@@ -278,7 +278,7 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
             {t("unavailable")}
           </Alert>
         ) : !media ? (
-          <p className="text-xs text-muted-foreground">{t("loading")}</p>
+          <ListSkeleton label={t("loading")} rows={2} />
         ) : (
           <div className="space-y-3">
             <MeterBar

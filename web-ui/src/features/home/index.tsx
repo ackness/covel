@@ -416,49 +416,52 @@ export default function HomeView() {
                 </Alert>
               ) : null}
 
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                {latestForWorld ? (
-                  <>
-                    <Button variant="primary" size="lg" disabled={starting || restoring} onClick={() => navigateGame(latestForWorld.id)}>
-                      <ArrowRight aria-hidden="true" />
-                      {t("continue_latest")}
-                    </Button>
-                    <Button variant="secondary" size="lg" disabled={Boolean(world.problem) || restoring} loading={starting} onClick={() => void handleStartNew()}>
+              <div className="flex flex-col gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {latestForWorld ? (
+                    <>
+                      <Button variant="primary" size="lg" disabled={starting || restoring} onClick={() => navigateGame(latestForWorld.id)}>
+                        <ArrowRight aria-hidden="true" />
+                        {t("continue_latest")}
+                      </Button>
+                      <Button variant="secondary" size="lg" disabled={Boolean(world.problem) || restoring} loading={starting} onClick={() => void handleStartNew()}>
+                        <Play aria-hidden="true" />
+                        {t("new_game")}
+                      </Button>
+                    </>
+                  ) : (
+                    <Button variant="primary" size="lg" disabled={Boolean(world.problem) || restoring} loading={starting} onClick={() => void handleStartNew()}>
                       <Play aria-hidden="true" />
-                      {t("new_game")}
+                      {t("enter")}
                     </Button>
-                  </>
-                ) : (
-                  <Button variant="primary" size="lg" disabled={Boolean(world.problem) || restoring} loading={starting} onClick={() => void handleStartNew()}>
-                    <Play aria-hidden="true" />
-                    {t("enter")}
-                  </Button>
-                )}
+                  )}
+                  {!canEditWorld && canAuthor ? (
+                    <Button variant="ghost" size="sm" disabled={starting} onClick={() => void openStudio({ mode: "clone", sourceSlug: world.id })}>
+                      <Copy aria-hidden="true" />
+                      {t("studio_clone")}
+                    </Button>
+                  ) : null}
+                </div>
 
                 {canEditWorld ? (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <Button variant="secondary" size="sm" disabled={starting} onClick={() => void openStudio({ mode: "edit", sourceSlug: world.id })}>
+                  <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
+                    <Button variant="ghost" size="xs" disabled={starting} onClick={() => void openStudio({ mode: "edit", sourceSlug: world.id })}>
                       <Wand2 aria-hidden="true" />
                       {t("studio_edit")}
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setEditorOpen(true)}>
+                    <Button variant="ghost" size="xs" onClick={() => setEditorOpen(true)}>
                       <Pencil aria-hidden="true" />
                       {t("editor_open")}
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setAuthorMode("translate")}>
+                    <Button variant="ghost" size="xs" onClick={() => setAuthorMode("translate")}>
                       <Languages aria-hidden="true" />
                       {t("author_translate")}
                     </Button>
-                    <Button variant="ghost" size="sm" disabled={starting} onClick={() => void removeWorld(world)} className="text-destructive hover:bg-destructive/10 hover:text-destructive">
+                    <Button variant="ghost" size="xs" disabled={starting} onClick={() => void removeWorld(world)} className="text-destructive hover:bg-destructive/10 hover:text-destructive">
                       <Trash2 aria-hidden="true" />
                       {t("delete")}
                     </Button>
                   </div>
-                ) : canAuthor ? (
-                  <Button variant="ghost" size="sm" disabled={starting} onClick={() => void openStudio({ mode: "clone", sourceSlug: world.id })}>
-                    <Copy aria-hidden="true" />
-                    {t("studio_clone")}
-                  </Button>
                 ) : null}
               </div>
 
@@ -483,7 +486,7 @@ export default function HomeView() {
             <span className="text-xs font-medium text-muted-foreground">{t("studio_drafts")}</span>
             {info.studioSessions!.map((s) => (
               <div key={s.id} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card/80 px-2 py-1 text-xs">
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t(`studio_kind_${s.kind}`)}</span>
+                <span className="text-[11px] text-muted-foreground">{t(`studio_kind_${s.kind}`)}</span>
                 <button type="button" onClick={() => navigateStudio(s.id)} className="cursor-pointer font-medium text-foreground hover:text-primary">{s.title}</button>
                 <button type="button" aria-label={t("remove")} onClick={() => void removeStudio(s.id)} className="cursor-pointer text-muted-foreground hover:text-destructive"><Trash2 className="size-3" aria-hidden="true" /></button>
               </div>
