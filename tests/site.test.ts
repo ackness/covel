@@ -24,7 +24,7 @@ test("documentation site builds en/zh pages, rewrites links, validates anchors, 
   for (const f of ["index.html", "zh/index.html", "docs/authors.html", "docs/themes.html", "style.css", "theme.js", "icon.png"]) assert.ok(existsSync(join(outDir, f)));
 
   const enHome = readFileSync(join(outDir, "index.html"), "utf8");
-  for (const pat of [/<html lang="en"/, /href="\/covel\/zh\/"/, /href="\/covel\/docs\/authors\.html"/, /href="\/covel\/docs\/themes\.html"/, /https:\/\/github\.com\/ackness\/covel\/tree\/next\/templates\/world/]) {
+  for (const pat of [/<html lang="en"/, /href="\/covel\/zh\/"/, /href="\/covel\/docs\/authors\.html"/, /href="\/covel\/docs\/themes\.html"/, /https:\/\/github\.com\/ackness\/covel\/tree\/main\/templates\/world/]) {
     assert.match(enHome, pat);
   }
   const zhHome = readFileSync(join(outDir, "zh/index.html"), "utf8");
@@ -33,7 +33,7 @@ test("documentation site builds en/zh pages, rewrites links, validates anchors, 
   const authors = readFileSync(join(outDir, "docs/authors.html"), "utf8");
   assert.match(authors, /<table>/);
   assert.match(authors, /href="\/covel\/docs\/themes\.html"/);
-  assert.match(authors, /https:\/\/github\.com\/ackness\/covel\/blob\/next\/templates\/plugin\/index\.ts/);
+  assert.match(authors, /https:\/\/github\.com\/ackness\/covel\/blob\/main\/templates\/plugin\/index\.ts/);
 
   // Broken links, missing cross/same-page anchors, percent-encoded CJK anchors, and malformed percent escapes.
   const fakeRepo = join(root, "fake-repo");

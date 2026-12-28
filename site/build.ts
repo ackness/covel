@@ -7,7 +7,7 @@ import labels from "./labels.json" with { type: "json" };
 import { escapeHtml, renderMarkdown, type RenderedDoc } from "./markdown.ts";
 
 const REPO_URL = "https://github.com/ackness/covel";
-const REPO_BRANCH = process.env.SITE_REPO_BRANCH?.trim() || "next";
+const REPO_BRANCH = process.env.SITE_REPO_BRANCH?.trim() || "main";
 const SITE_DIR = import.meta.dirname;
 const DEFAULT_REPO_ROOT = resolve(SITE_DIR, "..");
 const SITE_MARKER = ".covel-site";

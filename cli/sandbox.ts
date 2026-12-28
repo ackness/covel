@@ -20,8 +20,8 @@ function launch() {
   const worker = fork(join(import.meta.dirname, "sandbox/child.ts"), {
     env: {}, execArgv: ["--permission", ...reads], stdio: "ignore",
   });
-  const sent = new Set<string>();
-  let queued = 0, retire = false, timer: NodeJS.Timeout;
+  const sent = new Set<string>(), budgets: number[] = [];
+  let retire = false, timer: NodeJS.Timeout;
   const lost = () => {
     clearTimeout(timer);
     if (post !== child) return;
@@ -32,16 +32,15 @@ function launch() {
   };
   function post(id: number, message?: string, pack?: Pack) {
     if (!message && retire && !calls.size) return lost();
-    // The first message also waits for the process to start.
-    if (message && queued++ === 0) timer = setTimeout(lost, sent.size ? limit.cpu + limit.grace : limit.start);
-    const digest = pack?.digest;
-    worker.send({ id, message, digest, pack: digest && !sent.has(digest) ? pack : undefined });
+    const digest = pack?.digest, fresh = Boolean(digest && !sent.has(digest));
+    if (message && budgets.push(!sent.size || fresh ? limit.start : limit.cpu + limit.grace) === 1) timer = setTimeout(lost, budgets[0]!);
+    worker.send({ id, message, digest, pack: fresh ? pack : undefined });
     if (digest) sent.add(digest);
   }
   worker.on("error", lost).on("exit", lost).on("message", ({ id, raw, rss }: any) => {
     if (child !== post) return;
     clearTimeout(timer);
-    if (--queued > 0) timer = setTimeout(lost, limit.cpu + limit.grace);
+    budgets.shift(); if (budgets.length) timer = setTimeout(lost, budgets[0]!);
     retire ||= rss > limit.idle;
     calls.get(id)?.receive(raw);
     if (retire && !calls.size) lost();

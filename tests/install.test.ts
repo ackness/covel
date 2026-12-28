@@ -396,7 +396,9 @@ test("web /packs API: auth/CSRF, V1/size/untrusted refusals, A7 consent, non-blo
   assert.equal((await web.post("/games", { world: "ghpack", language: "en" }, auth)).status, 403);
   const perm = ghRes.body.permissions[0]!;
   assert.equal((await web.post("/permissions/grant", { id: perm.id, digest: perm.digest, uses: perm.uses }, auth)).status, 200);
-  const gameId = (await web.post("/games", { world: "ghpack", language: "en" }, auth)).body.id as string;
+  const gameRes = await web.post("/games", { world: "ghpack", language: "en" }, auth);
+  assert.equal(gameRes.status, 200, gameRes.text);
+  const gameId = gameRes.body.id as string;
 
   ghV = makeV3PluginPackZip({ root: "gh-pack", id: "ann.ghpack", versionTag: "v2", marker });
   const updRes = await web.post("/packs/update", { slug: "ghpack" }, auth);
