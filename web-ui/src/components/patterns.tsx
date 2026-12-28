@@ -99,6 +99,7 @@ export function SurfaceCard({
 export function ListSkeleton({ label, rows = 3, className }: { label: string; rows?: number; className?: string }) {
   return (
     <div role="status" aria-busy="true" aria-label={label} className={cn("space-y-2.5", className)}>
+      <span className="sr-only forced-colors:not-sr-only forced-colors:block forced-colors:text-xs">{label}</span>
       {Array.from({ length: rows }, (_, i) => <div key={i} className="covel-shimmer h-14 w-full rounded-md" />)}
     </div>
   );

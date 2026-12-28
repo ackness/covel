@@ -28,6 +28,7 @@ function bootstrapCopy(language: string): { offline: string; retry: string } {
 function ViewFallback({ label }: { label: string }) {
   return (
     <div role="status" aria-busy="true" aria-label={label} className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5 px-6 py-10">
+      <span className="sr-only forced-colors:not-sr-only forced-colors:block forced-colors:text-xs">{label}</span>
       <div className="covel-shimmer h-9 w-56 rounded-md" />
       <div className="covel-shimmer h-4 w-full max-w-xl rounded-sm" />
       <div className="grid grid-cols-2 gap-3 pt-2 sm:grid-cols-4">

@@ -580,11 +580,16 @@ test("Release notes keep install, download progress and restart usable without r
   const { page, assertClean } = await openApp(t, { browser, allowHttpErrors: true });
   const actions: unknown[] = [];
   let notesAttempt = 0;
+  let releaseFirstNotes!: () => void;
+  const firstNotesGate = new Promise<void>(r => { releaseFirstNotes = r; });
   const status = { channel: "github", state: "available", currentVersion: "0.1.0", latestVersion: "0.2.0", canApply: true };
-  await page.route("**/update?notes*", route =>
-    ++notesAttempt === 1
-      ? route.fulfill({ status: 500, body: "boom" })
-      : route.fulfill({ json: { total: 0, items: [], versions: [] } }));
+  await page.route("**/update?notes*", async route => {
+    if (++notesAttempt === 1) {
+      await firstNotesGate;
+      return route.fulfill({ status: 500, body: "boom" });
+    }
+    return route.fulfill({ json: { total: 0, items: [], versions: [] } });
+  });
   await page.route("**/update", async route => {
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON();
@@ -594,8 +599,20 @@ test("Release notes keep install, download progress and restart usable without r
     }
     return route.fulfill({ json: { ...status, downloadBytes: 200, downloadedBytes: 90 } });
   });
+  await page.emulateMedia({ forcedColors: "active" });
   await page.reload();
   const notes = page.locator('[data-slot="release-notes"]');
+  const loadingStatus = notes.locator('[role="status"][aria-busy="true"]');
+  await loadingStatus.waitFor({ state: "visible" });
+  const fcVis = await loadingStatus.evaluate(el => {
+    const label = el.querySelector("span");
+    const bar = el.querySelector(".covel-shimmer");
+    const lr = label?.getBoundingClientRect();
+    return { labelW: lr?.width ?? 0, labelH: lr?.height ?? 0, borderW: bar ? parseFloat(getComputedStyle(bar).borderTopWidth) : 0 };
+  });
+  assert.ok(fcVis.labelW > 10 && fcVis.labelH > 8 && fcVis.borderW >= 1, `forced-colors loading indicator must be visible: ${JSON.stringify(fcVis)}`);
+  await page.emulateMedia({ forcedColors: "none" });
+  releaseFirstNotes();
   await notes.locator('[data-slot="alert"]').waitFor({ state: "visible" });
   assert.equal(await notes.getByText("No release notes available").count(), 0);
   await notes.getByRole("button", { name: "Try again" }).click();

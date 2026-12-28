@@ -232,7 +232,7 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
 }
 
 @media (forced-colors: active) {
-  :is([data-slot="surface-card"], [data-slot="side-card"], [data-slot="dialog-content"], [data-slot="confirm-dialog"], [data-slot="sheet-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="toast"], [data-slot="floating-panel"]) { border: 1px solid CanvasText; }
+  :is([data-slot="surface-card"], [data-slot="side-card"], [data-slot="dialog-content"], [data-slot="confirm-dialog"], [data-slot="sheet-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="toast"], [data-slot="floating-panel"], .covel-popover, .covel-shimmer) { border: 1px solid CanvasText; }
 }
 
 @layer components {

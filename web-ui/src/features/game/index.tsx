@@ -3,6 +3,7 @@ import {
   ArrowLeft, BookOpen, Check, Download, FileText, GitBranch, Loader2, Mic, MoreVertical, Music2, PanelRight, Play, RotateCcw,
   Save, Search, Send, Sparkles, Square, Trash2, Volume2, VolumeX, X,
 } from "lucide-react";
+import { Popover } from "radix-ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { postApi, statusOf, withLanguage, type OpenHandoff, type ShownStep } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
@@ -26,6 +27,7 @@ import { persistLiveSave, readBrowserSave, restoreBrowserSave, saveIssueKey } fr
 import { rehydratePublicModel } from "@/lib/public-model-store.ts";
 import { cn, downloadBlob, formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
+import { OverlayTracker } from "@/state/overlays.tsx";
 import { useToast } from "@/state/toast.tsx";
 import { useGameSession } from "./session.ts";
 import { HistoryDialog } from "./HistoryDialog.tsx";
@@ -769,40 +771,37 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               onChange={(e) => onVolumeChange(Number(e.target.value))}
               className={cn("hidden h-1 w-16 cursor-pointer accent-primary sm:block", !sound.enabled && "opacity-45")}
             />
-            <DropdownMenu open={musicOpen} onOpenChange={setMusicOpen}>
-              <DropdownMenuTrigger asChild>
+            <Popover.Root modal open={musicOpen} onOpenChange={setMusicOpen}>
+              <Popover.Trigger asChild>
                 <IconButton variant={musicOpen ? "secondary" : "ghost"} size="icon-sm" aria-label={t("music_tracks")}>
                   <Music2 aria-hidden="true" />
                 </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" aria-label={t("music_tracks")} className="w-56">
-                <div className="flex items-center gap-2 px-2 py-1.5 sm:hidden">
-                  <span className="text-xs text-muted-foreground">{t("sound_volume")}</span>
-                  <input type="range" min={0} max={100} step={5} value={sound.enabled ? Math.round(sound.volume * 100) : 0} aria-label={t("sound_volume")} onChange={(e) => onVolumeChange(Number(e.target.value))} className="h-1 flex-1 cursor-pointer accent-primary" />
-                </div>
-                {musicMenu && musicMenu.tracks.length > 0 ? (
-                  <>
-                    <DropdownMenuItem disabled={busy} onSelect={() => runMusic("music@1/auto", null)} className="text-xs">
-                      <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" />
-                      <span>{t("music_auto")}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem disabled={busy} onSelect={() => runMusic("music@1/silence", null)} className="text-xs">
-                      <Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" />
-                      <span>{t("music_silence")}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    {musicMenu.tracks.map((tr) => (
-                      <DropdownMenuItem key={tr.id} disabled={busy} onSelect={() => runMusic("music@1/play", { track: tr.id }, true)} className="text-xs">
-                        <Check className={cn("size-3.5 shrink-0", !(musicMenu.mode !== "muted" && musicMenu.track === tr.id) && "opacity-0")} aria-hidden="true" />
-                        <span className="truncate">{tr.title || tr.id}</span>
-                      </DropdownMenuItem>
-                    ))}
-                  </>
-                ) : (
-                  <div className="px-2.5 py-1.5 text-xs text-muted-foreground">{t("music_none")}</div>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content align="end" sideOffset={6} aria-label={t("music_tracks")} className="covel-popover z-[var(--z-popover)] w-56 overflow-hidden rounded-md bg-popover p-1 text-popover-foreground shadow-[var(--shadow-md)]">
+                  <OverlayTracker />
+                  <div className="flex items-center gap-2 px-2 py-1.5 sm:hidden">
+                    <span className="text-xs text-muted-foreground">{t("sound_volume")}</span>
+                    <input type="range" min={0} max={100} step={5} value={sound.enabled ? Math.round(sound.volume * 100) : 0} aria-label={t("sound_volume")} onChange={(e) => onVolumeChange(Number(e.target.value))} className="h-1 flex-1 cursor-pointer accent-primary" />
+                  </div>
+                  {musicMenu && musicMenu.tracks.length > 0 ? (() => {
+                    const cls = "flex w-full cursor-pointer select-none items-center gap-2 rounded-[var(--radius-inner)] px-2.5 py-1.5 text-start text-xs hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50";
+                    return (
+                      <div role="menu" aria-label={t("music_tracks")}>
+                        <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/auto", null)} className={cls}><Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" /><span>{t("music_auto")}</span></button>
+                        <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/silence", null)} className={cls}><Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" /><span>{t("music_silence")}</span></button>
+                        <div className="-mx-1 my-1 h-px bg-border" />
+                        {musicMenu.tracks.map((tr) => (
+                          <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/play", { track: tr.id }, true)} className={cls}><Check className={cn("size-3.5 shrink-0", !(musicMenu.mode !== "muted" && musicMenu.track === tr.id) && "opacity-0")} aria-hidden="true" /><span className="truncate">{tr.title || tr.id}</span></button>
+                        ))}
+                      </div>
+                    );
+                  })() : (
+                    <div className="px-2.5 py-1.5 text-xs text-muted-foreground">{t("music_none")}</div>
+                  )}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
           </div>
           ) : null}
 

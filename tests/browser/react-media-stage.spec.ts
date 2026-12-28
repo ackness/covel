@@ -146,6 +146,21 @@ test("MediaLightbox, Topbar sound toggle, Relations shapes/curves/pan/zoom/fit, 
   await page.getByRole("button", { name: "Soundtrack" }).click();
   await page.getByRole("menuitem", { name: "Auto (by scene)" }).click();
   await page.waitForFunction(() => document.documentElement.dataset.musicTrack === "/worlds/mediastage/calm.wav");
+  await page.setViewportSize(VIEWPORTS.phone);
+  const soundtrackBtn = page.getByRole("button", { name: "Soundtrack" });
+  await soundtrackBtn.focus();
+  await page.keyboard.press("Enter");
+  const mobileSlider = page.locator('.covel-popover input[type="range"]');
+  await mobileSlider.waitFor({ state: "visible" });
+  for (let i = 0; i < 4 && !(await mobileSlider.evaluate((el) => document.activeElement === el)); i++) await page.keyboard.press("Tab");
+  const activeInfo = await mobileSlider.evaluate((el) => ({ ok: document.activeElement === el, tag: document.activeElement?.tagName, label: document.activeElement?.getAttribute("aria-label"), role: document.activeElement?.getAttribute("role"), cls: String(document.activeElement?.className ?? "").slice(0, 60) }));
+  assert.equal(activeInfo.ok, true, `mobile soundtrack volume slider must be keyboard-reachable, got ${JSON.stringify(activeInfo)}`);
+  const beforeVol = Number(await mobileSlider.inputValue());
+  await page.keyboard.press(beforeVol >= 100 ? "ArrowLeft" : "ArrowRight");
+  assert.notEqual(Number(await mobileSlider.inputValue()), beforeVol, "keyboard arrow keys must adjust mobile soundtrack volume");
+  await page.keyboard.press("Escape");
+  await mobileSlider.waitFor({ state: "hidden" });
+  await page.setViewportSize(VIEWPORTS.desktop);
 
   // 3. RelationsGraph: shapes, curved Q opposite edges, hidden secrets, a11y roles, focus/dim, and expanded zoom/wheel/pan/fit.
   await page.getByRole("tab", { name: "Relations" }).click();
