@@ -13,7 +13,7 @@ One line each. Work out how to express it with the three concepts before startin
 - Video or other long-running generated media providers beyond `image@1` and `speech@1` (reusing `assets@1` two-phase reservation; `card.media` and `<MediaView />` already render `video`/`audio`/`web` blocks generically)
 - Changing the language of a story halfway (the reading language can change at any time; changing the story language loses the cache)
 - Installing and merging community language packs from multiple sources (the kernel can already load extra language folders)
-- Scheduled real-time background timers for proactive characters (turn-driven `official.narrator-cast` and bounded `official.narrator-spectator` auto-advance are there)
+- Scheduled real-time background timers for proactive characters (turn-driven `official.narrator-cast`, optional `official.actors`, and bounded `official.narrator-spectator` auto-advance are there)
 - Offline sync between devices
 - Switching storage backends while playing
 - Pruning or naming branches in a save (add a pure metadata/compaction contract over the append-only step tree without mutating active steps; single-file export/restore and Fork as New Save already isolate clean lines)
@@ -25,7 +25,7 @@ One line each. Work out how to express it with the three concepts before startin
 - Client-side notification history and single-task replay (layer on top of existing SSE `failed`/`step` notices and idempotent `request` IDs rather than adding a kernel job queue or fourth concept)
 - Offline SillyTavern character-card / worldbook converter (`cli/pack.ts import` turning foreign JSON/PNG cards into a validated pure-data world pack)
 - Electron per-URL system proxy broker (`session.resolveProxy(url)` via local IPC rather than one global env var) and SOCKS5 proxy transport (HTTP/HTTPS proxy with NO_PROXY and secret scrubbing is already shipped)
-- One-click catalog installs from `plugins.covel.cc` / `worlds.covel.cc` once the catalog JSON feed is published (browse links, ZIP/GitHub installs, and catalog URL support are already shipped)
+- One-click in-app catalog browsing from `plugins.covel.cc` / `worlds.covel.cc` (browse links, ZIP/GitHub installs, and paginated `/v1/catalog` `items[]` + `nextCursor` / static `catalog.json` URL installation are already shipped)
 - Depth-2 Act episode rollups, passive in-narrator recall, SQLite FTS5 derived search index, 1-hop relation graph expansion, and active model history-drilldown tools only if long-save playtesting proves immutable Depth-1 episodes + `history@1` player search fall short
 
 ## To measure

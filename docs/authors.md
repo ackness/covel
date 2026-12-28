@@ -129,7 +129,7 @@ cp -R templates/plugin ~/.covel/packs/watch
 ```
 
 - [`world.json`](../templates/plugin/world.json): enables `ann.clock` beside `official.narrator` and `official.plot`, with a quest that completes when `day >= 2`.
-- [`plugin.json`](../templates/plugin/plugin.json): declares the plugin id (`ann.clock`), the contracts it calls (`uses: ["changes@1"]`), and localized titles/summaries.
+- [`plugin.json`](../templates/plugin/plugin.json): declares the plugin id (`ann.clock`), the contracts it calls (`uses: ["changes@1"]`), and localized titles/summaries. Directory catalogs also accept optional metadata fields (`version`, `covel`, `license`, `tags`) alongside these required keys.
 - [`index.ts`](../templates/plugin/index.ts): holds `day` in plugin state, exposes it via `values@1`, advances it on each `[player]` passage via `review@1` while notifying `changes@1` listeners, and renders a `view@1` panel block.
 - [`texts/en/texts.json`](../templates/plugin/texts/en/texts.json) and [`texts/zh/texts.json`](../templates/plugin/texts/zh/texts.json): player-visible strings with matching `{day}` ICU placeholders.
 
@@ -681,7 +681,7 @@ node cli/pack.ts check ~/.covel/packs/cloud-lens
 ```
 
 - **Pure data only, verified by `checkPack`**: `official.world-author` calls `model@1` (`purpose: "author"`) and writes only `world.json` plus `.md` and `.json` data files — never `.ts` or `.js` code. Every draft is staged in a temporary folder and validated with `cli/pack.ts check` (including bilingual structure/reference parity and a full demo opening + player turn) before being committed atomically; failed drafts write nothing and leave existing packs untouched.
-- **Safety boundaries**: built-in worlds under `worlds/`, symlinks, path traversal, and packs containing plugin code cannot be overwritten or edited. On the web server, the **Create world**, **Revise world**, and **Translate world** controls appear only in private mode with a configured packs folder and are disabled in public mode.
+- **Safety boundaries**: built-in worlds under `worlds/`, symlinks, path traversal, and packs containing plugin code cannot be overwritten or edited. On the web server, the **Create world**, **Revise world**, and **Translate world** controls appear only in private mode with a configured packs folder and are disabled in public mode. For interactive conversational authoring, remixing, live preview, and validation of worlds, themes, and sandboxed plugins together, open **Pack Studio** (`official.studio`) from the home screen (private mode only).
 
 ## World editor
 
@@ -712,15 +712,16 @@ Install, update, and remove Covel packs from local ZIP archives, GitHub reposito
 
 ```sh
 node cli/pack.ts install ./my-world.zip --id my-world
-node cli/pack.ts install covel-ai/example-pack@main
-node cli/pack.ts install https://worlds.covel.cc/catalog.json --entry example-world
+node cli/pack.ts install covel-ai/example-pack@main --subpath packs/example
+node cli/pack.ts install "https://api.covel.cc/v1/catalog?kind=worlds&status=indexed&limit=24" --entry example-world
 node cli/pack.ts update my-world
+node cli/pack.ts update my-world --zip ./my-world-next.zip
 node cli/pack.ts remove my-world
 node cli/pack.ts sources add github:author/*
 ```
 
-- **Trusted sources**: `github:covel-ai/*`, `https://api.covel.cc`, `https://plugins.covel.cc`, and `https://worlds.covel.cc` are trusted by default; other GitHub owners/repos or catalog origins must be explicitly added (`sources.json` beside `trusted.json`). The `https://worlds.covel.cc/catalog.json` URL above illustrates the catalog JSON format; browse the official directories from **Settings -> Install packs**, and paste a catalog URL once published.
-- **Catalog JSON format**: a catalog returns JSON with an `entries` (or `packs`) array where each installable entry provides `id`, `title`, optional `summary`, and either a direct `archiveUrl` (optional `sha256`) or a `github` spec (`owner/repo[@ref][#subpath]`, with optional `ref` and `subpath`). Legacy V1 catalog exports without `archiveUrl` or `github` are shown as incompatible (`Unsupported archive format`) and cannot be installed:
+- **Trusted sources**: `github:covel-ai/*`, `https://api.covel.cc`, `https://plugins.covel.cc`, and `https://worlds.covel.cc` are trusted by default; other GitHub owners/repos or catalog origins must be explicitly added (`sources.json` beside `trusted.json`). Browse the official directories from **Settings -> Install packs**, or paste a trusted `/v1/catalog` API URL or static `catalog.json` URL.
+- **Catalog JSON format**: a catalog may return a top-level JSON array or an object containing `entries`, `packs`, or `items` (with bounded `nextCursor` pagination, up to 20 pages and 2 MiB per page). Each installable entry provides `id` (or `key` / `slug`), `title` (or `name`), optional `summary` (or `description`), `version`, `kind`, and either a direct `archiveUrl` (`downloadUrl` / `url`, optional `sha256` / `zipSha256`) or a `github` spec (`repo`, `owner/repo[@ref][#subpath]`, with optional `ref` and `path` / `subpath`). When multiple entries share an `id`, pass the unique entry `key` with `--entry <key>`. Legacy V1 catalog exports without `archiveUrl` or `github` are shown as incompatible (`Unsupported archive format`) and cannot be installed:
 
 ```json
 {
@@ -741,5 +742,5 @@ node cli/pack.ts sources add github:author/*
 }
 ```
 
-- **Safe unpacking and V1 refusal**: ZIP archives unpack into a fresh temporary folder first, rejecting path traversal, symlinks, encrypted entries, and size bombs. Covel V1 packs (`world.yaml`, `PLUGIN.md`, or V1 `manifest.json`) are recognized statically and refused with a clear notice.
+- **Safe unpacking and V1 refusal**: ZIP archives (up to 20 MiB compressed, 10 MiB per file, and 25 MiB unpacked) unpack into a fresh temporary folder first, rejecting path traversal, symlinks, encrypted entries, and size bombs. Covel V1 packs (`world.yaml`, `world.yml`, `WORLD.md`, `PLUGIN.md`, or V1 `manifest.json` keys) are recognized statically and refused with a clear notice.
 - **Consent before execution**: installing or updating a pack never runs plugin code. Any installed plugin remains untrusted (or flips to `changed` on code update) until reviewed and granted consent via `node cli/pack.ts trust <id>` or **Settings -> Permissions**. Removing a pack also revokes its stored consent.

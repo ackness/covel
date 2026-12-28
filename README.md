@@ -38,7 +38,7 @@ Themes change structure, typography, and atmosphere across Dark and Light modes 
 
 ## What Covel can do
 
-- **Composable gameplay, not one fixed genre** — choose from 8 gameplay presets (*Story*, *Tabletop RPG*, *Visual Novel*, *Chronicle*, *Ensemble*, *GM*, *Spectator*, *Minimal*) and 5 narration styles, or add and toggle plugins mid-game without losing progress.
+- **Composable gameplay, not one fixed genre** — choose from 8 gameplay presets (*Story*, *Tabletop RPG*, *Visual Novel*, *Chronicle*, *Ensemble*, *GM*, *Spectator*, *Minimal*) and 5 narrator modes, or add and toggle plugins mid-game without losing progress.
 - **Living RPG systems & world state** — pre-rolled dice checks with clear receipts, tactical encounters, quests with hidden branches, inventory and equipment, interactive character/faction relationship graphs, world clocks, ongoing natural-language conditions, and optional autonomous character actors.
 - **Nonlinear story tree** — undo any turn, rewrite your input, compare alternate replies side-by-side, jump back to earlier moments, fork any branch into an independent save, and search across full long-story history.
 - **Built-in Pack Studio & safe plugins** — create, remix, live-preview, and validate worlds, themes, and plugins conversationally right inside the app, or install community packs from GitHub and directories. External plugins require explicit consent and run inside a QuickJS sandbox.

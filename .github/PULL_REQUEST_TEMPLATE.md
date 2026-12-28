@@ -12,6 +12,6 @@
 
 ## Verification / 验证
 
-<!-- Commands/platforms actually run (`pnpm check`, `pnpm test:browser`, CLI/web demo) and their results, plus any remaining gaps. -->
+<!-- Commands/platforms actually run (`pnpm check`, `pnpm run check:site`, `pnpm test:browser`, `All checks pass` CI gate, CLI/web demo) and their results, plus any remaining gaps. -->
 <!-- 实际运行的命令或平台及结果，以及未覆盖的缺口。 -->
-<!-- References / 参考文档：docs/authors.md · docs/themes.md · dev/design.md · dev/spec.md -->
+<!-- References / 参考文档：docs/authors.md · docs/themes.md · docs/deployment.md · docs/updates.md · dev/design.md · dev/spec.md -->

@@ -1,6 +1,6 @@
 # Deployment, Configuration & Environment Variables
 
-Covel runs locally with zero configuration, or self-hosted in private or public trial mode via Node 26 or Docker.
+Covel runs locally with zero configuration, or self-hosted in private or public trial mode via Node 26 (`mise.toml` pins Node `26.13.1` and pnpm `12.30.1`) or Docker.
 
 ## Storage & Data Directory
 
@@ -13,10 +13,11 @@ All personal saves, model settings, installed packs, assets, backups, and update
 - `assets/` — local generated/uploaded media assets
 - `backups/` — automatic pre-update SQLite snapshots (Desktop)
 - `update.json` — update channel preference (`github` or `custom` CDN / Cloudflare R2)
+- `ignored-update.json` — last dismissed Desktop update reminder version (persisted across loopback port restarts)
 
 Windows Portable builds automatically switch into portable mode when a `covel-data/` folder exists beside the executable. Legacy Covel V1 databases and archive exports are recognized read-only and refused with a clear notice without modifying files.
 
-To store games in PostgreSQL instead of SQLite, set `COVEL_DATABASE_URL=postgres://...` (preferred so credentials stay out of process lists) or pass `--games postgres://...`. Tables are created automatically on first use.
+To store games in PostgreSQL instead of SQLite, set `COVEL_DATABASE_URL=postgres://...` (or `postgresql://...`, preferred so credentials stay out of process lists) or pass `--games postgres://...`. Tables are created automatically on first use.
 
 ## Accessing from Other Devices (Private Mode)
 
@@ -85,7 +86,7 @@ For terminal play, run `node cli/play.ts` (use `node cli/play.ts --help` for `--
 | `--port <n>` / `PORT` | All | `3300` | HTTP listen port |
 | `--host <ip>` / `COVEL_HOST` | All | `127.0.0.1` (`0.0.0.0` in Docker) | HTTP listen address |
 | `COVEL_PASSWORD` | All | unset | HTTP Basic Auth password for every route except `/healthz` (env-only so it stays out of process lists) |
-| `--games <path\|url>` / `COVEL_DATABASE_URL` | Private | `~/.covel/games.db` | SQLite path or `postgres://` URL (`COVEL_DATABASE_URL` applies unless `--games` is set to a non-default path; unset `COVEL_DATABASE_URL` to force the default SQLite path) |
+| `--games <path\|url>` / `COVEL_DATABASE_URL` | Private | `~/.covel/games.db` | SQLite path or `postgres://` / `postgresql://` URL (`COVEL_DATABASE_URL` applies unless `--games` is set to a non-default path; unset `COVEL_DATABASE_URL` to force the default SQLite path) |
 | `COVEL_HOME` | Private / Desktop | `~/.covel` | Unified player data directory (`games.db`, `studio.db`, `models.json`, `update.json`, `packs/`, `assets/`, `backups/`) |
 | `--models` / `--packs` / `--debug` | Private | `~/.covel/models.json`, `~/.covel/packs`, off | Paths for model config/keys, extra packs, and optional JSONL debug log |
 | `--worlds` / `--themes` | All | bundled `worlds/`, `themes/` | Override built-in worlds or themes directories |
@@ -105,7 +106,7 @@ Desktop incremental and full-overwrite updates verify Ed25519 manifest signature
 pnpm --dir desktop run runtime:keygen
 ```
 
-Store the private key only in GitHub Actions Secret `COVEL_UPDATE_PRIVATE_KEY` and the public key in GitHub Actions Variable `COVEL_UPDATE_PUBLIC_KEY`. See [Release notes and update sources](updates.md) for manifest and changelog conventions.
+Store the private key only in GitHub Actions Secret `COVEL_UPDATE_PRIVATE_KEY` and the public key in GitHub Actions Variable `COVEL_UPDATE_PUBLIC_KEY` (or `desktop/src/update-key.ts`). When the private key is set, the release packer writes `covel-runtime-manifest.json.sig` beside the manifest and includes it in `SHA256SUMS.txt`. See [Release notes and update sources](updates.md) for manifest and changelog conventions.
 
 ## Security Notes
 

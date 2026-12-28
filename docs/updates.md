@@ -23,7 +23,7 @@ Prepend a record to [web/covel-changelog.json](../web/covel-changelog.json). Kee
 - Use a unique semantic version without a leading `v` or build metadata. The ISO calendar date is optional. Include at least one item.
 - Choose `features`, `improvements`, `performance`, `fixes` or `other`. Write a short standalone summary. Optional fields are the module name `area`, the capability list `details` shown in parentheses, and a positive integer `pr`.
 - Each summary, area and detail requires nonempty English text under `en`. Supply `zh`, `ja` and `ru` when available. Missing translations fall back individually to English. All content is plain text.
-- The desktop runtime packer validates the schema, checks the first version against the runtime, and writes compact `covel-changelog.json` (maximum 256 KiB). The release workflow requires this asset, includes it in `SHA256SUMS.txt` and uploads it alongside the runtime manifest. For a custom CDN, copy it beside that manifest under the same HTTPS base URL.
+- The desktop runtime packer validates the schema, checks the first version against the runtime, and writes compact `covel-changelog.json` (maximum 256 KiB). The manual release workflow (`.github/workflows/release.yml`, triggered via `workflow_dispatch` with optional `site_base` and `publish_release` inputs) requires this asset, includes it in `SHA256SUMS.txt`, signs `covel-runtime-manifest.json` with Ed25519 into `covel-runtime-manifest.json.sig` when `COVEL_UPDATE_PRIVATE_KEY` is configured (see [Desktop update signing keys](deployment.md#desktop-update-signing-keys)), and uploads everything alongside the installers and runtime tarballs. Setting `publish_release: true` requires an existing matching `v*` semantic-version tag ref, attests build provenance, and marks prerelease tags containing `-` (such as `v0.1.0-rc1`) as prereleases. For a custom CDN, copy `covel-changelog.json` (and the optional `.sig` file) beside the runtime manifest under the same HTTPS base URL.
 
 ## Reading notes
 
@@ -35,6 +35,6 @@ Private clients request `GET /update?notes&language=ja` on demand. The server us
 - Restore the previous window size (#42)
 ```
 
-Drafts and prereleases are skipped in this fallback. Custom channels read only `<base>/covel-changelog.json` and allow only same-origin redirects. Each fetch is limited to 256 KiB, five redirects and eight seconds. Large GitHub lists may exceed this limit. No remote notes are cached. Channel changes discard outstanding results.
+Drafts and prereleases are skipped in this fallback (and GitHub's `releases/latest` endpoint serves only non-prerelease releases, so prerelease builds such as `0.1.0-rc1` rely on the bundled `web/covel-changelog.json` or a custom HTTPS CDN/R2 channel). Custom channels read only `<base>/covel-changelog.json` and allow only same-origin redirects. Each fetch is limited to 256 KiB, five redirects and eight seconds. Large GitHub lists may exceed this limit. No remote notes are cached. Channel changes discard outstanding results.
 
 The dialog counts matching releases after the installed version through the target inclusive, then groups the newest 40 by category and module. An empty or failed response leaves update controls available. Release text never controls downloads or installation. Runtime signature and integrity checks remain independent.
