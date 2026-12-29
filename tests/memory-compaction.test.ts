@@ -196,7 +196,8 @@ test("a deferred summary can recover from a context rejection without replaying 
 });
 
 async function afterSummaryOutage(summaryLimit: number, storyLimit: number, turns: number, {
-  fourth = "Go", compactAt = 24_000, passage = (_turn: number): number => 5200,
+  fourth = "Go", compactAt = 24_000, opening = "Opening.", passage = (_turn: number): number => 5200,
+  storyError = "context length exceeded", summarize = (_chars: number): string => "A shorter episode.",
 } = {}) {
   let turn = 0, offline = false;
   const h = await createPluginHarness({ "official.narrator": { compactAt } }, {
@@ -204,8 +205,9 @@ async function afterSummaryOutage(summaryLimit: number, storyLimit: number, turn
     onModel: async ({ purpose, messages }) => {
       const summary = purpose === "compact";
       if (offline || (summary && turn <= turns)) throw fail("unavailable", "offline");
-      if (promptChars(messages) > (summary ? summaryLimit : storyLimit)) throw fail("unavailable", "context length exceeded");
-      return { text: summary ? "A shorter episode." : turn ? "x".repeat(passage(turn)) : "Opening." };
+      const size = promptChars(messages);
+      if (size > (summary ? summaryLimit : storyLimit)) throw fail("unavailable", summary ? "context length exceeded" : storyError);
+      return { text: summary ? summarize(size) : turn ? "x".repeat(passage(turn)) : opening };
     },
   });
   for (turn = 1; turn <= turns; turn++) await h.turn(turn === 4 ? fourth : "Go");
@@ -263,6 +265,109 @@ for (const [compactAt, last, first] of [[5500, 4800, "compact"], [8000, 5800, "n
   });
 }
 
+test("the same request resumes between the last useful and rejected excerpts", async () => {
+  // Only five pairs fit both models. Four leave too much story, six exceed the summary limit.
+  const h = await afterSummaryOutage(6800, 15_300, 11, {
+    compactAt: 3000, opening: "x".repeat(1200), passage: (n) => n === 11 ? 6000 : 1200,
+  });
+  const before = h.game.steps().length;
+  const send = (game = h.game, text = "Go", id = "twelve") => game.call("main@1/respond", { text }, id);
+  h.asked.length = 0;
+  assert.equal((await send()).ok, false);
+  assert.equal(h.game.steps().length, before);
+  const attempted = h.asked.filter((q) => q.purpose === "compact").map((q) => q.last);
+  assert.equal(attempted.length, 3);
+  assert.equal(new Set(attempted).size, 3);
+  const restored = await h.roundTrip();
+  for (const [text, id] of [["Go", "twelve"], ["Look", "twelve"], ["Look", "new"]] as const) {
+    h.asked.length = 0;
+    assert.equal((await send(restored, text, id)).ok, false);
+    assert.deepEqual(h.asked.filter((q) => q.purpose === "compact").map((q) => q.last), attempted);
+  }
+  h.asked.length = 0;
+  assert.ok((await send()).ok);
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", "narrate"]);
+  assert.ok(!attempted.includes(h.asked[0]!.last));
+  const summary = h.game.steps().at(-1)!.changes.find((c) => c.key === "summary")!;
+  assert.equal((summary.value as { until: number }).until, 5);
+  assert.ok((await send()).ok);
+  assert.equal(h.asked.length, 2);
+  assert.equal(h.game.steps().length, before + 1);
+});
+
+test("manual retry can use known summary limits after an opaque story error or a verbose summary", async () => {
+  for (const [summaryLimit, storyLimit, length, expected, options] of [
+    [9200, 15_000, 1200, ["compact", "compact", "narrate"], { storyError: "offline" }],
+    [20_000, 8500, 220, ["compact", "narrate"], { summarize: (size: number) => size > 2250 ? "x".repeat(900) : "A shorter episode." }],
+  ] as const) {
+    const h = await afterSummaryOutage(summaryLimit, storyLimit, 11, {
+      compactAt: 3000, opening: "x".repeat(length), passage: (n) => n === 11 ? 6000 : length, ...options,
+    });
+    const send = () => h.game.call("main@1/respond", { text: "Go" }, "retry");
+    h.asked.length = 0;
+    assert.equal((await send()).ok, false);
+    assert.deepEqual(h.asked.map((q) => q.purpose), expected);
+    const before = promptChars(h.asked.at(-1)!.messages);
+    h.asked.length = 0;
+    assert.ok((await send()).ok);
+    assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", "narrate"]);
+    assert.ok(promptChars(h.asked.at(-1)!.messages) < before);
+  }
+});
+
+test("a wide excerpt search makes progress across several retries of one request", async () => {
+  const h = await afterSummaryOutage(4700, 29_000, 110, {
+    compactAt: 1000, opening: "x".repeat(220), passage: (n) => n === 110 ? 6000 : 220,
+  });
+  const excerpts = new Set<string>();
+  const before = h.game.steps().length;
+  for (const [count, succeeds] of [[3, false], [3, false], [2, true]] as const) {
+    h.asked.length = 0;
+    const result = await h.game.call("main@1/respond", { text: "Go" }, "wide");
+    const summaries = h.asked.filter((q) => q.purpose === "compact");
+    assert.equal(summaries.length, count);
+    for (const q of summaries) excerpts.add(q.last);
+    assert.equal(result.ok, succeeds);
+    assert.equal(h.game.steps().length, before + Number(result.ok));
+  }
+  assert.equal(excerpts.size, 8);
+  const summary = h.game.steps().at(-1)!.changes.find((c) => c.key === "summary")!;
+  assert.equal((summary.value as { until: number }).until, 17);
+});
+
+test("an actor can combine a previously accepted history length with a newly fitting backlog", async () => {
+  const main = "official.narrator-cast";
+  const cast = [{ id: "ada", name: "Ada", voice: "Dry" }, { id: "bob", name: "Bob", voice: "Warm" }];
+  let turn = 0, summaryLimit = 2700;
+  const h = await createPluginHarness({ [main]: { compactAt: 1000, cast, maxSpeakers: 1 } }, {
+    main, plugins: [main],
+    onModel: async ({ purpose, messages }) => {
+      const summary = purpose === "compact";
+      if (turn < 18 && summary) throw fail("unavailable", "offline");
+      if (turn >= 18 && promptChars(messages) > (summary ? summaryLimit : 8000)) throw fail("unavailable", "context length exceeded");
+      return { text: summary ? "A shorter episode." : "x".repeat(turn >= 12 && turn < 18 ? 400 : 500) };
+    },
+  });
+  for (turn = 1; turn <= 17; turn++) await h.turn(turn < 12 ? "Ada" : "Bob" + "b".repeat(386));
+  const restored = await h.roundTrip();
+  const send = (game = h.game) => game.call("main@1/respond", { text: "Ada" }, "return");
+  assert.equal((await send()).ok, false);
+  h.asked.length = 0;
+  assert.ok((await send()).ok);
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", "compact", "compact", "actor"]);
+  const messages = h.asked.at(-1)!.messages;
+  assert.match(messages[1]!.text, /A shorter episode/);
+  assert.match(messages.at(-1)!.text, /A shorter episode/);
+
+  summaryLimit = 1800;
+  assert.equal((await send(restored)).ok, false);
+  assert.equal((await send(restored)).ok, false);
+  summaryLimit = 6000;
+  h.asked.length = 0;
+  assert.ok((await send(restored)).ok, "exhausted limits must not outlive a provider recovery");
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", "compact", "actor"]);
+});
+
 test("a summary of a tiny opening must not enlarge the first story prompt", async () => {
   const h = await afterSummaryOutage(6500, 36_400, 5, { passage: () => 7000 });
   const { narrations, narrateMessages, added } = await h.turn("Go");
@@ -280,11 +385,15 @@ test("manual retry reaches the shortest whole excerpt when three automatic attem
     h.asked.length = 0;
     assert.equal((await request()).ok, false);
     assert.equal(game.steps().length, before);
-    assert.equal(h.asked.filter((q) => q.purpose === "compact").length, 3);
+    const rejected = h.asked.filter((q) => q.purpose === "compact").map((q) => q.last);
+    assert.equal(rejected.length, 3);
+    assert.equal(new Set(rejected).size, 3);
     h.asked.length = 0;
     assert.ok((await request()).ok);
-    const summaries = turn === 14 ? 2 : 3; // First a short opening plus one turn, then a single turn.
-    assert.deepEqual(h.asked.map((q) => q.purpose), [...Array(summaries).fill("compact"), "narrate"]);
+    assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", "narrate"]);
+    assert.ok(!rejected.includes(h.asked[0]!.last));
+    const summary = game.steps().at(-1)!.changes.find((c) => c.key === "summary")!;
+    assert.equal((summary.value as { until: number }).until, turn === 14 ? 2 : 3);
     assert.equal(game.steps().length, before + 1);
   }
 });

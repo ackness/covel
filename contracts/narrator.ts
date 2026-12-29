@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, main, view, type BlockInput, type Ctx, type Place } from "#kernel";
+import { appendOnly, definePlugin, every, fail, main, stepKey, view, type BlockInput, type Ctx, type Place } from "#kernel";
 import { activity } from "./activity.ts";
 import { after } from "./after.ts";
-import { buildCompactedMessages, compactAtSchema, compactBacklog, compactRetry, maybeCompactTalk, summaryPanelBlocks, type CompactParams, type EpisodeSummary, type RetryState, type SummaryModelParams } from "./compaction.ts";
+import { buildCompactedMessages, compactAtSchema, compactBacklog, compactRetry, maybeCompactTalk, summaryPanelBlocks, type CompactParams, type EpisodeSummary, type ExcerptBounds, type RetryState, type SummaryModelParams } from "./compaction.ts";
 import { diffFacts, facts } from "./facts.ts";
 import { history, talkHistoryMethods, talkState } from "./history.ts";
 import { isContextLimit, messageChars, model, type Message } from "./model.ts";
-import { handleOpeningPick, handleOpeningRespond, handleOpeningTakeOver, opening, openingFocusIfAwaiting, openingsSchema, seedProseOpening, type Opening } from "./opening.ts";
+import { handleOpeningPick, handleOpeningRespond, handleOpeningTakeOver, opening, openingFocusIfAwaiting, openingsSchema, type Opening } from "./opening.ts";
 import { plot } from "./plot.ts";
 import { review, runTurnHooks, type Passage } from "./review.ts";
 
@@ -44,22 +44,32 @@ export function factUpdates(ctx: Narration, previous: Changes[], groups: [string
   return { text: updates.join("\n\n"), changes };
 }
 
+const searches = new WeakMap<object, ExcerptBounds>();
+const userMessage = (prompt: string, updates: string): Message =>
+  ({ role: "user", text: updates ? `${prompt}\n\n[facts]\n${updates}` : prompt });
+
 export async function generatePassage(ctx: Narration, options: Pick<CompactParams, "talk" | "stored" | "labels" | "compactAt"> & {
   turn: number; news: string; actor?: { id: string; missed: string[] };
   facts: (reset: boolean) => ReturnType<typeof factUpdates>;
 }) {
   const { turn, news, actor, talk, stored, labels, compactAt } = options;
+  const key = stepKey(ctx.signal);
+  const bounds: ExcerptBounds = searches.get(key) ?? new Map();
+  const historyId = actor ? `actor:${actor.id}` : "narrator";
+  const backlogId = `backlog:${actor?.id}`;
+  const prior = bounds.get(historyId), priorBacklog = actor && bounds.get(backlogId);
+  const paired = !!(prior && priorBacklog && !(prior.restart && priorBacklog.restart));
   const params = (stream: string): SummaryModelParams => ({
     compactAt, signal: ctx.signal, language: ctx.language, t: ctx.t,
-    retry: { state: ctx.state, stream, turn, manual: ctx.step.retry },
+    retry: { state: ctx.state, stream, turn, bounds, paired, manual: ctx.step.retry },
     compact: async (messages: Message[]) => (await ctx.use.model.text({ purpose: "compact", messages })).text,
   });
-  const history = { ...params(actor ? `actor:${actor.id}` : "narrator"), talk, stored, labels };
-  const backlog = actor && { ...params(`backlog:${actor.id}`), entries: actor.missed };
+  const history = { ...params(historyId), talk, stored, labels };
+  const backlog = actor && { ...params(backlogId), entries: actor.missed };
   const canResume = () => history.retry?.resume || backlog?.retry?.resume;
   const prepare = (prompt: string, compacted?: EpisodeSummary) => {
     const { text: updates, changes } = options.facts(Boolean(compacted));
-    const user: Message = { role: "user", text: updates ? `${prompt}\n\n[facts]\n${updates}` : prompt };
+    const user = userMessage(prompt, updates);
     const messages = buildCompactedMessages([...talk, user], compacted ? [...stored, compacted] : stored, {
       prefix: (ep) => ctx.t("summary_prefix", { summary: ep.text }), ack: ctx.t("summary_ack"),
     });
@@ -87,7 +97,9 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
   };
   try { return await ask(); }
   catch (error) {
-    if (ctx.signal.aborted || !isContextLimit(error) || !canResume()) throw error;
+    if (ctx.signal.aborted) throw error;
+    searches.set(key, bounds);
+    if (!isContextLimit(error) || !canResume()) throw error;
     return ask(error);
   }
 }
@@ -162,16 +174,21 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
     };
   }
 
-  async function record(ctx: StandardNarratorCtx<G>, changes: Changes) {
+  async function record(ctx: StandardNarratorCtx<G>, user: Message, text: string, changes: Changes) {
     if (Object.keys(changes).length) await ctx.state.append("told", changes);
+    await ctx.state.append("talk", user);
+    await ctx.state.append("talk", { role: "assistant", text });
   }
 
-  const seed = (ctx: StandardNarratorCtx<G>, o: Opening) =>
-    seedProseOpening(ctx, systemOf(ctx), o, async (news) => {
-      const { text, changes } = (await learn(ctx, news, ""))(false);
-      await record(ctx, changes);
-      return text;
-    });
+  async function seed(ctx: StandardNarratorCtx<G>, chosen: Opening) {
+    await ctx.state.append("talk", systemOf(ctx));
+    for (const keeper of ctx.use.plots) await keeper.settle(null);
+    const news = '[event] {"reason":"start"}';
+    const { text, changes } = (await learn(ctx, news, ""))(false);
+    await record(ctx, userMessage(news, text), chosen.text, changes);
+    await ctx.show({ type: "text", text: chosen.text });
+    return null;
+  }
 
   async function tell(ctx: StandardNarratorCtx<G>, promptNews: string, hookNews = promptNews): Promise<null> {
     await ctx.emit("narration", "generating_story");
@@ -188,9 +205,7 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
       turn: Math.floor(talk.length / 2), news: promptNews, labels: spec.compactLabels, facts: await learn(ctx, hookNews, before),
     });
     if (compacted) await ctx.state.append("summary", compacted);
-    await record(ctx, changes);
-    await ctx.state.append("talk", user);
-    await ctx.state.append("talk", { role: "assistant", text });
+    await record(ctx, user, text, changes);
     return finishPassage(ctx, { before, news: hookNews, story: text });
   }
   const promptPrefix = spec.promptPrefix ?? "[player]";

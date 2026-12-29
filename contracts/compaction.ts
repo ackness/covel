@@ -33,8 +33,7 @@ export type StoredSummary = z.infer<typeof summarySchema>;
 
 /** Both summaries and history search exclude private facts and internal events. */
 export function visibleInput(text: string): string {
-  const cut = text.indexOf("\n\n[facts]\n");
-  const clean = (cut < 0 ? text : text.slice(0, cut)).trim();
+  const clean = text.split("\n\n[facts]\n", 1)[0]!.trim();
   return clean.startsWith("[event]") ? "" : clean;
 }
 
@@ -68,19 +67,17 @@ export function buildCompactedMessages(
 ): Message[] {
   const covering = selectCoveringSummaries(stored);
   if (covering.length === 0 || talk.length === 0) return [...talk];
-  const covered = covering.at(-1)!.until;
-  const out: Message[] = [talk[0]!];
-  for (const ep of covering) {
-    out.push({ role: "user", text: format.prefix(ep) });
-    out.push({ role: "assistant", text: format.ack });
-  }
-  out.push(...talk.slice(1 + covered * 2));
-  return out;
+  const summaries = covering.flatMap<Message>((ep) => [
+    { role: "user", text: format.prefix(ep) },
+    { role: "assistant", text: format.ack },
+  ]);
+  return [talk[0]!, ...summaries, ...talk.slice(1 + covering.at(-1)!.until * 2)];
 }
 
+export type ExcerptBounds = Map<string, { accepted: number; high: number; restart?: number }>;
 export type SummaryModelParams = Pick<Ctx, "signal" | "language" | "t"> & {
   compactAt: number;
-  retry?: { state: RetryState; stream: string; turn: number; manual?: boolean; resume?: "deferred" | number };
+  retry?: { state: RetryState; stream: string; turn: number; bounds: ExcerptBounds; paired: boolean; manual?: boolean; resume?: "deferred" | number };
   compact: (messages: Message[]) => Promise<string>;
 };
 
@@ -103,7 +100,7 @@ async function runSummaryModel(
     return;
   }
   if (retry) delete retry.resume;
-  const maxTake = typeof resume === "number" ? resume : Math.min(count - KEEP_RECENT_PAIRS, Math.ceil(count * 0.6));
+  const maxTake = Math.min(count - KEEP_RECENT_PAIRS, Math.ceil(count * 0.6));
   const ends: number[] = [];
   let excerpt = "";
   for (let i = 0; i < maxTake; i++) {
@@ -117,24 +114,27 @@ async function runSummaryModel(
   if (!excerpt) return;
 
   const language = new Intl.DisplayNames("en", { type: "language" }).of(params.language) ?? params.language;
-  // On replay, try just below the automatic ceiling before falling back to the shortest excerpt.
-  const replay = retry?.manual && !resume;
   const first = ends.findIndex(Boolean) + 1;
-  let ceiling = ends.length, previous = Infinity;
-  let high = replay ? Math.max(first, ceiling - 1) : ceiling;
-  for (let remaining = typeof resume === "number" ? 1 : 3; remaining && high; remaining--) {
+  const saved = retry?.bounds.get(retry.stream);
+  const pending = saved && saved.high >= first && (saved.accepted < saved.high || (retry?.paired && saved.accepted === saved.high));
+  const accepted = pending ? saved.accepted : 0;
+  // Two summaries must fit together. A retry may need the other stream's last success again.
+  const low = Math.max(first, retry?.paired && !resume ? accepted : accepted + 1);
+  let high = pending ? saved.high : saved?.restart ?? ends.length;
+  let target = pending ? Math.ceil((low + high) / 2) : high;
+  let priorLength = Infinity;
+  for (let remaining = typeof resume === "number" ? resume : 3; remaining && low <= high; remaining--) {
     // Fit the translated template locally before asking the model.
-    let take = 0, n = high, prompt = "";
-    while (take < high) {
+    let take = low - 1, n = target, prompt = "";
+    while (take < target) {
       try {
         prompt = t("compact_episode", { from: from + 1, until: from + n, excerpt: excerpt.slice(0, ends[n - 1]) });
         take = n;
-      } catch { high = n - 1; }
-      n = Math.ceil((take + high) / 2);
+      } catch { target = high = n - 1; }
+      n = Math.ceil((take + target) / 2);
     }
-    if (typeof resume === "number" && take !== resume) return; // Never pay twice for the same locally capped excerpt.
-    if (!prompt || !ends[take - 1] || prompt.length >= previous) break;
-    previous = prompt.length;
+    if (!prompt || prompt.length >= priorLength) break;
+    priorLength = prompt.length;
     let text: string;
     try {
       text = (await params.compact([
@@ -144,22 +144,25 @@ async function runSummaryModel(
     } catch (error) {
       if (params.signal.aborted) throw error;
       if (!isContextLimit(error)) break;
-      ceiling = ends.indexOf(ends[take - 1]!); // Hidden beats can share the same visible endpoint.
-      if (replay) {
-        // A replay must reach a single visible turn even when halving twice would miss it.
-        high = Math.min(ceiling, first + 1);
-        continue;
+      high = ends.indexOf(ends[take - 1]!); // Hidden beats can share the same visible endpoint.
+      retry?.bounds.set(retry.stream, { accepted, high });
+      target = Math.ceil((low + high) / 2);
+      if (!accepted && take > 1) {
+        // Halve in whole turns, counting a short opening by its actual length.
+        const half = ends[take - 1]! * Math.floor(take / 2) / take;
+        const split = ends.findIndex((end) => end >= half);
+        const nearest = !ends[split - 1] || ends[split]! - half < half - ends[split - 1]! ? split + 1 : split;
+        target = Math.min(high, nearest);
       }
-      // Round down in whole entries, then pick the closest length so a short opening costs little.
-      const target = ends[take - 1]! * Math.floor(take / 2) / take;
-      high = ends.findIndex((end) => end >= target);
-      if (!ends[high - 1] || ends[high]! - target < target - ends[high - 1]!) high++;
       continue;
     }
     if (!text) break;
-    // Reserve the last probe for an oversized story. Replay favors the largest untried excerpt.
+    // At the ceiling, a shorter excerpt can help if the summary outweighs its last entry.
     const covered = ends.lastIndexOf(ends[take - 1]!) + 1;
-    if (retry && remaining > 1 && covered < ceiling) retry.resume = replay ? ceiling : Math.ceil((covered + 1 + ceiling) / 2);
+    const previous = ends.indexOf(ends[take - 1]!);
+    const restart = previous >= first && text.length > ends[take - 1]! - ends[previous - 1]! ? previous : ends.length;
+    retry?.bounds.set(retry.stream, { accepted: covered, high, restart: covered >= high ? restart : undefined });
+    if (retry && remaining > 1 && covered < high) retry.resume = remaining - 1;
     if (retry && prior) await retry.state.del("compactRetry", retry.stream);
     return { depth: 1, from, until: from + take, text };
   }

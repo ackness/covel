@@ -88,25 +88,3 @@ export async function openingFocusIfAwaiting(ctx: Pick<OpeningCtx, "state" | "se
     ? openingFocusBlocks(ctx.settings.openings, "opening_title")
     : undefined;
 }
-
-type ProseSeedCtx = {
-  state: { append(key: "talk", value: { role: "system" | "user" | "assistant"; text: string }): Promise<void> };
-  use: { plots: readonly { settle(input: null): Promise<unknown> }[] };
-  show(block: BlockInput): Promise<void>;
-};
-
-export async function seedProseOpening(
-  ctx: ProseSeedCtx,
-  system: { role: "system"; text: string },
-  chosen: Opening,
-  learn: (news: string) => Promise<string>,
-): Promise<null> {
-  await ctx.state.append("talk", system);
-  for (const keeper of ctx.use.plots) await keeper.settle(null);
-  const news = '[event] {"reason":"start"}';
-  const updates = await learn(news);
-  await ctx.state.append("talk", { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news });
-  await ctx.state.append("talk", { role: "assistant", text: chosen.text });
-  await ctx.show({ type: "text", text: chosen.text });
-  return null;
-}

@@ -108,6 +108,10 @@ type Settings = Record<string, Record<string, Json>>;
 
 type Target = { plugin: Plugin; contract: Contract; method: string };
 
+// A retry gets a fresh cancellation signal but belongs to the same uncommitted step.
+const stepKeys = new WeakMap<AbortSignal, object>();
+export const stepKey = (signal: AbortSignal): object => stepKeys.get(signal) ?? signal;
+
 /** What one running call knows about the step it belongs to. */
 type Frame = {
   draft: Draft;
@@ -262,16 +266,13 @@ export function createKernel(options: {
         throw fail("not_allowed", `${contract.name}/${methodName} cannot be called while reading`);
       const input = parse(method.input, rawInput, `${contract.name}/${methodName}`);
       const frame: Frame = {
+        ...parent,
         draft: parent.draft.child(),
         writable: parent.writable && method.effect === "write",
         caller,
-        ...(parent.readGen !== undefined ? { readGen: parent.readGen } : {}),
         chain: [...parent.chain, plugin.id],
-        step: parent.step,
-        signal: parent.signal,
         parent,
         id,
-        open: true,
       };
       if (parent.chain.length > 30) throw fail("internal", `Calls go in a circle: ${frame.chain.join(" > ")}`);
       try {
@@ -566,17 +567,20 @@ export function createKernel(options: {
 
     let running: AbortController | undefined;
     let resumeVersion = 0;
-    let failedAttempt: Json | undefined;
+    let failedAttempt: { call: object; key: object } | undefined;
 
     /** One step: everything the call did is stored together, or not at all. */
     async function runStep(name: string, input: Json, from: "player" | "kernel", request?: string): Promise<Result> {
-      const attempt = from === "kernel" ? history.get(KERNEL, "waiting") : request;
+      const call = { generation: commitGen, from, request, name, input };
+      const retry = failedAttempt && same(failedAttempt.call, call) ? failedAttempt.key : undefined;
+      const key = retry ?? Object.freeze({});
+      failedAttempt = undefined;
       try {
         const target = resolve(name, from);
         running = new AbortController();
         const frame = rootFrame(true, from, running.signal);
-        frame.step.retry = attempt !== undefined && attempt === failedAttempt;
-        failedAttempt = undefined;
+        frame.step.retry = !!retry;
+        stepKeys.set(frame.signal, key);
         const stopped = new Promise<never>((_, reject) =>
           frame.signal.addEventListener("abort", () => {
             frame.open = false; // Whatever still runs can no longer do anything.
@@ -601,7 +605,7 @@ export function createKernel(options: {
         });
         return { ok: true, value };
       } catch (error) {
-        if (!running?.signal.aborted) failedAttempt = attempt;
+        if ((request !== undefined || from === "kernel") && running && !running.signal.aborted) failedAttempt = { call, key };
         publish({ type: "event", plugin: KERNEL, kind: "step_aborted", data: request ?? null });
         return refuse(error);
       } finally {
