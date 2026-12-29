@@ -23,7 +23,7 @@ export function AssetImage({
   className?: string;
   loadingLabel: string;
   failedLabel: string;
-  fallback?: ReactNode;
+  fallback?: ReactNode | ((failed: boolean) => ReactNode);
   onLoad?: (event: SyntheticEvent<HTMLImageElement>) => void;
   onError?: () => void;
   onAnimationEnd?: () => void;
@@ -75,10 +75,10 @@ export function AssetImage({
       />
     );
   }
-  if (fallback) {
-    return <>{fallback}</>;
-  }
   const failed = meta.status === "failed";
+  if (fallback) {
+    return <>{typeof fallback === "function" ? fallback(failed) : fallback}</>;
+  }
   return (
     <div
       data-slot={dataSlot}

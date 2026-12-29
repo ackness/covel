@@ -193,6 +193,18 @@ async function find(ctx: C, id: string): Promise<Entry> {
   return matches[0]!;
 }
 
+async function readPlotFacts(ctx: C): Promise<Record<string, string>> {
+  const [k, [chosen, dynChosen], points] = [await getKnown(ctx), await getChosen(ctx), await all(ctx)];
+  const { current } = await stageState(ctx, k);
+  const stageFact = current ? [["plot/stage", current.about ? ctx.t("stage_about", { stage: current.stage!, about: current.about }) : ctx.t("stage_fact", { stage: current.stage! })]] : [];
+  const due = points.flatMap((p) => (p.tell && statusOf(p, k) === "done" ? [[`${p.dyn ? "plot/dyn" : "plot"}/${p.id}`, ctx.t("bring", { tell: p.tell })]] : []));
+  const expired = points.flatMap((p) => !p.hidden && p.deadline?.missed && statusOf(p, k) === "expired" ? [[`${p.dyn ? "plot/dyn-missed" : "plot/missed"}/${p.id}`, ctx.t("bring", { tell: p.deadline.missed })]] : []);
+  const picked = points.filter((p) => statusOf(p, k) === "done")
+    .flatMap((p) => p.choices.flatMap(({ id, tell }) => (tell && (p.dyn ? dynChosen : chosen).has(id) ? [[`${p.dyn ? "plot/dyn-choice" : "plot/choice"}/${id}`, ctx.t("bring", { tell })]] : [])));
+  const left = (await goals(ctx, k)).filter((p) => !statusOf(p, k)).map(({ quest, goal, deadline }) => (deadline?.label ? `${quest}: ${goal} (${deadline.label})` : `${quest}: ${goal}`));
+  return Object.fromEntries([...stageFact, ...due, ...expired, ...picked, ...(left.length > 0 ? [["plot", ctx.t("goals", { list: left.join(" / ") })]] : [])]);
+}
+
 async function verifyOpenPoints(ctx: C, passage: { before: string; news: string; story: string }): Promise<void> {
   const evaluator = ctx.use.agents[0];
   if (!evaluator) return;
@@ -308,6 +320,7 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
     },
     search: async (query, ctx) => { const k = await getKnown(ctx); return collectQuests(await goals(ctx, k), k).filter((q) => matches(q, query)); },
     settle: (_, ctx) => settle(ctx),
+    facts: (_, ctx) => readPlotFacts(ctx),
   })
   .provide(changes, { changed: (_, ctx) => settle(ctx) })
   .provide(after, { async after(passage, ctx) { if (!isStartNews(passage.news)) await verifyOpenPoints(ctx, passage); return null; } })
@@ -328,15 +341,7 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
   .provide(facts, {
     async tell(_, ctx) {
       await settle(ctx); // Some points may be due from the start, before anything changes.
-      const [k, [chosen, dynChosen], points] = [await getKnown(ctx), await getChosen(ctx), await all(ctx)];
-      const { current } = await stageState(ctx, k);
-      const stageFact = current ? [["plot/stage", current.about ? ctx.t("stage_about", { stage: current.stage!, about: current.about }) : ctx.t("stage_fact", { stage: current.stage! })]] : [];
-      const due = points.flatMap((p) => (p.tell && statusOf(p, k) === "done" ? [[`${p.dyn ? "plot/dyn" : "plot"}/${p.id}`, ctx.t("bring", { tell: p.tell })]] : []));
-      const expired = points.flatMap((p) => !p.hidden && p.deadline?.missed && statusOf(p, k) === "expired" ? [[`${p.dyn ? "plot/dyn-missed" : "plot/missed"}/${p.id}`, ctx.t("bring", { tell: p.deadline.missed })]] : []);
-      const picked = points.filter((p) => statusOf(p, k) === "done")
-        .flatMap((p) => p.choices.flatMap(({ id, tell }) => (tell && (p.dyn ? dynChosen : chosen).has(id) ? [[`${p.dyn ? "plot/dyn-choice" : "plot/choice"}/${id}`, ctx.t("bring", { tell })]] : [])));
-      const left = (await goals(ctx, k)).filter((p) => !statusOf(p, k)).map(({ quest, goal, deadline }) => (deadline?.label ? `${quest}: ${goal} (${deadline.label})` : `${quest}: ${goal}`));
-      return Object.fromEntries([...stageFact, ...due, ...expired, ...picked, ...(left.length > 0 ? [["plot", ctx.t("goals", { list: left.join(" / ") })]] : [])]);
+      return readPlotFacts(ctx);
     },
     async check(_, ctx) {
       const quests = new Set((await goals(ctx)).map(({ quest }) => quest));

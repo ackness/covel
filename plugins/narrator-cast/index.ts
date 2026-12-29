@@ -49,6 +49,7 @@ const state = {
   ),
   told: appendOnly(z.object({ kind: z.enum(["actor", "narrator"]).optional(), speaker: z.string(), changes: z.record(z.string(), z.string().nullable()) })),
   witnesses: keyed(z.object({ text: z.string(), ids: z.array(z.string()).nullable() })),
+  witnessed: z.boolean().default(false),
   summary: appendOnly(episodeSummarySchema.extend({ kind: z.enum(["actor", "narrator"]), speaker: z.string() })),
   compactRetry,
   heard: z.record(z.string(), z.int().min(0)).default({}),
@@ -302,12 +303,12 @@ function systemMessage(ctx: C, actor?: ResolvedActor): Message {
   return { role: "system", text: parts.join("\n\n") };
 }
 
-function formatLine(name: string, raw: string): string {
-  const text = raw.trim();
-  const low = text.toLowerCase();
-  const n = name.toLowerCase();
-  return low.startsWith(`${n}:`) || low.startsWith(`${n}\uff1a`) ? text : `${name}: ${text}`;
+function stripSpeaker(name: string, raw: string): string {
+  const text = raw.trim(), low = text.toLowerCase(), n = name.toLowerCase();
+  return low.startsWith(`${n}:`) || low.startsWith(`${n}\uff1a`) ? text.slice(name.length + 1).trim() : text;
 }
+
+const formatLine = (name: string, raw: string): string => `${name}: ${stripSpeaker(name, raw)}`;
 
 /** Track each version separately, including silent witnesses. Null marks a shared starting fact. */
 async function witnessFacts(
@@ -325,20 +326,23 @@ async function witnessFacts(
   const shared = (ids: string[] | null) => !ids || present.every((who) => ids.includes(who));
   const pending = new Map(groups.flat());
   // Seed witnesses once when upgrading saves recorded before per-fact tracking existed.
-  if (known.size === 0 && allTold.length > 0) {
-    const byActor = new Map<string, Map<string, string | null>>();
-    for (const row of allTold) {
-      if (isNarrator(row)) continue;
-      let seen = byActor.get(row.speaker);
-      if (!seen) byActor.set(row.speaker, seen = new Map());
-      for (const [id, val] of Object.entries(row.changes)) seen.set(id, val);
-    }
-    for (const [id, text] of pending) {
-      if (id === "time" || id === "scene/current" || id.startsWith("sheet/rule/")) continue;
-      const seenBy = [...byActor.entries()].filter(([, m]) => m.get(id) != null).map(([who]) => who);
-      if (seenBy.length > 0) {
-        known.set(id, { text, ids: seenBy });
-        await ctx.state.put("witnesses", id, { text, ids: seenBy });
+  if (!(await ctx.state.get("witnessed"))) {
+    await ctx.state.set("witnessed", true);
+    if (known.size === 0 && allTold.length > 0) {
+      const byActor = new Map<string, Map<string, string | null>>();
+      for (const row of allTold) {
+        if (isNarrator(row)) continue;
+        let seen = byActor.get(row.speaker);
+        if (!seen) byActor.set(row.speaker, seen = new Map());
+        for (const [id, val] of Object.entries(row.changes)) seen.set(id, val);
+      }
+      for (const [id, text] of pending) {
+        if (id === "time" || id === "scene/current" || id.startsWith("sheet/rule/")) continue;
+        const seenBy = [...byActor.entries()].filter(([, m]) => m.get(id) === text).map(([who]) => who);
+        if (seenBy.length > 0) {
+          known.set(id, { text, ids: seenBy });
+          await ctx.state.put("witnesses", id, { text, ids: seenBy });
+        }
       }
     }
   }
@@ -444,9 +448,9 @@ const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, a
     await ctx.state.append("talk", { kind, speaker, message: { role: "assistant", text: line } });
     if (Object.keys(changes).length) await ctx.state.append("told", { kind, speaker, changes });
     await appendLog(kind, speaker, line);
-    return line;
+    return { line, raw: text };
   }
-  if (eligible.length === 0) return finishPassage(ctx, { before, news, story: await speak() });
+  if (eligible.length === 0) return finishPassage(ctx, { before, news, story: (await speak()).line });
 
   const lastSpeaker = await ctx.state.get("lastSpeaker");
   const cursor = await ctx.state.get("cursor");
@@ -455,18 +459,20 @@ const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, a
       ? await pickSmartSpeakers(ctx, eligible, news, before, ctx.settings.maxSpeakers, lastSpeaker, cursor)
       : pickSpeakers(eligible, news, ctx.settings.maxSpeakers, ctx.settings.strategy, lastSpeaker, cursor);
   const lines: string[] = [];
+  const spokenTexts: string[] = [];
   let lastSpoke: string | null = null;
   for (const actor of picked) {
     if (ctx.signal.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
-    let line: string;
+    let spoken: { line: string; raw: string };
     try {
-      line = await speak(actor);
+      spoken = await speak(actor);
     } catch (error) {
       if (ctx.signal.aborted) throw error;
       continue;
     }
-    lines.push(line);
-    await witnesses?.hear([news, ...lines].join("\n"));
+    lines.push(spoken.line);
+    spokenTexts.push(stripSpeaker(actor.name, spoken.raw));
+    await witnesses?.hear([news, ...spokenTexts].join("\n"));
     heard[actor.id] = log.length;
     lastSpoke = actor.id;
   }
@@ -476,5 +482,14 @@ const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, a
   await ctx.state.set("heard", heard);
   await ctx.state.set("lastSpeaker", lastSpoke);
   await ctx.state.set("cursor", nextCursor);
-  return finishPassage(ctx, { before, news, story: lines.join("\n\n") });
+  await finishPassage(ctx, { before, news, story: lines.join("\n\n") });
+  if (present && (await ctx.use.scenes[0]?.current(null))?.place === place) {
+    const known = new Map(Object.entries(await ctx.state.get("witnesses")));
+    for (const p of ctx.use.plots) {
+      if (typeof p.facts !== "function") continue;
+      for (const [id, text] of Object.entries((await p.facts(null)) ?? {}))
+        if (known.get(id)?.text !== text) await ctx.state.put("witnesses", id, { text, ids: present });
+    }
+  }
+  return null;
 });

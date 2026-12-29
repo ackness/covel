@@ -170,7 +170,7 @@
   "perm_slot_combat": "战斗（combat）",
   "perm_risk_slot_main": "声明了 main 槽位，可替换世界的叙述者插件。",
   "perm_risk_slot_combat": "声明了 combat 槽位，可替换世界的战斗系统插件。",
-  "perm_changed_warning": "自上次授权以来，代码、文本或请求的契约已发生变化。再次允许前请仔细核对。",
+  "perm_changed_warning": "自上次授权以来，代码、文本、槽位或请求的契约已发生变化。再次允许前请仔细核对。",
   "perm_changed_retry": "磁盘上的文件或权限声明已变化，请核对更新后的信息再重试。",
   "perm_confirm_changed": "确认允许这个变更后的版本？",
   "perm_grant": "授予许可",

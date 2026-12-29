@@ -170,7 +170,7 @@
   "perm_slot_combat": "Combat",
   "perm_risk_slot_main": "Declares the main slot and can replace the world's narrator.",
   "perm_risk_slot_combat": "Declares the combat slot and can replace the world's combat system.",
-  "perm_changed_warning": "Code, texts, or requested contracts changed since last consent. Review before allowing again.",
+  "perm_changed_warning": "Code, texts, slot, or requested contracts changed since last consent. Review before allowing again.",
   "perm_changed_retry": "Files or requested permissions changed on disk. Review the updated details and try again.",
   "perm_confirm_changed": "Allow this changed version?",
   "perm_grant": "Grant consent",

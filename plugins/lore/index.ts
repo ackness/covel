@@ -139,7 +139,7 @@ async function passageMatches(ctx: C, rawPassage: string) {
     [e.name, ...e.keys].some((w) => hasWord(w, e.caseSensitive)) &&
     (!e.secondaryKeys?.length || e.secondaryKeys.some((w) => hasWord(w, e.caseSensitive)));
   const active = ({ hidden, always, id }: z.output<typeof entrySchema>) => (!hidden && (always || met.has(id))) || unlocked.has(id);
-  return { met, found, active, inScene, triggers };
+  return { met, active, inScene, triggers };
 }
 
 /** Introduces lore as it comes up and keeps a player-safe almanac of discovered people, places, items and legends. */

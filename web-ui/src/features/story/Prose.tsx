@@ -284,7 +284,7 @@ function ChoiceList({
             loadingLabel={loadingLabel}
             failedLabel={failedLabel}
             className="h-20 w-full rounded-sm object-cover"
-            fallback={<span className="flex h-20 w-full items-center justify-center rounded-sm border border-dashed border-border text-xs text-muted-foreground">{loadingLabel}</span>}
+            fallback={(failed) => <span className="flex h-20 w-full items-center justify-center rounded-sm border border-dashed border-border text-xs text-muted-foreground">{failed ? failedLabel : loadingLabel}</span>}
           />
         ) : null}
         <span>

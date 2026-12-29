@@ -170,7 +170,7 @@
   "perm_slot_combat": "戦闘 (combat)",
   "perm_risk_slot_main": "main スロットを宣言しており、世界の語り手プラグインを置き換えられます。",
   "perm_risk_slot_combat": "combat スロットを宣言しており、世界の戦闘システムを置き換えられます。",
-  "perm_changed_warning": "前回の同意以降にコード・テキスト・要求コントラクトが変更されました。再許可の前に確認してください。",
+  "perm_changed_warning": "前回の同意以降にコード・テキスト・スロット・要求コントラクトが変更されました。再許可の前に確認してください。",
   "perm_changed_retry": "ファイルまたは要求権限が変更されました。更新内容を確認してからやり直してください。",
   "perm_confirm_changed": "この変更後のバージョンを許可しますか？",
   "perm_grant": "許可する",
