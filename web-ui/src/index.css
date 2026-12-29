@@ -248,6 +248,27 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
 }
 
 @layer components {
+  [data-slot="choice-map"]:not([data-crowded]) {
+    padding: 3rem 4rem;
+    & > div { height: 11rem; }
+    & [data-slot="choice-node"] {
+      position: absolute;
+      left: var(--node-x);
+      top: var(--node-y);
+      translate: -50% -50%;
+    }
+  }
+  [data-slot="choice-map"][data-crowded] {
+    padding: 0.5rem;
+    & > div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+    & > div > svg { display: none; }
+  }
+  [data-slot="choice-node"][aria-current] {
+    border-radius: var(--radius);
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
   .covel-shell {
     background: var(--page-bg);
   }

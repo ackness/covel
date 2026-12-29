@@ -806,6 +806,24 @@ test("scene views, sound blocks, and sound-only focus vs real focus choices", as
   ]);
 });
 
+test("choice layouts can only reference existing options and nodes", () => {
+  const option = { label: "Go", call: "main@1/respond", input: { text: "go" } };
+  const choices = { type: "choices", options: [option] };
+  const node = { x: 0, y: 100, label: "Dock", option: 0 };
+  const spatial = { kind: "spatial", nodes: [node, { x: 50, y: 50, label: "Here", current: true }] };
+  for (const layout of [{ kind: "grid" }, { kind: "grid", columns: 4 }, { kind: "hand" }, { ...spatial, edges: [[0, 1]] }]) {
+    assert.ok(blockSchema.safeParse({ ...choices, layout }).success);
+  }
+  for (const layout of [
+    { kind: "grid", columns: 1 }, { kind: "grid", columns: 5 }, { kind: "hand", call: option.call },
+    { ...spatial, nodes: [] }, { ...spatial, nodes: Array(41).fill(node) },
+    ...[{ x: -1 }, { y: 101 }, { option: -1 }, { option: 1 }, { input: null }, { call: option.call }]
+      .map((patch) => ({ ...spatial, nodes: [{ ...node, ...patch }] })),
+    ...[[[0, 0]], [[0, 2]], [[2, 0]], [[-1, 0]], Array(81).fill([0, 1])].map((edges) => ({ ...spatial, edges })),
+  ]) assert.equal(blockSchema.safeParse({ ...choices, layout }).success, false, JSON.stringify(layout));
+  assert.equal(blockSchema.safeParse({ ...choices, options: [{ ...option, image: "" }] }).success, false);
+});
+
 test("form blocks and card.media enforce validation, view-only/non-kernel, safe URLs, i18n, and tamper-proof restore", async () => {
   const baseForm = { type: "form", submit: "Go", call: "a@1/run", fields: [{ kind: "text", name: "q", label: "Q" }] };
   assert.equal(blockSchema.safeParse(baseForm).success, true);
@@ -833,12 +851,23 @@ test("form blocks and card.media enforce validation, view-only/non-kernel, safe 
     "file:///etc/passwd", "//evil.example/a", "http:relative", "https://", " https://example.com",
   ]) assert.equal(blockSchema.safeParse({ type: "card", title: "Bad", media: { kind: "web", src: badSrc } }).success, false, badSrc);
 
-  // ctx.show() rejects form; view@1 rejects form calling kernel@1/*.
+  const choices = {
+    type: "choices" as const,
+    options: [{ label: { key: "sub" }, description: { key: "n_note" }, image: "w/pic.webp", call: "main@1/respond", input: { text: "x" } }],
+    layout: { kind: "spatial" as const, nodes: [{ x: 20, y: 80, label: { key: "t" }, option: 0 }] },
+  };
+  // Interactive blocks belong only in views.
   const badShow = definePlugin({ id: "test.badformshow" }).provide(main, {
-    ...idle, async respond(_, ctx) { await ctx.show({ type: "form", submit: "Go", call: "a@1/run", fields: [{ kind: "text", name: "q", label: "Q" }] }); return null; },
+    ...idle, async respond({ text }, ctx) {
+      await ctx.show(text === "choices" ? choices : { type: "form", submit: "Go", call: "a@1/run", fields: [{ kind: "text", name: "q", label: "Q" }] });
+      return null;
+    },
   });
-  const rShow = await (await newGame([badShow])).game.call("main@1/respond", { text: "hi" });
-  assert.equal(!rShow.ok && rShow.error.code, "invalid_input");
+  const { game } = await newGame([badShow]);
+  for (const text of ["form", "choices"]) {
+    const rShow = await game.call("main@1/respond", { text });
+    assert.equal(!rShow.ok && rShow.error.code, "invalid_input");
+  }
 
   const badView = definePlugin({ id: "test.badformview" }).provide(main, { ...idle, respond: async () => null }).provide(view, {
     show: async () => [{ place: "panel" as const, block: { type: "form" as const, submit: "Hack", call: "kernel@1/change", fields: [{ kind: "text" as const, name: "q", label: "Q" }] } }],
@@ -873,6 +902,7 @@ test("form blocks and card.media enforce validation, view-only/non-kernel, safe 
             ],
           },
         },
+        { place: "focus" as const, block: choices },
         { place: "ideas" as const, block: { type: "choices" as const, options: [{ label: "Idea", call: "main@1/respond", input: { text: "x" } }] } },
       ],
     });
@@ -902,9 +932,19 @@ test("form blocks and card.media enforce validation, view-only/non-kernel, safe 
   assert.deepEqual(g.render(shown, "zh"), { type: "card", title: "\u5e7f\u64ad", rows: [], media: { kind: "web", src: "https://example.com/guide", title: "\u6e2f\u53e3\u6307\u5357", alt: "\u5916\u90e8\u6d77\u56fe" } });
 
   const baseSteps = await k.save("b1");
+  const restored = await k.restore("copy", baseSteps);
+  const restoredView = (await restored.views())[1]!;
+  assert.deepEqual(restoredView.block, choices);
+  for (const words of ["en", "zh"] as const) {
+    const { sub, n_note, t } = texts["test.blocks"][words];
+    assert.deepEqual(restored.render(restoredView, words), {
+      type: "choices", options: [{ ...choices.options[0], label: sub, description: n_note }],
+      layout: { kind: "spatial", nodes: [{ ...choices.layout.nodes[0], label: t }] },
+    });
+  }
   for (const forbidden of [
     { type: "form" as const, submit: "Go", call: "main@1/respond", input: {}, inline: false, fields: [{ kind: "text" as const, name: "q", label: "Q", value: "" }] },
-    { type: "choices" as const, options: [{ label: "Pick", call: "main@1/respond", input: { text: "x" } }] },
+    choices,
   ]) {
     const tampered = structuredClone(baseSteps);
     tampered[0]!.shows.push({ plugin: blocksPlugin.id, block: forbidden });

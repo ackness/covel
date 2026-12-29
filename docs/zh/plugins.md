@@ -70,6 +70,9 @@ export default definePlugin({
 
 `view@1/show` 返回落在 **5 个区域**（`status`、`panel`、`focus`、`ideas`、`scene`）的 **5 种原语**（`text`、`card`、`choices`、`form`、`sound`）。
 
+- **`choices.layout`** 可以指定网格（`{ kind: "grid", columns: 3 }`，2 至 4 列）、可横向滚动的手牌（`{ kind: "hand" }`）或地图（`{ kind: "spatial", nodes, edges? }`）。地图包含 1 至 40 个节点，每个节点都要提供百分比坐标 `x`、`y` 和可本地化的 `label`，还可用 `current` 标记当前位置，用 `option` 指向从 0 开始的选项索引。`edges` 最多 80 条，每条用两个不同的节点索引表示。未绑定节点的选项仍显示在地图下方。
+- 把所有操作按快捷键顺序放在 `options` 中。网格和手牌可以额外显示可本地化的 `description` 和 `image`（如 `world/cover.webp` 或已保存的资源 ID）。即使去掉布局、描述和图片，玩家也应能根据 `label` 用普通按钮完成所有操作。
+
 - **`card.media`**：除 `card.image` 外，卡片还支持 `media: { kind: "image" | "audio" | "video" | "web", src, alt?, title? }`。`kind: "web"` 强制要求 `http(s):` URL（拒绝 `javascript:` / `data:`）；派生存档时会自动克隆并重写非网页资产 ID。网页端通过 `<MediaView />` 通用渲染。
 - **`type: "form"`**：无需任何插件专属前端代码即可渲染一次性交互表单（购点分配、数值调整、批量交易、筛选等）：
 

@@ -552,7 +552,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         }
         return;
       }
-      const target = focusRef.current?.querySelectorAll<HTMLButtonElement>(".choices button")[index];
+      // Spatial nodes and their fallback row need not follow option order.
+      const target = focusRef.current?.querySelector<HTMLButtonElement>(`[data-choice-number="${event.key}"]`);
       if (target && !target.disabled) {
         event.preventDefault();
         target.click();
@@ -639,6 +640,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     ? (studioMeta?.title ?? t("studio_title"))
     : (activeWorld?.title || gameMeta?.title || gameId);
 
+  let nextChoice = 1;
   const promptArea = !snap.editing && prompts.length > 0 ? (
     <div ref={focusRef} data-slot={needsChoice ? "focus-area" : "ideas-bar"} className={cn(
       "focus min-h-0 scroll-py-1 space-y-2.5 overflow-y-auto overscroll-contain",
@@ -651,9 +653,15 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
           <span>{t(isStudio ? "studio_ideas_intro" : hasIdeaForm ? "ideas_form_intro" : "ideas_intro")}</span>
         </p>
       ) : null}
-      {prompts.map((item, i) => (
-        <BlockView key={promptKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={!canSubmit} showKeyCaps={needsChoice} pendingChoiceKey={pendingChoiceKey} onChoose={needsChoice ? handleFocusChoose : handleChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
-      ))}
+      {prompts.map(({ block, plugin }, i) => {
+        const firstChoice = nextChoice;
+        if (block.type === "choices") nextChoice += block.options.length;
+        return (
+          <BlockView key={promptKeys[i]!} block={block} plugin={plugin} trends={snap.trends} disabled={!canSubmit}
+            firstChoice={firstChoice} showKeyCaps={needsChoice} pendingChoiceKey={pendingChoiceKey}
+            onChoose={needsChoice ? handleFocusChoose : handleChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
+        );
+      })}
     </div>
   ) : null;
 

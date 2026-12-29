@@ -22,7 +22,32 @@ const safeKey = z.string().min(1).refine(safeProp, "unsafe key");
 const safeWebUrl = (src: string) => /^https?:\/\/(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:]+\])(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i.test(src);
 const safeRecord = z.custom<Record<string, Json>>((v) => Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every(safeProp)), "unsafe key").pipe(z.record(safeKey, json));
 const optionOf = <T extends z.ZodType>(text: T) =>
-  z.object({ label: text, call: z.string(), input: json, repeat: z.boolean().optional() });
+  z.object({
+    label: text, call: z.string(), input: json, repeat: z.boolean().optional(),
+    description: text.optional(), image: z.string().min(1).optional(),
+  });
+const coordinate = z.number().min(0).max(100);
+const index = z.int().min(0);
+const choicesOf = <T extends z.ZodType>(text: T) =>
+  z.object({
+    type: z.literal("choices"), options: z.array(optionOf(text)).max(100),
+    layout: z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("grid"), columns: z.int().min(2).max(4).optional() }),
+      z.strictObject({ kind: z.literal("hand") }),
+      z.strictObject({
+        kind: z.literal("spatial"),
+        nodes: z.array(z.strictObject({
+          x: coordinate, y: coordinate, label: text, current: z.boolean().optional(), option: index.optional(),
+        })).min(1).max(40),
+        edges: z.array(z.tuple([index, index])).max(80).optional(),
+      }),
+    ]).optional(),
+  }).refine(({ layout, options }) => {
+    if (layout?.kind !== "spatial") return true;
+    const { nodes, edges } = layout;
+    return nodes.every(({ option }) => option === undefined || option < options.length)
+      && (!edges || edges.every(([a, b]) => a !== b && a < nodes.length && b < nodes.length));
+  }, "invalid spatial choice reference");
 const formFieldOf = <T extends z.ZodType>(text: T) =>
   z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("number"), name: safeKey, label: text, value: z.int(), min: z.int(), max: z.int(), step: z.int().min(1).default(1), base: z.int().optional(), display: z.enum(["score", "value", "range"]).optional(), note: text.optional() }).refine((f) => f.min <= f.max, "min must not exceed max"),
@@ -43,7 +68,7 @@ const blockOf = <T extends z.ZodType>(text: T) =>
       /** `share` is how full something is, from 0 to 1; a client may draw a bar. */
       rows: z.array(z.object({ name: text, value: text, share: z.number().min(0).max(1).optional() })).max(100).default([]),
     }),
-    z.object({ type: z.literal("choices"), options: z.array(optionOf(text)).max(100) }),
+    choicesOf(text),
     z.object({
       type: z.literal("form"), title: text.optional(), submit: text, call: z.string(),
       input: safeRecord.default({}), nest: safeKey.optional(), inline: z.boolean().default(false),
@@ -80,8 +105,18 @@ export function renderBlock(block: Block, words: (text: Text) => string): Readab
         rows: card.rows.map((row) => ({ ...row, name: words(row.name), value: words(row.value) })),
       };
     }
-    case "choices":
-      return { ...block, options: block.options.map((option) => ({ ...option, label: words(option.label) })) };
+    case "choices": {
+      const { layout, options } = block;
+      const readable = layout?.kind === "spatial"
+        ? { ...layout, nodes: layout.nodes.map((node) => ({ ...node, label: words(node.label) })) }
+        : layout;
+      return {
+        type: "choices", ...(readable && { layout: readable }),
+        options: options.map(({ description, ...option }) => ({
+          ...option, label: words(option.label), ...(description !== undefined && { description: words(description) }),
+        })),
+      };
+    }
     case "form": {
       const { title, fields, ...form } = block;
       return {

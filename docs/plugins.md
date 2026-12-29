@@ -70,6 +70,9 @@ Key design rules:
 
 `view@1/show` returns `{ place, block }` entries across **5 places** (`status`, `panel`, `focus`, `ideas`, `scene`) and **5 block primitives** (`text`, `card`, `choices`, `form`, `sound`).
 
+- **`choices.layout`** can request a grid (`{ kind: "grid", columns: 3 }`, 2–4 columns), a scrollable hand (`{ kind: "hand" }`), or a map (`{ kind: "spatial", nodes, edges? }`). Each of the 1–40 nodes has percentage coordinates `x` and `y`, a localized `label`, optional `current` and optional zero-based `option` index. Each of up to 80 edges joins two distinct node indices. Unmapped options stay available below the map.
+- Put every action in `options` in shortcut order. Keep the `label` meaningful on its own. The grid and hand can add a localized `description` and an `image` such as `world/cover.webp` or a stored asset ID. Plain buttons must work without any of these hints.
+
 - **`card.media`**: beyond `card.image`, a card accepts `media: { kind: "image" | "audio" | "video" | "web", src, alt?, title? }`. For `kind: "web"`, the kernel enforces `http(s):` URLs (rejecting `javascript:` / `data:`). For asset IDs, forking a save clones and rewrites `card.media.src` automatically. Web clients render generically via `<MediaView />`.
 - **`type: "form"`**: renders one-shot interactive controls (point buy, value edits, bulk trades, filters) with **zero per-plugin frontend code**:
 
