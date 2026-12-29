@@ -156,6 +156,8 @@ test("security & atomicity: code/traversal/built-in/symlink refusals, static ass
   await assert.rejects(saveWorldPackData(packsDir, "mistport", valid, { mode: "create" }), { code: "not_allowed" });
   await assert.rejects(saveWorldPackData(packsDir, "MISTPORT", valid, { mode: "create" }), { code: "not_allowed" });
   await assert.rejects(saveWorldPackData(packsDir, "code-pack", { ...valid, files: { ...valid.files, "hack.js": "1" } }, { mode: "create" }), /ZodError|Only pure-data/);
+  const duels = [...valid.manifest.plugins, "official.combat", "official.combat-dnd"];
+  await assert.rejects(saveWorldPackData(packsDir, "two-duels", { ...valid, manifest: { ...valid.manifest, plugins: duels } }, { mode: "create" }), /one combat/);
 
   await mkdir(join(packsDir, "rogue"), { recursive: true });
   await writeFile(join(packsDir, "rogue", "plugin.json"), JSON.stringify({ id: "ann.rogue", title: { en: "R" }, summary: { en: "R" } }));

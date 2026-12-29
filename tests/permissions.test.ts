@@ -86,6 +86,28 @@ test("static permissions inspection, TOCTOU guards, CLI trust interop, revoke, a
   assert.throws(() => grantPermission(packs, games, { id, digest: dig, uses: ["facts@1", "model@1"] }), { code: "invalid_input" });
 });
 
+test("slot edits require fresh consent and a matching provided contract", async (t) => {
+  const { packsDir, packDir, id, games } = await makeExternalPack(t, { uses: [] });
+  const packs = findPacks({ packs: packsDir }), digest = snapshot(packDir).digest;
+  const grant = { id, digest, uses: [] };
+  grantPermission(packs, games, grant);
+  assert.equal(trustFile(games).trusted[id], digest + ":");
+  const path = join(packDir, "plugin.json"), manifest = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...manifest, slot: "combat" }));
+  assert.equal(inspectPermissions(packs, games, "en")[0]!.status, "changed");
+  assert.throws(() => grantPermission(packs, games, grant), { code: "conflict" });
+  const edited = findPacks({ packs: packsDir });
+  await loadPlugins(edited, games);
+  assert.match(edited.plugins.get(id)!.problem!, /not trusted/);
+  assert.throws(() => grantPermission(edited, games, { ...grant, slot: "main" }), { code: "conflict" });
+  grantPermission(edited, games, { ...grant, slot: "combat" });
+  assert.equal(trustFile(games).trusted[id], consent(digest, [], "combat"));
+  await loadPlugins(edited, games);
+  assert.match(edited.plugins.get(id)!.problem!, /slot/);
+  await writeFile(path, JSON.stringify({ ...manifest, slot: "other" }));
+  assert.match(findPacks({ packs: packsDir }).errors.get(packDir)!, /slot/);
+});
+
 test("web permissions API: auth, CSRF, TOCTOU 409, live SSE close on revoke, stalled call kill, :memory: 403, and path-free errors", async (t) => {
   const { clean, root, packsDir, packDir, id, marker, games } = await makeExternalPack(t);
   const prog = await createProgram({ packs: packsDir, games });
