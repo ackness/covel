@@ -67,6 +67,7 @@ export type StudioHost = {
   listFiles(meta: StudioMeta, patches: readonly StudioPatch[]): StudioFileEntry[];
   readFile(meta: StudioMeta, patches: readonly StudioPatch[], path: string, startLine?: number, endLine?: number): string;
   readFileRaw(meta: StudioMeta, patches: readonly StudioPatch[], path: string): string;
+  hasBook(meta: StudioMeta): boolean;
   readBook(meta: StudioMeta, chapter?: number): StudioBookInfo | null;
   availableThemes(language: string): StudioThemeOption[];
   validateEdit(meta: StudioMeta, patches: readonly StudioPatch[], changes: readonly StudioPatch[]): string | null;

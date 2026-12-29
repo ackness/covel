@@ -746,7 +746,7 @@ export class GameSession {
     }
     if (res.ok) {
       if (res.seen > this.snap.seen) this.emit({ waitingFor: res.seen });
-      return { ok: true, value: res.value };
+      return { ok: true, value: res.value, seen: res.seen };
     }
     const err = res.error ?? { code: "unavailable", message: "" };
     return { ok: false, code: err.code, message: err.message || this.host.t(err.code) };

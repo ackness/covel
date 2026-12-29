@@ -83,6 +83,7 @@ const newGame = z.object({
   gameplay: z.string().trim().min(1).optional(), main: z.string().trim().min(1).optional(), plugins: z.array(z.string().trim().min(1)).min(1).max(64).optional(),
 });
 const AUTHOR_BODY_BYTES = 512_000;
+const STUDIO_CALL_BODY_BYTES = 1_500_000;
 const authorCreateReq = z.strictObject({
   prompt: z.string().trim().max(8000).default(""),
   book: bookSourceSchema.optional(),
@@ -944,7 +945,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           return follow(game, language, response, packs, true);
         }
         if (action === "call") {
-          const { name: method, input, request: requestId, seen } = await body(request, playerCall);
+          const { name: method, input, request: requestId, seen } = await body(request, playerCall, STUDIO_CALL_BODY_BYTES, "pack_too_large");
           const game = await mgr.openSession(sid);
           return sendJson(response, await callPlayer(game, method, input as Json, requestId, seen));
         }

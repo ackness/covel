@@ -1,6 +1,6 @@
 import type { Json } from "#kernel";
 import { ChevronDown, ExternalLink, Minimize2, RefreshCw, RotateCcw } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { DebugReportView, ViewBlock, WorldInfo } from "@/api/client.ts";
 import { Button, IconButton } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
@@ -14,7 +14,7 @@ import { useApp, type GameCallResult } from "@/state/app.tsx";
 import { FloatingPanel } from "./FloatingPanel.tsx";
 import { RelationsGraph, type RelationsGraphData } from "./RelationsGraph.tsx";
 import { StudioThemePreview } from "./StudioThemePreview.tsx";
-import { StudioWorldWorkbench } from "./StudioWorldWorkbench.tsx";
+import { StudioWorldWorkbench, type WorldWorkbenchDraft } from "./StudioWorldWorkbench.tsx";
 
 const PANEL_WIDTH_KEY = "panelWidth";
 const MIN_PANEL_WIDTH = 240;
@@ -43,6 +43,7 @@ function readStoredPanelWidth(): number | null {
 export type SidePanelProps = {
   world: WorldInfo | undefined;
   studioKind?: "world" | "theme" | "plugin";
+  workbenchDraftRef?: RefObject<WorldWorkbenchDraft | null>;
   relationsPlugin?: string;
   encodedId: string;
   seen: number;
@@ -181,6 +182,7 @@ function SessionUsageCard({ encodedId, seen, onOpenSettings }: { encodedId: stri
 export function SidePanel({
   world,
   studioKind,
+  workbenchDraftRef,
   relationsPlugin,
   encodedId,
   seen,
@@ -454,7 +456,7 @@ export function SidePanel({
           ) : null
         ) : null}
         {id === "official.studio" && studioKind === "world" ? (
-          <StudioWorldWorkbench key={encodedId} encodedId={encodedId} seen={seen} busy={busy} onChoose={onChoose} callDirect={callDirect} />
+          <StudioWorldWorkbench key={encodedId} encodedId={encodedId} seen={seen} busy={busy} draftRef={workbenchDraftRef} onChoose={onChoose} callDirect={callDirect} />
         ) : null}
         {items.map((item, idx) => renderBlock(item, keys[idx]!))}
         {id === "official.studio" && studioKind === "theme" ? (

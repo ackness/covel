@@ -8,7 +8,7 @@ import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { loadPlugins } from "./plugins.ts";
 import { checkTexts } from "./texts.ts";
-import { imageName, missing, packFile, problem, required, type Packs } from "./packs.ts";
+import { imageName, missing, packFile, problem, required, validateThemeSettings, type Packs } from "./packs.ts";
 import { formPayload, loadWorld, solveForm, type ReadableForm } from "./program.ts";
 
 /** What must not differ between translations: everything but the words. */
@@ -178,6 +178,10 @@ export async function checkPack(packs: Packs, folder: string, gamesFile?: string
     for (const tag of Object.keys({ ...w.title, ...w.summary })) languages.add(tag);
     collect(w.settings);
     if (w.theme) required(packs.themes, w.theme);
+    if (w.themeSettings) {
+      const theme = packs.themes.get(w.theme ?? (w.extends ? packs.worlds.get(w.extends)?.theme : undefined) ?? "default");
+      if (theme) problems.push(...validateThemeSettings(theme.settings, w.themeSettings).errors);
+    }
     const error = missing(packs, w.plugins);
     if (error) problems.push(error);
   }

@@ -21,7 +21,8 @@ import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableW
 import { bookSourceSchema } from "../plugins/world-author/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
-import { studioPlugin, type StudioHost } from "../plugins/studio/index.ts";
+import type { StudioHost } from "#contracts/studio";
+import { studioPlugin } from "../plugins/studio/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { follow } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
@@ -140,6 +141,11 @@ test("book import parses front matter, skips fenced headings and limits UTF-8 pr
   assert.deepEqual(enNovel.chapters.map((c) => c.title), ["Chapter One"]);
   const proseAfterH1 = parseBook(Buffer.from("# Dawn\nA brass bell rings.\n## Dusk\nLanterns dim."), "dawn.md");
   assert.deepEqual(proseAfterH1.chapters.map((c) => c.title), ["Dawn", "Dusk"]);
+  const csharpBook = parseBook(Buffer.from("# C#\n\n## Ch 1\nSharp code.\n"), "cs.md");
+  assert.equal(csharpBook.title, "C#");
+  const bareHash = parseBook(Buffer.from("#\nNormal prose line.\n## Ch 1\nBody.\n"), "bare.md");
+  assert.equal(bareHash.title, "bare");
+  assert.match(bareHash.chapters[0]!.excerpt, /Normal prose line\./);
   for (const maxChapters of [0, 1.5, 61]) assert.throws(() => parseBook(raw, "long.txt", { maxChapters }), { code: "invalid_input" });
   assert.throws(() => parseBook(Buffer.from([0xff]), "bad.txt"), { code: "invalid_input" });
   assert.throws(() => parseBook(Buffer.alloc(20 * 1024 * 1024 + 1), "large.md"), { code: "pack_too_large" });
@@ -263,10 +269,34 @@ test("create --book integrates book sources with WorldAuthor, native openings, g
   const rawManifest = JSON.parse((rawManifestRes.value as { content: string }).content) as Record<string, Json>;
   assert.equal((await sGame.call("studio@1/patchFiles", { changes: [{ path: "evil.ts", content: "export default 1;" }] })).ok, false);
   assert.equal((await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: "{ bad json" }] })).ok, false);
+  assert.equal((await sGame.call("studio@1/patchFiles", { changes: [{ path: "book.md", content: "Sneak book" }] })).ok, false);
+  assert.equal((await sGame.call("studio@1/patchFiles", { changes: [{ path: "BOOK.md", content: null }] })).ok, false);
   const patchedManifest = { ...rawManifest, theme: "lantern-chronicle", themeSettings: { lanternGlow: 24 } };
   const patchRes = await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: `${JSON.stringify(patchedManifest, null, 2)}\n` }] });
   assert.ok(patchRes.ok);
   assert.deepEqual(patchRes.value, { ok: true, problems: [] });
+  // Custom user theme in packsDir works across preview/check/playtest, and invalid themeSettings are rejected before save.
+  const customThemeDir = join(packsDir, "paper-review");
+  await import("node:fs/promises").then(async (fsp) => {
+    await fsp.mkdir(customThemeDir, { recursive: true });
+    await fsp.writeFile(join(customThemeDir, "theme.json"), JSON.stringify({
+      title: { en: "Paper Review" }, modes: ["dark", "light"],
+      settings: { grain: { type: "enum", label: { en: "Grain" }, options: ["fine", "coarse"], default: "fine", attr: "data-theme-grain" } },
+    }));
+    await fsp.writeFile(join(customThemeDir, "theme.css"), ":root { --accent: #b45309; }\n");
+  });
+  const goodCustom = await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: `${JSON.stringify({ ...rawManifest, theme: "paper-review", themeSettings: { grain: "coarse" } }, null, 2)}\n` }] });
+  assert.ok(goodCustom.ok);
+  assert.deepEqual(goodCustom.value, { ok: true, problems: [] });
+  const goodPlaytest = await sGame.call("studio@1/playtest", {});
+  assert.ok(goodPlaytest.ok && (goodPlaytest.value as { ok: boolean }).ok);
+  const badCustom = await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: `${JSON.stringify({ ...rawManifest, theme: "paper-review", themeSettings: { grain: "bogus" } }, null, 2)}\n` }] });
+  assert.ok(badCustom.ok && !(badCustom.value as { ok: boolean }).ok);
+  await assert.rejects(studioMgr.saveSession(sess.id, { language: "en" }), { code: "invalid_input" });
+  assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
+  assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
+  assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
+
   const worldPreviewHtml = await studioMgr.renderThemePreview(sess.id, { nonce: "n-world", theme: "lantern-chronicle", mode: "light", settings: { lanternGlow: 24 }, language: "en" });
   assert.match(worldPreviewHtml, /data-mode="light"/);
   assert.match(worldPreviewHtml, /--theme-glow: 24%/);
@@ -278,6 +308,18 @@ test("create --book integrates book sources with WorldAuthor, native openings, g
   const afterUndo = await sGame.call("studio@1/status", null);
   assert.ok(afterUndo.ok);
   assert.equal((afterUndo.value as { worldTheme?: string }).worldTheme, undefined);
+
+  // Offline demo Studio session cloning a world in another language (ru cloning en/zh mistport) appends cleanly without File not found.
+  const ruClone = await studioMgr.createSession({ kind: "world", mode: "clone", sourceSlug: "mistport", language: "ru", slug: "mistport-ru-demo" });
+  const ruGame = await studioMgr.openSession(ruClone.id);
+  await ruGame.resume();
+  const demoMgr = await createStudioManager({ packsDir, gamesPath: ":memory:" });
+  clean.add(() => demoMgr.close());
+  const demoClone = await demoMgr.createSession({ kind: "world", mode: "clone", sourceSlug: "mistport", language: "ru", slug: "mistport-ru-offline" });
+  const demoGame = await demoMgr.openSession(demoClone.id);
+  await demoGame.resume();
+  assert.equal((await demoGame.call("main@1/respond", { text: "Add winter harbor notes" })).ok, true);
+  await studioMgr.removeSession(ruClone.id);
 
   assert.equal((await sGame.call("main@1/respond", { text: "Check chapter 2" })).ok, true);
   const firstBatch = JSON.parse(guideResults[0]!.replace("[Tool results]\n", "")) as { result: string }[];
@@ -687,10 +729,15 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   const tSave = await web.post(`/studio/${encodeURIComponent(tCreate.body.id)}/save?language=en`, {}, auth);
   assert.equal(tSave.status === 200 && tSave.body.id === "harbor-ink" && tSave.body.kind === "theme", true);
   assert.equal(existsSync(join(packsDir, "harbor-ink", "theme.css")), true);
-  // Consecutive blank creations reserve distinct slugs across unsaved drafts; backup survives double-rename failure; invalid remove fails safely.
+  // Consecutive blank creations reserve distinct slugs across unsaved drafts; Studio /call supports >100 KB edits with bounded 413 limit.
   const b1 = await web.post("/studio?language=en", { kind: "theme", mode: "blank", language: "en" }, auth);
   const b2 = await web.post("/studio?language=en", { kind: "theme", mode: "blank", language: "en" }, auth);
   assert.notEqual(b1.body.slug, b2.body.slug, "consecutive unsaved blank drafts must allocate distinct target slugs");
+  const bigCss = `:root { --accent: #ffffff; }\n/* ${"a".repeat(120_000)} */\n`;
+  const bigPatch = await web.post(`/studio/${encodeURIComponent(b1.body.id)}/call`, { name: "studio@1/patchFiles", input: { changes: [{ path: "theme.css", content: bigCss }] }, request: "big-1" }, auth);
+  assert.equal(bigPatch.status, 200);
+  const hugePatch = await web.post(`/studio/${encodeURIComponent(b1.body.id)}/call`, { name: "studio@1/patchFiles", input: { changes: [{ path: "theme.css", content: "x".repeat(1_600_000) }] }, request: "big-2" }, auth);
+  assert.equal(hugePatch.status, 413);
   assert.equal((await web.post("/studio/..%2Foutside/remove", null, auth)).status, 404);
   assert.equal((await web.post("/studio/nonexistent-draft/remove", null, auth)).status, 404);
   let renameCount = 0;
@@ -921,6 +968,7 @@ test("Studio SSE follow() keeps views, preview, and seen snapshot-consistent acr
     listFiles: (_meta, patches) => [{ path: "world.json", kind: "text", bytes: 10 }, { path: "world.en.md", kind: "text", bytes: 10 + patches.length }],
     readFile: () => "1: # Harbor\n",
     readFileRaw: () => "# Harbor\n",
+    hasBook: () => false,
     readBook: () => null,
     availableThemes: () => [],
     validateEdit: () => null,
@@ -1055,6 +1103,7 @@ test("Studio cross-turn messages preserve byte-identical prompt prefix and exter
     listFiles: (_meta, patches) => [{ path: "world.json", kind: "text", bytes: 10 }, ...(patches.length ? [{ path: "notes.md", kind: "text" as const, bytes: 20 }] : [])],
     readFile: () => "1: # Harbor\n",
     readFileRaw: () => "# Harbor\n",
+    hasBook: () => false,
     readBook: () => null,
     availableThemes: () => [],
     validateEdit: () => null,

@@ -3,10 +3,8 @@ import { appendOnly, definePlugin, every, fail, main, view, type BlockInput, typ
 import { clipText, MAX_CONTEXT, MAX_INPUT } from "#contracts/agent";
 import { messageChars, model, type Message } from "#contracts/model";
 import { relations } from "#contracts/relations";
-import { studio, studioKindSchema, studioPatchSchema, type StudioFileEntry, type StudioHost, type StudioMeta, type StudioPatch, type StudioPreviewResult } from "#contracts/studio";
+import { studio, studioKindSchema, studioPatchSchema, type StudioHost, type StudioMeta, type StudioPatch, type StudioPreviewResult } from "#contracts/studio";
 import { formatWatchLine, signals, watch, watchIdSchema } from "#contracts/watch";
-
-export type { StudioFileEntry, StudioHost, StudioMeta, StudioPreviewResult };
 
 const MAX_TOOL_ROUNDS = 120;
 const MAX_HISTORY = 40;
@@ -88,9 +86,13 @@ function systemPrompt(ctx: C, meta: StudioMeta, host: StudioHost): string {
 
 function demoFallbackPatch(meta: StudioMeta, patches: readonly StudioPatch[], host: StudioHost, text: string): StudioPatch {
   const safeNote = text.trim().replace(/\*\//g, "* /").replace(/[\r\n]+/g, " ");
-  const path = meta.kind === "theme" ? "theme.css" : meta.kind === "plugin" ? "index.ts" : `world.${meta.language}.md`;
-  const cur = host.readFileRaw(meta, patches, path).trimEnd();
-  const tail = meta.kind === "theme" ? `\n/* studio-note: ${safeNote} */\n` : meta.kind === "plugin" ? `\n// studio-note: ${safeNote}\n` : `\n\n<!-- studio-note -->\n${text.trim()}\n`;
+  const existing = new Set(host.listFiles(meta, patches).filter((f) => f.kind === "text").map((f) => f.path));
+  const preferred = meta.kind === "theme" ? "theme.css" : meta.kind === "plugin" ? "index.ts" : `world.${meta.language}.md`;
+  const path = existing.has(preferred)
+    ? preferred
+    : (meta.kind === "world" ? ([...existing].find((p) => /^world\.[^.]+\.md$/.test(p)) ?? preferred) : preferred);
+  const cur = existing.has(path) ? host.readFileRaw(meta, patches, path).trimEnd() : "";
+  const tail = meta.kind === "theme" ? `\n/* studio-note: ${safeNote} */\n` : meta.kind === "plugin" ? `\n// studio-note: ${safeNote}\n` : `${cur ? "\n\n" : ""}<!-- studio-note -->\n${text.trim()}\n`;
   return { path, content: `${cur}${tail}` };
 }
 
@@ -331,7 +333,7 @@ export function studioPlugin(host: StudioHost) {
           ...(prev.themeSettings ? { themeSettings: prev.themeSettings } : {}),
           ...(prev.worldTheme ? { worldTheme: prev.worldTheme } : {}),
           ...(prev.worldThemeSettings ? { worldThemeSettings: prev.worldThemeSettings } : {}),
-          ...(isWorld ? { availableThemes: host.availableThemes(ctx.language), hasBook: Boolean(host.readBook(meta)) } : {}),
+          ...(isWorld ? { availableThemes: host.availableThemes(ctx.language), hasBook: host.hasBook(meta) } : {}),
         };
       },
       async readFile({ path }, ctx) {
@@ -439,7 +441,7 @@ export function studioPlugin(host: StudioHost) {
         const lastPlaytest = await ctx.state.get("lastPlaytest");
         const lastDryRun = await ctx.state.get("lastDryRun");
         const customIdeas = await ctx.state.get("ideas");
-        const hasBook = meta.kind === "world" && Boolean(host.readBook(meta));
+        const hasBook = host.hasBook(meta);
         const ideas = customIdeas.length > 0 ? customIdeas : defaultIdeas(ctx, meta, problems, preview, hasBook);
 
         const rows: { name: string; value: string }[] = [

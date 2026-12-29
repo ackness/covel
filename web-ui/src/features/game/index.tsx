@@ -18,6 +18,7 @@ import {
 import { Input } from "@/components/ui/input.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
 import { SidePanel } from "@/features/side/index.ts";
+import type { WorldWorkbenchDraft } from "@/features/side/StudioWorldWorkbench.tsx";
 import { StageView } from "@/features/stage/index.ts";
 import { viewBlockKeys } from "@/features/story/FormBlock.tsx";
 import { BlockView, StoryView } from "@/features/story/index.ts";
@@ -56,7 +57,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const studioMeta = useMemo(() => (isStudio ? info?.studioSessions?.find((s) => s.id === gameId) : undefined), [info?.studioSessions, gameId, isStudio]);
   const [studioAction, setStudioAction] = useState<"save" | "reload" | "play" | null>(null);
   const studioOpRef = useRef(0);
-  const [studioSavedBanner, setStudioSavedBanner] = useState<{ kind: "world" | "theme" | "plugin"; id: string; reloadError?: string } | null>(null);
+  const studioWorkbenchDraftRef = useRef<WorldWorkbenchDraft | null>(null);
+  const [studioSavedBanner, setStudioSavedBanner] = useState<{ kind: "world" | "theme" | "plugin"; id: string; savedSeen?: number; reloadError?: string } | null>(null);
   const [ideaUndoDraft, setIdeaUndoDraft] = useState<string | null>(null);
   const [pendingChoiceKey, setPendingChoiceKey] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -120,6 +122,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     if (prevEncodedRef.current === encodedId) return;
     prevEncodedRef.current = encodedId;
     studioOpRef.current += 1;
+    studioWorkbenchDraftRef.current = null;
     setStudioAction(null);
     setStudioSavedBanner(null);
     cancelVoiceInput();
@@ -598,20 +601,20 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     if ("ok" in res && res.ok) {
       const savedKind = res.kind ?? studioMeta?.kind ?? "world";
       if (res.reloadFailed) {
-        setStudioSavedBanner({ kind: savedKind, id: res.id, reloadError: res.reloadError ?? "" });
+        setStudioSavedBanner({ kind: savedKind, id: res.id, savedSeen: snap.seen, reloadError: res.reloadError ?? "" });
         toast({ title: t("studio_saved_reload_failed"), description: res.reloadError || res.id, variant: "warning", durationMs: 7000 });
         return;
       }
       await refreshStart();
       if (!isCurrent()) return;
       if (savedKind === "plugin" || res.needsConsent) {
-        setStudioSavedBanner({ kind: "plugin", id: res.id });
+        setStudioSavedBanner({ kind: "plugin", id: res.id, savedSeen: snap.seen });
         toast({ title: t("studio_saved_plugin"), description: res.id, variant: "success" });
       } else if (savedKind === "theme") {
-        setStudioSavedBanner({ kind: "theme", id: res.id });
+        setStudioSavedBanner({ kind: "theme", id: res.id, savedSeen: snap.seen });
         toast({ title: t("studio_saved_theme"), description: res.id, variant: "success" });
       } else {
-        setStudioSavedBanner({ kind: "world", id: res.id });
+        setStudioSavedBanner({ kind: "world", id: res.id, savedSeen: snap.seen });
         toast({ title: t("studio_saved"), description: res.id, variant: "success" });
       }
     } else {
@@ -639,7 +642,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     if ("ok" in res && res.ok) {
       await refreshStart();
       if (!isCurrent()) return;
-      setStudioSavedBanner((prev) => (prev ? { kind: prev.kind, id: prev.id } : null));
+      setStudioSavedBanner((prev) => (prev ? { kind: prev.kind, id: prev.id, savedSeen: prev.savedSeen } : null));
       toast({ title: t("studio_saved"), variant: "success" });
     } else {
       const err = "error" in res ? res.error : { code: "unavailable", message: "" };
@@ -995,7 +998,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
             <div data-slot="composer-dock" className="composer-dock flex min-h-0 max-h-[calc(100%-min(25%,7rem))] flex-col border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
               <div className="mx-auto flex min-h-0 w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3 compact-dock:py-1 compact-dock:gap-1.5 compact-dock:has-[>div>p:only-child]:flex-row">
                 <div className="flex min-h-0 flex-col gap-[inherit] overflow-y-auto empty:hidden [overflow-anchor:none] compact-dock:has-[>p:only-child]:max-w-2/5 compact-dock:has-[>p:only-child]:self-center">
-                  {isStudio && studioSavedBanner ? (
+                  {isStudio && studioSavedBanner && (studioSavedBanner.reloadError !== undefined || studioSavedBanner.kind !== "world" || studioSavedBanner.savedSeen === undefined || studioSavedBanner.savedSeen === snap.seen) ? (
                     <Alert
                       variant={studioSavedBanner.reloadError !== undefined ? "warning" : "info"}
                       action={
@@ -1234,6 +1237,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
             key={gameId}
             world={activeWorld}
             studioKind={isStudio ? (studioMeta?.kind ?? "world") : undefined}
+            workbenchDraftRef={isStudio ? studioWorkbenchDraftRef : undefined}
             relationsPlugin={snap.views?.relationsPlugin}
             encodedId={encodedId}
             seen={snap.seen}
