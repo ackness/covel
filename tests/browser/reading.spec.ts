@@ -258,16 +258,21 @@ test("Reading preferences (streamText, updatesOpen, visibleMessages, reset), spe
     const push = (window as unknown as { __push7b: (ev: unknown) => void }).__push7b;
     for (const event of items) push(event);
   }, events);
-  const views = { type: "views", seen: 1, undo: false, main: "official.narrator", on: ["official.narrator", "ann.readprobe"], extensions: [], canPropose: false, branches: [], status: [], scene: [{ plugin: "ann.readprobe", block: { type: "card", title: "Dock", rows: [] } }], panel: [], focus: [], ideas: [], settings: {} };
+  const viewsAt = (seen: number) => ({
+    type: "views", seen, undo: false, main: "official.narrator", on: ["official.narrator", "ann.readprobe"], extensions: [], canPropose: false,
+    branches: [{ seq: seen, active: true, turn: 1, time: "2026-01-01T00:00:00.000Z", preview: "Committed line." }],
+    status: [], scene: [{ plugin: "ann.readprobe", block: { type: "card", title: "Dock", rows: [] } }], panel: [], focus: [], ideas: [], settings: {},
+  });
   const screen = { type: "screen", steps: [{ seq: 1, parent: null, shows: [{ story: true, block: { type: "text", text: "Committed line." } }] }] };
-  await pushEvents(screen, views);
+  await pushEvents(screen, viewsAt(1));
   await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Committed line.");
   const stageStatus = page.locator('[data-slot="stage-dialogue"] [role="status"]');
   await pushEvents({ ...screen, phase: "settling" });
   await stageStatus.getByText("Resolving the turn…").waitFor();
-  await pushEvents(views);
+  await pushEvents(viewsAt(1));
   await waitForState(page, "idle");
-  await pushEvents({ type: "step", step: { seq: 2, parent: 1, shows: [] } }, { type: "generating_story" });
+  const handoff = { seq: 2, parent: 1, shows: [] };
+  await pushEvents({ type: "step", step: handoff }, { type: "generating_story" });
   await stageStatus.getByText("Writing the story…").waitFor();
   assert.equal(await form.locator('button[type="submit"]').count(), 0);
   // Another page's failed turn can be followed by a queued turn before views arrive.
@@ -284,12 +289,13 @@ test("Reading preferences (streamText, updatesOpen, visibleMessages, reset), spe
   assert.equal(await stageStatus.textContent(), "Resolving the turn…");
   assert.equal(await page.locator(".story .live .waiting").textContent(), "Resolving the turn…");
   assert.equal(await page.locator(".stage-line-text .covel-caret").count(), 0);
-  await pushEvents({ type: "step", step: { seq: 3, parent: 2, shows: [{ story: false, block: { type: "card", title: "Note", rows: [] } }] } });
+  const note = { seq: 3, parent: 2, shows: [{ story: false, block: { type: "card", title: "Note", rows: [] } }] };
+  await pushEvents({ type: "step", step: note });
   await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Committed line.");
   assert.equal(await stageStatus.textContent(), "Updating choices…");
   assert.equal(await form.getByRole("status").textContent(), "Updating choices…");
   assert.equal(await form.locator('button[type="submit"]').count(), 0);
-  await pushEvents({ ...views, seen: 3 });
+  await pushEvents(viewsAt(3));
   await waitForState(page, "idle");
   assert.equal(await stageStatus.count(), 0);
   // Hold the first writer's HTTP failure until the next draft is visible, without phase events.
@@ -335,7 +341,7 @@ test("Reading preferences (streamText, updatesOpen, visibleMessages, reset), spe
   assert.equal(await form.getByRole("textbox").inputValue(), "Keep my input");
   await page.getByRole("button", { name: "Try again" }).click();
   await page.waitForFunction(() => typeof (window as unknown as { __push7b?: unknown }).__push7b === "function");
-  await pushEvents(screen, views);
+  await pushEvents({ ...screen, steps: [...screen.steps, handoff, note] }, viewsAt(3));
   await waitForState(page, "idle");
   assert.equal(await form.getByRole("textbox").inputValue(), "Keep my input");
   await assertClean();

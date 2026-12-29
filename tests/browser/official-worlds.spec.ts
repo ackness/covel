@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import type { Browser } from "playwright";
+import type { Browser, Page } from "playwright";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertAllImagesLoaded,
+  assertExposed,
   assertNoOverflow,
+  createAndOpenGame,
   finishSetupChoices,
   launchBrowser,
   openApp,
+  reloadGame,
   sendAnswer,
   startDemoGame,
   startServer,
   toggleColorMode,
+  undo,
   waitForState,
 } from "./harness.ts";
 
@@ -25,6 +29,161 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
+});
+
+async function assertStageCast(page: Page, expected: number) {
+  const actors = page.locator('[data-slot="stage-actor"]');
+  assert.equal(await actors.count(), expected);
+  await actors.evaluateAll(async (items) => {
+    await Promise.all(items.map((actor) => actor.querySelector("img")!.decode()));
+    await document.fonts.ready;
+    await Promise.all(items.flatMap((actor) => actor.getAnimations().map((a) => a.finished.catch(() => {}))));
+  });
+  const dialogue = (await page.locator('[data-slot="stage-dialogue"]').boundingBox())!;
+  for (const actor of await actors.all()) {
+    await assertExposed(actor.locator("img"));
+    await assertExposed(actor.locator("figcaption"));
+    const portrait = (await actor.locator("img").boundingBox())!;
+    const label = (await actor.locator("figcaption").boundingBox())!;
+    assert.ok(portrait.height > 0 && portrait.y + portrait.height <= label.y + 1, "name below the portrait");
+    assert.ok(label.y + label.height <= dialogue.y + 1 || label.x + label.width <= dialogue.x + 1, "name clear of the dialogue");
+    assert.ok(await actor.locator(".stage-actor-name").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  }
+}
+
+for (const language of ["zh", "ru"]) test(`short landscape keeps restored drafts and Stage suggestions usable (${language})`, async (t) => {
+  const { page, assertClean } = await openApp(t, {
+    browser, locale: language, hasTouch: true, viewport: { width: 568, height: 320 }, serverOptions: { args: ["--public"] },
+  });
+  await createAndOpenGame(page, "haruka-academy", { language, gameplay: "spectator" });
+  await waitForState(page, "idle");
+  const input = page.locator("[data-slot=composer-input]");
+  const send = page.locator("[data-slot=composer-send]");
+  const draft = Array.from({ length: 8 }, (_, i) => "Line " + i).join("\n");
+  await input.fill(draft);
+  await reloadGame(page);
+  assert.equal(await input.inputValue(), draft);
+  await assertExposed(input);
+  await assertExposed(send);
+  await page.locator(".view-toggle button").nth(1).tap();
+  const ideas = page.locator('.composer-form [aria-haspopup="dialog"]');
+  await assertExposed(ideas);
+  await ideas.tap();
+  await page.locator("[data-slot=ideas-bar] button").first().tap();
+  await page.locator("[data-slot=ideas-bar]").waitFor({ state: "hidden" });
+  await assertExposed(page.locator("[data-slot=draft-undo-bar] button").first());
+  await assertExposed(input);
+  await assertExposed(send);
+  const chosen = await input.inputValue();
+  assert.notEqual(chosen, draft);
+  await send.tap();
+  await page.locator(".story .said-text", { hasText: chosen }).waitFor({ state: "attached" });
+  await waitForState(page, "idle");
+  assert.deepEqual(await page.locator(".story .said-text").allTextContents(), [chosen]);
+  await assertNoOverflow(page);
+  await assertClean();
+});
+
+for (const language of ["zh", "ru"]) test(`public Stage keeps a full line readable in short landscape (${language})`, async (t) => {
+  const { page, assertClean } = await openApp(t, {
+    browser, locale: language, hasTouch: true, viewport: { width: 375, height: 667 }, serverOptions: { args: ["--public"] },
+  });
+  await createAndOpenGame(page, "haruka-academy", { language });
+  await waitForState(page, "idle");
+  await page.locator(".view-toggle button").nth(1).click();
+  await sendAnswer(page, "Look closer");
+  const line = page.locator(".stage-line-text");
+  const stage = page.locator(".stage-view");
+  if (language === "ru") {
+    await page.locator('[data-slot="stage-immersive-toggle"]').focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    assert.ok(await line.evaluate((el) => el === document.activeElement && el.scrollHeight > el.clientHeight));
+    await line.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.keyboard.press("ArrowRight");
+    await page.locator(".stage-progress", { hasText: "2 /" }).waitFor();
+    assert.ok(await line.evaluate((el) => el === document.activeElement && el.scrollTop === 0));
+  } else {
+    await page.locator('[data-action="next"]').click();
+    await page.locator('[data-slot="public-notice-dismiss"]').click();
+  }
+  await page.locator('[data-slot="stage-speaker"]').waitFor();
+  const assertReadable = async (width: number, height: number) => {
+    const [visible, leading] = await line.evaluate((el) => {
+      const box = el.getBoundingClientRect(), clip = el.closest(".stage-view")!.getBoundingClientRect();
+      return [Math.min(box.bottom, clip.bottom - 1) - Math.max(box.top, clip.top + 1), parseFloat(getComputedStyle(el).lineHeight)] as const;
+    });
+    assert.ok(visible + 1 >= leading, `${width}x${height} shows ${visible}px of a ${leading}px line`);
+  };
+  const sizes: [number, number][] = language === "zh" ? [[568, 320]] : [[640, 360], [740, 360], [568, 320]];
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await stage.evaluate((el) => { el.scrollTop = 0; });
+    await assertReadable(width, height);
+    await assertExposed(page.locator('[data-slot="composer-input"]'));
+    await stage.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    for (const action of ["prev", "next"]) await assertExposed(stage.locator(`[data-action="${action}"]`));
+    await stage.locator('[data-action="next"]').tap();
+    await page.locator(".stage-progress", { hasText: "3 /" }).waitFor();
+    await assertReadable(width, height);
+    await stage.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await assertExposed(stage.locator('[data-action="prev"]'));
+    await stage.locator('[data-action="prev"]').tap();
+    await page.locator(".stage-progress", { hasText: "2 /" }).waitFor();
+    await assertNoOverflow(page);
+  }
+  await assertClean();
+});
+
+test("Last Train: local demo separates guidance, keeps the cast visible and shows the deadline in Stage", async (t) => {
+  const { page, assertClean } = await openApp(t, { browser, locale: "zh-CN", viewport: VIEWPORTS.phone, hasTouch: true });
+  await createAndOpenGame(page, "last-train", { language: "zh" });
+  await finishSetupChoices(page);
+  await page.locator('[data-slot="ideas-bar"] [data-slot="form-submit"]').click();
+  await waitForState(page, "idle");
+  const story = page.locator(".story");
+  assert.match(await story.innerText(), /\u56db\u53f7\u7ebf/);
+  assert.doesNotMatch(await story.innerText(), /\[event\]|\[player\]|You are heard|"reason":/);
+  const guide = page.locator('[data-slot="composer-dock"] [role="status"]');
+  assert.match(await guide.innerText(), /\u6f14\u793a.*\u6a21\u578b/);
+  await page.locator(".view-toggle button").nth(1).click();
+  const line = page.locator(".stage-line-text");
+  assert.match(await line.innerText(), /\u56db\u53f7\u7ebf/);
+  await assertStageCast(page, 4);
+  await sendAnswer(page, "[event] Check the door.");
+  assert.match(await guide.innerText(), /\u9884\u8bbe/);
+  assert.doesNotMatch(await line.innerText(), /\[event\]|\[player\]|You are heard|\u6f14\u793a|\u6a21\u578b/);
+  await page.locator('.stage-head [data-action="history"]').click();
+  const history = page.locator(".stage-history");
+  assert.equal(await history.locator(".stage-history-said").last().locator("span").first().innerText(), "[event] Check the door.");
+  assert.doesNotMatch((await history.locator(".stage-history-line").allTextContents()).join(" "), /\[event\]|\[player\]|You are heard|"reason":/);
+  await page.keyboard.press("Escape");
+  const result = /\u5df2\u8fc7\u65f6\u9650.*00:51.*\u897f\u5965/;
+  const reading = story.locator(".turn-updates-body").filter({ hasText: result });
+  const update = page.locator('[data-slot="stage"] .turn-updates');
+  for (let i = 0; i < 6 && !(await reading.count()); i++) {
+    assert.equal(await update.count(), 0);
+    await sendAnswer(page, "Watch the water level.");
+  }
+  assert.equal(await reading.count(), 1);
+  assert.match(await update.innerText(), result);
+  assert.equal(await update.innerText(), await reading.innerText());
+  for (const viewport of [{ width: 844, height: 390 }, { width: 375, height: 667 }]) {
+    await page.setViewportSize(viewport);
+    await assertStageCast(page, 4);
+    await assertExposed(line);
+    await assertExposed(update.getByRole("button"));
+    await assertExposed(page.locator('[data-slot="composer-input"]'));
+  }
+  await update.getByRole("button").tap();
+  await history.waitFor();
+  assert.equal(await history.locator(".stage-history-note").filter({ hasText: result }).count(), 1);
+  await page.keyboard.press("Escape");
+  await reloadGame(page);
+  assert.equal(await update.count(), 1);
+  await undo(page, "\u64a4\u9500");
+  assert.equal(await update.count(), 0);
+  await assertClean();
 });
 
 test("desktop dark & light: all 4 official worlds play end-to-end with loaded artwork, distinctive panels, Stage, and combat-dnd", async (t) => {
@@ -70,6 +229,7 @@ test("desktop dark & light: all 4 official worlds play end-to-end with loaded ar
   await assertAllImagesLoaded(page, "haruka stage day");
   await page.locator('button[data-action="next"]').click();
   await page.locator('.stage-actor[data-speaker="active"]', { hasText: "Mio Kamishiro" }).waitFor({ state: "visible" });
+  await assertStageCast(page, 2);
   await page.locator('button[data-action="history"]').click();
   const historyDlg = page.locator('[data-slot="dialog-content"].stage-history');
   await historyDlg.waitFor({ state: "visible" });

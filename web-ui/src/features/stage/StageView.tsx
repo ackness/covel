@@ -1,8 +1,8 @@
 import { ChevronLeft, ChevronRight, FastForward, History, Loader2, Maximize2, Minimize2, Pause, Play, RotateCcw, Square, Volume2 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { withLanguage, type ShownStep, type ViewBlock, type WorldInfo } from "@/api/client.ts";
 import { AssetImage } from "@/components/AssetImage.tsx";
-import { Button } from "@/components/ui/button.tsx";
+import { Button, type ButtonProps } from "@/components/ui/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { useReadingPrefs } from "@/hooks/use-reading-prefs.ts";
@@ -15,11 +15,22 @@ import { renderInline } from "@/features/story/Prose.tsx";
 type CardBlock = Extract<ViewBlock["block"], { type: "card" }>;
 
 const norm = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
-const storyTextOf = (step: ShownStep) =>
-  step.shows
-    .filter((s): s is { block: { type: "text"; text: string }; story: true } => s.story && s.block.type === "text")
-    .map((s) => s.block.text)
-    .join("\n\n");
+const textOf = (step: ShownStep, story: boolean) =>
+  step.shows.flatMap((s) => s.story === story && s.block.type === "text" && s.block.text.trim() ? [s.block.text] : []);
+const storyTextOf = (step: ShownStep) => textOf(step, true).join("\n\n");
+
+function StageButton({ label, children, className, ...props }: ButtonProps & { label: string }) {
+  return (
+    <Button size="xs" title={label} aria-label={label} {...props} className={cn(
+      "stage-btn border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)] hover:border-[var(--line-strong)] hover:opacity-95 pointer-coarse:min-h-11 pointer-coarse:min-w-11",
+      props["aria-pressed"] && "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)]",
+      className,
+    )}>
+      {children}
+      <span className="hidden @xl/hud:inline">{label}</span>
+    </Button>
+  );
+}
 
 export type StageViewProps = {
   gameId?: string;
@@ -30,6 +41,7 @@ export type StageViewProps = {
   screenGen: number;
   busy: boolean;
   statusKey: string;
+  prompting?: boolean;
   immersive?: boolean;
   onRewind?: (parent: number) => void;
   onToggleImmersive?: () => void;
@@ -39,9 +51,10 @@ export type StageViewProps = {
  * Full-canvas visual-novel stage driven 100% by theme `--stage-*` CSS tokens and stable `data-slot` hooks:
  * widescreen backdrop, tall cast portraits anchored to the dialogue frame, line-by-line reader, auto-play, and history dialog.
  */
-export function StageView({ gameId, world, scene, steps, preview, screenGen, busy, statusKey, immersive = false, onRewind, onToggleImmersive }: StageViewProps) {
+export function StageView({ gameId, world, scene, steps, preview, screenGen, busy, statusKey, prompting, immersive = false, onRewind, onToggleImmersive }: StageViewProps) {
   const { info, language, openOverlays, t } = useApp();
   const { prefs } = useReadingPrefs();
+  const lineId = useId();
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [auto, setAuto] = useState(false);
@@ -49,7 +62,9 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
   const [voiceLoading, setVoiceLoading] = useState(false);
   const [cursor, setCursor] = useState<{ key: string; index: number }>({ key: "", index: 0 });
   const historyEndRef = useRef<HTMLDivElement | null>(null);
-  const advanceRef = useRef<HTMLDivElement | null>(null);
+  const readerRef = useRef<HTMLDivElement | null>(null);
+  const lineRef = useRef<HTMLParagraphElement | null>(null);
+  const [lineFocused, setLineFocused] = useState(false);
   const prevBtnRef = useRef<HTMLButtonElement | null>(null);
   const advanceControlFocusedRef = useRef(false);
   const speechCacheRef = useRef(new Map<string, string>());
@@ -67,21 +82,22 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
     () => scene.filter((v): v is ViewBlock & { block: CardBlock } => v.block.type === "card").map((v) => v.block),
     [scene],
   );
-  const cast = useMemo(() => castFromScene(sceneCards.map((block) => ({ plugin: "", block }))), [sceneCards]);
+  const cast = useMemo(() => castFromScene(scene), [scene]);
   const showPreview = Boolean(preview && prefs.streamText);
+  const streaming = showPreview && statusKey !== "settling";
 
-  const latest = useMemo<{ seq: number; text: string; streaming: boolean }>(() => {
-    if (showPreview) return { seq: -2, text: preview, streaming: statusKey !== "settling" };
+  const latest = useMemo(() => {
+    if (showPreview) return { seq: -2, text: preview, updates: [] };
     for (let i = steps.length - 1; i >= 0; i--) {
-      const text = storyTextOf(steps[i]!);
-      if (text) return { seq: steps[i]!.seq, text, streaming: false };
+      const step = steps[i]!, text = storyTextOf(step);
+      if (text) return { seq: step.seq, text, updates: textOf(step, false) };
     }
-    return { seq: -1, text: "", streaming: false };
-  }, [showPreview, preview, steps, statusKey]);
+    return { seq: -1, text: "", updates: [] };
+  }, [showPreview, preview, steps]);
 
   const lines = useMemo(
-    () => (latest.text ? parseDialogue(latest.text, cast, latest.streaming) : []),
-    [latest.text, cast, latest.streaming],
+    () => (latest.text ? parseDialogue(latest.text, cast, streaming) : []),
+    [latest.text, cast, streaming],
   );
 
   /* Scope line index to `(screenGen, seq)` while preserving reading position smoothly when a live preview commits. */
@@ -92,6 +108,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
   const atStart = lineIndex <= 0;
   const atEnd = lines.length === 0 || lineIndex >= lines.length - 1;
   const current = lines[lineIndex];
+  const promptOnly = prompting && !current && !busy;
   const currentText = current?.text ?? "";
   const parsedCurrent = useMemo(() => (currentText ? parseSpeechLine(currentText) : null), [currentText]);
   const lineSig = currentText ? `${screenGen}:${lineIndex}:${currentText}` : "";
@@ -222,10 +239,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
     clearVoiceAdvance(); setAuto(false); spokenSigRef.current = null;
     setCursor({ key: turnKey, index: Math.max(0, Math.min(lines.length - 1, lineIndex + delta)) });
   }, [clearVoiceAdvance, lineIndex, lines.length, turnKey]);
-  const skipAll = useCallback(() => {
-    clearVoiceAdvance(); setAuto(false); spokenSigRef.current = null;
-    if (lines.length > 0) setCursor({ key: turnKey, index: lines.length - 1 });
-  }, [clearVoiceAdvance, lines.length, turnKey]);
+  const skipAll = useCallback(() => stepBy(lines.length), [stepBy, lines.length]);
   const toggleAuto = useCallback(() => {
     clearVoiceAdvance();
     setAuto((prev) => {
@@ -234,6 +248,14 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
       return true;
     });
   }, [clearVoiceAdvance, lineIndex, lines.length, turnKey]);
+
+  useLayoutEffect(() => {
+    if (lineRef.current) lineRef.current.scrollTop = 0;
+    // A short stage may have scrolled the dialogue above the controls.
+    const reader = readerRef.current;
+    const stage = reader?.parentElement;
+    if (reader && stage?.scrollTop && stage.scrollTop > reader.offsetTop) stage.scrollTop = reader.offsetTop;
+  }, [turnKey, lineIndex]);
 
   /* Keep keyboard focus off <body> when reaching the final line removes tabIndex or disables/unmounts advance controls. */
   useLayoutEffect(() => {
@@ -368,24 +390,28 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
       if (step.said) out.push({ kind: "said", text: step.said, parent: step.parent });
       const story = storyTextOf(step);
       if (story) for (const item of parseDialogue(story, cast)) out.push({ kind: "line", speaker: item.speaker, text: item.text });
-      for (const s of step.shows) if (!s.story && s.block.type === "text") out.push({ kind: "note", text: s.block.text });
+      for (const text of textOf(step, false)) out.push({ kind: "note", text });
     }
     return out;
   }, [historyOpen, steps, cast]);
 
-  const hudBtnClass =
-    "stage-btn border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)] hover:border-[var(--line-strong)] hover:opacity-95";
+  const openHistory = () => { setAuto(false); setHistoryOpen(true); };
+  const advanceFocus = {
+    onFocus: () => { advanceControlFocusedRef.current = true; },
+    onBlur: () => { if (!atEndRef.current) advanceControlFocusedRef.current = false; },
+  };
 
   return (
     <div
       data-slot="stage"
       className={cn(
-        "stage-view @container/stage relative flex min-h-[24rem] w-full flex-1 flex-col justify-between overflow-hidden rounded-[var(--stage-radius)] border border-[var(--stage-border)] bg-[var(--ground)] shadow-[var(--card-shadow)]",
+        "stage-view @container-size/stage relative min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto rounded-[var(--stage-radius)] border border-[var(--stage-border)] bg-[var(--ground)] shadow-[var(--card-shadow)]",
+        promptOnly ? "flex flex-col" : "grid grid-cols-2 grid-rows-[auto_1fr_auto]",
         immersive && "rounded-none border-0",
       )}
     >
       {/* Full-Canvas Crossfading Stage Viewport & Backdrop (keeps prior backdrop underneath to avoid flash) */}
-      <div data-slot="stage-viewport" className="stage-backdrop pointer-events-none absolute inset-0 z-0 overflow-hidden" aria-hidden="true">
+      <div data-slot="stage-viewport" className="stage-backdrop pointer-events-none absolute inset-0 z-0 col-span-full row-span-full overflow-hidden" aria-hidden="true">
         {bgStack.prev && bgStack.prev !== bgStack.current ? (
           <AssetImage key={`prev:${bgStack.prev}`} assetRef={bgStack.prev} alt="" loadingLabel={loadingLabel} failedLabel={failedLabel} className="stage-bg absolute inset-0 size-full object-cover" />
         ) : null}
@@ -409,7 +435,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
       {/* Stage Topbar HUD */}
       <div
         data-slot="stage-topbar"
-        className="stage-head relative z-10 flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 sm:px-5"
+        className="stage-head @container/hud relative z-20 col-span-full flex shrink-0 items-center justify-between gap-2 p-2 @md/stage:px-5 @md/stage:py-3 stage-short:px-1 stage-short:py-0.5 stage-split:col-span-1"
       >
         {meta ? (
           <span className="stage-meta max-w-full truncate rounded-[var(--radius-sm)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] px-3 py-1 text-xs font-medium text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)]">
@@ -418,30 +444,30 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
         ) : (
           <span />
         )}
-        <div className="stage-head-actions flex items-center gap-1.5">
+        <div className="stage-head-actions flex shrink-0 items-center gap-1.5">
           {hasSpeech ? (
-            <Button variant="secondary" size="xs" data-action="voice" aria-pressed={voiceOn} onClick={() => { spokenSigRef.current = null; setVoiceOn((v) => !v); }} className={cn(hudBtnClass, voiceOn && "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)]")}>
+            <StageButton label={t(voiceOn ? "stage_voice_stop" : "stage_voice")} data-action="voice" aria-pressed={voiceOn} onClick={() => { spokenSigRef.current = null; setVoiceOn((v) => !v); }}>
               {voiceLoading ? <Loader2 className="animate-spin" aria-hidden="true" /> : voiceOn ? <Square aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
-              {t(voiceOn ? "stage_voice_stop" : "stage_voice")}
-            </Button>
+            </StageButton>
           ) : null}
-          <Button variant="secondary" size="xs" data-action="history" onClick={() => { setAuto(false); setHistoryOpen(true); }} className={hudBtnClass}>
+          <StageButton label={t("stage_history")} data-action="history" onClick={openHistory}>
             <History aria-hidden="true" />
-            {t("stage_history")}
-          </Button>
+          </StageButton>
           {onToggleImmersive ? (
-            <Button variant="secondary" size="xs" data-slot="stage-immersive-toggle" aria-pressed={immersive} onClick={onToggleImmersive} className={cn(hudBtnClass, immersive && "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)]")}>
+            <StageButton label={t(immersive ? "stage_exit_immersive" : "stage_immersive")} data-slot="stage-immersive-toggle" aria-pressed={immersive} onClick={onToggleImmersive}>
               {immersive ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
-              {t(immersive ? "stage_exit_immersive" : "stage_immersive")}
-            </Button>
+            </StageButton>
           ) : null}
         </div>
       </div>
 
-      {/* Tall Visual-Novel Cast Lineup Anchored to Full Stage Height Behind Dialogue Frame */}
+      {/* Reserve separate space for portraits, captions and the variable-height reader. */}
       <div
         data-slot="stage-cast"
-        className="stage-cast pointer-events-none absolute inset-x-0 bottom-0 top-10 z-10 flex flex-nowrap items-end justify-center gap-2 overflow-hidden px-3 @sm/stage:gap-5 @md/stage:gap-10"
+        className={cn(
+          "stage-cast @container-size/cast relative z-10 col-span-full flex min-h-22 flex-1 items-end justify-center gap-1 overflow-hidden px-2 @md/stage:gap-4 @md/stage:px-5 stage-split:col-span-1 stage-split:min-h-27 stage-split:gap-1 stage-split:px-1 stage-split:pb-2",
+          promptOnly && "[@container_stage_(height<16rem)]:hidden",
+        )}
       >
         {roster.map(({ card, leaving }) => {
           const key = norm(card.title);
@@ -465,13 +491,13 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
               aria-hidden={leaving || undefined}
               onTransitionEnd={leaving ? (e) => { if (e.propertyName === "opacity") setRoster((prev) => prev.filter((item) => !item.leaving || norm(item.card.title) !== key)); } : undefined}
               className={cn(
-                "relative flex h-full max-h-full min-h-0 min-w-0 shrink flex-col items-center justify-end transition-[opacity,transform,filter] duration-[var(--dur-base)] ease-[var(--ease-out)]",
+                "@container/actor relative flex h-full min-w-0 max-w-[min(24rem,80cqh)] origin-bottom flex-1 flex-col items-center justify-end transition-[opacity,transform,filter] duration-[var(--dur-base)] ease-[var(--ease-out)]",
                 leaving
                   ? "pointer-events-none scale-95 opacity-0"
                   : cn(
                       "stage-actor anim-portrait",
-                      speakerState === "active" && "z-10 scale-[1.03] opacity-100",
-                      speakerState === "dim" && "scale-[0.95] opacity-60 brightness-75",
+                      speakerState === "active" && "z-10",
+                      speakerState === "dim" && "scale-[0.95] [&>img]:brightness-75",
                       speakerState === "idle" && "opacity-95",
                     ),
               )}
@@ -483,7 +509,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
                   data-slot="stage-portrait"
                   loadingLabel={loadingLabel}
                   failedLabel={failedLabel}
-                  className="stage-portrait min-h-0 max-h-full h-[clamp(14rem,82%,46rem)] w-auto max-w-full object-contain object-bottom"
+                  className="stage-portrait min-h-0 max-h-[265cqw] w-full flex-1 object-cover object-top"
                   fallback={monogram}
                 />
               ) : (
@@ -492,14 +518,14 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
               <figcaption
                 data-slot="stage-nameplate"
                 className={cn(
-                  "stage-actor-tag absolute bottom-[clamp(9.25rem,30%,13.5rem)] z-10 flex max-w-full shrink-0 items-center gap-1.5 truncate rounded-[var(--radius-sm)] border px-2.5 py-0.5 text-[11px] [backdrop-filter:var(--stage-hud-blur)]",
+                  "stage-actor-tag z-10 flex max-w-full shrink-0 items-center justify-center gap-1.5 @max-[7rem]/actor:min-h-[calc(2lh+6px)] @max-[7rem]/actor:w-full rounded-[var(--radius-sm)] border px-1 py-0.5 text-center text-xs [backdrop-filter:var(--stage-hud-blur)] @[9rem]/actor:px-2.5",
                   speakerState === "active"
                     ? "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)] shadow-[var(--shadow-sm)]"
                     : "border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-[var(--stage-hud-text)]",
                 )}
               >
-                <span className="stage-actor-name truncate font-medium">{card.title}</span>
-                {expr ? <span className="stage-actor-expr truncate opacity-80">{expr}</span> : null}
+                <span className="stage-actor-name text-balance font-medium [overflow-wrap:anywhere]">{card.title}</span>
+                {expr ? <span className="stage-actor-expr hidden truncate opacity-80 @[11rem]/actor:inline">{expr}</span> : null}
               </figcaption>
             </figure>
           );
@@ -514,22 +540,17 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
       ) : null}
 
       {/* Theme-Driven Visual-Novel Dialogue Box & Controls */}
-      <div className="stage-reader relative z-20 mt-auto px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
+      <div ref={readerRef} hidden={promptOnly} className="stage-reader relative z-20 col-span-full flex max-h-[max(12rem,calc(100cqh-9rem))] flex-col self-end p-2 @md/stage:px-6 @md/stage:pb-5 stage-short:p-1.5 stage-split:col-start-2 stage-split:row-span-full stage-split:max-h-none stage-split:self-center-safe stage-split:p-1">
         <div
           data-slot="stage-dialogue"
-          className="stage-box mx-auto w-full max-w-3xl rounded-[var(--stage-box-radius)] border border-[var(--stage-box-border)] [background:var(--stage-box-bg)] px-4 py-3.5 text-[var(--stage-box-text)] shadow-[var(--stage-box-shadow)] [backdrop-filter:var(--stage-box-blur)] sm:px-6 sm:py-4"
+          className="stage-box mx-auto flex min-h-0 w-full max-w-3xl flex-col rounded-[var(--stage-box-radius)] border border-[var(--stage-box-border)] [background:var(--stage-box-bg)] px-4 py-3.5 text-[var(--stage-box-text)] shadow-[var(--stage-box-shadow)] [backdrop-filter:var(--stage-box-blur)] @md/stage:px-6 @md/stage:py-4 stage-short:px-3 stage-short:py-1"
         >
           <div
-            ref={advanceRef}
+            {...advanceFocus}
             role={atEnd ? undefined : "button"}
             tabIndex={atEnd ? undefined : 0}
             aria-label={atEnd ? undefined : t("stage_next")}
-            onFocus={() => {
-              advanceControlFocusedRef.current = true;
-            }}
-            onBlur={() => {
-              if (!atEndRef.current) advanceControlFocusedRef.current = false;
-            }}
+            aria-describedby={atEnd ? undefined : lineId}
             onClick={() => {
               if (atEnd) return;
               if (window.getSelection()?.toString().trim()) return;
@@ -541,9 +562,13 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
                 stepBy(1);
               }
             }}
-            className={cn("min-w-0", !atEnd && "cursor-pointer")}
+            className={cn(
+              "flex min-h-8 min-w-0 flex-col text-[length:var(--story-size,1.0625rem)] leading-[var(--story-leading,1.76)]",
+              lines.length > 1 && "h-[calc(3lh+1.75rem)] [@container_stage_(height<34rem)]:h-[calc(2lh+1.75rem)]",
+              !atEnd && "cursor-pointer",
+            )}
           >
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 empty:hidden">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 stage-short:mb-1">
               <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
                 {current?.speaker ? (
                   <div data-slot="stage-speaker" className="stage-speaker inline-block rounded-[var(--radius-sm)] [background:var(--stage-speaker-bg)] px-2.5 py-0.5 text-xs font-semibold tracking-tight text-[var(--stage-speaker-text)] shadow-[var(--shadow-sm)]">
@@ -563,71 +588,39 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
                 </span>
               ) : null}
             </div>
-            <p className="stage-line-text min-h-[3.5rem] font-[family-name:var(--story-font,var(--serif))] text-[length:var(--story-size,1.0625rem)] leading-[var(--story-leading,1.76)] text-[var(--stage-box-text)] [&_em]:text-[var(--em-color)]">
-              {parsedCurrent ? (parsedCurrent.displayText ? renderInline(parseInline(parsedCurrent.displayText, latest.streaming && atEnd)) : "") : (busy ? t(statusKey) : t("stage_empty"))}
-              {latest.streaming && atEnd ? <span className="covel-caret" aria-hidden="true" /> : null}
+            {/* A focused scroll area loses its native tab stop when a shorter line replaces the text. */}
+            <p id={lineId} ref={lineRef} tabIndex={lineFocused ? 0 : undefined} onFocus={() => setLineFocused(true)} onBlur={() => setLineFocused(false)}
+              className="stage-line-text covel-scroll max-h-[clamp(3lh,round(down,28cqh,1lh),7lh)] overscroll-contain break-words font-[family-name:var(--story-font,var(--serif))] text-[var(--stage-box-text)] [&_em]:text-[var(--em-color)]">
+              {parsedCurrent ? (parsedCurrent.displayText ? renderInline(parseInline(parsedCurrent.displayText, streaming && atEnd)) : "") : (busy ? t(statusKey) : t("stage_empty"))}
+              {streaming && atEnd ? <span className="covel-caret" aria-hidden="true" /> : null}
             </p>
           </div>
 
-          <div
-            data-slot="stage-controls"
-            className="stage-controls mt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--stage-hud-border)]/70 pt-2.5"
-          >
-            {lines.length > 1 ? (
-              <span className="stage-progress covel-tabular me-auto text-xs text-[var(--muted)]">
-                {lineIndex + 1} / {lines.length}
-              </span>
-            ) : null}
-            <Button variant="secondary" size="xs" data-action="auto" aria-pressed={auto} onClick={toggleAuto} className={cn(hudBtnClass, auto && "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)]")}>
-              {auto ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-              {t(auto ? "stage_auto_pause" : "stage_auto")}
-            </Button>
-            <Button
-              ref={prevBtnRef}
-              variant="secondary"
-              size="xs"
-              data-action="prev"
-              disabled={atStart}
-              onClick={() => stepBy(-1)}
-              className={hudBtnClass}
-            >
-              <ChevronLeft className="rtl:rotate-180" aria-hidden="true" />
-              {t("stage_prev")}
-            </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              data-action="next"
-              disabled={atEnd}
-              onFocus={() => {
-                advanceControlFocusedRef.current = true;
-              }}
-              onBlur={() => {
-                if (!atEndRef.current) advanceControlFocusedRef.current = false;
-              }}
-              onClick={() => stepBy(1)}
-              className={hudBtnClass}
-            >
-              {t("stage_next")}
-              <ChevronRight className="rtl:rotate-180" aria-hidden="true" />
-            </Button>
-            {!atEnd ? (
-              <Button
-                variant="secondary"
-                size="xs"
-                data-action="skip"
-                onFocus={() => {
-                  advanceControlFocusedRef.current = true;
-                }}
-                onBlur={() => {
-                  if (!atEndRef.current) advanceControlFocusedRef.current = false;
-                }}
-                onClick={skipAll}
-                className={hudBtnClass}
-              >
-                <FastForward className="rtl:rotate-180" aria-hidden="true" />
-                {t("stage_skip")}
+          {latest.updates.length > 0 ? (
+            <div key={turnKey} className="turn-updates mt-2 max-h-24 shrink-0 overflow-y-auto overscroll-contain stage-short:mt-1 stage-short:max-h-14" aria-live="polite">
+              <Button variant="ghost" size="sm" onClick={openHistory} aria-haspopup="dialog" title={t("stage_history")}
+                className="h-auto min-h-11 w-full justify-start whitespace-normal bg-secondary/75 px-2.5 py-1.5 text-start text-xs leading-relaxed text-foreground stage-short:py-0.5 stage-short:leading-4">
+                <History aria-hidden="true" />
+                <span className="min-w-0 flex-1 whitespace-pre-line break-words">{latest.updates.join("\n")}</span>
+                <ChevronRight className="rtl:rotate-180" aria-hidden="true" />
               </Button>
+            </div>
+          ) : null}
+          <div data-slot="stage-controls" className="stage-controls @container/hud mt-2 flex shrink-0 items-center justify-end gap-1.5 border-t border-[var(--stage-hud-border)]/70 pt-2 stage-short:mt-1 stage-short:pt-1">
+            {lines.length > 1 ? <span className="stage-progress covel-tabular me-auto text-xs text-[var(--muted)]">{lineIndex + 1} / {lines.length}</span> : null}
+            <StageButton label={t(auto ? "stage_auto_pause" : "stage_auto")} data-action="auto" aria-pressed={auto} onClick={toggleAuto}>
+              {auto ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+            </StageButton>
+            <StageButton ref={prevBtnRef} label={t("stage_prev")} data-action="prev" disabled={atStart} onClick={() => stepBy(-1)}>
+              <ChevronLeft className="rtl:rotate-180" aria-hidden="true" />
+            </StageButton>
+            <StageButton label={t("stage_next")} data-action="next" disabled={atEnd} {...advanceFocus} onClick={() => stepBy(1)} className="flex-row-reverse">
+              <ChevronRight className="rtl:rotate-180" aria-hidden="true" />
+            </StageButton>
+            {!atEnd ? (
+              <StageButton label={t("stage_skip")} data-action="skip" {...advanceFocus} onClick={skipAll}>
+                <FastForward className="rtl:rotate-180" aria-hidden="true" />
+              </StageButton>
             ) : null}
           </div>
         </div>

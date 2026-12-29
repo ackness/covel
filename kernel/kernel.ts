@@ -66,8 +66,8 @@ export type Game = {
    * `seen` is the newest step the player knew of; if the game has gone on since, the call is refused.
    */
   call(name: string, input: Json, request?: string, seen?: number): Promise<Result>;
-  /** Ends the step that is running, which then leaves nothing behind. */
-  stop(): void;
+  /** Stop the running step, or cancel only the named request, including while queued. */
+  stop(request?: string): void;
   canUndo(): boolean;
   /** Runs the step a handoff is still waiting for, if any. */
   resume(): Promise<Result | undefined>;
@@ -568,6 +568,8 @@ export function createKernel(options: {
     let running: AbortController | undefined;
     let resumeVersion = 0;
     let failedAttempt: { call: object; key: object } | undefined;
+    let activeRequest: string | undefined, lastStopped: string | undefined;
+    const pending = new Set<{ request?: string; cancelled: boolean }>();
 
     /** One step: everything the call did is stored together, or not at all. */
     async function runStep(name: string, input: Json, from: "player" | "kernel", request?: string): Promise<Result> {
@@ -614,17 +616,16 @@ export function createKernel(options: {
     }
 
     /** A handoff is stored as state, so this also continues after a crash or an undo. */
-    async function runWaiting(trigger: "call" | "resume"): Promise<Result | undefined> {
+    async function runWaiting(trigger: "call" | "resume", before = resumeVersion): Promise<Result | undefined> {
       let last: Result | undefined;
       for (let count = 0; !last || last.ok; count++) {
         const waiting = history.get(KERNEL, "waiting") as { data: Json } | null | undefined;
-        if (!waiting) return last;
-        if (count === 5) last = refuse(fail("internal", "Plugins keep handing over to each other"));
-        else {
-          last = await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel");
-          resumeVersion++; // Readers queued before this attempt finished must not retry it on failure.
-        }
+        if (!waiting || before !== resumeVersion) return last;
+        last = count === 5
+          ? refuse(fail("internal", "Plugins keep handing over to each other"))
+          : await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel");
       }
+      resumeVersion++; // Readers already queued must not retry the same failed handoff.
       if (trigger === "call") publish({ type: "failed", error: last.error });
       return last;
     }
@@ -749,15 +750,16 @@ export function createKernel(options: {
             return refuse(fail("conflict", `Request ${request} was another call`));
           return { ok: true, value: done.result };
         };
-        const checkSeen = (generation = commitGen) => {
-          if (generation !== commitGen || (seen !== undefined && seen !== history.steps.length - 1))
-            throw fail("expired", "The game has gone on since; look again");
+        const turn = { request, cancelled: request !== undefined && request === lastStopped };
+        const checkCurrent = (generation = commitGen) => {
+          if (turn.cancelled) throw fail("cancelled", "The player stopped it", { retryable: true });
+          if (generation !== commitGen || (seen !== undefined && seen !== history.steps.length - 1)) throw fail("expired", "The game has gone on since; look again");
         };
         const read = async (target: Target): Promise<Result> => {
-          checkSeen();
-          const start = commitGen;
-          const value = await run(target, input, rootFrame(false, "player", undefined, start), "player");
-          checkSeen(start);
+          checkCurrent();
+          const startGen = commitGen;
+          const value = await run(target, input, rootFrame(false, "player", undefined, startGen), "player");
+          checkCurrent(startGen);
           return { ok: true, value };
         };
         if (!uncertain) {
@@ -768,22 +770,32 @@ export function createKernel(options: {
             if (target.contract.methods[target.method]!.effect === "read") return read(target).catch(refuse);
           } catch { /* A queued step can change the provider. Resolve again after it. */ }
         }
+        pending.add(turn);
         return enqueue(async (): Promise<Result> => {
           const done = checkDone();
           if (done) return done;
-          checkSeen();
+          checkCurrent();
           const target = resolve(name, "player");
           if (target.contract.methods[target.method]!.effect === "read") return read(target);
-          // An unfinished handoff goes first.
           const unfinished = isNavigationCall(name) ? undefined : await runWaiting("call");
           if (unfinished && !unfinished.ok) return unfinished;
-          checkSeen(); // What was unfinished may have told something new.
+          checkCurrent(); // The handoff can advance the game or receive a stop.
+          activeRequest = request;
+          const before = resumeVersion;
           const result = await runStep(name, input, "player", request);
-          if (result.ok) await runWaiting("call");
+          if (result.ok) await runWaiting("call", before);
           return result;
+        }).finally(() => {
+          activeRequest = undefined;
+          pending.delete(turn);
         }).catch(refuse);
       },
-      stop: () => {
+      stop: (request) => {
+        if (request !== undefined) {
+          lastStopped = request;
+          for (const turn of pending) if (turn.request === request) turn.cancelled = true;
+          if (activeRequest !== request) return;
+        }
         resumeVersion++;
         running?.abort();
       },
@@ -791,7 +803,7 @@ export function createKernel(options: {
       canChange,
       resume: () => {
         const before = resumeVersion;
-        return enqueue(async () => (before === resumeVersion ? runWaiting("resume") : undefined)).catch(refuse);
+        return enqueue(() => runWaiting("resume", before)).catch(refuse);
       },
       views: () =>
         enqueue(async () => {

@@ -857,13 +857,13 @@ test("streaming stop and upstream failure refresh all SSE watchers via step_abor
   let armed = false;
   let mode: "stop" | "error" | "settle" = "stop";
   let streamGate = Promise.withResolvers<void>();
-  let streamed = Promise.withResolvers<void>();
+  let streamed = Promise.withResolvers<AbortSignal>();
   const streamingModel = definePlugin({ id: "test.stream-abort-model", scope: "host" }).provide(model, {
     async text({ preview, purpose }, ctx) {
       if (!armed) return { model: "test", text: "Opening harbor scene.", toolCalls: [], usage: { input: 1, cached: 0, output: 1 } };
       if (preview) await ctx.preview("Halfway through the sentence...");
       if (mode === "settle" && purpose === "narrate") return { model: "test", text: "A draft.", toolCalls: [], usage: { input: 1, cached: 0, output: 1 } };
-      streamed.resolve();
+      streamed.resolve(ctx.signal);
       if (mode === "error") throw fail("unavailable", "upstream stream dropped", { retryable: true });
       await new Promise<void>((_, reject) => {
         ctx.signal.addEventListener("abort", () => reject(fail("cancelled", "aborted")), { once: true });
@@ -894,7 +894,7 @@ test("streaming stop and upstream failure refresh all SSE watchers via step_abor
   });
   const kernel = createKernel({ plugins: [store, streamingModel, unrelated, ...basePlugins], texts: baseTexts });
   const web = await startWeb(clean, { kernel, hasModel: true, packs: basePacks });
-  await kernel.create({
+  const game = await kernel.create({
     id: "stream-abort", main: "official.narrator", plugins: ["official.narrator", "official.guide", unrelated.id], language: "en",
     settings: { "official.narrator": { world: "Harbor." } },
   });
@@ -936,12 +936,21 @@ test("streaming stop and upstream failure refresh all SSE watchers via step_abor
 
   // (a) Player stops mid-stream: both SSE watchers receive preview, then fresh views at baseSeen with no step committed.
   const call1 = web.post("/games/stream-abort/call", { name: "main@1/respond", input: { text: "Look outside" }, request: "abort-1" });
-  await streamed.promise;
+  const running = await streamed.promise;
   for (const stream of [w1, w2]) {
     assert.deepEqual((await stream((e) => e.type === "preview")).map((e) => e.type), ["generating_story", "preview"]);
   }
+  // Enqueue synchronously behind the blocked turn so Stop cannot race the request's arrival.
+  armed = false;
+  const requests = ["replay-1", "replay-2"];
+  const replays = requests.map((id) => game.call("main@1/respond", { text: "Replayed action" }, id, baseSeen));
+  for (const id of requests) assert.equal((await web.post("/games/stream-abort/stop", JSON.stringify(id))).status, 200);
+  const interruptedOther = running.aborted;
   assert.equal((await web.post("/games/stream-abort/stop", null)).status, 200);
   const res1 = await call1;
+  for (const stopped of await Promise.all(replays)) assert.equal(!stopped.ok && stopped.error.code, "cancelled");
+  assert.equal(interruptedOther, false);
+  assert.equal(game.allSteps().length, baseSeen + 1);
   assert.equal(res1.body.ok, false);
   const after1A = (await w1(UNTIL_DONE)).at(-1)!;
   const after1B = (await w2(UNTIL_DONE)).at(-1)!;
@@ -949,8 +958,9 @@ test("streaming stop and upstream failure refresh all SSE watchers via step_abor
   assert.equal(after1B.type === "views" ? after1B.seen : -1, baseSeen);
 
   // (b) Upstream throws mid-stream: both SSE watchers still receive fresh views at baseSeen.
+  armed = true;
   mode = "error";
-  streamed = Promise.withResolvers<void>();
+  streamed = Promise.withResolvers<AbortSignal>();
   streamGate = Promise.withResolvers<void>();
   const call2 = web.post("/games/stream-abort/call", { name: "main@1/respond", input: { text: "Call the watch" }, request: "abort-2" });
   await streamed.promise;
@@ -963,7 +973,7 @@ test("streaming stop and upstream failure refresh all SSE watchers via step_abor
 
   // (c) Stop while the Guide is still working. Neither watcher should see a committed draft.
   mode = "settle";
-  streamed = Promise.withResolvers<void>();
+  streamed = Promise.withResolvers<AbortSignal>();
   const call3 = web.post("/games/stream-abort/call", { name: "main@1/respond", input: { text: "Wait" }, request: "abort-3" });
   await streamed.promise;
   const reconnect = await web.watch("stream-abort");

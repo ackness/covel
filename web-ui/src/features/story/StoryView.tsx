@@ -54,6 +54,7 @@ export type StoryViewProps = {
   autoCompareSeq?: number | null;
   busy: boolean;
   statusKey: string;
+  canAct: boolean;
   editingSeq?: number;
   forkingSeq?: number | null;
   cast: readonly CastMember[];
@@ -84,6 +85,7 @@ export function StoryView({
   autoCompareSeq = null,
   busy,
   statusKey,
+  canAct,
   editingSeq,
   forkingSeq = null,
   cast,
@@ -399,7 +401,7 @@ export function StoryView({
   const hasImage = !isStudio && Boolean(info?.hasImage);
   const loadingLabel = t("asset_loading");
   const failedLabel = t("asset_failed");
-  const blockProps = { disabled: busy, onChoose, loadingLabel, failedLabel };
+  const blockProps = { disabled: !canAct, onChoose, loadingLabel, failedLabel };
   const placeCard = useMemo(() => {
     for (const item of scene) if (item.block.type === "card" && item.block.image) return item.block;
     return undefined;
@@ -501,12 +503,12 @@ export function StoryView({
                       {step.parent !== null ? (
                         <div className="-me-1 -mt-0.5 flex shrink-0 items-center gap-0.5">
                           {onRewind ? (
-                            <Button variant="ghost" size="xs" disabled={busy} onClick={() => onRewind(step.parent!)} aria-label={t("rewind_here")} className="said-rewind h-6 shrink-0 px-1.5 text-[11px] text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover/said:opacity-100">
+                            <Button variant="ghost" size="xs" disabled={!canAct} onClick={() => onRewind(step.parent!)} aria-label={t("rewind_here")} className="said-rewind h-6 shrink-0 px-1.5 text-[11px] text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover/said:opacity-100">
                               <RotateCcw className="size-3" aria-hidden="true" />
                               <span>{t("rewind_here")}</span>
                             </Button>
                           ) : null}
-                          <Button variant="ghost" size="xs" disabled={busy} onClick={() => onEdit(step)} aria-label={t("edit")} className="said-edit h-6 shrink-0 px-1.5 text-[11px] text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover/said:opacity-100">
+                          <Button variant="ghost" size="xs" disabled={!canAct} onClick={() => onEdit(step)} aria-label={t("edit")} className="said-edit h-6 shrink-0 px-1.5 text-[11px] text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover/said:opacity-100">
                             <Pencil className="size-3" aria-hidden="true" />
                             <span>{t("edit")}</span>
                           </Button>
@@ -594,7 +596,7 @@ export function StoryView({
                                           size="xs"
                                           data-slot="fork-step-btn"
                                           loading={forkingSeq === step.seq}
-                                          disabled={busy || forkingSeq !== null}
+                                          disabled={!canAct || forkingSeq !== null}
                                           onClick={() => onFork?.(step.seq)}
                                           className="text-muted-foreground hover:text-foreground"
                                         >
@@ -603,7 +605,7 @@ export function StoryView({
                                         </Button>
                                       ) : null}
                                       {showAltAction ? (
-                                        <Button variant="ghost" size="xs" data-slot="alt-replies-btn" loading={generatingAlts} disabled={busy || generatingAlts || forkingSeq !== null} onClick={() => onGenerateAlternatives?.(step)} className="text-muted-foreground hover:text-foreground">
+                                        <Button variant="ghost" size="xs" data-slot="alt-replies-btn" loading={generatingAlts} disabled={!canAct || editingSeq !== undefined || generatingAlts || forkingSeq !== null} onClick={() => onGenerateAlternatives?.(step)} className="text-muted-foreground hover:text-foreground">
                                           {!generatingAlts ? <Sparkles aria-hidden="true" /> : null}
                                           {generatingAlts ? t("generating_alternatives") : t("generate_alternatives")}
                                         </Button>
@@ -633,7 +635,7 @@ export function StoryView({
                             size="xs"
                             aria-label={t("version_prev")}
                             title={t("version_prev")}
-                            disabled={busy || versionIndex === 0}
+                            disabled={!canAct || versionIndex === 0}
                             onClick={() => {
                               const target = versions[versionIndex - 1]?.target;
                               if (target !== undefined) onSwitchVersion(target);
@@ -650,7 +652,7 @@ export function StoryView({
                             size="xs"
                             aria-label={t("version_next")}
                             title={t("version_next")}
-                            disabled={busy || versionIndex === versions.length - 1}
+                            disabled={!canAct || versionIndex === versions.length - 1}
                             onClick={() => {
                               const target = versions[versionIndex + 1]?.target;
                               if (target !== undefined) onSwitchVersion(target);
@@ -694,7 +696,7 @@ export function StoryView({
                                       <Button
                                         variant="secondary"
                                         size="xs"
-                                        disabled={busy}
+                                        disabled={!canAct}
                                         onClick={() => onSwitchVersion(v.target)}
                                       >
                                         {t("version_use")}

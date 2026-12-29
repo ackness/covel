@@ -23,8 +23,8 @@ export function PublicNoticeBanner() {
     try { (commit ? localStorage : sessionStorage).setItem(DISMISS_KEY, dismissToken); } catch {}
   };
   return (
-    <div role="region" aria-label={t("public_notice_source")} data-slot="public-notice" className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-[var(--header-bg)]/92 px-3 py-1.5 text-xs text-muted-foreground backdrop-blur-md sm:px-4">
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
+    <div role="region" aria-label={t("public_notice_source")} data-slot="public-notice" className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-[var(--header-bg)]/92 px-3 py-1.5 text-xs text-muted-foreground backdrop-blur-md sm:px-4 short-landscape:py-1">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 short-landscape:flex-nowrap">
         <span className="inline-flex min-w-0 items-start gap-1.5 leading-snug text-foreground/90">
           <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span>{t("public_notice_body")}</span>

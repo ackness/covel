@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, extname, join } from "node:path";
 import { z } from "zod";
-import { canonicalLanguage, fail, isNavigationCall, isNavigationStep, pick, resolveParents, resolveStep, toFailure, translate, type Failure, type Game, type Json, type Kernel, type Step } from "#kernel";
+import { canonicalLanguage, fail, isNavigationCall, isNavigationStep, pick, resolveParents, toFailure, translate, type Failure, type Game, type Json, type Kernel, type Shown, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSetConflict, pluginSlot, shouldAutoEnablePersona } from "../cli/gameplay.ts";
 import { readBodyBuffer, safeDecode } from "../cli/host-io.ts";
 import {
@@ -63,6 +63,8 @@ const isKnownGetRoute = (area: string | undefined, id: string | undefined, actio
     (area === "assets" && (id === undefined || (Boolean(id) && (action === undefined || action === "info") && rest.length === 0))));
 const decode = (part: string) => safeDecode(part, "Bad address", "not_found");
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
+const isStory = (s: Shown): s is Shown & { block: { type: "text"; text: string } } =>
+  s.block.type === "text" && typeof s.block.text === "string";
 const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
 
 function installed(game: Game) {
@@ -123,7 +125,7 @@ function hubOf(game: Game): TurnHub {
       }
       if (!endsWithoutStep(plugin, kind)) return;
     }
-    if (event.type === "step" && pending.trim() && event.shows.some((s) => s.block.type === "text" && typeof s.block.text === "string")) {
+    if (event.type === "step" && pending.trim() && event.shows.some(isStory)) {
       hub.byStep.set(event.seq, pending);
       if (hub.byStep.size > 50) hub.byStep.delete(hub.byStep.keys().next().value!);
     }
@@ -135,6 +137,13 @@ function hubOf(game: Game): TurnHub {
 const forkGameReq = z.strictObject({ step: z.int().min(0).optional(), mode: z.enum(["line", "all"]).optional() }).nullable().transform((v) => v ?? {});
 const debugClearSchema = z.strictObject({ game: z.string().trim().min(1).max(120).optional() });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
+
+// A successful call can commit zero, one or several steps before the stream catches up.
+async function callPlayer(game: Game, ...args: Parameters<Game["call"]>) {
+  hubOf(game); // A reader may first connect while this call is already running.
+  const result = await game.call(...args);
+  return result.ok ? { ...result, seen: game.steps().at(-1)!.seq } : result;
+}
 
 /** Filters browser defaults for game creation, refusing any non-player field for installed plugins. */
 function playerDefaultsFor(given: Record<string, Record<string, Json>>, activePlugins: ReadonlySet<string>, packs: Packs): Record<string, Record<string, Json>> {
@@ -192,64 +201,47 @@ async function prepareNewGame(input: z.output<typeof newGame>, targetPacks: Pack
 
 /** Distinct story routes (branch tips plus the current position when rewound), active first. */
 export function branchesOf(steps: readonly Step[]): Branch[] {
-  if (steps.length === 0) return [];
-  const current = resolveStep(steps, steps.length - 1), hasChild = new Set<number>();
-  for (const step of steps) {
-    if (isNavigationStep(step)) continue;
-    const parent = resolveStep(steps, step.parent);
-    if (parent !== null) hasChild.add(parent);
-  }
-  const tips = steps.filter((s) => !isNavigationStep(s) && !hasChild.has(s.seq)).map((s) => s.seq);
-  if (current !== null && !tips.includes(current)) tips.push(current);
-  return tips.map((seq) => {
+  const { resolved, realParent } = resolveParents(steps);
+  const current = resolved.at(-1), hasChild = new Set(realParent);
+  const tips = steps.filter((s) => !isNavigationStep(s) && (s.seq === current || !hasChild.has(s.seq)));
+  return tips.map(({ seq, time }) => {
     let turn = 0, preview = "";
     for (let at: number | null = seq; at !== null; at = steps[at]!.parent) {
       const step = steps[at]!, said = saidIn(step);
-      const story = step.shows.find((s): s is typeof s & { block: { type: "text"; text: string } } => s.block.type === "text" && typeof s.block.text === "string");
+      const story = step.shows.find(isStory);
       if (said || story) turn++;
       if (!preview) { const text = said ?? story?.block.text ?? ""; if (text) preview = text.replace(/\s+/g, " ").trim().slice(0, 60); }
     }
-    return { seq, turn, time: steps[seq]!.time, preview, active: seq === current };
+    return { seq, turn, time, preview, active: seq === current };
   }).sort((a, b) => (a.active === b.active ? b.time.localeCompare(a.time) : a.active ? -1 : 1));
 }
 
 /** Precomputes real parents, sibling groups, and latest descendants in O(N) for a full screen replay. */
-export function indexVersions(steps: readonly Step[], render: (shown: Step["shows"][number]) => { type: string; text?: string }): (seq: number) => ReplyVersion[] | undefined {
-  const n = steps.length, { realParent } = resolveParents(steps);
-  const prose = new Map<number, string[]>(), byParent = new Map<number, number[]>();
-  let hasBranches = false;
-  for (let i = 0; i < n; i++) {
-    const step = steps[i]!, p = realParent[i]!;
-    if (p === null) continue;
-    let stepTexts: string[] | undefined;
-    for (const shown of step.shows) {
-      if (shown.block.type !== "text" || typeof shown.block.text !== "string") continue;
-      const block = render(shown);
-      if (block.type === "text" && block.text) (stepTexts ??= []).push(block.text);
-    }
-    if (!stepTexts) continue;
-    prose.set(i, stepTexts);
-    let list = byParent.get(p);
-    if (!list) byParent.set(p, (list = []));
-    list.push(i);
-    if (list.length === 2) hasBranches = true;
+export function indexVersions(steps: readonly Step[], render: (shown: Shown) => { type: string; text?: string }): (seq: number) => ReplyVersion[] | undefined {
+  const { realParent } = resolveParents(steps);
+  const newest = Int32Array.from(steps, (s) => s.seq);
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const parent = realParent[i]!;
+    if (parent !== null) newest[parent] = Math.max(newest[parent]!, newest[i]!);
   }
-  if (!hasBranches) return () => undefined;
-  const newest = Int32Array.from({ length: n }, (_, i) => i);
-  for (let i = n - 1; i >= 0; i--) { const p = realParent[i]!; if (p !== null && newest[i]! > newest[p]!) newest[p] = newest[i]!; }
-  const cache = new Map<number, ReplyVersion[]>();
-  return (seq: number) => {
-    const p = seq >= 0 && seq < n ? realParent[seq]! : null;
-    const siblings = p !== null && prose.has(seq) ? byParent.get(p) : undefined;
-    if (!siblings || siblings.length < 2) return undefined;
-    let list = cache.get(p!);
-    if (!list) cache.set(p!, (list = siblings.map((s) => { const said = saidIn(steps[s]!); return { seq: s, target: newest[s]!, ...(said !== undefined ? { said } : {}), texts: prose.get(s)! }; })));
-    return list;
-  };
+  const bySeq = new Map<number, ReplyVersion[]>();
+  for (const [parent, siblings] of Map.groupBy(steps, (s) => realParent[s.seq])) {
+    if (parent === null || siblings.length < 2) continue;
+    const versions: ReplyVersion[] = [];
+    for (const step of siblings) {
+      const texts = step.shows.filter(isStory).map((s) => render(s))
+        .flatMap((block) => block.type === "text" && block.text ? [block.text] : []);
+      if (!texts.length) continue;
+      const said = saidIn(step);
+      versions.push({ seq: step.seq, target: newest[step.seq]!, ...(said !== undefined && { said }), texts });
+    }
+    if (versions.length > 1) for (const { seq } of versions) bySeq.set(seq, versions);
+  }
+  return (seq) => bySeq.get(seq);
 }
 
 /** Sibling reply versions sharing the same real parent as `seq`, oldest first; undefined unless >= 2 exist. */
-export const versionsOf = (steps: readonly Step[], seq: number, render: (shown: Step["shows"][number]) => { type: string; text?: string }) => indexVersions(steps, render)(seq);
+export const versionsOf = (steps: readonly Step[], seq: number, render: (shown: Shown) => { type: string; text?: string }) => indexVersions(steps, render)(seq);
 
 export type WebOptions =
   | {
@@ -900,12 +892,12 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             }
           }
           if (!visitors) { await trustQueue; if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again"); }
-          hubOf(game); // A reader may first connect while this call is already running.
-          return sendJson(response, await game.call(method, payload, requestId, targetSeen));
+          return sendJson(response, await callPlayer(game, method, payload, requestId, targetSeen));
         }
         if (action === "stop") {
-          await body(request, z.null());
-          (visitors ? await (session = visitors.require(request)).kernel.open(name) : (await openGame(name)).game).stop();
+          const requestId = await body(request, z.string().min(1).max(128).nullable());
+          const game = visitors ? await (session = visitors.require(request)).kernel.open(name) : (await openGame(name)).game;
+          game.stop(requestId ?? undefined);
           return sendJson(response, null);
         }
       }
@@ -928,7 +920,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         if (action === "call") {
           const { name: method, input, request: requestId, seen } = await body(request, playerCall);
           const game = await mgr.openSession(sid);
-          return sendJson(response, await game.call(method, input as Json, requestId, seen));
+          return sendJson(response, await callPlayer(game, method, input as Json, requestId, seen));
         }
         if (action === "stop") {
           await body(request, z.null());
@@ -1014,7 +1006,7 @@ export function follow(game: Game, language: string, response: ServerResponse, p
     return [describeChange("added", Object.keys(add)), describeChange("enabled", on), describeChange("disabled", off), describeChange("updated", Object.keys(set))].filter(Boolean).join(" ");
   };
   const hub = hubOf(game);
-  const renderText = (shown: Step["shows"][number]) => game.render(shown, language);
+  const renderText = (shown: Shown) => game.render(shown, language);
   const show = (step: Step, versionsAt?: (seq: number) => ReplyVersion[] | undefined): ShownStep => {
     const note = step.call.name === "kernel@1/change" ? change(step) : undefined;
     const versions = note === undefined ? (versionsAt ? versionsAt(step.seq) : versionsOf(game.allSteps(), step.seq, renderText)) : undefined;
@@ -1022,46 +1014,34 @@ export function follow(game: Game, language: string, response: ServerResponse, p
     return {
       seq: step.seq, parent: step.parent, request: step.call.request, said: saidIn(step),
       shows: note !== undefined ? (note ? [{ block: { type: "text", text: note }, story: false }] : [])
-        : step.shows.map((shown) => ({ block: game.render(shown, language), story: shown.block.type === "text" && typeof shown.block.text === "string" })),
+        : step.shows.map((shown) => ({ block: game.render(shown, language), story: isStory(shown) })),
       ...(reasoning ? { reasoning } : {}),
       ...(versions ? { versions } : {}),
     };
   };
   const screen = (): ScreenEvent => { const versionsAt = indexVersions(game.allSteps(), renderText); return { type: "screen", phase: hub.phase, steps: game.steps().map((step) => show(step, versionsAt)) }; };
 
-  let asked = false;
-  let pending = false;
+  let refreshVersion = 0;
   const sendViews = async () => {
-    if (asked) {
-      pending = true;
-      return;
-    }
-    asked = true;
+    if (++refreshVersion > 1) return; // The active reader will fetch the newer views.
     try {
       while (!response.writableEnded) {
-        pending = false;
-        const beforeSeq = game.steps().at(-1)!.seq;
+        const version = refreshVersion;
+        const seq = game.steps().at(-1)!.seq;
         const views = await game.views();
         if (response.writableEnded) return;
-        const seq = game.steps().at(-1)!.seq;
-        if (pending || seq !== beforeSeq) continue;
+        if (version !== refreshVersion || game.steps().at(-1)!.seq !== seq) continue;
         const at = (place: string) => views.filter((v) => v.place === place).map((v) => ({ plugin: v.plugin, block: game.render(v, language) }));
         const active = game.plugins().filter((p) => p.on), on = active.map((p) => p.id), settings = activePlayerSettings(game, on, packs);
         const main = game.canChange() ? initial(game, "main") : null;
         const sole = (contract: string) => { const hits = active.filter((p) => p.provides.includes(contract)); return hits.length === 1 ? hits[0]!.id : undefined; };
-        const canPropose = Boolean(sole("propose@1"));
-        const canSearchHistory = Boolean(sole("history@1"));
         let relationsPlugin = isStudio ? undefined : sole("relations@1");
-        const extensions = installed(game).extensions;
-        const undo = game.canUndo();
-        const branches = branchesOf(game.allSteps());
         let status = at("status"), panel = at("panel");
-        const focus = at("focus"), ideas = at("ideas"), scene = at("scene");
         let previewError: Failure | undefined;
         if (isStudio) {
           const preview = await game.call("studio@1/preview", null, undefined, seq);
           if (response.writableEnded) return;
-          if (pending || hub.phase || game.steps().at(-1)!.seq !== seq || (!preview.ok && preview.error.code === "expired")) continue;
+          if (version !== refreshVersion || hub.phase || game.steps().at(-1)!.seq !== seq || (!preview.ok && preview.error.code === "expired")) continue;
           if (!preview.ok) previewError = preview.error;
           else if (preview.value && typeof preview.value === "object") {
             const p = preview.value as { status?: typeof status; panel?: typeof panel; relationsPlugin?: string };
@@ -1071,15 +1051,16 @@ export function follow(game: Game, language: string, response: ServerResponse, p
           }
         }
         send({
-          type: "views", main, canPropose, canSearchHistory, ...(relationsPlugin ? { relationsPlugin } : {}),
-          on, extensions, ...(settings ? { settings } : {}),
-          status, panel, focus, ideas, scene, undo, branches, seen: seq,
+          type: "views", main, canPropose: Boolean(sole("propose@1")), canSearchHistory: Boolean(sole("history@1")),
+          ...(relationsPlugin ? { relationsPlugin } : {}), on, extensions: installed(game).extensions,
+          ...(settings ? { settings } : {}), status, panel, focus: at("focus"), ideas: at("ideas"), scene: at("scene"),
+          undo: game.canUndo(), branches: branchesOf(game.allSteps()), seen: seq,
         });
         if (previewError) send({ type: "failed", error: previewError });
         return;
       }
     } finally {
-      asked = false;
+      refreshVersion = 0;
     }
   };
   const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
@@ -1091,7 +1072,7 @@ export function follow(game: Game, language: string, response: ServerResponse, p
     if (event.type === "event") {
       if (!endsWithoutStep(event.plugin, event.kind)) return;
       send({ type: "discard", request: typeof event.data === "string" ? event.data : undefined });
-      if (!asked) refresh();
+      if (!refreshVersion) refresh();
       return;
     }
     if (event.type === "preview") return send(event);

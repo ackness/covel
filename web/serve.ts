@@ -5,7 +5,7 @@ import { createProgram, programOptions } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import { claimHealthFile, parseListenHost } from "./healthcheck.ts";
 import { createWeb } from "./server.ts";
-import { createPublicVisitors } from "./visitors.ts";
+import { createPublicVisitors, webDemo } from "./visitors.ts";
 
 const { values: args } = parseArgs({
   options: {
@@ -30,7 +30,7 @@ const healthFile = process.env.COVEL_HEALTH_FILE;
 let program: Awaited<ReturnType<typeof createProgram>> | undefined;
 if (!args.public) {
   try {
-    program = await createProgram(args);
+    program = await createProgram(args, webDemo);
   } catch (error) {
     if (toFailure(error).code === "v1_save") {
       const texts = readTexts(resolve(import.meta.dirname, "../cli/texts"));

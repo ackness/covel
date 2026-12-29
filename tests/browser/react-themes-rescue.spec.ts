@@ -9,7 +9,7 @@ import type { Browser } from "playwright";
 import { createProgram } from "../../cli/program.ts";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
-import { BROWSER_CONCURRENCY, VIEWPORTS, assertNoOverflow, launchBrowser, openPage, waitUntil } from "./harness.ts";
+import { BROWSER_CONCURRENCY, VIEWPORTS, assertNoOverflow, launchBrowser, openPage, readIdbSaves, waitUntil } from "./harness.ts";
 
 describe("react-themes-rescue", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
@@ -867,28 +867,7 @@ test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), s
   await pub.page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Begin" }).click();
   await pub.page.waitForFunction(() => location.hash.startsWith("#/mistport-") && document.documentElement.dataset.state === "idle");
   const oldId = await pub.page.evaluate(() => decodeURIComponent(location.hash.slice(2)));
-  await waitUntil(
-    () =>
-      pub.page.evaluate(async (id) => {
-        const db = await new Promise<IDBDatabase>((res, rej) => {
-          const req = indexedDB.open("covel-browser-saves", 1);
-          req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains("saves")) req.result.createObjectStore("saves", { keyPath: "id" }); };
-          req.onsuccess = () => res(req.result);
-          req.onerror = () => rej(req.error);
-        });
-        try {
-          if (!db.objectStoreNames.contains("saves")) return false;
-          const rec = await new Promise<unknown>((res, rej) => {
-            const req = db.transaction("saves", "readonly").objectStore("saves").get(id);
-            req.onsuccess = () => res(req.result);
-            req.onerror = () => rej(req.error);
-          });
-          return Boolean(rec);
-        } finally { db.close(); }
-      }, oldId),
-    15_000,
-    `IDB(${oldId})`,
-  );
+  await waitUntil(async () => (await readIdbSaves(pub.page)).some((row) => row.id === oldId), 15_000, "IDB(" + oldId + ")");
 
   // Set save-scoped Ink & Mist on oldId while keeping global theme as Studio.
   await pub.page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();

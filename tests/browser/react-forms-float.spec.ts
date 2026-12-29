@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Browser } from "playwright";
+import type { ReadableBlock } from "#kernel";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
+  assertExposed,
   assertNoOverflow,
   createAndOpenGame,
   launchBrowser,
+  mockGameEvents,
   openApp,
+  reachAllocator,
   sendAnswer,
+  viewsEv,
   waitForState,
 } from "./harness.ts";
 
@@ -23,6 +28,94 @@ after(async () => {
   await browser?.close();
 });
 
+test("short screens: all six attributes scroll between the budget and actions, including with the public notice", async (t) => {
+  for (const publicMode of [false, true]) {
+    const viewport = publicMode ? { width: 375, height: 667 } : { width: 320, height: 568 };
+    const { page, assertClean } = await openApp(t, {
+      browser, locale: "zh-CN", hasTouch: true, viewport,
+      serverOptions: { args: publicMode ? ["--public"] : [] },
+    });
+    await createAndOpenGame(page, "lantern-barrow", { language: "zh" });
+    await waitForState(page, "choice");
+    const form = await reachAllocator(page);
+    assert.ok(form);
+    if (publicMode) await assertExposed(page.locator('[data-slot="public-notice-dismiss"]'));
+    const badge = form.locator('[data-slot="budget-badge"]');
+    const fill = form.locator('[data-slot="form-auto-fill"]');
+    const rows = form.locator('[data-slot="point-buy-row"]');
+    assert.equal(await rows.count(), 6);
+    if (!publicMode) {
+      await page.setViewportSize({ width: 568, height: 320 });
+      await assertExposed(rows.first().getByRole("button").last());
+      await page.setViewportSize(viewport);
+    }
+    const lastPlus = rows.last().getByRole("button").last();
+    await assertExposed(fill);
+    await rows.first().hover();
+    await page.mouse.wheel(0, 1000);
+    await assertExposed(lastPlus);
+    const box = await lastPlus.boundingBox();
+    assert.ok(box && box.width >= 44 && box.height >= 44);
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await assertExposed(badge);
+    assert.match(await badge.innerText(), /26/);
+    await form.locator('[data-slot="form-reset"]').tap();
+    await assertExposed(fill);
+    await fill.tap();
+    const submit = form.locator('[data-slot="form-submit"]');
+    await assertExposed(submit);
+    if (!publicMode) {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await assertExposed(badge);
+      await assertExposed(submit);
+    }
+    await submit.tap();
+    await page.locator('[data-slot="ideas-bar"] input').first().waitFor();
+    await assertClean();
+  }
+});
+
+test("phone Stage leaves character choices, allocation and profile editable across view switches", async (t) => {
+  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.phone, locale: "zh-CN", hasTouch: true });
+  await createAndOpenGame(page, "last-train", { language: "zh" });
+  await waitForState(page, "choice");
+  const modes = page.locator(".view-toggle button");
+  const stage = modes.nth(1);
+  await stage.tap();
+  await assertExposed(page.locator(".focus .choices button").first());
+  const form = await reachAllocator(page);
+  assert.ok(form);
+  assert.equal(await stage.getAttribute("aria-pressed"), "true");
+  const badge = form.locator('[data-slot="budget-badge"]');
+  await assertExposed(badge);
+  await form.locator('[data-slot="point-buy-row"]').first().getByRole("button").last().tap();
+  await modes.first().tap();
+  await stage.tap();
+  assert.match(await badge.innerText(), /4/);
+  await form.locator('[data-slot="form-auto-fill"]').tap();
+  await form.locator('[data-slot="form-submit"]').tap();
+  const profile = page.locator('[data-slot="ideas-bar"]');
+  const name = profile.locator("input").first();
+  await assertExposed(name);
+  assert.equal(await stage.getAttribute("aria-pressed"), "true");
+  await name.tap();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Kai");
+  await modes.first().tap();
+  await stage.tap();
+  assert.equal(await name.inputValue(), "Kai");
+  const note = profile.locator("textarea").last();
+  await note.tap();
+  // Simulate the content viewport shrinking after the software keyboard opens.
+  await page.setViewportSize({ width: 390, height: 475 });
+  await assertExposed(note);
+  await page.setViewportSize(VIEWPORTS.phone);
+  await profile.locator('[data-slot="form-submit"]').tap();
+  await page.locator(".story .prose", { hasText: "Kai" }).first().waitFor({ state: "attached" });
+  await page.locator('[data-slot="stage-dialogue"]').waitFor({ state: "visible" });
+  await assertClean();
+});
+
 test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, Reset, Auto-fill, single-submit) & 240px inline forms + unread dot", async (t) => {
   const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
   await page.evaluate(() => localStorage.setItem("panelWidth", "240"));
@@ -33,20 +126,8 @@ test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, R
   // Desktop focus choices display subtle 1-9 KeyCap hints.
   assert.ok((await page.locator("[data-slot='focus-area'] [data-slot='keycap']").count()) >= 1);
 
-  // Advance through Lantern Barrow's question choices until the 27-point allocator form appears.
-  for (let i = 0; i < 6; i++) {
-    if ((await page.locator("[data-slot='point-buy']").count()) > 0) break;
-    const beforeFocus = (await page.locator(".focus").textContent()) ?? "";
-    await page.locator(".focus .choices button").first().click();
-    await page.waitForFunction((prev: string) => {
-      const st = document.documentElement.dataset.state ?? "";
-      if (st === "idle") return true;
-      return st === "choice" && (document.querySelector(".focus")?.textContent ?? "") !== prev;
-    }, beforeFocus);
-  }
-
-  const allocator = page.locator("[data-slot='point-buy']");
-  await allocator.waitFor({ state: "visible" });
+  const allocator = await reachAllocator(page);
+  assert.ok(allocator);
   const badge = allocator.locator("[data-slot='budget-badge']");
   const submitBtn = allocator.locator("[data-slot='form-submit']");
   assert.match((await badge.textContent()) ?? "", /27 remaining/);
@@ -460,63 +541,43 @@ test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 lar
   const id = await createAndOpenGame(page, "haruka-academy");
   await waitForState(page, "idle");
 
-  // Helper to serve synthetic SSE screen+views events with custom focus FormBlocks and inspect real Chromium FormBlock + HTML5 validity.
-  async function openSyntheticForm(block: Record<string, unknown>) {
+  const pb = page.locator("[data-slot=point-buy]");
+  const autoFill = pb.locator("[data-slot=form-auto-fill]");
+  const submit = pb.locator("[data-slot=form-submit]");
+  type Form = Extract<ReadableBlock, { type: "form" }>;
+  async function openSyntheticForm(title: string, budget: NonNullable<Form["budget"]>, fields: Form["fields"]) {
+    const block: Form = {
+      type: "form", title, submit: "Confirm", call: "character@1/allocate", input: {}, nest: "scores", inline: false,
+      budget, fields,
+    };
     await page.evaluate(() => { location.hash = "#/"; });
     await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
-    const screen = { type: "screen", steps: [] };
-    const views = {
-      type: "views",
-      status: [],
-      panel: [],
-      focus: [{ plugin: "official.character", block }],
-      ideas: [],
-      scene: [],
-      undo: false,
-      branches: [],
-      main: "official.character",
-      canPropose: false,
-      on: ["official.character"],
-      extensions: [],
-      seen: 1,
-    };
-    const sseBody = `data: ${JSON.stringify(screen)}\n\ndata: ${JSON.stringify(views)}\n\n`;
-    await page.route("**/games/*/events*", async (route) => {
-      await route.fulfill({
-        status: 200,
-        headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
-        body: sseBody,
-      });
-    });
+    await page.evaluate(mockGameEvents, [
+      { type: "screen", steps: [] },
+      viewsEv(1, {
+        focus: [{ plugin: "official.character", block }], undo: false,
+        main: "official.character", canPropose: false, on: ["official.character"], extensions: [],
+      }),
+    ]);
     await page.evaluate((gid: string) => {
       location.hash = `#/${encodeURIComponent(gid)}`;
     }, id);
-    await page.locator("[data-slot='point-buy']").waitFor({ state: "visible" });
+    await pb.waitFor();
+    await waitForState(page, "choice");
   }
 
-  // Case #9a: off-grid base (X: min=0, max=6, base=1, step=2, value=2; Y: min=0, max=3, base=0, step=1, value=0; exact budget=2).
-  await openSyntheticForm({
-    type: "form",
-    title: "Off-grid allocation",
-    submit: "Confirm",
-    call: "character@1/allocate",
-    input: {},
-    nest: "scores",
-    inline: false,
-    budget: { total: 2, exact: true },
-    fields: [
-      { kind: "number", name: "x", label: "X", value: 2, min: 0, max: 6, step: 2, base: 1 },
-      { kind: "number", name: "y", label: "Y", value: 0, min: 0, max: 3, step: 1, base: 0 },
-    ],
-  });
-  const pb = page.locator("[data-slot='point-buy']");
-  await pb.locator("[data-slot='form-auto-fill']").click();
+  // Auto-fill must respect the native step grid even when the base is off-grid.
+  await openSyntheticForm("Off-grid allocation", { total: 2, exact: true }, [
+    { kind: "number", name: "x", label: "X", value: 2, min: 0, max: 6, step: 2, base: 1 },
+    { kind: "number", name: "y", label: "Y", value: 0, min: 0, max: 3, step: 1, base: 0 },
+  ]);
+  await autoFill.click();
   await page.waitForFunction(() => {
     const inputs = [...document.querySelectorAll<HTMLInputElement>("[data-slot='point-buy'] input[type='number']")];
     return inputs.length === 2 && (Number(inputs[0]!.value) - 1) + Number(inputs[1]!.value) === 2;
   });
   assert.match((await pb.locator("[data-slot='budget-badge']").textContent()) ?? "", /0 remaining/);
-  assert.equal(await pb.locator("[data-slot='form-submit']").isDisabled(), false);
+  assert.equal(await submit.isDisabled(), false);
   const validity = await page.evaluate(() => {
     const inputs = [...document.querySelectorAll<HTMLInputElement>("[data-slot='point-buy'] input[type='number']")];
     return inputs.map((el) => ({ value: Number(el.value), valid: el.validity.valid, stepMismatch: el.validity.stepMismatch }));
@@ -527,64 +588,41 @@ test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 lar
     assert.equal(item.stepMismatch, false, `must not produce stepMismatch: ${JSON.stringify(item)}`);
   }
   assert.equal((validity[0]!.value - 1) + validity[1]!.value, 2);
-  await page.unroute("**/games/*/events*");
 
-  // Case #9b: empty intersection (base=0, min=2, max=3, costs=[0,1]) must disable Auto-fill, stepper, and Submit AND show an accessible explanation.
-  await openSyntheticForm({
-    type: "form",
-    title: "Empty intersection",
-    submit: "Confirm",
-    call: "character@1/allocate",
-    input: {},
-    nest: "scores",
-    inline: false,
-    budget: { total: 1, exact: true, costs: [0, 1] },
-    fields: [
-      { kind: "number", name: "a", label: "A", value: 2, min: 2, max: 3, step: 1, base: 0 },
-    ],
-  });
-  assert.equal(await pb.locator("[data-slot='form-auto-fill']").isDisabled(), true, "empty intersection disables Auto-fill");
-  assert.equal(await pb.locator("[data-slot='form-submit']").isDisabled(), true, "empty intersection disables Submit");
+  // The cost table does not intersect the allowed range.
+  await openSyntheticForm("Empty intersection", { total: 1, exact: true, costs: [0, 1] }, [
+    { kind: "number", name: "a", label: "A", value: 2, min: 2, max: 3, step: 1, base: 0 },
+  ]);
+  assert.equal(await autoFill.isDisabled(), true, "empty intersection disables Auto-fill");
+  assert.equal(await submit.isDisabled(), true, "empty intersection disables Submit");
   assert.equal(await pb.locator("[data-slot='number-stepper-input']").isDisabled(), true, "empty intersection disables stepper input");
   const unsolvableHint = pb.locator("[data-slot='form-unsolvable'][role='status']");
   await unsolvableHint.waitFor({ state: "visible" });
   assert.ok(((await unsolvableHint.textContent()) ?? "").trim().length > 0, "unsolvable form must display a localized explanation");
-  await page.unroute("**/games/*/events*");
 
-  // Case #20 (Codex R2): large linear range (0..50000 x2, exact budget 10000) renders fast without render-time DP AND auto-fills instantly via O(n) linear allocation.
+  // Large linear ranges must stay cheap both before and after auto-fill.
   const tRender0 = Date.now();
-  await openSyntheticForm({
-    type: "form",
-    title: "Large range",
-    submit: "Confirm",
-    call: "character@1/allocate",
-    input: {},
-    nest: "scores",
-    inline: false,
-    budget: { total: 10000, exact: true },
-    fields: [
-      { kind: "number", name: "a", label: "A", value: 0, min: 0, max: 50000, step: 1, base: 0 },
-      { kind: "number", name: "b", label: "B", value: 0, min: 0, max: 50000, step: 1, base: 0 },
-    ],
-  });
+  await openSyntheticForm("Large range", { total: 10000, exact: true }, [
+    { kind: "number", name: "a", label: "A", value: 0, min: 0, max: 50000, step: 1, base: 0 },
+    { kind: "number", name: "b", label: "B", value: 0, min: 0, max: 50000, step: 1, base: 0 },
+  ]);
   const renderElapsedMs = Date.now() - tRender0;
   assert.ok(renderElapsedMs < 2000, `large-range initial render should not run DP, took ${renderElapsedMs}ms`);
   assert.equal(await pb.locator("[data-slot='form-unsolvable']").count(), 0);
   const tFill0 = Date.now();
-  await pb.locator("[data-slot='form-auto-fill']").click();
+  await autoFill.click();
   await page.waitForFunction(() => {
     const badge = (document.querySelector("[data-slot='budget-badge']")?.textContent ?? "").trim();
     const inputs = [...document.querySelectorAll<HTMLInputElement>("[data-slot='point-buy'] input[type='number']")];
     return /^0 remaining/.test(badge) && inputs.length === 2 && Number(inputs[0]!.value) + Number(inputs[1]!.value) === 10000;
   });
   const fillElapsedMs = Date.now() - tFill0;
-  assert.equal(await pb.locator("[data-slot='form-submit']").isDisabled(), false);
+  assert.equal(await submit.isDisabled(), false);
   assert.ok(fillElapsedMs < 2000, `large-range auto-fill should finish fast, took ${fillElapsedMs}ms`);
   const largeVals = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLInputElement>("[data-slot='point-buy'] input[type='number']")].map((el) => Number(el.value)),
   );
   assert.deepEqual(largeVals, [5000, 5000]);
-  await page.unroute("**/games/*/events*");
 
   await assertClean();
 });

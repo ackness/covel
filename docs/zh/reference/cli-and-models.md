@@ -69,9 +69,10 @@
 
 `web/serve.ts` 提供精简核心协议与管理接口（完整约定见 `dev/spec.md` §4）：
 
-- **对局与流**：`POST /games/:id/call`（携带 `name`、`input`、`request`、`seen`，旧屏幕点击返回 `expired`）、`POST /games/:id/stop`，以及 `POST /games/:id/events?language=...`（采用 POST 承载 SSE，避免免费隧道缓冲 GET 响应）。
+- **对局与流**　向 `POST /games/:id/call` 发送 `name`、`input`、`request` 和 `seen`。旧屏幕上的操作返回 `expired`。成功响应包含最新的 `seen`。如果序号增加，等到收到该步骤或更新步骤的 `views` 再操作。通过 `POST /games/:id/events?language=...` 接收 SSE 事件（部分免费隧道会缓冲 GET 响应）。
 - `generating_story` 表示叙述者开始生成正文，先于首个 `preview` 片段到达。没有流式预览时也会发送。`settling` 表示正文已生成，回合还在结算。这两个事件都只在当前步骤有效。中途接入的页面可从 `screen.phase` 获取当前阶段，不会收到之前的草稿。
 - 收到 `step` 后显示已保存的内容，收到 `discard` 后立即清空当前草稿和推理。只有玩家行动的请求 ID 与 `discard.request` 一致时，才移除对应的临时气泡。下一回合可能先于 `views` 开始，客户端要等到 `views` 到达后再更新选项和 `seen`，并开放输入。迟到的 HTTP 响应只处理对应的请求，不能清除新草稿。开场生成期间接入的多个页面共用同一次生成请求。
+- **停止**　向 `POST /games/:id/stop` 发送 JSON `null` 可停止当前步骤。恢复存档期间，发送重放请求的 ID（1–128 个字符的 JSON 字符串），可单独取消排队中或执行中的该请求，不会中断其他回合。每个运行中的对局也会记住最近一次停止的 ID，拦住迟到的请求。已经提交的步骤会保留。
 - **发现与存档**：`GET /start`、`POST /games`、`GET /games/:id/save`、`POST /games/:id/rename`、`POST /games/:id/fork`、`POST /games/:id/remove`、`POST /restore`。
 - **静态资源与媒体**：`/worlds/:id/:file`、`/themes/:id/:file`、`/assets`、`/assets/:id`、`/assets/upload`、`POST /speech`、`POST /transcribe`、`POST /image`。
 - **私有管理接口**：`/models`、`/models/test`、`/models/discover`、`/network`、`/packs`、`/permissions`、`/debug`、`GET/POST /update`、`/worlds/author/*`、`/worlds/editor/*`、`/studio/*`，以及免鉴权的 `GET /healthz`。

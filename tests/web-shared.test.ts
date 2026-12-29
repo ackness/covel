@@ -3,12 +3,13 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ShownStep } from "../web/messages.ts";
 import { computeRelationLayout, countGraphCrossings } from "../web-ui/src/features/side/relations-layout.ts";
+import { ActionDrafts } from "../web-ui/src/lib/action-drafts.ts";
 import { decideSaveWrite, type BrowserSaveRecord, type SavedFile, type SavedStep } from "../web/shared/browser-saves.ts";
 import { matchDialogueLine, parseSpeechLine, stageAutoDelayMs } from "../web/shared/dialogue.ts";
 import { formatStoryMarkdown, markdownFilename } from "../web/shared/export-markdown.ts";
 import { defaultTranslateTarget, worldHasLanguage } from "../web/shared/format.ts";
 import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/shared/reading.ts";
-import { isModelFailure, noticeDetail, restoreStoppedDraft, stripRestoredDraft } from "../web/shared/session-notice.ts";
+import { isModelFailure, noticeDetail, restoreStoppedDraft } from "../web/shared/session-notice.ts";
 import { createSoundPlayer, effectiveSoundVolume, getSoundVolume, isSoundEnabled, playExclusiveSpeech, setSoundEnabled, setSoundVolume, stopExclusiveSpeech } from "../web/shared/sound.ts";
 import { memStore } from "./plugin-harness.ts";
 
@@ -303,17 +304,71 @@ test("web/shared/sound ramps BGM deterministically, ducks across overlapping sou
   assert.equal(dom.env.audios.at(-1)!.paused, true);
 });
 
+test("ActionDrafts removes only the confirmed submission from a restored composer", () => {
+  const pending = (newer: string, submitted = "unsent") => {
+    const drafts = new ActionDrafts();
+    drafts.select(1, [], false);
+    assert.equal(drafts.submit(submitted, "unsent", "first", 1), "");
+    if (newer) drafts.edit(newer, "first");
+    return drafts;
+  };
+  const replay = (drafts: ActionDrafts) => {
+    drafts.select(2, [{ seq: 2, request: "first" }], false);
+    return drafts.text;
+  };
+  const merged = pending("newer text");
+  assert.equal(merged.text, "unsent\nnewer text");
+  assert.equal(replay(merged), "newer text");
+  for (const next of ["", "unsent", "unsent\nnewer text"]) assert.equal(replay(pending(next)), next);
+  for (const suffix of ["newer text + more", "newer text with unsent again", "", "  "]) {
+    const restored = pending("newer text");
+    restored.edit("unsent\n" + suffix);
+    assert.equal(restored.text, "unsent\n" + suffix);
+    assert.equal(replay(restored), suffix);
+  }
+  const edited = pending("newer text");
+  edited.edit("edited\nnewer text");
+  assert.equal(replay(edited), "edited\nnewer text");
+  const cleared = pending("typo");
+  cleared.edit("");
+  cleared.edit("another try");
+  assert.equal(replay(cleared), "another try");
+  const confirmed = pending("next");
+  confirmed.confirm("first");
+  assert.equal(confirmed.text, "next");
+  confirmed.edit("after confirmation");
+  assert.equal(replay(confirmed), "after confirmation");
+  const stopped = pending("next");
+  stopped.stop("first");
+  assert.equal(stopped.current?.seen, undefined);
+  assert.equal(stopped.text, "unsent\nnext");
+  assert.equal(replay(stopped), "next");
+  const quiet = pending("next");
+  quiet.confirm("first", false);
+  assert.deepEqual(quiet.current?.requests, []);
+  assert.equal(quiet.text, "next");
+  const changing = new ActionDrafts();
+  changing.select(1, [], false);
+  changing.followChange("bag", 1);
+  changing.edit("during change");
+  changing.select(2, [{ seq: 2, request: "other" }], false);
+  assert.equal(changing.text, "");
+  changing.select(3, [{ seq: 3, request: "bag" }], false);
+  assert.equal(changing.text, "during change");
+  const raw = pending("", "  unsent  ");
+  assert.equal(raw.text, "  unsent  ");
+  assert.equal(replay(raw), "");
+  assert.equal(raw.submit("independent", "another", "second", 2), "independent");
+  raw.confirm("second");
+  assert.equal(raw.text, "independent");
+});
+
 test("session-notice helpers preserve drafts on stop, classify model failures, and surface scrubbed details", () => {
   assert.equal(restoreStoppedDraft("draft", "   "), "draft");
   assert.equal(restoreStoppedDraft("", "unsent"), "unsent");
   assert.equal(restoreStoppedDraft("  ", "unsent"), "unsent");
   assert.equal(restoreStoppedDraft("unsent\nmore", "unsent"), "unsent\nmore");
   assert.equal(restoreStoppedDraft("newer text", "unsent"), "unsent\nnewer text");
-  assert.equal(stripRestoredDraft("unsent", "unsent", { text: "unsent", snapshot: "unsent" }), "");
-  assert.equal(stripRestoredDraft("unsent\nnewer text", "unsent", { text: "unsent", snapshot: "unsent\nnewer text" }), "newer text");
-  assert.equal(stripRestoredDraft("unsent\nnewer text + more", "unsent", { text: "unsent", snapshot: "unsent\nnewer text" }), "newer text + more");
-  assert.equal(stripRestoredDraft("edited\nnewer text", "unsent", { text: "unsent", snapshot: "unsent\nnewer text" }), "edited\nnewer text");
-  assert.equal(stripRestoredDraft("unsent\nnewer text", "unsent"), "unsent\nnewer text");
 
   assert.equal(isModelFailure({ code: "rate_limited", message: "Slow down", retryable: true }), true);
   assert.equal(isModelFailure({ code: "unavailable", message: "main/story failed: authentication failed", retryable: false }), true);

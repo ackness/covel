@@ -6,49 +6,57 @@ import { model, type Message } from "#contracts/model";
 import { readTexts } from "../../cli/texts.ts";
 
 export type Request = { purpose: string; messages: Message[]; tools: { name: string; description: string }[] };
-export type DemoOptions = { publicGuide?: boolean; allowModel?: boolean; worldHints?: readonly { id: string; titles: readonly string[] }[] };
+type WorldHint = { id: string; texts: string[]; cast: Record<string, string>[] };
+export type DemoOptions = { allowModel?: boolean; worldHints: readonly WorldHint[] };
 
 const demoTexts = readTexts(join(import.meta.dirname, "texts"));
 
-function publicDemoReply(purpose: string, messages: readonly Message[], language: string, allowModel: boolean, hints?: readonly { id: string; titles: readonly string[] }[]): string {
-  const footer = translate(demoTexts, language, allowModel ? "public_footer_configure" : "public_footer_demo_only")!;
-  if (!messages.some((m) => m.role === "assistant")) {
-    const lines = (messages.find((m) => m.role === "system")?.text ?? "").split(/\r?\n/).map((l) => l.trim());
-    const hits = hints?.filter((w) => w.titles.some((title) => title && lines.some((l) => l === title || l === `# ${title}`))) ?? [];
-    const key = hits.length === 1 ? `public_${hits[0]!.id.replaceAll("-", "_")}` : "public_default";
-    return `${translate(demoTexts, language, key) ?? translate(demoTexts, language, "public_default")!}\n\n${footer}`;
+function webReply(purpose: string, messages: readonly Message[], options: DemoOptions, t: (key: string) => string | undefined): string {
+  const system = messages.find((m) => m.role === "system")?.text ?? "";
+  const hint = options.worldHints.find((w) => w.texts.some((text) => system.endsWith("\n\n" + text)));
+  const world = hint?.id.replaceAll("-", "_") ?? "default";
+  const turns = messages.filter((m) => m.role === "assistant").length;
+  const latest = messages.at(-1)?.text ?? "";
+  if (purpose === "actor") {
+    const role = system.split("\n", 1)[0]!;
+    const speaker = hint?.cast.find((names) => Object.values(names).some((name) => name && role.includes(name)))?.en;
+    const part = speaker && t("actor_" + world + "_" + speaker.toLowerCase().replaceAll(" ", "_"));
+    const lines = (part ?? t("actor_default")!).split("\n");
+    if (part) return lines[turns % lines.length]!;
+    const cue = latest.split("\n\n[facts]")[0]!;
+    const last = lines.findIndex((line) => cue.endsWith(": " + line));
+    return lines[(last < 0 ? turns * 2 : last + 1) % lines.length]!;
   }
-  const clean = purpose === "actor" ? undefined : projectPlayerPrompt(messages.at(-1)?.text ?? "")?.replace(/\s+/g, " ").replace(/[*_`~]/g, "").trim();
-  const lead = clean ? translate(demoTexts, language, "public_reply", { said: clean.slice(0, 100) })! : translate(demoTexts, language, "public_reply_plain")!;
-  return `${lead}\n\n${footer}`;
+  if (options.allowModel === undefined && projectPlayerPrompt(latest) === "fight") return t("demo_fight")!;
+  const prefix = turns ? "sample_" : "opening_";
+  const scene = t(prefix + world) ?? t(prefix + "default")!;
+  return options.allowModel === undefined ? scene : `${scene}\n\n${t(options.allowModel ? "public_footer_configure" : "public_footer_demo_only")}`;
 }
 
 /** Fixed answers, to try the program and test it without a model. Saying "fight" starts one. */
-export function modelDemo(onRequest: (request: Request) => void = () => {}, options: DemoOptions = {}) {
+export function modelDemo(onRequest: (request: Request) => void = () => {}, web?: DemoOptions) {
   return definePlugin({ id: "official.model-demo", scope: "host" })
     .provide(model, {
       async supportsParallelText() { return true; },
       async text({ purpose, messages, tools, preview }, ctx) {
         onRequest({ purpose, messages, tools });
         const said = messages.at(-1)?.text.split("[passage]\n").at(-1)!.split("\n\n[facts]")[0] ?? ""; // Only what is new.
-        const usage = { input: 0, cached: 0, output: 0 };
-        if (purpose === "suggest") return { model: "demo", text: "", toolCalls: [], usage };
+        const reply = { model: "demo", text: "", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
+        if (purpose === "suggest") return reply;
         if (purpose === "compact") {
           const turns = (messages.at(-1)?.text.match(/^Player:/gm) ?? []).length;
-          return { model: "demo", text: `(demo) Condensed ${turns} earlier passages.`, toolCalls: [], usage };
+          return { ...reply, text: `(demo) Condensed ${turns} earlier passages.` };
         }
+        const t = (key: string) => translate(demoTexts, web ? ctx.language : "en", key);
         if (purpose === "judge") {
-          const fight = said.includes("A wolf steps out") && tools.some((t) => t.name === "combat@1/start");
-          const wolf = { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } };
-          return { model: "demo", text: "", toolCalls: fight ? [wolf] : [], usage };
+          const fight = said.includes(t("demo_fight")!) && tools.some((tool) => tool.name === "combat@1/start");
+          const wolf = { name: "combat@1/start", input: { enemy: t("demo_wolf")!, hp: 8, attack: 3 } };
+          return { ...reply, toolCalls: fight ? [wolf] : [] };
         }
-        const text = options.publicGuide
-          ? publicDemoReply(purpose, messages, ctx.language, options.allowModel === true, options.worldHints)
-          : said.includes("fight")
-            ? "A wolf steps out of the dark."
-            : `(demo) You are heard: ${said}`;
+        const text = web ? webReply(purpose, messages, web, t)
+          : said.includes("fight") ? t("demo_fight")! : `(demo) You are heard: ${said}`;
         if (preview) await ctx.preview(text);
-        return { model: "demo", text, toolCalls: [], usage };
+        return { ...reply, text };
       },
     })
     .provide(decision, {

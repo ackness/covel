@@ -1,29 +1,33 @@
-import type { Failure, Json, Result } from "#kernel";
+import type { Failure, Json } from "#kernel";
+import type { GameCallResult } from "@/state/app.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   fetchStart, hasPublicModelFlag, postApi, statusOf, streamGameEvents, syncPublicModelFlag, withLanguage,
-  type OpenHandoff, type PendingEdit, type ScreenEvent, type ShownStep, type Start, type ViewBlock, type ViewsEvent,
+  type CallFailure, type OpenHandoff, type Rewrite, type ScreenEvent, type ShownStep, type Start, type ViewBlock, type ViewsEvent,
 } from "@/api/client.ts";
 import {
   castFromScene, isLiveOnServer, persistLiveSave, restoreBrowserSave,
-  restoreStoppedDraft, stripRestoredDraft, subscribeBrowserSaves, type CastMember, type RestoredDraft, type SaveIssue,
+  subscribeBrowserSaves, type CastMember, type SaveIssue,
 } from "@/lib/headless.ts";
 import { readStoredPublicModel, rehydratePublicModel, subscribeStoredPublicModel } from "@/lib/public-model-store.ts";
 import { createSoundPlayer } from "@/lib/sound.ts";
+import { ActionDrafts, moveActionDrafts, type PendingEdit } from "@/lib/action-drafts.ts";
 
 export type SessionNotice =
-  | { kind: "error"; failure: Failure; retry?: () => void; extra?: string; fromResume?: boolean }
+  | { kind: "error"; failure: Failure; retry?: () => void; extra?: string; fromResume?: boolean; forDraft?: boolean }
   | { kind: "offline" }
   | { kind: "idle" }
   | { kind: "model_lost"; withContinue: boolean };
 
-export type EditState = { seq: number; parent: number; said?: string; request?: string };
+export type EditState = Omit<PendingEdit, "text">;
+type CallSuccess = { ok: true; value: Json; seen: number };
 export type RepeatAction = { label: string; call: string; input: Json };
 
 export type GameSessionSnapshot = {
   steps: readonly ShownStep[];
   screenGen: number;
   pendingSaid: string | null;
+  draft: string;
   preview: string;
   reasoning: string;
   turnReasoning: Readonly<Record<number, string>>;
@@ -34,7 +38,8 @@ export type GameSessionSnapshot = {
   hasScene: boolean;
   turnCount: number;
   seen: number;
-  undoable: boolean;
+  waitingFor?: number;
+  disconnected: boolean;
   repeatAction: RepeatAction | null;
   working: false | "generating_story" | "settling" | "updating_options";
   sending: boolean;
@@ -46,7 +51,6 @@ export type GameSessionSnapshot = {
   notice: SessionNotice | null;
   saveIssue: SaveIssue | null;
   autoLeft: number;
-  autoRunning: boolean;
   trends: ReadonlyMap<string, "up" | "down">;
 };
 
@@ -64,8 +68,6 @@ export type SessionHost = {
   clearModelLost: () => void;
   modelLost: boolean;
   isRemoving: () => boolean;
-  getDraft: () => string;
-  setDraft: (text: string) => void;
   t: (key: string, values?: Record<string, string | number>) => string;
 };
 
@@ -73,6 +75,7 @@ const INITIAL: GameSessionSnapshot = {
   steps: [],
   screenGen: 0,
   pendingSaid: null,
+  draft: "",
   preview: "",
   reasoning: "",
   turnReasoning: {},
@@ -83,7 +86,7 @@ const INITIAL: GameSessionSnapshot = {
   hasScene: false,
   turnCount: 0,
   seen: 0,
-  undoable: false,
+  disconnected: false,
   repeatAction: null,
   working: "updating_options",
   sending: false,
@@ -95,9 +98,12 @@ const INITIAL: GameSessionSnapshot = {
   notice: null,
   saveIssue: null,
   autoLeft: 0,
-  autoRunning: false,
   trends: new Map(),
 };
+
+// Keep the last view editable during reconnects, but never submit against a stale step.
+export const canAct = (s: GameSessionSnapshot) =>
+  s.views !== null && !s.disconnected && !s.removed && !s.sending && !s.working && s.waitingFor === undefined;
 
 const matchesEdit = (target: EditState, step: ShownStep) =>
   step.seq === target.seq &&
@@ -135,16 +141,13 @@ export class GameSession {
   private rawPreview = "";
   private rawReasoning = "";
   private previewRaf: number | null = null;
-  private altRunSeq = 0;
-  private altState: { runId: number; parent: number; text: string; remaining: number; respondRequest?: string; narrativeSeq?: number } | null = null;
+  private altState: { parent: number; text: string; remaining: number; respondRequest?: string; narrativeSeq?: number } | null = null;
   private altNextPending = false;
   private screenHead: ShownStep | undefined;
-  private lastCall: { what: string; request: string; text?: string; arrived: boolean } | undefined;
-  private restoredDraft: RestoredDraft | undefined;
-  private afterAuto: (() => void) | undefined;
-  private pendingError: Failure | undefined;
-  private pendingRewrite: (OpenHandoff["rewrite"] & { altRunId?: number }) | undefined;
-  private pendingEdit: PendingEdit | undefined;
+  private lastCall?: { what: string; request: string; arrived: boolean; target?: string; cancel: AbortController };
+  private drafts = new ActionDrafts();
+  private pendingError: CallFailure | undefined;
+  private pendingRewrite: OpenHandoff["rewrite"];
   private pendingRemap: string | undefined;
   private liveStepPending = false;
   private restoring = false;
@@ -199,12 +202,8 @@ export class GameSession {
     this.lastHostModelLost = modelLost;
   }
 
-  getHandoffForReload(): OpenHandoff | undefined {
-    return this.preserveHandoff();
-  }
-
   /** Starts SSE streaming, listeners, and SoundPlayer inside an effect (StrictMode-safe). */
-  start(carry?: OpenHandoff): void {
+  start(previous?: GameSession): void {
     this.ac = new AbortController();
     this.navigating = false;
     this.sound = createSoundPlayer(this.ac.signal);
@@ -213,38 +212,24 @@ export class GameSession {
     this.lastHostModelLost = Boolean(info?.publicMode && !info.hasModel && this.host.modelLost);
     if (!this.handoffConsumed) {
       this.handoffConsumed = true;
-      const external = this.host.consumeHandoff();
-      const handoff: OpenHandoff | undefined =
-        external || carry
-          ? {
-              ...carry,
-              ...external,
-              ...(external?.edit ?? carry?.edit ? { edit: external?.edit ?? carry?.edit } : {}),
-              ...(external?.modelLost || carry?.modelLost ? { modelLost: true } : {}),
-            }
-          : undefined;
-      const needsModelConfirm = Boolean(
-        info?.publicMode && (handoff?.modelLost || (!info.hasModel && this.host.modelLost)),
-      );
-      this.pendingError = handoff?.error;
-      this.pendingRewrite = handoff?.rewrite;
-      this.pendingEdit = handoff?.edit;
-      if (needsModelConfirm !== this.snap.needsModelConfirm) {
-        this.emit({ needsModelConfirm });
-      }
-      if (handoff?.modelLost && info?.publicMode && info.hasModel) {
-        void this.host.refreshStart();
-      }
+      const handoff = this.host.consumeHandoff() ?? previous?.preserveHandoff() ?? {};
+      this.drafts = handoff.drafts ?? previous?.drafts ?? new ActionDrafts(this.host.apiPrefix === "/studio" ? undefined : this.host.gameId);
+      const needsModelConfirm = Boolean(info?.publicMode && (handoff.modelLost || this.lastHostModelLost));
+      this.pendingError = handoff.error;
+      this.pendingRewrite = handoff.rewrite;
+      // Only a history edit can be restored before the branch and its requests are known.
+      this.emit({ needsModelConfirm, editing: handoff.edit ?? null, draft: handoff.edit?.text ?? "" });
+      if (handoff.modelLost && info?.publicMode && info.hasModel) void this.host.refreshStart();
     }
     this.bindListeners();
-    void this.boot();
+    this.syncDocumentState();
+    if (info?.publicMode && !isLiveOnServer(this.host.gameId)) void this.restoreStream(() => this.connect());
+    else this.connect();
   }
 
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
-    return () => {
-      this.listeners.delete(fn);
-    };
+    return () => this.listeners.delete(fn);
   };
 
   getSnapshot = (): GameSessionSnapshot => this.snap;
@@ -258,10 +243,8 @@ export class GameSession {
 
   private stopStream(): void {
     this.streamGen += 1;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = undefined;
-    }
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
     this.streamAc?.abort();
     this.streamAc = null;
   }
@@ -269,7 +252,8 @@ export class GameSession {
   private navigateTo(nextId: string, handoff?: OpenHandoff): void {
     this.navigating = true;
     this.stopStream();
-    this.host.navigateGame(nextId, handoff);
+    // An old link can redirect before the first screen. Load the destination's drafts in that case.
+    this.host.navigateGame(nextId, { ...handoff, drafts: this.drafts.tip === undefined ? undefined : this.drafts });
   }
 
   private async fetchFreshStart(): Promise<Start | null> {
@@ -283,34 +267,27 @@ export class GameSession {
     return this.snap.sending || Boolean(this.snap.working);
   }
 
-  private needsChoice(): boolean {
-    return Boolean(this.snap.views?.focus.some((v) => v.block.type !== "sound"));
-  }
-
   private syncDocumentState(): void {
-    if (this.ac.signal.aborted) {
-      delete document.documentElement.dataset.state;
-      return;
-    }
     const busy = this.busy();
     const hasError = this.snap.notice?.kind === "error" || this.snap.notice?.kind === "offline";
-    const composerHidden = this.needsChoice() && !this.snap.editing;
+    const composerHidden = !this.snap.editing && this.snap.views?.focus.some((v) => v.block.type !== "sound");
     document.documentElement.dataset.state = busy ? "working" : hasError ? "failed" : composerHidden ? "choice" : "idle";
   }
 
-  private cancelPreviewRaf(): void {
+  private resetPreview(patch?: Partial<GameSessionSnapshot>): void {
+    this.rawPreview = "";
+    this.rawReasoning = "";
     if (this.previewRaf !== null) {
       cancelAnimationFrame(this.previewRaf);
       this.previewRaf = null;
     }
+    if (patch) this.emit({ ...patch, preview: "", reasoning: "" });
   }
 
-  /** Clear buffered and visible output in the same update as the phase change. */
-  private resetPreview(patch: Partial<GameSessionSnapshot>): void {
-    this.cancelPreviewRaf();
-    this.rawPreview = "";
-    this.rawReasoning = "";
-    this.emit({ ...patch, preview: "", reasoning: "" });
+  private interruptTurn(patch: Partial<GameSessionSnapshot>): void {
+    this.cancelRewrite(false);
+    this.stopAuto();
+    this.resetPreview({ working: false, generatingAlts: false, pendingSaid: null, ...patch });
   }
 
   private schedulePreviewFlush(): void {
@@ -324,47 +301,29 @@ export class GameSession {
     });
   }
 
-  private cancelAlts(emit = true): void {
-    this.altRunSeq += 1;
-    if (this.pendingRewrite?.altRunId !== undefined) this.pendingRewrite = undefined;
+  private cancelRewrite(emit = true): void {
+    this.pendingRewrite = undefined;
     this.altState = null;
     this.altNextPending = false;
     if (emit && this.snap.generatingAlts) this.emit({ generatingAlts: false });
   }
 
   generateAlternatives = (step: ShownStep): void => {
-    if (this.busy() || this.altState || step.parent === null || !step.said) return;
+    if (!canAct(this.snap) || this.snap.editing || this.altState || step.parent === null || !step.said) return;
     this.stopAuto(false);
-    const runId = ++this.altRunSeq;
-    this.altState = { runId, parent: step.parent, text: step.said, remaining: 2 };
+    this.altState = { parent: step.parent, text: step.said, remaining: 2 };
     this.altNextPending = false;
     this.emit({ generatingAlts: true, autoCompareSeq: null });
-    void this.rewrite(step.parent, step.said, runId);
+    void this.rewrite(step.parent, step.said);
   };
-
-  private currentEdit(fallbackText?: string): PendingEdit | undefined {
-    const ed = this.snap.editing ?? this.pendingEdit;
-    if (!ed) return undefined;
-    const pendingText = "text" in ed && typeof ed.text === "string" ? ed.text : "";
-    const text = this.host.getDraft() || pendingText || fallbackText || "";
-    return { seq: ed.seq, parent: ed.parent, said: ed.said, request: ed.request, text };
-  }
 
   private hadPublicModel(): boolean {
     const info = this.host.getInfo();
     return Boolean(info?.publicMode && (info.hasModel || hasPublicModelFlag() || this.snap.needsModelConfirm || readStoredPublicModel()));
   }
 
-  private restoreErrorNotice(code: Failure["code"], retry: () => void): SessionNotice {
-    return {
-      kind: "error",
-      failure: {
-        code,
-        message: this.host.t(code),
-        retryable: code === "unavailable" || code === "rate_limited" || code === "conflict",
-      },
-      retry,
-    };
+  private restoreFailure(code: string): Failure {
+    return { code, message: this.host.t(code), retryable: code === "unavailable" || code === "rate_limited" || code === "conflict" };
   }
 
   /** After a public-mode save restore, checks whether an active visitor model was lost and refreshes AppProvider state. */
@@ -380,11 +339,10 @@ export class GameSession {
     return { lost: false, notify: false };
   }
 
-  private preserveHandoff(extra?: OpenHandoff, fallbackText?: string): OpenHandoff | undefined {
-    const modelLost = extra?.modelLost ?? (this.snap.needsModelConfirm || undefined);
-    const editState = extra?.edit ?? this.currentEdit(fallbackText);
-    const out: OpenHandoff = { ...extra, ...(modelLost ? { modelLost } : {}), ...(editState ? { edit: editState } : {}) };
-    return Object.keys(out).length > 0 ? out : undefined;
+  private preserveHandoff(extra?: OpenHandoff): OpenHandoff {
+    const { editing, draft, needsModelConfirm } = this.snap;
+    const edit = editing ? { ...editing, text: draft } : undefined;
+    return { modelLost: needsModelConfirm, edit, ...extra };
   }
 
   private bindListeners(): void {
@@ -393,16 +351,10 @@ export class GameSession {
       "covel:models",
       (ev) => {
         const detail = (ev as CustomEvent<{ hasModel?: boolean; cleared?: boolean }>).detail;
-        if (detail?.cleared) {
-          this.clearModelLostState();
-          return;
-        }
         const info = this.host.getInfo();
-        if (!info?.publicMode) {
-          if (info?.hasModel) this.clearModelLostState();
-          return;
-        }
-        if (this.snap.needsModelConfirm || this.snap.notice?.kind === "model_lost") {
+        if (detail?.cleared || (!info?.publicMode && info?.hasModel)) {
+          this.clearModelLostState();
+        } else if (info?.publicMode && (this.snap.needsModelConfirm || this.snap.notice?.kind === "model_lost")) {
           void this.fetchFreshStart().then((fresh) => {
             if (fresh?.hasModel && !sig.aborted && !this.navigating) {
               this.clearModelLostState();
@@ -423,6 +375,7 @@ export class GameSession {
           if (msg.ids.includes(this.host.gameId)) this.receive({ type: "removed" });
         } else if (msg.type === "remapped") {
           if (msg.oldId === this.host.gameId || msg.oldId === this.pendingRemap) {
+            this.drafts.remap(msg.newId);
             if (this.snap.sending) this.pendingRemap = msg.newId;
             else this.navigateTo(msg.newId, this.preserveHandoff());
           }
@@ -431,33 +384,34 @@ export class GameSession {
     }
   }
 
-  private async restorePublicSession(usePendingRemap = false) {
+  async restorePublicSession(usePendingRemap = false) {
     await rehydratePublicModel(this.host.language);
     if (this.ac.signal.aborted || this.navigating) return null;
     const target = usePendingRemap ? this.pendingRemap : undefined;
     const restored = target ? { ok: true as const, id: target } : await restoreBrowserSave(this.host.gameId);
+    if (restored.ok) this.drafts.remap(restored.id);
     if (usePendingRemap) this.pendingRemap = undefined;
     return this.ac.signal.aborted || this.navigating ? null : restored;
   }
 
-  private async boot(): Promise<void> {
-    this.syncDocumentState();
-    const info = this.host.getInfo();
-    if (info?.publicMode && !isLiveOnServer(this.host.gameId)) {
-      const restored = await this.restorePublicSession();
-      if (!restored) return;
-      if (restored.ok) {
-        const loss = await this.detectModelLoss();
-        if (this.ac.signal.aborted || this.navigating) return;
-        this.navigateTo(restored.id, this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined));
-        return;
-      }
-      if (restored.code !== "not_found") {
-        this.emit({ working: false, notice: this.restoreErrorNotice(restored.code, () => this.reconnect()) });
-        return;
-      }
+  /** Restore the same public save on open, reconnect or idle resume, including its draft. */
+  private async restoreStream(onMissing: () => void, retry: () => void = this.reconnect): Promise<void> {
+    const gen = this.streamGen;
+    const restored = await this.restorePublicSession();
+    if (!restored || gen !== this.streamGen) return;
+    if (!restored.ok) {
+      this.cancelRewrite();
+      if (restored.code === "not_found") onMissing();
+      else this.emit({ working: false, notice: { kind: "error", failure: this.restoreFailure(restored.code), retry } });
+      return;
     }
-    this.connect();
+    if (this.snap.sending) {
+      this.pendingRemap = restored.id;
+      return;
+    }
+    const loss = await this.detectModelLoss(this.snap.needsModelConfirm);
+    if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen) return;
+    this.navigateTo(restored.id, this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined));
   }
 
   private connect(): void {
@@ -479,47 +433,20 @@ export class GameSession {
         onHttpError: ({ status, failure }) => {
           if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen) return;
           if (status === 404 && failure.code === "not_found") {
-            const info = this.host.getInfo();
-            if (info?.publicMode && !this.restoring) {
-              this.restoring = true;
-              void this.restorePublicSession().then((restored) => {
-                this.restoring = false;
-                if (!restored || gen !== this.streamGen) return;
-                if (restored.ok) {
-                  if (this.snap.sending) {
-                    this.pendingRemap = restored.id;
-                    return;
-                  }
-                  void this.detectModelLoss().then((loss) => {
-                    if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen) return;
-                    this.navigateTo(restored.id, this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined));
-                  });
-                  return;
-                }
-                if (restored.code !== "not_found") {
-                  this.emit({ working: false, notice: this.restoreErrorNotice(restored.code, () => this.reconnect()) });
-                  return;
-                }
-                this.receive({ type: "removed" });
-              });
-              return;
-            }
-            this.receive({ type: "removed" });
+            const removed = () => this.receive({ type: "removed" });
+            if (this.host.getInfo()?.publicMode) void this.restoreStream(removed);
+            else removed();
             return;
           }
-          this.resetPreview({
-            working: false,
-            notice: { kind: "error", failure, retry: () => this.reconnect() },
-          });
+          this.cancelRewrite();
+          this.resetPreview({ disconnected: true, working: false, notice: { kind: "error", failure, retry: this.reconnect } });
         },
         onDisconnect: () => {
           if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen || this.snap.idlePaused || this.snap.removed) return;
-          this.resetPreview({ notice: { kind: "offline" } });
+          this.resetPreview({ disconnected: true, notice: { kind: "offline" } });
           this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = undefined;
-            if (!this.ac.signal.aborted && !this.navigating && gen === this.streamGen && !this.snap.idlePaused && !this.snap.removed) {
-              this.connect();
-            }
+            if (gen === this.streamGen) this.connect();
           }, 2000);
         },
       },
@@ -530,7 +457,6 @@ export class GameSession {
 
   reconnect = (): void => {
     if (this.ac.signal.aborted || this.navigating) return;
-    this.stopStream();
     this.emit({ idlePaused: false, notice: null, working: "updating_options" });
     this.connect();
   };
@@ -546,28 +472,14 @@ export class GameSession {
     this.restoring = true;
     this.stopStream();
     this.emit({ working: "updating_options", notice: null });
-    const restored = await this.restorePublicSession();
-    this.restoring = false;
-    if (!restored) return;
-    if (restored.ok) {
-      const loss = await this.detectModelLoss(this.snap.needsModelConfirm);
-      if (this.ac.signal.aborted || this.navigating) return;
-      this.navigateTo(restored.id, this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined));
-      return;
-    }
-    if (restored.code === "not_found") {
+    await this.restoreStream(() => {
+      const message = this.host.t("browser_save_unavailable");
       this.emit({
-        working: false,
-        idlePaused: true,
-        notice: {
-          kind: "error",
-          failure: { code: "not_found", message: this.host.t("browser_save_unavailable"), retryable: false },
-          extra: this.host.t("browser_save_unavailable"),
-        },
+        working: false, idlePaused: true,
+        notice: { kind: "error", failure: { code: "not_found", message, retryable: false }, extra: message },
       });
-      return;
-    }
-    this.emit({ working: false, notice: this.restoreErrorNotice(restored.code, () => void this.resumeIdle()) });
+    }, this.resumeIdle);
+    this.restoring = false;
   };
 
   /** Cancels the active SSE stream, refreshes IndexedDB save revs, and re-checks version compatibility without overwriting diverged saves. */
@@ -583,111 +495,137 @@ export class GameSession {
     this.connect();
   };
 
-  stopRequest = async (): Promise<void> => {
-    await postApi(`${this.host.apiPrefix ?? "/games"}/${this.host.encodedId}/stop`, null);
-  };
+  private async stopRequest() {
+    const active = this.snap.sending ? this.lastCall : undefined;
+    active?.cancel.abort();
+    const target = active ? active.target : this.host.encodedId;
+    if (!target) return;
+    const replay = target !== this.host.encodedId ? active?.request : undefined;
+    if (replay) this.drafts.stop(replay);
+    await postApi(`${this.host.apiPrefix ?? "/games"}/${target}/stop`, replay ?? null);
+  }
 
   stopAuto = (abort = false): Promise<void> => {
-    if (abort) this.cancelAlts();
+    if (abort) {
+      if (this.pendingRewrite && !this.altState) this.pendingRewrite.stopped = true;
+      else this.cancelRewrite();
+    }
     this.autoGen += 1;
-    this.afterAuto = undefined;
-    if (this.autoTimer) {
-      clearTimeout(this.autoTimer);
-      this.autoTimer = undefined;
-    }
+    clearTimeout(this.autoTimer);
+    this.autoTimer = undefined;
     const pending = abort && this.busy() ? this.stopRequest() : Promise.resolve();
-    if (this.snap.autoLeft !== 0 || this.snap.autoRunning) {
-      this.emit({ autoLeft: 0, autoRunning: false });
-    }
+    if (this.snap.autoLeft) this.emit({ autoLeft: 0 });
     return pending;
   };
 
   startAuto = (count: number): void => {
-    if (!this.snap.repeatAction || this.needsChoice() || this.busy()) return;
+    if (this.snap.autoLeft || !this.snap.repeatAction || !canAct(this.snap)) return;
     const n = Math.min(20, Math.max(1, Math.trunc(count || 3)));
     this.autoGen += 1;
-    this.emit({ autoLeft: n, autoRunning: true });
+    this.emit({ autoLeft: n });
     void this.stepAuto(this.autoGen, this.snap.seen);
   };
 
   private async stepAuto(gen: number, expectedSeen: number): Promise<void> {
+    if (gen !== this.autoGen || this.ac.signal.aborted || this.navigating) return;
     const action = this.snap.repeatAction;
-    if (gen !== this.autoGen || this.snap.autoLeft <= 0 || !action || this.ac.signal.aborted || this.needsChoice() || this.busy()) {
-      return;
-    }
-    if (this.snap.seen !== expectedSeen) {
-      this.stopAuto(false);
-      return;
-    }
-    const before = this.snap.seen;
-    const ok = await this.call(action.call, action.input, undefined, expectedSeen);
-    if (!ok || gen !== this.autoGen) return;
-    const nextLeft = Math.max(0, this.snap.autoLeft - 1);
-    this.emit({ autoLeft: nextLeft, autoRunning: nextLeft > 0 });
-    const schedule = () => {
-      if (
-        gen !== this.autoGen ||
-        this.snap.autoLeft <= 0 ||
-        this.autoTimer !== undefined ||
-        !this.snap.repeatAction ||
-        this.ac.signal.aborted ||
-        this.needsChoice() ||
-        this.snap.notice?.kind === "error" ||
-        this.busy()
-      ) {
-        return;
-      }
-      const nextExpected = this.snap.seen;
-      this.autoTimer = setTimeout(() => {
-        this.autoTimer = undefined;
-        void this.stepAuto(gen, nextExpected);
-      }, 220);
-      this.emit({ autoRunning: true });
-    };
-    if (this.snap.seen !== before) schedule();
-    else this.afterAuto = schedule;
+    if (!action || this.snap.seen !== expectedSeen || !canAct(this.snap)) return this.stopAuto();
+    const ok = await this.call(action.call, action.input, expectedSeen);
+    if (gen !== this.autoGen) return;
+    this.emit({ autoLeft: ok ? this.snap.autoLeft - 1 : 0 });
+    this.scheduleAuto();
   }
 
-  setEditing = (step?: ShownStep, clearDraft = false): void => {
-    if (step) this.cancelAlts();
+  // Whichever arrives last (POST or views) schedules the next turn once.
+  private scheduleAuto() {
+    if (!this.snap.autoLeft || this.autoTimer || !canAct(this.snap) || this.snap.notice?.kind === "error") return;
+    const gen = this.autoGen, seen = this.snap.seen;
+    this.autoTimer = setTimeout(() => {
+      this.autoTimer = undefined;
+      void this.stepAuto(gen, seen);
+    }, 220);
+  }
+
+  private withoutDraftError() {
+    const { notice } = this.snap;
+    return notice?.kind === "error" && notice.forDraft ? null : notice;
+  }
+
+  setDraft = (draft: string): void => {
+    if (!this.snap.views || this.ac.signal.aborted || this.navigating || this.snap.removed) return;
+    if (!this.snap.editing) this.drafts.edit(draft, this.snap.sending ? this.lastCall?.request : undefined);
+    this.emit({ draft, notice: this.withoutDraftError() });
+  };
+
+  // The screen can arrive well before views. Change the edit target and branch draft together.
+  private selectDraft(views: ViewsEvent, advancing: boolean) {
+    const { draft, editing, steps } = this.snap;
+    const tip = views.branches.find((b) => b.active)?.seq;
+    const moved = tip !== undefined && (!this.snap.views || views.seen !== this.snap.seen);
+    if (moved) this.drafts.select(tip, steps, advancing, views.seen);
+    if (editing && !this.pendingRewrite && !steps.some((step) => matchesEdit(editing, step))) {
+      if (draft && draft !== editing.said) {
+        this.drafts.edits.set(editing.seq, { ...editing, text: draft });
+        this.pendingError ??= { failure: { code: "conflict", message: this.host.t("conflict"), retryable: false } };
+        // The active line can end in several navigation steps after its last content step.
+        const atParent = tip !== undefined && editing.parent >= tip && steps.some((s) => s.seq === editing.parent);
+        if (atParent && !this.drafts.text) this.drafts.edit(draft);
+      }
+      return { editing: null, draft: this.drafts.text };
+    }
+    return { editing, draft: moved && !editing ? this.drafts.text : draft };
+  }
+
+  setEditing = (step?: ShownStep): void => {
+    if (!canAct(this.snap) || this.pendingRewrite) return;
+    if (step) this.cancelRewrite();
     this.stopAuto(false);
     const editing: EditState | null =
       step && step.parent !== null ? { seq: step.seq, parent: step.parent, said: step.said, request: step.request } : null;
-    if (editing && step?.said) { this.restoredDraft = undefined; this.host.setDraft(step.said); }
-    else if (clearDraft) { this.restoredDraft = undefined; this.host.setDraft(""); }
-    this.emit({ editing });
+    const saved = editing && this.drafts.edits.get(editing.seq);
+    const revision = editing?.request ? this.drafts.rewriteText(editing.request) : undefined;
+    const draft = saved && step && matchesEdit(saved, step) ? saved.text : revision ?? editing?.said ?? this.drafts.text;
+    if (editing) this.drafts.edits.delete(editing.seq);
+    this.emit({ editing, draft, notice: this.withoutDraftError() });
   };
 
-  private restoreDraft(pending: string): string {
-    const next = restoreStoppedDraft(this.host.getDraft(), pending);
-    this.restoredDraft = pending.trim() ? { text: pending, snapshot: next } : undefined;
-    if (next) this.host.setDraft(next);
-    return next;
+  private callError({ failure, call, rewrite }: CallFailure, draft: string, seen: number): SessionNotice {
+    const text = call?.name === "main@1/respond" ? (call.input as { text: string }).text : rewrite?.text;
+    const unchanged = call?.seen === seen && (!text || draft.trim() === text);
+    const retry = () => {
+      if (!call || this.busy() || this.snap.notice?.kind !== "error" || this.snap.notice.retry !== retry) return;
+      if (rewrite) void this.rewrite(rewrite.parent, rewrite.text, call.request);
+      else void this.call(call.name, call.input, call.seen, undefined, call.request);
+    };
+    return { kind: "error", failure, forDraft: Boolean(text), retry: unchanged ? retry : undefined };
   }
 
-  private clearSubmittedDraft(pending: string): void {
-    const cur = this.host.getDraft();
-    const next = stripRestoredDraft(cur, pending, this.restoredDraft);
-    if (next !== cur) this.host.setDraft(next);
-    if (this.restoredDraft?.text === pending) this.restoredDraft = undefined;
-  }
-
-  call = async (
-    name: string,
-    value: Json,
-    retry?: () => void,
-    at = this.snap.seen,
-    rewriteText?: string,
-  ): Promise<boolean> => {
-    if (this.busy()) return false;
-    const what = JSON.stringify([name, value]);
+  call = async (name: string, value: Json, at = this.snap.seen, rewrite?: Rewrite, retryId?: string): Promise<boolean> => {
+    if (!canAct(this.snap)) return false;
+    const navOnly = name === "kernel@1/undo" || name === "kernel@1/goto";
+    const what = JSON.stringify([name, value, at]);
     const text = name === "main@1/respond" ? (value as { text: string }).text : undefined;
-    if (!this.lastCall || this.lastCall.arrived || this.lastCall.what !== what) {
-      this.lastCall = { what, request: `${Date.now()}-${Math.random()}`, text, arrived: false };
-    }
+    const current = this.drafts.current;
+    const pending = text && current?.seen === at && current.pending?.trim() === text ? current.requests.at(-1) : undefined;
+    const previous = this.lastCall?.what === what && !this.lastCall.arrived ? this.lastCall.request : undefined;
+    const request = retryId ?? previous ?? pending ?? `${Date.now()}-${Math.random()}`;
+    this.lastCall = { what, request, arrived: false, target: this.host.encodedId, cancel: new AbortController() };
     const mine = this.lastCall;
-    if (text) this.clearSubmittedDraft(text);
+    const call = { name, input: value, request, seen: at };
+    if (!text && !navOnly && at === this.snap.seen) this.drafts.followChange(request, at);
+    // Either the HTTP reply or the stream can arrive first. Both must finish before sending.
+    if (rewrite) this.pendingRewrite = { ...rewrite, request };
+    const failed = (failure: Failure) => {
+      const draft = text && !this.snap.editing ? this.drafts.text : this.snap.draft;
+      const notice = this.snap.notice ?? this.callError({ failure, call, rewrite }, draft, this.snap.seen);
+      // A late HTTP failure cannot clear the next turn already on the stream.
+      this.cancelRewrite(false);
+      this.stopAuto();
+      this.emit({ sending: false, generatingAlts: false, pendingSaid: null, draft, notice });
+    };
+    const draft = text && !this.snap.editing ? this.drafts.submit(this.snap.draft, text, request, at) : this.snap.draft;
     this.emit({
+      draft,
       pendingSaid: text ?? null,
       notice: null,
       sending: true,
@@ -696,10 +634,11 @@ export class GameSession {
 
     const info = this.host.getInfo();
     const hadModel = this.hadPublicModel();
-    const result = await postApi<Result>(`${this.host.apiPrefix ?? "/games"}/${this.host.encodedId}/call`, { name, input: value, request: mine.request, seen: at });
-    if (this.ac.signal.aborted || this.navigating) return false;
+    const result = await postApi<CallSuccess>(`${this.host.apiPrefix ?? "/games"}/${this.host.encodedId}/call`, call);
+    if (this.ac.signal.aborted || this.navigating || this.snap.removed) return false;
 
     if (!result.ok && info?.publicMode && result.error.code === "not_found" && statusOf(result) === 404) {
+      mine.target = undefined;
       const restored = await this.restorePublicSession(true);
       if (!restored) return false;
 
@@ -708,49 +647,26 @@ export class GameSession {
           const loss = await this.detectModelLoss(hadModel);
           if (this.ac.signal.aborted || this.navigating) return false;
           if (loss.lost) {
-            const editHandoff = this.currentEdit(rewriteText);
-            this.restoreDraft(text || rewriteText || "");
-            this.navigateTo(restored.id, {
-              ...(loss.notify ? { modelLost: true } : {}),
-              ...(editHandoff ? { edit: editHandoff } : {}),
-            });
+            this.navigateTo(restored.id, this.preserveHandoff({ modelLost: loss.notify }));
             return false;
           }
         }
-        const again = await postApi<Result>(`/games/${encodeURIComponent(restored.id)}/call`, {
-          name, input: value, request: mine.request, seen: at,
-        });
+        // A stop belongs to this request, including the gap while the save has no live server id.
+        mine.target = encodeURIComponent(restored.id);
+        const again = await postApi<CallSuccess>(`/games/${mine.target}/call`, call, mine.cancel.signal);
         if (this.ac.signal.aborted || this.navigating) return false;
         if (again.ok) {
-          mine.arrived = true;
+          if (text) this.drafts.confirm(request, again.seen > at);
           await persistLiveSave(restored.id, this.host.worldId, this.host.gameTitle);
         }
         if (this.ac.signal.aborted || this.navigating) return false;
-        if (again.ok) {
-          if (rewriteText || text) this.clearSubmittedDraft(rewriteText || text!);
-        } else {
-          this.restoreDraft(text || rewriteText || "");
-        }
-        const rewriteParent =
-          name === "kernel@1/goto" && value && typeof value === "object" && "step" in value
-            ? Number((value as { step: number }).step)
-            : -1;
-        const nextHandoff: OpenHandoff | undefined = again.ok
-          ? rewriteText
-            ? { rewrite: { text: rewriteText, request: mine.request, parent: rewriteParent } }
-            : undefined
-          : this.preserveHandoff({ error: again.error }, rewriteText);
-        this.navigateTo(restored.id, nextHandoff);
+        const error = !again.ok && !mine.cancel.signal.aborted ? { failure: again.error, call, rewrite } : undefined;
+        this.navigateTo(restored.id, this.preserveHandoff({ error, rewrite: again.ok ? this.pendingRewrite : undefined }));
         return again.ok;
       }
 
       if (restored.code !== "not_found") {
-        if (text || rewriteText) this.restoreDraft(text || rewriteText!);
-        this.emit({
-          sending: false,
-          pendingSaid: null,
-          notice: this.restoreErrorNotice(restored.code, retry ?? (() => void this.call(name, value, undefined, at, rewriteText))),
-        });
+        failed(this.restoreFailure(restored.code));
         return false;
       }
     }
@@ -758,39 +674,33 @@ export class GameSession {
     if (this.pendingRemap && !this.ac.signal.aborted && !this.navigating) {
       const nextId = this.pendingRemap;
       this.pendingRemap = undefined;
-      this.navigateTo(nextId, this.preserveHandoff(undefined, rewriteText));
+      this.navigateTo(nextId, this.preserveHandoff(result.ok ? undefined : { error: { failure: result.error, call, rewrite } }));
       return result.ok;
     }
 
     if (result.ok) {
       mine.arrived = true;
-      const navOnly = name === "kernel@1/undo" || name === "kernel@1/goto";
+      if (text) this.drafts.confirm(request, result.seen > at);
       if (!navOnly) this.host.clearModelLost();
-      this.emit({ sending: false, ...(navOnly ? {} : { needsModelConfirm: false }) });
-      if (this.altNextPending && this.altState) {
+      const waiting = result.seen > this.snap.seen;
+      this.emit({
+        sending: false, waitingFor: waiting ? result.seen : undefined,
+        working: this.snap.working || (waiting && this.pendingRewrite ? "updating_options" : false),
+        pendingSaid: waiting ? this.snap.pendingSaid : null, needsModelConfirm: navOnly && this.snap.needsModelConfirm,
+      });
+      if (this.pendingRewrite) this.finishRewrite();
+      else if (this.altNextPending && this.altState) {
         this.altNextPending = false;
-        void this.rewrite(this.altState.parent, this.altState.text, this.altState.runId);
+        void this.rewrite(this.altState.parent, this.altState.text);
       }
       return true;
     }
 
     if (!mine.arrived) {
-      this.cancelAlts();
-      this.stopAuto(false);
-      // The stream may already have a new draft or a reconnect action.
-      if (text || rewriteText) this.restoreDraft(text || rewriteText!);
-      this.emit({
-        sending: false,
-        pendingSaid: null,
-        notice: this.snap.notice ?? {
-          kind: "error",
-          failure: result.error,
-          retry: retry ?? (() => void this.call(name, value, undefined, at, rewriteText)),
-          extra: name === "kernel@1/change" && result.error.code === "unavailable" ? result.error.message : undefined,
-        },
-      });
+      failed(result.error);
     } else {
       this.emit({ sending: false });
+      if (this.pendingRewrite) this.finishRewrite();
     }
     return false;
   };
@@ -800,91 +710,78 @@ export class GameSession {
     name: string,
     input: Json,
     at = this.snap.seen,
-  ): Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }> => {
+  ): Promise<GameCallResult> => {
+    const kernelCall = name.startsWith("kernel@1/");
+    if (kernelCall && !canAct(this.snap)) return { ok: false, code: "unavailable", message: this.host.t("unavailable") };
     const info = this.host.getInfo();
     const hadModel = this.hadPublicModel();
     const request = crypto.randomUUID();
-    const send = (targetEncoded: string) =>
-      postApi<Result>(withLanguage(`${this.host.apiPrefix ?? "/games"}/${targetEncoded}/call`, this.host.language), {
-        name,
-        input,
-        request,
-        ...(at !== undefined ? { seen: at } : {}),
-      });
+    if (name === "kernel@1/change" && at === this.snap.seen) this.drafts.followChange(request, at);
+    const send = (targetEncoded: string) => {
+      const url = withLanguage(`${this.host.apiPrefix ?? "/games"}/${targetEncoded}/call`, this.host.language);
+      return postApi<CallSuccess>(url, { name, input, request, seen: at });
+    };
+    const cancelled = () => ({ ok: false as const, code: "cancelled", message: this.host.t("cancelled") });
     let res = await send(this.host.encodedId);
-    if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+    if (this.ac.signal.aborted || this.navigating) return cancelled();
     if (!res.ok && info?.publicMode && res.error.code === "not_found" && statusOf(res) === 404) {
       const restored = await this.restorePublicSession(true);
-      if (!restored) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+      if (!restored) return cancelled();
       if (!restored.ok) return { ok: false, code: restored.code, message: this.host.t(restored.code) };
       const loss = await this.detectModelLoss(hadModel);
-      if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+      if (this.ac.signal.aborted || this.navigating) return cancelled();
       const handoff = this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined);
       // Never silently run LLM-invoking contract calls (e.g. propose@1/propose) on the demo model after visitor model loss.
-      if (loss.lost && !name.startsWith("kernel@1/")) {
+      if (loss.lost && !kernelCall) {
         this.navigateTo(restored.id, handoff);
         return { ok: false, code: "unavailable", message: this.host.t("session_model_lost") };
       }
       res = await send(encodeURIComponent(restored.id));
-      if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+      if (this.ac.signal.aborted || this.navigating) return cancelled();
       if (res.ok) {
         await persistLiveSave(restored.id, this.host.worldId, this.host.gameTitle);
-        if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+        if (this.ac.signal.aborted || this.navigating) return cancelled();
       }
       this.navigateTo(restored.id, handoff);
     }
-    if ("ok" in res && res.ok) return { ok: true, value: res.value };
-    const err = "error" in res ? res.error : { code: "unavailable", message: this.host.t("unavailable") };
+    if (res.ok) {
+      if (res.seen > this.snap.seen) this.emit({ waitingFor: res.seen });
+      return { ok: true, value: res.value };
+    }
+    const err = res.error ?? { code: "unavailable", message: "" };
     return { ok: false, code: err.code, message: err.message || this.host.t(err.code) };
   };
 
-  private finishRewrite(rw: { text: string; request: string; parent: number; altRunId?: number }): void {
-    if (rw.altRunId !== undefined && this.altState?.runId !== rw.altRunId) return;
-    if (
-      this.screenHead &&
-      this.screenHead.request === rw.request &&
-      this.screenHead.parent === rw.parent &&
-      this.snap.seen === this.screenHead.seq
-    ) {
-      if (this.snap.editing) this.setEditing(undefined, false);
-      void this.call("main@1/respond", { text: rw.text }, undefined, this.screenHead.seq);
-      if (rw.altRunId !== undefined && this.altState?.runId === rw.altRunId) {
-        this.altState.respondRequest = this.lastCall?.request;
-        this.altState.narrativeSeq = undefined;
-      }
-    } else {
-      if (rw.altRunId !== undefined) this.cancelAlts();
-      if (!this.host.getDraft()) this.host.setDraft(rw.text);
-      this.emit({
-        notice: {
-          kind: "error",
-          failure: { code: "conflict", message: this.host.t("conflict"), retryable: false },
-          retry: () => this.reconnect(),
-        },
-      });
+  private finishRewrite(): void {
+    const rw = this.pendingRewrite;
+    if (!rw || !canAct(this.snap)) return;
+    this.pendingRewrite = undefined;
+    const { editing, seen, steps } = this.snap;
+    const head = this.screenHead;
+    const submit = rw.text && !rw.stopped && head?.request === rw.request && head.parent === rw.parent && head.seq === seen;
+    if (submit) this.drafts.beginRewrite(seen, editing?.request);
+    if (editing || submit) this.emit({ editing: null, draft: this.drafts.text });
+    if (!rw.text) return;
+    if (!submit) {
+      const onRoute = steps.some((step) => step.request === rw.request && step.parent === rw.parent);
+      const extra = !onRoute || (this.snap.draft && this.snap.draft !== rw.text) ? rw.text : undefined;
+      if (editing && extra) this.drafts.edits.set(editing.seq, { ...editing, text: extra });
+      this.cancelRewrite();
+      if (onRoute && !this.snap.draft) this.setDraft(rw.text);
+      if (rw.stopped && !extra) return;
+      const code = rw.stopped ? "cancelled" : "conflict";
+      this.emit({ notice: { kind: "error", failure: { code, message: this.host.t(code), retryable: false }, extra } });
+      return;
+    }
+    void this.call("main@1/respond", { text: rw.text }, seen);
+    if (this.altState) {
+      this.altState.respondRequest = this.lastCall?.request;
+      this.altState.narrativeSeq = undefined;
     }
   }
 
-  rewrite = async (parent: number, text: string, altRunId?: number): Promise<void> => {
-    const before = this.snap.seen;
-    const ok = await this.call("kernel@1/goto", { step: parent }, () => void this.rewrite(parent, text), this.snap.seen, text);
-    if (altRunId !== undefined && this.altState?.runId !== altRunId) return;
-    if (!ok || this.ac.signal.aborted || this.navigating) {
-      if (altRunId !== undefined) this.cancelAlts();
-      return;
-    }
-    const request = this.lastCall?.request;
-    if (!request) return;
-    const rw = { text, request, parent, ...(altRunId !== undefined ? { altRunId } : {}) };
-    const viewsPending =
-      this.snap.seen === before ||
-      (this.screenHead?.request === request && this.snap.seen !== this.screenHead.seq);
-    if (viewsPending) {
-      this.pendingRewrite = rw;
-      return;
-    }
-    this.finishRewrite(rw);
-  };
+  rewrite = (parent: number, text?: string, retryId?: string) =>
+    this.call("kernel@1/goto", { step: parent }, this.snap.seen, { parent, text }, retryId);
 
   private scheduleSave(mark: string): void {
     const info = this.host.getInfo();
@@ -918,10 +815,7 @@ export class GameSession {
   }
 
   private markStepArrived(step: ShownStep): void {
-    if (this.lastCall && !this.lastCall.arrived && step.request === this.lastCall.request) {
-      this.lastCall.arrived = true;
-      if (!this.snap.sending && this.lastCall.text) this.clearSubmittedDraft(this.lastCall.text);
-    }
+    if (this.lastCall && step.request === this.lastCall.request) this.lastCall.arrived = true;
   }
 
   private computeTrends(blocks: readonly ViewBlock[]): Map<string, "up" | "down"> {
@@ -976,24 +870,18 @@ export class GameSession {
       case "removed": {
         const info = this.host.getInfo();
         if (info?.publicMode && this.host.isRemoving()) return;
-        this.cancelAlts(false);
-        this.stopAuto(false);
+        moveActionDrafts(this.host.gameId);
         const wasOpen = this.snap.steps.length > 0 || this.snap.views !== null;
-        this.resetPreview({ removed: true, removedWasOpen: wasOpen, working: false, sending: false, generatingAlts: false, pendingSaid: null, notice: null });
+        this.interruptTurn({ removed: true, removedWasOpen: wasOpen, sending: false, notice: null });
         return;
       }
       case "idle": {
-        this.cancelAlts(false);
-        this.stopAuto(false);
         this.liveStepPending = false;
         const lost = this.hadPublicModel() && !readStoredPublicModel();
         if (lost) void this.host.refreshStart();
-        this.resetPreview({
-          idlePaused: true,
-          working: false,
-          generatingAlts: false,
-          pendingSaid: null,
-          ...(lost && { needsModelConfirm: true }),
+        this.interruptTurn({
+          idlePaused: true, disconnected: false,
+          needsModelConfirm: lost || this.snap.needsModelConfirm,
           notice: lost ? { kind: "model_lost", withContinue: true } : { kind: "idle" },
         });
         return;
@@ -1005,22 +893,6 @@ export class GameSession {
         this.screenHead = event.steps.at(-1);
         for (const s of event.steps) this.markStepArrived(s);
 
-        let nextEditing = this.snap.editing;
-        if (this.pendingEdit) {
-          const target = this.pendingEdit;
-          this.pendingEdit = undefined;
-          const match = event.steps.find((s) => matchesEdit(target, s));
-          if (match) {
-            nextEditing = { seq: match.seq, parent: match.parent!, said: match.said, request: match.request };
-            if (!this.host.getDraft()) this.host.setDraft(target.text);
-          } else {
-            if (!this.host.getDraft()) this.host.setDraft(target.text);
-            this.pendingError ??= { code: "conflict", message: this.host.t("conflict"), retryable: false };
-          }
-        } else if (nextEditing && !event.steps.some((s) => matchesEdit(nextEditing!, s))) {
-          nextEditing = null;
-        }
-
         const turnReasoning: Record<number, string> = {};
         for (const s of event.steps) {
           const saved = s.reasoning?.trim() || this.snap.turnReasoning[s.seq];
@@ -1029,13 +901,13 @@ export class GameSession {
         const turnCount = event.steps.filter((s) => s.said || s.shows.some((x) => x.story)).length;
         this.resetPreview({
           steps: event.steps,
+          views: this.screenHead?.seq === this.snap.views?.seen ? this.snap.views : null,
           screenGen: this.snap.screenGen + 1,
           turnReasoning,
           autoCompareSeq: null,
           pendingSaid: null,
           working: event.phase ?? "updating_options",
           notice: null,
-          editing: nextEditing,
           turnCount,
         });
         return;
@@ -1068,18 +940,12 @@ export class GameSession {
         return;
       }
       case "failed": {
-        this.cancelAlts(false);
-        this.stopAuto(false);
         this.liveStepPending = false;
-        this.resetPreview({
-          working: false,
-          generatingAlts: false,
-          pendingSaid: null,
-          notice: { kind: "error", failure: event.error, retry: () => this.reconnect(), fromResume: true },
-        });
+        this.interruptTurn({ notice: { kind: "error", failure: event.error, retry: this.reconnect, fromResume: true } });
         return;
       }
       case "views": {
+        if (event.seen < Math.max(this.snap.waitingFor ?? 0, this.screenHead?.seq ?? 0)) return;
         const fromLiveStep = this.liveStepPending;
         this.liveStepPending = false;
         const cast = castFromScene(event.scene);
@@ -1091,9 +957,13 @@ export class GameSession {
         if (!repeatAction) this.stopAuto(false);
 
         const info = this.host.getInfo();
+        const { draft, editing } = this.selectDraft(event, fromLiveStep);
         let nextNotice = this.snap.notice;
         if (this.pendingError) {
-          nextNotice = { kind: "error", failure: this.pendingError, retry: () => this.reconnect() };
+          nextNotice = this.callError(this.pendingError, draft, event.seen);
+          if (nextNotice.kind === "error" && this.snap.draft && this.snap.draft !== draft) {
+            nextNotice.extra = this.snap.draft;
+          }
           this.pendingError = undefined;
         } else if (this.snap.needsModelConfirm && info?.publicMode) {
           nextNotice = { kind: "model_lost", withContinue: false };
@@ -1101,10 +971,12 @@ export class GameSession {
 
         this.resetPreview({
           views: event,
+          editing,
+          draft,
           cast,
           hasScene,
           seen: event.seen,
-          undoable: event.undo,
+          waitingFor: undefined, disconnected: false,
           repeatAction,
           working: false,
           pendingSaid: null,
@@ -1120,16 +992,14 @@ export class GameSession {
         }
 
         if (this.pendingRewrite) {
-          const rw = this.pendingRewrite;
-          this.pendingRewrite = undefined;
-          this.finishRewrite(rw);
+          this.finishRewrite();
         } else if (this.altState) {
           if (fromLiveStep) {
             const alt = this.altState;
             alt.remaining -= 1;
             if (alt.remaining > 0) {
               if (this.snap.sending) this.altNextPending = true;
-              else void this.rewrite(alt.parent, alt.text, alt.runId);
+              else void this.rewrite(alt.parent, alt.text);
             } else {
               const compareSeq = alt.narrativeSeq ?? this.screenHead?.seq ?? null;
               this.altState = null;
@@ -1137,21 +1007,16 @@ export class GameSession {
               this.emit({ generatingAlts: false, autoCompareSeq: compareSeq });
             }
           } else if (!this.snap.sending) {
-            this.cancelAlts();
+            this.cancelRewrite();
           }
-        } else if (this.afterAuto) {
-          const next = this.afterAuto;
-          this.afterAuto = undefined;
-          next();
-        }
+        } else this.scheduleAuto();
       }
     }
   }
 
   dispose(): void {
-    this.cancelAlts(false);
     this.stopStream();
-    this.cancelPreviewRaf();
+    this.resetPreview();
     this.stopAuto(false);
     if (this.saveTimer) clearTimeout(this.saveTimer);
     if (this.trendTimer) clearTimeout(this.trendTimer);
@@ -1175,10 +1040,7 @@ export function useGameSession(host: SessionHost): { session: GameSession; snap:
 
   useEffect(() => {
     const prev = prevRef.current;
-    const carry =
-      prev && prev.key === sessionKey && prev.session !== session
-        ? prev.session.getHandoffForReload()
-        : undefined;
+    const carry = prev?.key === sessionKey && prev.session !== session ? prev.session : undefined;
     prevRef.current = { key: sessionKey, session };
     session.start(carry);
     return () => session.dispose();
