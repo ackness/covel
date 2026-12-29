@@ -53,6 +53,7 @@ export type StoryViewProps = {
   generatingAlts?: boolean;
   autoCompareSeq?: number | null;
   busy: boolean;
+  statusKey: string;
   canAct: boolean;
   editingSeq?: number;
   forkingSeq?: number | null;
@@ -83,6 +84,7 @@ export function StoryView({
   generatingAlts = false,
   autoCompareSeq = null,
   busy,
+  statusKey,
   canAct,
   editingSeq,
   forkingSeq = null,
@@ -97,6 +99,7 @@ export function StoryView({
   onChoose,
   onSwitchVersion,
 }: StoryViewProps) {
+  const streaming = statusKey !== "settling";
   const { info, language, t } = useApp();
   const { prefs } = useReadingPrefs();
 
@@ -256,7 +259,7 @@ export function StoryView({
     prevStepCountRef.current = visibleSteps.length;
     prevAnchoredGenRef.current = screenGen;
     setShowToEnd(el.scrollHeight - el.scrollTop - el.clientHeight >= 80);
-  }, [active, shown, preview, reasoning, pendingSaid, busy, visibleSteps.length, screenGen]);
+  }, [active, shown, preview, reasoning, pendingSaid, busy, statusKey, visibleSteps.length, screenGen]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -773,7 +776,7 @@ export function StoryView({
             {busy ? (
               <>
                 {reasoning ? (
-                  <ReasoningDisclosure text={reasoning} title={t("reasoning_streaming")} streaming />
+                  <ReasoningDisclosure text={reasoning} title={t(streaming ? "reasoning_streaming" : "reasoning_title")} streaming={streaming} />
                 ) : null}
                 {preview && prefs.streamText ? (
                   isStudio ? (
@@ -790,18 +793,19 @@ export function StoryView({
                   ) : (
                     <Prose
                       text={preview}
-                      streaming
+                      streaming={streaming}
                       cast={cast}
                       loadingLabel={loadingLabel}
                       failedLabel={failedLabel}
                     />
                   )
-                ) : (
+                ) : null}
+                {!streaming || !preview || !prefs.streamText ? (
                   <div className="waiting flex items-center gap-2.5 py-1 text-xs text-muted-foreground">
                     <div className="covel-working-bar h-0.5 w-16 rounded-full" aria-hidden="true" />
-                    <span>{t(isStudio ? "studio_working" : "waiting")}</span>
+                    <span>{t(statusKey)}</span>
                   </div>
-                )}
+                ) : null}
               </>
             ) : null}
           </div>

@@ -217,6 +217,7 @@ function printStory(): void {
     for (const shown of step.shows) print(game, shown);
   }
 }
+let handoffFailure: Result | undefined;
 printStory();
 game.subscribe((event) => {
   if (event.type === "event") return;
@@ -228,7 +229,8 @@ game.subscribe((event) => {
   }
   if (event.type === "failed") {
     autoStop = true;
-    return report({ ok: false, error: event.error });
+    handoffFailure = { ok: false, error: event.error };
+    return;
   }
   if (event.type === "reloaded") return printStory(); // Somebody else played on, or went back.
   if (previewed) out("\n");
@@ -249,7 +251,9 @@ let failed: { name: string; input: Json; request: string } | undefined;
 async function call(name: string, input: Json, request: string = crypto.randomUUID()): Promise<void> {
   const result = await game.call(name, input, request);
   failed = result.ok ? undefined : { name, input, request };
-  report(result);
+  // A pending handoff can fail before the action and also be its return value.
+  report(handoffFailure ?? result);
+  handoffFailure = undefined;
   if (result.ok && name === "propose@1/propose") {
     const { add, note } = result.value as Proposal;
     const cards = proposalCards(add, describePlugins(packs, args.language), args.language);

@@ -42,6 +42,8 @@ Conflicting slots, untrusted external plugins, or empty plugin sets are rejected
 
 All five share `openings[]`, `compactAt`, `history@1`, `facts@1`, `review@1`, and `after@1`, so time, sheets, plots, bookkeepers, scenes, undo, and branching work across every mode.
 
+The web app shows when it is writing the story, resolving the turn, or updating choices. When `official.guide` is enabled, its model has 8 seconds in total to suggest actions, including retries. If it times out, the story can still be saved and the previous suggestions disappear. Choosing **Stop** during generation or resolution cancels the pending step.
+
 | Plugin ID | Style & turn model | Unique settings | Player-editable style fields |
 | --- | --- | --- | --- |
 | `official.narrator` | Standard interactive fiction prose | `world` | `perspective`, `length`, `dialogue`, `note` |
@@ -157,6 +159,14 @@ When every field sits at its default, nothing extra is sent to the model. When a
 ## Compaction & full-history search
 
 Saved step history is always append-only and never truncated.
+
+If a summary fails or comes back empty, the narrator keeps the original passages and skips the next turn before trying again. Repeated failures extend the wait to 2 turns, then 4. Each actor has a separate retry schedule, and undo restores the schedule on that branch.
+
+The narrator retries early if the conversation grows by another `compactAt` characters. If the summary model rejects an excerpt as too long before producing output, the narrator tries a shorter one. Each excerpt ends at a whole turn or scene entry. The rest stays verbatim. The narrator only uses a summary if the complete story prompt, including any facts it needs to repeat, gets shorter.
+
+If the story model rejects an oversized prompt before producing output, the narrator runs any deferred summary immediately. If a shorter excerpt left too much history in the prompt, the narrator can try an excerpt between the sizes the summary model accepted and rejected. Each attempt allows up to three summary requests per history and one retry of the story with a shorter prompt. **Stop** cancels this recovery too.
+
+If the turn still fails, resend the same action in the same session or use `/retry` in the CLI. The narrator tries the summary first. For an actor, it can reuse the most effective excerpt length for dialogue while trying a different length for missed scenes, or vice versa. It keeps the size limits and character savings in memory without caching the text. Completing or cancelling the action, choosing a different action, or loading a save clears this information.
 
 - **Immutable episode compaction**: once uncompacted conversation hits `compactAt` (`1000..500000`, default `24000` characters) with at least `6` turn pairs, the narrator summarizes roughly the oldest 60% into an immutable episode (`purpose: "compact"`) covering events, decisions/promises, open threads, and state changes, keeping at least the `2` most recent pairs verbatim. Each episode is sent as its own user/assistant pair so earlier prefixes remain byte-identical. `official.narrator-cast` compacts each actor's history separately.
 - **Branch-safe full-history search (`history@1`)**: all 5 narrators provide read-only `history@1/search` (NFKC normalization, Latin/Cyrillic words, CJK bigrams/unigrams, exact phrase boost, and episode TOC) and `history@1/expand` (range slice lookup). Reads run without blocking streaming turns, never expose `system`, `[facts]`, or actor `secrets`, and strictly follow `/undo`, `/goto`, `fork`, and save restore. Access via the web Search button or CLI `/search [query]` and `/expand <from> [until]`.

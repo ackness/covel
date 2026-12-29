@@ -1,16 +1,13 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, main, view, type Ctx } from "#kernel";
-import { after } from "#contracts/after";
 import { activity } from "#contracts/activity";
-import { buildCompactedMessages, compactAtSchema, compactBacklog, episodeSummarySchema, maybeCompactTalk } from "#contracts/compaction";
+import { compactAtSchema, compactRetry, episodeSummarySchema } from "#contracts/compaction";
 import { decision } from "#contracts/decision";
-import { diffFacts, facts } from "#contracts/facts";
 import { history, projectPlayerPrompt, searchHistoryTurns, type HistoryTurn } from "#contracts/history";
 import { lore, type LoreProfile } from "#contracts/lore";
-import { messageSchema, model, type Message } from "#contracts/model";
+import { messageSchema, type Message } from "#contracts/model";
+import { collectFacts, factUpdates, finishPassage, generatePassage, standardNarratorUses } from "#contracts/narrator";
 import { handleOpeningPick, handleOpeningRespond, handleOpeningTakeOver, opening, openingFocusIfAwaiting, openingsSchema, type Opening } from "#contracts/opening";
-import { plot } from "#contracts/plot";
-import { review, runTurnHooks } from "#contracts/review";
 import { scene } from "#contracts/scene";
 
 const actorSchema = z.strictObject({
@@ -32,12 +29,8 @@ type ResolvedActor = {
 };
 
 const uses = {
-  model,
-  facts: every(facts),
-  reviewers: every(review),
-  after: every(after),
+  ...standardNarratorUses,
   scenes: every(scene),
-  plots: every(plot),
   lores: every(lore),
   decisions: every(decision),
 };
@@ -54,6 +47,7 @@ const state = {
   ),
   told: appendOnly(z.object({ kind: z.enum(["actor", "narrator"]).optional(), speaker: z.string(), changes: z.record(z.string(), z.string().nullable()) })),
   summary: appendOnly(episodeSummarySchema.extend({ kind: z.enum(["actor", "narrator"]), speaker: z.string() })),
+  compactRetry,
   heard: z.record(z.string(), z.int().min(0)).default({}),
   lastSpeaker: z.string().nullable().default(null),
   cursor: z.int().min(0).default(0),
@@ -135,13 +129,9 @@ async function seedOpening(ctx: C, chosen: Opening): Promise<null> {
   await ctx.state.append("log", entry("news", news));
   await ctx.state.append("log", entry("narrator", chosen.text));
   if (eligible.length === 0) {
-    const factGroups: [string, string][][] = [];
-    for (const keeper of ctx.use.facts) factGroups.push(Object.entries(await keeper.tell({ news, before: "" })));
-    const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
-    const sys: Message = { role: "system", text: [ctx.t("fallback_rules", { language }), ctx.settings.world].filter(Boolean).join("\n\n") };
-    const { text: updates, changes } = speakerFacts(ctx, [], isNarrator, factGroups);
+    const { text: updates, changes } = factUpdates(ctx, [], await collectFacts(ctx, news, ""));
     const user: Message = { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news };
-    await ctx.state.append("talk", { kind: "narrator", speaker: "", message: sys });
+    await ctx.state.append("talk", { kind: "narrator", speaker: "", message: systemMessage(ctx) });
     await ctx.state.append("talk", { kind: "narrator", speaker: "", message: user });
     await ctx.state.append("talk", { kind: "narrator", speaker: "", message: { role: "assistant", text: chosen.text } });
     if (Object.keys(changes).length > 0) await ctx.state.append("told", { kind: "narrator", speaker: "", changes });
@@ -318,7 +308,9 @@ async function pickSmartSpeakers(
   return pickSpeakers(eligible, news, maxSpeakers, "mention", lastSpeaker, cursor);
 }
 
-function buildActorSystem(ctx: C, language: string, actor: ResolvedActor): string {
+function systemMessage(ctx: C, actor?: ResolvedActor): Message {
+  const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+  if (!actor) return { role: "system", text: [ctx.t("fallback_rules", { language }), ctx.settings.world].filter(Boolean).join("\n\n") };
   const parts = [ctx.t("rules", { language, name: actor.name, voice: actor.voice || actor.name })];
   if (actor.background && actor.background !== actor.voice) parts.push(`Background: ${clip(actor.background, 500)}`);
   if (actor.rules.length > 0) parts.push(`Rules: ${clip(actor.rules.join("; "), 500)}`);
@@ -326,7 +318,7 @@ function buildActorSystem(ctx: C, language: string, actor: ResolvedActor): strin
     parts.push(ctx.t("private_secrets", { name: actor.name, list: clip(actor.secrets.join("; "), 600) }));
   }
   if (ctx.settings.world) parts.push(ctx.settings.world);
-  return parts.join("\n\n");
+  return { role: "system", text: parts.join("\n\n") };
 }
 
 function formatLine(name: string, raw: string): string {
@@ -337,69 +329,51 @@ function formatLine(name: string, raw: string): string {
 }
 
 async function tell(ctx: C, news: string): Promise<null> {
+  await ctx.emit("narration", "generating_story");
   const allTalk = await ctx.state.get("talk");
   const allTold = await ctx.state.get("told");
   const allSummary = await ctx.state.get("summary");
   const log = await ctx.state.get("log");
   const heard = { ...(await ctx.state.get("heard")) };
-  const lastNews = log.findLastIndex(isNews);
-  const before = (lastNews >= 0 ? log.slice(lastNews + 1) : log)
-    .filter((entry) => !isNews(entry))
-    .map((entry) => entry.text)
-    .join("\n\n");
+  const before = log.slice(log.findLastIndex(isNews) + 1).map((entry) => entry.text).join("\n\n");
   for (const keeper of ctx.use.plots) await keeper.settle(null);
-  // Query each facts@1 keeper once per turn to preserve single-shot side effects, then diff per speaker.
-  const factGroups: [string, string][][] = [];
-  for (const keeper of ctx.use.facts) factGroups.push(Object.entries(await keeper.tell({ news, before })));
-  const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
-  const compactCall = async (messages: Message[]) => (await ctx.use.model.text({ purpose: "compact", preview: false, messages })).text;
-  const fmtSummary = { prefix: (ep: { text: string }) => ctx.t("summary_prefix", { summary: ep.text }), ack: ctx.t("summary_ack") };
-  const appendTalk = (kind: "actor" | "narrator", speaker: string, message: Message) =>
-    (allTalk.push({ kind, speaker, message }), ctx.state.append("talk", { kind, speaker, message }));
-  const appendLog = (kind: "news" | "actor" | "narrator", speaker: string, text: string, present?: string[]) => {
-    const entry = present ? { kind, speaker, text, present } : { kind, speaker, text };
-    log.push(entry);
-    return ctx.state.append("log", entry);
-  };
-  const recordTold = async (kind: "actor" | "narrator", speaker: string, changes: Record<string, string | null>) => {
-    if (Object.keys(changes).length === 0) return;
-    allTold.push({ kind, speaker, changes });
-    await ctx.state.append("told", { kind, speaker, changes });
-  };
-
-  const spokenIds = new Set(allTalk.filter((t) => (t.kind ? t.kind === "actor" : !isNarrator(t) && !isNews(t))).map((t) => t.speaker.trim().toLowerCase()));
+  const factGroups = await collectFacts(ctx, news, before);
+  const turn = log.reduce((count, entry) => isNews(entry) ? count + 1 : count, 0);
+  const spokenIds = new Set(allTalk.filter((t) => !isNarrator(t) && !isNews(t)).map((t) => t.speaker.trim().toLowerCase()));
   const { eligible, scoped } = await eligibleCast(ctx, spokenIds);
-  const presentIds = scoped ? eligible.map((a) => a.id) : undefined;
-  await appendLog("news", "", news, presentIds);
-  if (eligible.length === 0) {
-    const msgs = allTalk.filter(isNarrator).map((t) => t.message);
-    const navSums = allSummary.filter(isNarrator);
-    const compacted = msgs.length > 0 ? await maybeCompactTalk({
-      talk: msgs, stored: navSums, compactAt: ctx.settings.compactAt, signal: ctx.signal,
-      language: ctx.language, t: (k, v) => ctx.t(k, v), compact: compactCall,
-    }) : undefined;
-    const freshSys: Message | undefined =
-      msgs.length === 0 ? { role: "system", text: [ctx.t("fallback_rules", { language }), ctx.settings.world].filter(Boolean).join("\n\n") } : undefined;
-    if (freshSys) msgs.push(freshSys);
-    const { text: updates, changes } = speakerFacts(ctx, allTold, isNarrator, factGroups, compacted !== undefined);
-    const user: Message = { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news };
-    const sent = buildCompactedMessages([...msgs, user], compacted ? [...navSums, compacted] : navSums, fmtSummary);
-    const { text } = await ctx.use.model.text({ purpose: "narrate", messages: sent, preview: true });
-    if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
-    if (compacted) {
-      const rec = { kind: "narrator" as const, speaker: "", ...compacted };
-      allSummary.push(rec);
-      await ctx.state.append("summary", rec);
-    }
-    if (freshSys) await appendTalk("narrator", "", freshSys);
-    await appendTalk("narrator", "", user);
-    await appendTalk("narrator", "", { role: "assistant", text });
-    await recordTold("narrator", "", changes);
-    await appendLog("narrator", "", text, presentIds);
-    await ctx.show({ type: "text", text });
-    await runTurnHooks(ctx.use.reviewers, ctx.use.after, { before, news, story: text }, () => ctx.show({ type: "text", text: { key: "hook_failed" } }));
-    return null;
+  const present = scoped ? { present: eligible.map((a) => a.id) } : {};
+  const appendLog = async (kind: "news" | "actor" | "narrator", speaker: string, text: string) => {
+    const entry = { kind, speaker, text, ...present };
+    log.push(entry);
+    await ctx.state.append("log", entry);
+  };
+  await appendLog("news", "", news);
+
+  async function speak(actor?: ResolvedActor) {
+    const kind = actor ? "actor" : "narrator", speaker = actor?.id ?? "";
+    const match = actor ? (e: { kind?: string; speaker: string }) => isActor(e, speaker) : isNarrator;
+    const talk = allTalk.filter(match).map((t) => t.message);
+    const previous = allTold.filter(match).map((t) => t.changes);
+    const fresh = talk.length === 0;
+    if (fresh) talk.push(systemMessage(ctx, actor));
+    const missed = actor && log.slice(heard[speaker] ?? 0)
+      .filter((e) => !match(e) && (!e.present || e.present.includes(speaker)))
+      .map((e) => e.text);
+    const { text, user, changes, compacted } = await generatePassage(ctx, {
+      talk, stored: allSummary.filter(match), compactAt: ctx.settings.compactAt, news, turn,
+      facts: (reset) => factUpdates(ctx, previous, factGroups, reset),
+      ...(actor && missed ? { actor: { id: speaker, missed }, labels: { user: "Scene", assistant: actor.name } } : {}),
+    });
+    const line = actor ? formatLine(actor.name, text) : text;
+    if (compacted) await ctx.state.append("summary", { kind, speaker, ...compacted });
+    if (fresh) await ctx.state.append("talk", { kind, speaker, message: talk[0]! });
+    await ctx.state.append("talk", { kind, speaker, message: user });
+    await ctx.state.append("talk", { kind, speaker, message: { role: "assistant", text: line } });
+    if (Object.keys(changes).length) await ctx.state.append("told", { kind, speaker, changes });
+    await appendLog(kind, speaker, line);
+    return line;
   }
+  if (eligible.length === 0) return finishPassage(ctx, { before, news, story: await speak() });
 
   const lastSpeaker = await ctx.state.get("lastSpeaker");
   const cursor = await ctx.state.get("cursor");
@@ -411,43 +385,9 @@ async function tell(ctx: C, news: string): Promise<null> {
   let lastSpoke: string | null = null;
   for (const actor of picked) {
     if (ctx.signal.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
-    const matchActor = (e: { kind?: string; speaker: string }) => isActor(e, actor.id);
-    const msgs = allTalk.filter(matchActor).map((t) => t.message);
-    const actorSums = allSummary.filter(matchActor);
-    const compacted = msgs.length > 0 ? await maybeCompactTalk({
-      talk: msgs, stored: actorSums, compactAt: ctx.settings.compactAt, signal: ctx.signal,
-      language: ctx.language, t: (k, v) => ctx.t(k, v), compact: compactCall, labels: { user: "Scene", assistant: actor.name },
-    }) : undefined;
-    const freshSys: Message | undefined = msgs.length === 0 ? { role: "system", text: buildActorSystem(ctx, language, actor) } : undefined;
-    if (freshSys) msgs.push(freshSys);
-    const { text: updates, changes } = speakerFacts(ctx, allTold, matchActor, factGroups, compacted !== undefined);
-    const missedEntries = log
-      .slice(heard[actor.id] ?? 0)
-      .filter((e) => !matchActor(e) && (!e.present || e.present.includes(actor.id)))
-      .map((e) => e.text);
-    const missed = missedEntries.length > 0 ? await compactBacklog({
-      entries: missedEntries, compactAt: ctx.settings.compactAt, signal: ctx.signal,
-      language: ctx.language, t: (k, v) => ctx.t(k, v), compact: compactCall,
-    }) : "";
-    const user: Message = { role: "user", text: updates ? `${missed || news}\n\n[facts]\n${updates}` : (missed || news) };
-    const sent = buildCompactedMessages([...msgs, user], compacted ? [...actorSums, compacted] : actorSums, fmtSummary);
     try {
-      const { text } = await ctx.use.model.text({ purpose: "actor", messages: sent, preview: false });
-      const clean = text.trim();
-      if (!clean) continue;
-      const formatted = formatLine(actor.name, clean);
-      if (compacted) {
-        const rec = { kind: "actor" as const, speaker: actor.id, ...compacted };
-        allSummary.push(rec);
-        await ctx.state.append("summary", rec);
-      }
-      if (freshSys) await appendTalk("actor", actor.id, freshSys);
-      await appendTalk("actor", actor.id, user);
-      await appendTalk("actor", actor.id, { role: "assistant", text: formatted });
-      await recordTold("actor", actor.id, changes);
-      await appendLog("actor", actor.id, formatted, presentIds);
+      lines.push(await speak(actor));
       heard[actor.id] = log.length;
-      lines.push(formatted);
       lastSpoke = actor.id;
     } catch (error) {
       if (ctx.signal.aborted) throw error;
@@ -456,24 +396,8 @@ async function tell(ctx: C, news: string): Promise<null> {
   if (ctx.signal.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
   if (lines.length === 0) throw fail("unavailable", "No character answered", { retryable: true });
 
-  const combined = lines.join("\n\n");
   await ctx.state.set("heard", heard);
   await ctx.state.set("lastSpeaker", lastSpoke);
   await ctx.state.set("cursor", nextCursor);
-  await ctx.show({ type: "text", text: combined });
-  await runTurnHooks(ctx.use.reviewers, ctx.use.after, { before, news, story: combined }, () => ctx.show({ type: "text", text: { key: "hook_failed" } }));
-  return null;
-}
-
-function speakerFacts(
-  ctx: C,
-  allTold: { kind?: "actor" | "narrator"; speaker: string; changes: Record<string, string | null> }[],
-  match: (t: { kind?: "actor" | "narrator"; speaker: string }) => boolean,
-  factGroups: [string, string][][],
-  reset = false,
-): { text: string; changes: Record<string, string | null> } {
-  const { groups: added, gone, changes } = diffFacts(allTold.filter(match).map((t) => t.changes), factGroups, reset);
-  const updates = added.map((g) => g.join("\n"));
-  if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, t]) => (t.length > 80 ? `${t.slice(0, 80)}...` : t)).join(" / ") }));
-  return { text: updates.join("\n\n"), changes };
+  return finishPassage(ctx, { before, news, story: lines.join("\n\n") });
 }

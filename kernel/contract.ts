@@ -13,7 +13,7 @@ export type Method = {
   effect: "read" | "write";
   /** Who may call it. Defaults to plugins only. */
   callers?: readonly Caller[];
-  /** Host contracts may mark extension methods optional for backward compatibility. */
+  /** Providers may omit extension methods. Callers must handle an unavailable method. */
   optional?: true;
 };
 

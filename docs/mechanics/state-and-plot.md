@@ -111,7 +111,7 @@ Every entry in `official.plot.points[]` fires at most once. It can represent a v
 Condition rules:
 
 - `if`: every key must match live `values@1`. Stage arrays match any listed stage name; `{ min, max }` integer bounds are inclusive.
-- `when`: semantic condition. When `official.agent` is active, `official.plot` verifies eligible public and hidden `when` conditions in separate `agent@1/judge` batches inside `after@1` so player claims cannot self-complete quests. Omit `when` to fire automatically as soon as `if` and `after` hold.
+- `when` is a semantic condition. In `after@1`, `official.plot` checks player claims using separate `agent@1/judge` batches for public and hidden conditions. Each batch contains up to eight questions. `official.agent` can process two batches at once. Other providers run one at a time unless they explicitly support concurrency. Results take effect in batch order, with a fresh check that each point is still open. Omit `when` to fire automatically as soon as `if` and `after` hold.
 - `after[]` / `cancels[]`: `after` requires all listed point IDs to be done; `cancels` removes unfinished listed points once this point fires.
 - `quest` + `goal`: always appear together (omit both for secret points). Add optional `about`, `giver`, `reward`, and `deadline`.
 - `stage`: reached stages appear in the **Main line (done/all)** card without revealing unreached stages. A stage point may omit both `when` and `if` to fire at start or right after `after`.

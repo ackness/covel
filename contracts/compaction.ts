@@ -1,10 +1,13 @@
 import { z } from "zod";
-import type { Message } from "./model.ts";
+import { keyed, type Ctx } from "#kernel";
+import { isContextLimit, messageChars, type Message } from "./model.ts";
 
 /** Keep at least the two most recent turn pairs verbatim, and wait until a chunk has accumulated. */
 export const KEEP_RECENT_PAIRS = 2;
 export const MIN_COMPACT_PAIRS = 6;
 const MAX_COMPACT_EXCERPT_CHARS = 220_000;
+export const compactRetry = keyed(z.strictObject({ next: z.int().min(0), skip: z.int().min(1).max(4), limit: z.int().positive() }));
+export type RetryState = Pick<Ctx<{}, { compactRetry: typeof compactRetry }>["state"], "entry" | "put" | "del">;
 
 export const compactAtSchema = z
   .int()
@@ -28,64 +31,35 @@ export const summarySchema = z.union([
 export type EpisodeSummary = z.infer<typeof episodeSummarySchema>;
 export type StoredSummary = z.infer<typeof summarySchema>;
 
-/** Strips narrator-only `[facts]` blocks before condensing history so hidden facts never leak into summaries. */
-export function stripFacts(text: string): string {
-  const cut = text.indexOf("\n\n[facts]\n");
-  return cut < 0 ? text : text.slice(0, cut);
-}
-
-/** Projects user/backlog lines safely for compaction: removes `[facts]` blocks and raw internal `[event] {...}` payloads. */
-function sanitizeCompactionText(text: string): string {
-  const clean = stripFacts(text).trim();
-  if (!clean || clean.startsWith("[event]")) return "";
-  return clean;
+/** Both summaries and history search exclude private facts and internal events. */
+export function visibleInput(text: string): string {
+  const clean = text.split("\n\n[facts]\n", 1)[0]!.trim();
+  return clean.startsWith("[event]") ? "" : clean;
 }
 
 /** Normalizes stored summaries (handling legacy `{ upTo }` snapshots alongside immutable episodes). */
 export function normalizeSummaries(stored: readonly StoredSummary[]): EpisodeSummary[] {
-  let legacy: EpisodeSummary | undefined;
-  const episodes: EpisodeSummary[] = [];
-  for (const item of stored) {
-    if ("upTo" in item) {
-      const until = Math.floor((item.upTo - 1) / 2);
-      if (until >= 1) legacy = { depth: 1, from: 0, until, text: item.text };
-    } else if (item.until > item.from) {
-      episodes.push(item);
-    }
-  }
-  return legacy ? [legacy, ...episodes] : episodes;
+  const episodes = stored.filter((s): s is EpisodeSummary => "from" in s && s.until > s.from);
+  // A legacy snapshot must include the system prompt and at least one complete pair.
+  const legacy = stored.findLast((s) => "upTo" in s && s.upTo >= 3);
+  if (legacy && "upTo" in legacy) episodes.unshift({ depth: 1, from: 0, until: Math.floor((legacy.upTo - 1) / 2), text: legacy.text });
+  return episodes;
 }
 
-/**
- * Selects non-overlapping covering summaries in chronological order (preferring higher depth when intervals overlap).
- * Guarantees prompt prefixes stay monotonically append-only across Episode compactions.
- */
+/** Keep non-overlapping episodes in chronological order. */
 export function selectCoveringSummaries(stored: readonly StoredSummary[]): EpisodeSummary[] {
   const all = normalizeSummaries(stored);
-  if (all.length === 0) return [];
-  const byStart = new Map<number, EpisodeSummary>();
-  for (const s of all) {
-    const prev = byStart.get(s.from);
-    if (!prev || s.depth > prev.depth || (s.depth === prev.depth && s.until >= prev.until)) byStart.set(s.from, s);
-  }
-  const starts = [...byStart.keys()].sort((a, b) => a - b);
+  if (all.length < 2) return all;
+  // Deeper, longer summaries win at the same start. Keep the latest on exact ties.
+  all.reverse().sort((a, b) => a.from - b.from || b.depth - a.depth || b.until - a.until);
   const chosen: EpisodeSummary[] = [];
-  let cursor = 0;
-  for (const start of starts) {
-    if (start < cursor) continue;
-    const ep = byStart.get(start)!;
-    chosen.push(ep);
-    cursor = ep.until;
+  for (const episode of all) {
+    if (episode.from >= (chosen.at(-1)?.until ?? 0)) chosen.push(episode);
   }
   return chosen;
 }
 
-export const coveredPairsOf = (stored: readonly StoredSummary[]): number => selectCoveringSummaries(stored).at(-1)?.until ?? 0;
-
-/**
- * Assembles cache-friendly prompt messages: fixed system prompt, then one independent user/assistant pair per immutable
- * summary (preserving exact byte prefixes for earlier episodes when a new episode is appended), then recent verbatim turns.
- */
+/** One message pair per immutable episode keeps earlier prompt prefixes byte-identical. */
 export function buildCompactedMessages(
   talk: readonly Message[],
   stored: readonly StoredSummary[],
@@ -93,115 +67,136 @@ export function buildCompactedMessages(
 ): Message[] {
   const covering = selectCoveringSummaries(stored);
   if (covering.length === 0 || talk.length === 0) return [...talk];
-  const covered = covering.at(-1)!.until;
-  const out: Message[] = [talk[0]!];
-  for (const ep of covering) {
-    out.push({ role: "user", text: format.prefix(ep) });
-    out.push({ role: "assistant", text: format.ack });
-  }
-  out.push(...talk.slice(1 + covered * 2));
-  return out;
+  const summaries = covering.flatMap<Message>((ep) => [
+    { role: "user", text: format.prefix(ep) },
+    { role: "assistant", text: format.ack },
+  ]);
+  return [talk[0]!, ...summaries, ...talk.slice(1 + covering.at(-1)!.until * 2)];
 }
 
-type SummaryModelParams = {
-  signal: AbortSignal;
-  language: string;
-  t: (key: string, values?: Record<string, string | number>) => string;
+export type ExcerptBounds = Map<string, { high: number; best: number; gains: number[]; exhausted: boolean }>;
+export type SummaryModelParams = Pick<Ctx, "signal" | "language" | "t"> & {
+  compactAt: number;
+  retry?: { state: RetryState; stream: string; turn: number; bounds: ExcerptBounds; paired: boolean; manual?: boolean; resume?: "deferred" | number };
   compact: (messages: Message[]) => Promise<string>;
 };
 
 export type CompactParams = SummaryModelParams & {
   talk: readonly Message[];
   stored: readonly StoredSummary[];
-  compactAt: number;
   labels?: { user?: string; assistant?: string };
 };
 
-async function runSummaryModel(params: SummaryModelParams, prompt: string): Promise<string | undefined> {
-  const langName = new Intl.DisplayNames("en", { type: "language" }).of(params.language) ?? params.language;
-  try {
-    const clean = (
-      await params.compact([
-        { role: "system", text: params.t("compact_rules", { language: langName }) },
-        { role: "user", text: prompt },
-      ])
-    ).trim();
-    return clean || undefined;
-  } catch (error) {
-    if (params.signal.aborted) throw error;
-    return undefined;
+/** Freeze a prefix of whole turns or visible beats. Keep the two newest entries verbatim. */
+async function runSummaryModel(
+  params: SummaryModelParams, chars: number, from: number, count: number, entry: (i: number) => { text: string; chars: number } | undefined,
+): Promise<EpisodeSummary | undefined> {
+  const { retry, compactAt, t } = params;
+  if (chars < compactAt) return;
+  const prior = await retry?.state.entry("compactRetry", retry.stream);
+  const resume = retry?.resume;
+  if (retry && !resume && !retry.manual && prior && retry.turn < prior.next && chars < prior.limit) {
+    retry.resume = "deferred";
+    return;
   }
-}
+  if (retry) delete retry.resume;
+  const maxTake = Math.min(count - KEEP_RECENT_PAIRS, Math.ceil(count * 0.6));
+  const ends = [{ end: 0, raw: 0, until: from }];
+  let excerpt = "", raw = 0;
+  for (let i = 0; i < maxTake; i++) {
+    const item = entry(i);
+    if (!item) break;
+    const part = excerpt && item.text ? `\n\n${item.text}` : item.text;
+    if (excerpt.length + part.length > MAX_COMPACT_EXCERPT_CHARS) break;
+    excerpt += part;
+    raw += item.chars;
+    if (!part) ends.pop(); // A hidden beat extends the same excerpt's coverage.
+    ends.push({ end: excerpt.length, raw, until: from + i + 1 });
+  }
+  if (!excerpt) return;
 
-/**
- * Freezes ~60% of older uncompacted turn pairs into a new immutable Depth-1 Episode summary.
- * Never mutates earlier episodes, never loses raw talk, propagates cancellation, and degrades gracefully on model error.
- */
-export async function maybeCompactTalk(params: CompactParams): Promise<EpisodeSummary | undefined> {
-  const { talk, stored, compactAt, t, labels } = params;
-  const covered = coveredPairsOf(stored);
-  const startIdx = 1 + covered * 2;
-  const uncompacted = talk.slice(startIdx);
-  const pairs = Math.floor(uncompacted.length / 2);
-  if (pairs < MIN_COMPACT_PAIRS) return undefined;
-  const chars = uncompacted.reduce((total, message) => total + message.text.length, 0);
-  if (chars < compactAt) return undefined;
-
-  const maxTake = Math.max(1, Math.min(pairs - KEEP_RECENT_PAIRS, Math.ceil(pairs * 0.6)));
-  const userLabel = labels?.user ?? "Player";
-  const assistantLabel = labels?.assistant ?? "Story";
-  const formatExcerpt = (count: number) =>
-    talk
-      .slice(startIdx, startIdx + count * 2)
-      .flatMap((m) => {
-        if (m.role === "user") {
-          const text = sanitizeCompactionText(m.text);
-          return text ? [`${userLabel}: ${text}`] : [];
-        }
-        return [`${assistantLabel}: ${m.text}`];
-      })
-      .join("\n\n");
-  const buildPrompt = (count: number): string | undefined => {
-    const excerpt = formatExcerpt(count);
-    if (excerpt.length > MAX_COMPACT_EXCERPT_CHARS) return undefined;
-    try { return t("compact_episode", { from: covered + 1, until: covered + count, excerpt }); }
-    catch { return undefined; }
-  };
-
-  const sliceChars = talk.slice(startIdx, startIdx + maxTake * 2).reduce((n, m) => n + m.text.length, 0);
-  let takePairs = maxTake;
-  let prompt = sliceChars <= MAX_COMPACT_EXCERPT_CHARS ? buildPrompt(takePairs) : undefined;
-  if (!prompt) {
-    const one = buildPrompt(1);
-    if (!one) return undefined;
-    let lo = 1, hi = maxTake;
-    prompt = one;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      const candidate = buildPrompt(mid);
-      if (candidate) ((lo = mid), (prompt = candidate));
-      else hi = mid - 1;
+  const language = new Intl.DisplayNames("en", { type: "language" }).of(params.language) ?? params.language;
+  const saved = retry?.bounds.get(retry.stream);
+  const search = saved && (retry?.paired || !saved.exhausted) ? saved : { high: ends.length - 1, best: 0, gains: [0], exhausted: false };
+  retry?.bounds.set(retry.stream, search);
+  const { gains } = search;
+  // Sparse gains index whole excerpts. The array length is one past the largest accepted size.
+  const next = () => ends.findLastIndex(({ raw }, i) => i <= search.high && gains[i] === undefined && raw > gains[search.best]!);
+  const replay = (used = 0) => retry?.paired && search.best !== used && search.best <= search.high ? search.best : 0;
+  let target = next(), priorLength = Infinity;
+  if (target < gains.length && !resume) target = replay() || target;
+  else if (target >= gains.length && search.high < ends.length - 1) target = Math.ceil((gains.length + target) / 2);
+  let rules: Message | undefined;
+  for (let remaining = typeof resume === "number" ? resume : 3; remaining && target > 0; remaining--) {
+    // Fit the translated prompt locally. Only visible entries count toward its numbering.
+    let take = 0, n = target, prompt = "";
+    while (take < target) {
+      try {
+        prompt = t("compact_episode", { from: from + 1, until: from + n, excerpt: excerpt.slice(0, ends[n]!.end) });
+        take = n;
+      } catch { target = search.high = n - 1; }
+      n = Math.ceil((take + target) / 2);
     }
-    takePairs = lo;
+    if (!prompt || prompt.length >= priorLength) break;
+    priorLength = prompt.length;
+    let text: string;
+    try {
+      rules ??= { role: "system", text: t("compact_rules", { language }) };
+      text = (await params.compact([rules, { role: "user", text: prompt }])).trim();
+    } catch (error) {
+      if (params.signal.aborted) throw error;
+      if (!isContextLimit(error)) break;
+      search.high = take - 1;
+      search.exhausted = next() < 1 && !replay(take);
+      target = search.high >= gains.length ? Math.ceil((gains.length + search.high) / 2) : resume ? 0 : replay();
+      if (!target && retry?.manual && remaining > 1 && next() > 0) retry.resume = remaining - 1;
+      if (gains.length === 1 && take > 1) {
+        // Halve in whole turns, counting a short opening by its actual length.
+        const half = ends[take]!.end * Math.floor(take / 2) / take;
+        target = ends.findIndex(({ end }, i) => i > 0 && (i === search.high || (end + ends[i + 1]!.end) / 2 >= half));
+      }
+      continue;
+    }
+    if (!text) break;
+    gains[take] = ends[take]!.raw - text.length;
+    if (gains[take]! > gains[search.best]!) search.best = take;
+    const more = next();
+    search.exhausted = more < 1 && !replay(take);
+    if (retry && remaining > 1 && (more > take || (retry.manual && more > 0))) retry.resume = remaining - 1;
+    if (retry && prior) await retry.state.del("compactRetry", retry.stream);
+    return { depth: 1, from, until: ends[take]!.until, text };
   }
-
-  const clean = await runSummaryModel(params, prompt);
-  return clean ? { depth: 1, from: covered, until: covered + takePairs, text: clean } : undefined;
+  if (retry && !retry.resume && typeof resume !== "number") {
+    const skip = prior ? Math.min(4, prior.skip * 2) : 1;
+    await retry.state.put("compactRetry", retry.stream, { next: retry.turn + skip + 1, skip, limit: chars + compactAt });
+  }
 }
 
-/** Condenses an oversized visible backlog (e.g. a silent actor in narrator-cast) while keeping recent beats verbatim. */
-export async function compactBacklog(params: SummaryModelParams & { entries: readonly string[]; compactAt: number }): Promise<string> {
-  const { entries, compactAt, t } = params;
+/** Summaries are immutable. Never trim raw talk or include narrator-only facts. */
+export async function maybeCompactTalk(params: CompactParams): Promise<EpisodeSummary | undefined> {
+  const { talk, stored, labels } = params;
+  const covered = selectCoveringSummaries(stored).at(-1)?.until ?? 0;
+  const recent = talk.slice(1 + covered * 2);
+  const pairs = Math.floor(recent.length / 2);
+  if (pairs < MIN_COMPACT_PAIRS) return;
+  return runSummaryModel(params, messageChars(recent), covered, pairs, (i) => {
+    const input = recent[i * 2]!, reply = recent[i * 2 + 1]!;
+    if (input.role !== "user" || reply.role !== "assistant") return;
+    const user = visibleInput(input.text);
+    const action = user ? `${labels?.user ?? "Player"}: ${user}\n\n` : "";
+    return { text: `${action}${labels?.assistant ?? "Story"}: ${reply.text}`, chars: input.text.length + reply.text.length };
+  });
+}
+
+/** Condenses only the beats visible to a silent actor. */
+export async function compactBacklog(params: SummaryModelParams & { entries: readonly string[] }): Promise<string> {
+  const { entries, t } = params;
   const joined = entries.join("\n\n");
-  if (entries.length < 4 || joined.length < compactAt) return joined;
-  const take = Math.max(1, Math.min(entries.length - KEEP_RECENT_PAIRS, Math.ceil(entries.length * 0.6)));
-  const excerpt = entries.slice(0, take).map(sanitizeCompactionText).filter(Boolean).join("\n\n");
-  if (!excerpt || excerpt.length > MAX_COMPACT_EXCERPT_CHARS) return joined;
-  let prompt: string;
-  try { prompt = t("compact_episode", { from: 1, until: take, excerpt }); }
-  catch { return joined; }
-  const clean = await runSummaryModel(params, prompt);
-  return clean ? `${t("summary_prefix", { summary: clean })}\n\n${entries.slice(take).join("\n\n")}` : joined;
+  if (entries.length < 4) return joined;
+  const summary = await runSummaryModel(params, joined.length, 0, entries.length, (i) => ({ text: visibleInput(entries[i]!), chars: entries[i]!.length + 2 }));
+  if (!summary) return joined;
+  const reduced = `${t("summary_prefix", { summary: summary.text })}\n\n${entries.slice(summary.until).join("\n\n")}`;
+  return reduced.length < joined.length ? reduced : joined;
 }
 
 /** Builds the Story summary side-panel card when at least one immutable episode summary exists. */

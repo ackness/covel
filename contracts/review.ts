@@ -22,23 +22,17 @@ export const review = defineContract("review@1", {
   },
 });
 
-const isAbortError = (err: unknown) => err instanceof Error && err.name === "AbortError";
-const isPartialFailure = (res: unknown) =>
-  typeof res === "object" && res !== null && "ok" in res && (res as { ok?: unknown }).ok === false;
+export type Passage = z.infer<typeof review.methods.review.input>;
 
 /** Runs parallel reviewers followed by sequential after-hooks without letting bookkeeping failures discard a paid turn. */
 export async function runTurnHooks(
-  reviewers: readonly { review(input: { before: string; news: string; story: string }): Promise<unknown> }[],
-  afterHooks: readonly { after(input: { before: string; news: string; story: string }): Promise<unknown> }[],
-  payload: { before: string; news: string; story: string },
+  reviewers: readonly { review(input: Passage): Promise<ReviewResult> }[],
+  afterHooks: readonly { after(input: Passage): Promise<null> }[],
+  payload: Passage,
   onError?: () => Promise<unknown> | unknown,
 ): Promise<void> {
-  let failed = 0;
-  const onFail = (err: unknown) => {
-    if (!isAbortError(err)) failed++;
-  };
-  const results = await Promise.all(reviewers.map((r) => r.review(payload).catch((err) => { onFail(err); return null; })));
-  for (const res of results) if (isPartialFailure(res)) failed++;
-  for (const hook of afterHooks) await hook.after(payload).catch(onFail);
-  if (failed > 0 && onError) await Promise.resolve(onError()).catch(() => {});
+  const onFail = (err: unknown): ReviewResult => err instanceof Error && err.name === "AbortError" ? null : { ok: false };
+  const results = await Promise.all(reviewers.map((r) => r.review(payload).catch(onFail)));
+  for (const hook of afterHooks) results.push(await hook.after(payload).catch(onFail));
+  if (results.some((r) => r?.ok === false) && onError) await Promise.resolve(onError()).catch(() => {});
 }

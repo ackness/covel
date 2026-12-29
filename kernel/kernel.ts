@@ -108,6 +108,10 @@ type Settings = Record<string, Record<string, Json>>;
 
 type Target = { plugin: Plugin; contract: Contract; method: string };
 
+// A retry gets a fresh cancellation signal but belongs to the same uncommitted step.
+const stepKeys = new WeakMap<AbortSignal, object>();
+export const stepKey = (signal: AbortSignal): object => stepKeys.get(signal) ?? signal;
+
 /** What one running call knows about the step it belongs to. */
 type Frame = {
   draft: Draft;
@@ -117,8 +121,8 @@ type Frame = {
   readGen?: number;
   /** The plugins on the way to this call, outermost first. */
   chain: readonly string[];
-  /** Set by goto. */
-  step: { continueFrom?: number };
+  /** Shared by all calls in this step, including nested previews and events. */
+  step: { continueFrom?: number; transient?: boolean; retry?: boolean };
   signal: AbortSignal;
   parent?: Frame;
   /** Numbers the calls for debugging. */
@@ -262,16 +266,13 @@ export function createKernel(options: {
         throw fail("not_allowed", `${contract.name}/${methodName} cannot be called while reading`);
       const input = parse(method.input, rawInput, `${contract.name}/${methodName}`);
       const frame: Frame = {
+        ...parent,
         draft: parent.draft.child(),
         writable: parent.writable && method.effect === "write",
         caller,
-        ...(parent.readGen !== undefined ? { readGen: parent.readGen } : {}),
         chain: [...parent.chain, plugin.id],
-        step: parent.step,
-        signal: parent.signal,
         parent,
         id,
-        open: true,
       };
       if (parent.chain.length > 30) throw fail("internal", `Calls go in a circle: ${frame.chain.join(" > ")}`);
       try {
@@ -355,6 +356,7 @@ export function createKernel(options: {
         step: Object.freeze({
           seq: frame.writable ? history.steps.length : Math.max(0, history.steps.length - 1),
           depth: frame.writable ? history.depth() + 1 : history.depth(),
+          ...(frame.step.retry && { retry: true }),
         }),
         language: language(),
         t: (key: string, values?: Values) => words(plugin.id, { key, values }, language()),
@@ -413,12 +415,14 @@ export function createKernel(options: {
         preview: async (text: string) => {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot add to the story while reading`);
+          frame.step.transient = true;
           publish({ type: "preview", text });
         },
         emit: async (kind: string, data: Json) => {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot emit events while reading`);
           if (typeof kind !== "string" || !kind.trim()) throw fail("invalid_input", "Event kind must be a non-empty string");
+          frame.step.transient = true;
           publish({ type: "event", plugin: plugin.id, kind, data: plain(data) });
         },
         settings: settingsOf(plugin, frame),
@@ -562,16 +566,23 @@ export function createKernel(options: {
     }
 
     let running: AbortController | undefined;
+    let resumeVersion = 0;
+    let failedAttempt: { call: object; key: object } | undefined;
     let activeRequest: string | undefined, lastStopped: string | undefined;
     const pending = new Set<{ request?: string; cancelled: boolean }>();
-    let stops = 0;
 
     /** One step: everything the call did is stored together, or not at all. */
     async function runStep(name: string, input: Json, from: "player" | "kernel", request?: string): Promise<Result> {
+      const call = { generation: commitGen, from, request, name, input };
+      const retry = failedAttempt && same(failedAttempt.call, call) ? failedAttempt.key : undefined;
+      const key = retry ?? Object.freeze({});
+      failedAttempt = undefined;
       try {
         const target = resolve(name, from);
         running = new AbortController();
         const frame = rootFrame(true, from, running.signal);
+        frame.step.retry = !!retry;
+        stepKeys.set(frame.signal, key);
         const stopped = new Promise<never>((_, reject) =>
           frame.signal.addEventListener("abort", () => {
             frame.open = false; // Whatever still runs can no longer do anything.
@@ -583,7 +594,10 @@ export function createKernel(options: {
         const value = await Promise.race([run(target, input, frame, from), stopped]);
         running = undefined; // From here on it is stored or not, but no longer stopped.
         const jump = frame.step.continueFrom;
-        if (jump === undefined && !frame.draft.changes.length && !frame.draft.shows.length) return { ok: true, value };
+        if (jump === undefined && !frame.draft.changes.length && !frame.draft.shows.length) {
+          if (frame.step.transient) publish({ type: "event", plugin: KERNEL, kind: "step_unchanged", data: request ?? null });
+          return { ok: true, value };
+        }
         await commit({
           parent: jump ?? history.steps.length - 1,
           call: { name, input, from: { type: from, id: from === "kernel" ? KERNEL : "local" }, request },
@@ -593,7 +607,8 @@ export function createKernel(options: {
         });
         return { ok: true, value };
       } catch (error) {
-        publish({ type: "event", plugin: KERNEL, kind: "step_aborted", data: null });
+        if ((request !== undefined || from === "kernel") && running && !running.signal.aborted) failedAttempt = { call, key };
+        publish({ type: "event", plugin: KERNEL, kind: "step_aborted", data: request ?? null });
         return refuse(error);
       } finally {
         running = undefined;
@@ -601,15 +616,18 @@ export function createKernel(options: {
     }
 
     /** A handoff is stored as state, so this also continues after a crash or an undo. */
-    async function runWaiting(before = stops): Promise<Result | undefined> {
+    async function runWaiting(trigger: "call" | "resume", before = resumeVersion): Promise<Result | undefined> {
       let last: Result | undefined;
-      for (let count = 0; ; count++) {
+      for (let count = 0; !last || last.ok; count++) {
         const waiting = history.get(KERNEL, "waiting") as { data: Json } | null | undefined;
-        if (!waiting || before !== stops) return last;
-        if (count === 5) return { ok: false, error: toFailure(fail("internal", "Plugins keep handing over to each other")) };
-        last = await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel");
-        if (!last.ok) return last;
+        if (!waiting || before !== resumeVersion) return last;
+        last = count === 5
+          ? refuse(fail("internal", "Plugins keep handing over to each other"))
+          : await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel");
       }
+      resumeVersion++; // Readers already queued must not retry the same failed handoff.
+      if (trigger === "call") publish({ type: "failed", error: last.error });
+      return last;
     }
 
     async function verifySettings(ids: readonly string[], settings: Settings, signal?: AbortSignal): Promise<void> {
@@ -733,23 +751,24 @@ export function createKernel(options: {
           return { ok: true, value: done.result };
         };
         const turn = { request, cancelled: request !== undefined && request === lastStopped };
-        const checkCurrent = () => {
+        const checkCurrent = (generation = commitGen) => {
           if (turn.cancelled) throw fail("cancelled", "The player stopped it", { retryable: true });
-          if (seen !== undefined && seen !== history.steps.length - 1) throw fail("expired", "The game has gone on since; look again");
+          if (generation !== commitGen || (seen !== undefined && seen !== history.steps.length - 1)) throw fail("expired", "The game has gone on since; look again");
         };
         const read = async (target: Target): Promise<Result> => {
           checkCurrent();
           const startGen = commitGen;
           const value = await run(target, input, rootFrame(false, "player", undefined, startGen), "player");
-          if (commitGen !== startGen) throw fail("expired", "The game has gone on since; look again");
+          checkCurrent(startGen);
           return { ok: true, value };
         };
         if (!uncertain) {
           const done = checkDone();
           if (done) return Promise.resolve(done);
-          let target: Target | undefined;
-          try { target = resolve(name, "player"); } catch { target = undefined; }
-          if (target && target.contract.methods[target.method]!.effect === "read") return read(target).catch(refuse);
+          try {
+            const target = resolve(name, "player");
+            if (target.contract.methods[target.method]!.effect === "read") return read(target).catch(refuse);
+          } catch { /* A queued step can change the provider. Resolve again after it. */ }
         }
         pending.add(turn);
         return enqueue(async (): Promise<Result> => {
@@ -758,14 +777,13 @@ export function createKernel(options: {
           checkCurrent();
           const target = resolve(name, "player");
           if (target.contract.methods[target.method]!.effect === "read") return read(target);
-          const unfinished = isNavigationCall(name) ? undefined : await runWaiting();
+          const unfinished = isNavigationCall(name) ? undefined : await runWaiting("call");
           if (unfinished && !unfinished.ok) return unfinished;
           checkCurrent(); // The handoff can advance the game or receive a stop.
           activeRequest = request;
-          const before = stops;
+          const before = resumeVersion;
           const result = await runStep(name, input, "player", request);
-          const next = result.ok && await runWaiting(before);
-          if (next && !next.ok) publish({ type: "failed", error: next.error });
+          if (result.ok) await runWaiting("call", before);
           return result;
         }).finally(() => {
           activeRequest = undefined;
@@ -778,14 +796,14 @@ export function createKernel(options: {
           for (const turn of pending) if (turn.request === request) turn.cancelled = true;
           if (activeRequest !== request) return;
         }
-        stops++;
+        resumeVersion++;
         running?.abort();
       },
       canUndo: () => beforeLast() !== null,
       canChange,
       resume: () => {
-        const before = stops; // Whoever asked before the player stopped it does not start it again.
-        return enqueue(() => runWaiting(before)).catch(refuse);
+        const before = resumeVersion;
+        return enqueue(() => runWaiting("resume", before)).catch(refuse);
       },
       views: () =>
         enqueue(async () => {

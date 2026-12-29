@@ -92,13 +92,12 @@ function summarize(raw: unknown): StoredCall | null {
   const call = obj(raw);
   if (!call || typeof call.name !== "string") return null;
   const res = obj(call.result), ok = res?.ok === true;
-  const isModel = call.name.startsWith("model@1/") || call.name.startsWith("decision@1/");
-  const isFailedHook = !ok && (call.name.startsWith("review@1/") || call.name.startsWith("after@1/") || call.name === "kernel@1/useTool");
-  if (!isModel && !isFailedHook) return null;
+  const isDecision = call.name === "decision@1/decide";
+  const isModel = isDecision || call.name === "model@1/text";
+  const hook = call.name === "kernel@1/useTool" ? "tool" : /^(review|after)@1\//.exec(call.name)?.[1];
+  if (!isModel && (ok || !hook)) return null;
   const rawIn = obj(call.input), val = ok ? obj(res?.value) : undefined, usage = obj(val?.usage), err = !ok ? obj(res?.error) : undefined;
-  const purpose = isModel
-    ? safePurpose(rawIn?.purpose ?? (call.name.startsWith("decision@1/") ? "decision" : undefined))
-    : safePurpose(call.name === "kernel@1/useTool" ? "tool" : call.name.startsWith("after@1/") ? "after" : "review");
+  const purpose = hook ?? safePurpose(rawIn?.purpose ?? (isDecision ? "decision" : undefined));
   const modelVal = isModel ? val?.model : (typeof call.plugin === "string" ? call.plugin : "");
   const detail = isModel ? extractDetail(purpose, rawIn, val) : (typeof call.plugin === "string" ? { output: `${call.name} (${call.plugin})` } : undefined);
   return buildSummary(call.id, call.time, call.game, call.step, purpose, modelVal, ok, err?.code, usage?.input, usage?.cached, usage?.output, call.ms, call.plugin, isModel ? val?.model : undefined, detail);

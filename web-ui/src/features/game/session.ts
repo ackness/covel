@@ -41,7 +41,7 @@ export type GameSessionSnapshot = {
   waitingFor?: number;
   disconnected: boolean;
   repeatAction: RepeatAction | null;
-  working: boolean;
+  working: false | "generating_story" | "settling" | "updating_options";
   sending: boolean;
   removed: boolean;
   removedWasOpen: boolean;
@@ -88,7 +88,7 @@ const INITIAL: GameSessionSnapshot = {
   seen: 0,
   disconnected: false,
   repeatAction: null,
-  working: true,
+  working: "updating_options",
   sending: false,
   removed: false,
   removedWasOpen: false,
@@ -264,7 +264,7 @@ export class GameSession {
   }
 
   private busy(): boolean {
-    return this.snap.sending || this.snap.working;
+    return this.snap.sending || Boolean(this.snap.working);
   }
 
   private syncDocumentState(): void {
@@ -274,20 +274,20 @@ export class GameSession {
     document.documentElement.dataset.state = busy ? "working" : hasError ? "failed" : composerHidden ? "choice" : "idle";
   }
 
-  private resetPreview(): void {
+  private resetPreview(patch?: Partial<GameSessionSnapshot>): void {
     this.rawPreview = "";
     this.rawReasoning = "";
     if (this.previewRaf !== null) {
       cancelAnimationFrame(this.previewRaf);
       this.previewRaf = null;
     }
+    if (patch) this.emit({ ...patch, preview: "", reasoning: "" });
   }
 
   private interruptTurn(patch: Partial<GameSessionSnapshot>): void {
     this.cancelRewrite(false);
     this.stopAuto();
-    this.resetPreview();
-    this.emit({ working: false, generatingAlts: false, pendingSaid: null, preview: "", reasoning: "", ...patch });
+    this.resetPreview({ working: false, generatingAlts: false, pendingSaid: null, ...patch });
   }
 
   private schedulePreviewFlush(): void {
@@ -296,7 +296,7 @@ export class GameSession {
       this.previewRaf = null;
       if (this.ac.signal.aborted) return;
       if (this.snap.preview !== this.rawPreview || this.snap.reasoning !== this.rawReasoning) {
-        this.emit({ preview: this.rawPreview, reasoning: this.rawReasoning, working: true });
+        this.emit({ preview: this.rawPreview, reasoning: this.rawReasoning });
       }
     });
   }
@@ -439,11 +439,11 @@ export class GameSession {
             return;
           }
           this.cancelRewrite();
-          this.emit({ disconnected: true, working: false, notice: { kind: "error", failure, retry: this.reconnect } });
+          this.resetPreview({ disconnected: true, working: false, notice: { kind: "error", failure, retry: this.reconnect } });
         },
         onDisconnect: () => {
           if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen || this.snap.idlePaused || this.snap.removed) return;
-          this.emit({ disconnected: true, notice: { kind: "offline" } });
+          this.resetPreview({ disconnected: true, notice: { kind: "offline" } });
           this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = undefined;
             if (gen === this.streamGen) this.connect();
@@ -457,7 +457,7 @@ export class GameSession {
 
   reconnect = (): void => {
     if (this.ac.signal.aborted || this.navigating) return;
-    this.emit({ idlePaused: false, notice: null, working: true });
+    this.emit({ idlePaused: false, notice: null, working: "updating_options" });
     this.connect();
   };
 
@@ -471,7 +471,7 @@ export class GameSession {
     if (this.restoring || this.ac.signal.aborted || this.navigating) return;
     this.restoring = true;
     this.stopStream();
-    this.emit({ working: true, notice: null });
+    this.emit({ working: "updating_options", notice: null });
     await this.restoreStream(() => {
       const message = this.host.t("browser_save_unavailable");
       this.emit({
@@ -489,7 +489,7 @@ export class GameSession {
     this.latestMark = "";
     this.savedMark = "";
     this.saveAttempts = 0;
-    this.emit({ working: true, saveIssue: null });
+    this.emit({ working: "updating_options", saveIssue: null });
     await this.host.refreshStart();
     if (this.ac.signal.aborted || this.navigating) return;
     this.connect();
@@ -617,8 +617,11 @@ export class GameSession {
     if (rewrite) this.pendingRewrite = { ...rewrite, request };
     const failed = (failure: Failure) => {
       const draft = text && !this.snap.editing ? this.drafts.text : this.snap.draft;
-      const notice = this.snap.disconnected ? this.snap.notice : this.callError({ failure, call, rewrite }, draft, this.snap.seen);
-      this.interruptTurn({ sending: false, draft, notice });
+      const notice = this.snap.notice ?? this.callError({ failure, call, rewrite }, draft, this.snap.seen);
+      // A late HTTP failure cannot clear the next turn already on the stream.
+      this.cancelRewrite(false);
+      this.stopAuto();
+      this.emit({ sending: false, generatingAlts: false, pendingSaid: null, draft, notice });
     };
     const draft = text && !this.snap.editing ? this.drafts.submit(this.snap.draft, text, request, at) : this.snap.draft;
     this.emit({
@@ -682,7 +685,7 @@ export class GameSession {
       const waiting = result.seen > this.snap.seen;
       this.emit({
         sending: false, waitingFor: waiting ? result.seen : undefined,
-        working: this.snap.working || (waiting && Boolean(this.pendingRewrite)),
+        working: this.snap.working || (waiting && this.pendingRewrite ? "updating_options" : false),
         pendingSaid: waiting ? this.snap.pendingSaid : null, needsModelConfirm: navOnly && this.snap.needsModelConfirm,
       });
       if (this.pendingRewrite) this.finishRewrite();
@@ -848,10 +851,22 @@ export class GameSession {
       case "reasoning": {
         if (event.type === "preview") this.rawPreview += event.text;
         else this.rawReasoning += event.text;
-        if (!this.snap.working) this.emit({ working: true });
+        if (!this.snap.working || this.snap.working === "updating_options") this.emit({ working: "generating_story" });
         this.schedulePreviewFlush();
         return;
       }
+      case "discard":
+        this.resetPreview({
+          working: this.snap.working ? "updating_options" : false,
+          pendingSaid: event.request === this.lastCall?.request ? null : this.snap.pendingSaid,
+        });
+        return;
+      case "generating_story":
+        this.resetPreview({ working: event.type });
+        return;
+      case "settling":
+        this.emit({ working: event.type });
+        return;
       case "removed": {
         const info = this.host.getInfo();
         if (info?.publicMode && this.host.isRemoving()) return;
@@ -873,7 +888,6 @@ export class GameSession {
       }
       case "screen": {
         this.stopAuto(false);
-        this.resetPreview();
         this.liveStepPending = false;
         this.sound?.resetScreen();
         this.screenHead = event.steps.at(-1);
@@ -885,16 +899,14 @@ export class GameSession {
           if (saved) turnReasoning[s.seq] = saved;
         }
         const turnCount = event.steps.filter((s) => s.said || s.shows.some((x) => x.story)).length;
-        this.emit({
+        this.resetPreview({
           steps: event.steps,
           views: this.screenHead?.seq === this.snap.views?.seen ? this.snap.views : null,
           screenGen: this.snap.screenGen + 1,
-          preview: "",
-          reasoning: "",
           turnReasoning,
           autoCompareSeq: null,
           pendingSaid: null,
-          working: true,
+          working: event.phase ?? "updating_options",
           notice: null,
           turnCount,
         });
@@ -903,8 +915,7 @@ export class GameSession {
       case "step": {
         this.screenHead = event.step;
         this.markStepArrived(event.step);
-        const stepReasoning = (event.step.reasoning ?? this.rawReasoning).trim();
-        this.resetPreview();
+        const stepReasoning = event.step.reasoning?.trim();
         this.liveStepPending = true;
         for (const s of event.step.shows) {
           if (s.block.type === "sound" && !s.block.loop) this.sound?.playOnce(s.block.asset);
@@ -917,14 +928,12 @@ export class GameSession {
         ) {
           this.altState.narrativeSeq = event.step.seq;
         }
-        this.emit({
+        this.resetPreview({
           steps: [...this.snap.steps, event.step],
-          preview: "",
-          reasoning: "",
           ...(stepReasoning ? { turnReasoning: { ...this.snap.turnReasoning, [event.step.seq]: stepReasoning } } : {}),
           autoCompareSeq: null,
           pendingSaid: null,
-          working: true,
+          working: "updating_options",
           notice: null,
           turnCount: this.snap.turnCount + (event.step.said || hasStory ? 1 : 0),
         });
@@ -937,7 +946,6 @@ export class GameSession {
       }
       case "views": {
         if (event.seen < Math.max(this.snap.waitingFor ?? 0, this.screenHead?.seq ?? 0)) return;
-        this.resetPreview();
         const fromLiveStep = this.liveStepPending;
         this.liveStepPending = false;
         const cast = castFromScene(event.scene);
@@ -961,7 +969,7 @@ export class GameSession {
           nextNotice = { kind: "model_lost", withContinue: false };
         }
 
-        this.emit({
+        this.resetPreview({
           views: event,
           editing,
           draft,
@@ -971,8 +979,6 @@ export class GameSession {
           waitingFor: undefined, disconnected: false,
           repeatAction,
           working: false,
-          preview: "",
-          reasoning: "",
           pendingSaid: null,
           trends,
           notice: nextNotice,

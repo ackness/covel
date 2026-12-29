@@ -57,6 +57,9 @@ export default definePlugin({
 核心设计准则：
 
 - **每个异步调用都必须 `await`**，只写入自身状态。不要在模块全局变量里存可变游戏状态——每次沙箱调用都会从干净的 VM 快照启动。
+- 如果自定义叙述者是对局的 `main`，可在开始生成时调用 `await ctx.emit("narration", "generating_story")`，在结算前调用 `await ctx.emit("narration", "settling")`。这两个信号不含正文，单独发送也不会新增存档步骤。
+- 写入失败后，如果下一次写入的请求 ID、方法和输入都与上次相同，或继续上次失败的交接，`ctx.step.retry` 会是 `true`。这个标记仅在当前打开的对局中有效，取消时清除，也不会写入存档。
+- 实现 `model@1/text` 时，只有提示词超过上下文容量且模型还没有任何输出，才应使用 `throw fail("unavailable", CONTEXT_LIMIT)`。`CONTEXT_LIMIT` 从 `#contracts/model` 导入。这样叙述者就能补做推迟的摘要并重试，避免重复输出。
 - **`review@1` 与 `after@1`**：相互独立的并行观察者实现 `review@1`；需要在记录员之后修改状态或通知 `changes@1` 以避免冲突时，实现顺序执行的 `after@1`（如 `official.time` 与 `official.plot` 规划器）。
 - **事实与多语言**：给叙述者用 `facts@1/tell`，给记录员规则用 `facts@1/check`。模型文案用 `ctx.t(key, values)`，玩家界面返回 `{ key, values }`，让同局两名玩家也能用各自语言阅读。
 - **短 ID**：面向模型的 ID 一律用 `ctx.id("quest")` 生成（形如 `quest-k3f9`），不要用 UUID。

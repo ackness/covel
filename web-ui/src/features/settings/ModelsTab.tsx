@@ -18,17 +18,18 @@ import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 import type { DirtyGuard } from "./index.tsx";
 
-const BUILTIN_TASKS: readonly [string, string, boolean][] = [
-  ["default", "role_default", true],
-  ["narrate", "role_narrate", false],
-  ["judge", "role_judge", false],
-  ["suggest", "role_suggest", false],
-  ["author", "role_author", false],
-  ["speech", "role_speech", false],
-  ["transcribe", "role_transcribe", false],
-  ["image", "role_image", false],
-  ["decision", "task_decision", false],
-];
+const BUILTIN_TASKS = new Map([
+  ["default", "role_default"],
+  ["narrate", "role_narrate"],
+  ["judge", "role_judge"],
+  ["suggest", "role_suggest"],
+  ["compact", "role_compact"],
+  ["author", "role_author"],
+  ["speech", "role_speech"],
+  ["transcribe", "role_transcribe"],
+  ["image", "role_image"],
+  ["decision", "task_decision"],
+]);
 
 const PROVIDER_TYPES: readonly [ProviderType, string, string][] = [
   ["openai-compatible", "provider_openai_compatible", "https://api.example.com/v1"],
@@ -64,7 +65,7 @@ const decodeStop = (s: string) => s.replace(/\\([\\nrt])/g, (_, c: string) => (c
 type DraftProvider = { uid: number; name: string; type: ProviderType; url: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
 type DraftParams = Record<string, string>;
 type DraftStop = { uid: number; value: string };
-type DraftTask = { uid: number; key: string; origKey?: string; builtin: boolean; labelKey?: string; required?: boolean; model: string; params: DraftParams; stops: DraftStop[] };
+type DraftTask = { uid: number; key: string; origKey?: string; labelKey?: string; model: string; params: DraftParams; stops: DraftStop[] };
 type DraftPrice = { uid: number; model: string; input: string; cached: string; output: string };
 type TestState = { status: "idle" | "ok" | "error"; message: string };
 
@@ -109,29 +110,19 @@ function buildProviders(config: Start["modelConfig"]): DraftProvider[] {
 }
 
 function buildTasks(config: Start["modelConfig"]): DraftTask[] {
-  const seen = new Set(BUILTIN_TASKS.map(([key]) => key));
-  const extras = [...new Set([...Object.keys(config.text), ...Object.keys(config.params ?? {})])].filter((k) => !seen.has(k));
-  return [
-    ...BUILTIN_TASKS.map(([key, labelKey, required]) => ({
+  const keys = new Set([...BUILTIN_TASKS.keys(), ...Object.keys(config.text), ...Object.keys(config.params ?? {})]);
+  return Array.from(keys, (key) => {
+    const labelKey = BUILTIN_TASKS.get(key);
+    const params = config.params?.[key];
+    return {
       uid: nextUid(),
       key,
-      builtin: true,
-      labelKey,
-      required,
+      ...(labelKey ? { labelKey } : { origKey: key }),
       model: config.text[key] ?? "",
-      params: toDraftParams(config.params?.[key]),
-      stops: (config.params?.[key]?.stopSequences ?? []).map((v) => ({ uid: nextUid(), value: encodeStop(v) })),
-    })),
-    ...extras.map((key) => ({
-      uid: nextUid(),
-      key,
-      origKey: key,
-      builtin: false,
-      model: config.text[key] ?? "",
-      params: toDraftParams(config.params?.[key]),
-      stops: (config.params?.[key]?.stopSequences ?? []).map((v) => ({ uid: nextUid(), value: encodeStop(v) })),
-    })),
-  ];
+      params: toDraftParams(params),
+      stops: (params?.stopSequences ?? []).map((v) => ({ uid: nextUid(), value: encodeStop(v) })),
+    };
+  });
 }
 
 function buildPrices(config: Start["modelConfig"]): DraftPrice[] {
@@ -715,6 +706,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
     });
   };
 
+  const judgeModel = tasks.find((task) => task.key === "judge")?.model.trim();
   const discoveredSuggestions = providers.flatMap((p) => {
     const provName = p.name.trim();
     const rec = discovered[p.uid];
@@ -813,12 +805,13 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
 
       <PanelSection
         title={t("task_models")}
+        description={t("task_models_hint")}
         action={
           <Button
             variant="outline"
             size="xs"
             onClick={() =>
-              setTasks((prev) => [...prev, { uid: nextUid(), key: "", builtin: false, model: "", params: {}, stops: [] }])
+              setTasks((prev) => [...prev, { uid: nextUid(), key: "", model: "", params: {}, stops: [] }])
             }
           >
             <Plus aria-hidden="true" />
@@ -828,28 +821,22 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
       >
         <div className="space-y-2.5">
           {tasks.map((task) => {
-            const placeholder =
-              task.key === "speech"
-                ? t("role_speech_optional")
-                : task.key === "transcribe"
-                  ? t("role_transcribe_optional")
-                  : task.key === "image"
-                    ? t("role_image_optional")
-                    : task.required
-                      ? t("role_placeholder")
-                      : t("role_optional");
+            const media = ["speech", "transcribe", "image"].includes(task.key);
+            const placeholder = media || task.key === "decision"
+              ? t(`role_${task.key}_optional`)
+              : t(task.key === "default" ? "role_placeholder" : "role_optional");
             const updateTask = (updater: (prev: DraftTask) => DraftTask) =>
               setTasks((prev) => prev.map((item) => (item.uid === task.uid ? updater(item) : item)));
 
             return (
               <SurfaceCard key={task.uid} className="space-y-2 py-2.5">
-                {task.builtin ? (
+                {task.labelKey ? (
                   <SettingRow
-                    label={t(task.labelKey!)}
+                    label={t(task.labelKey)}
                     className="py-0.5"
                     control={
                       <div className="flex w-full items-center gap-1.5 sm:w-auto">
-                        <Input list={discoveredSuggestions.length > 0 ? "covel-discovered-models" : undefined} className="w-full sm:w-56" value={task.model} placeholder={placeholder} aria-label={t(task.labelKey!)} onChange={(e) => { const val = e.target.value; updateTask((prev) => ({ ...prev, model: val })); }} />
+                        <Input list={discoveredSuggestions.length > 0 ? "covel-discovered-models" : undefined} className="w-full sm:w-56" value={task.model} placeholder={placeholder} aria-label={t(task.labelKey)} onChange={(e) => { const val = e.target.value; updateTask((prev) => ({ ...prev, model: val })); }} />
                         {task.key === "decision" ? (
                           <form action={runTest}>
                             <input type="hidden" name="task" value="decision" />
@@ -874,9 +861,12 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                   </div>
                 )}
 
-                {task.key !== "speech" && task.key !== "transcribe" && task.key !== "image" ? (
-                  <TaskParamsSection task={task} onChange={updateTask} />
+                {task.labelKey && task.key === "suggest" && !task.model.trim() && judgeModel ? (
+                  <Button size="xs" variant="link" disabled={saving} onClick={() => updateTask((prev) => ({ ...prev, model: judgeModel }))}>
+                    {t("copy_judge_model")}
+                  </Button>
                 ) : null}
+                {!media && <TaskParamsSection task={task} onChange={updateTask} />}
               </SurfaceCard>
             );
           })}

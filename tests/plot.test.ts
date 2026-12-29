@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { z } from "zod";
 import { createKernel, definePlugin, fail, main, type Json } from "#kernel";
+import { agent } from "#contracts/agent";
 import { changes } from "#contracts/changes";
 import { model } from "#contracts/model";
 import { sheet } from "#contracts/sheet";
@@ -14,6 +16,81 @@ const sampleValues: Json = [
   { id: "trust", name: "Trust", start: 2, min: 0, max: 10, rule: "Rises on help." },
   { id: "tide", name: "Tide", stages: ["low", "rising", "flood"], start: 0, forward: true, rule: "Moves with sea." },
 ];
+
+test("plot serializes public and hidden judgments for a stateful replacement agent or model", async () => {
+  const reads: number[] = [];
+  const state = { count: z.int().default(0) };
+  const scorer = definePlugin({ id: "test.counter", state }).provide(agent, {
+    async judge({ questions }, ctx) {
+      const count = await ctx.state.get("count");
+      reads.push(count);
+      await ctx.state.set("count", count + questions.length);
+      return questions.map(({ id }) => ({ id, choice: "done", reason: "seen" }));
+    },
+    async act() { return { actions: [] }; },
+  });
+  const countingModel = definePlugin({ id: "test.counting-model", state }).provide(model, {
+    async text({ purpose }, ctx) {
+      if (purpose === "judge") {
+        const n = await ctx.state.get("count");
+        reads.push(n);
+        await ctx.state.set("count", n + 1);
+      }
+      const text = purpose === "judge" ? JSON.stringify({ verdicts: [{ id: "q0", choice: "done" }] }) : "The bell rings.";
+      return { model: "test", text, toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
+    },
+  });
+  const settings: Record<string, Record<string, Json>> = {
+    "official.plot": { points: [
+      { id: "bell", quest: "Signal", goal: "Ring the bell", when: "Bell rang" },
+      { id: "door", when: "Door opened", hidden: true },
+      { id: "exit", stage: "Exit available", after: ["bell", "door"] },
+    ] },
+  };
+  for (const provider of [scorer, countingModel]) {
+    reads.length = 0;
+    const other = provider === scorer ? modelDemo() : undefined;
+    const kernel = createKernel({ plugins: [storageMemory(), provider, ...official.plugins, ...(other ? [other] : [])], texts: official.texts });
+    const main = "official.narrator";
+    const plugins = [main, provider.id, "official.plot", ...(other ? [] : ["official.agent"])];
+    const game = await kernel.create({ id: "counter", main, settings, plugins });
+    const result = await game.call("main@1/respond", { text: "Ring the bell and open the door" });
+    assert.ok(result.ok);
+    assert.deepEqual(reads, [0, 1], provider.id);
+    const changes = game.steps().at(-1)!.changes;
+    assert.equal(changes.findLast((c) => c.key === "count")?.value, 2);
+    assert.deepEqual(changes.findLast((c) => c.key === "points")?.value, { bell: "done", door: "done", exit: "done" });
+  }
+});
+
+test("plot overlaps at most two verdict batches and rechecks cancellations in point order", async () => {
+  const first = Promise.withResolvers<void>();
+  const sizes: number[] = [];
+  const h = await createPluginHarness({
+    "official.plot": { points: [
+      { id: "public", quest: "Harbor", goal: "Close the door", when: "Door closed", cancels: ["hidden-0"] },
+      ...Array.from({ length: 9 }, (_, i) => ({ id: `hidden-${i}`, hidden: true, when: `Event ${i}` })),
+    ] },
+  }, {
+    plugins: ["official.narrator", "official.agent", "official.plot"],
+    onModel: ({ messages, tools }) => {
+      if (!tools.some((t) => t.name === "submit_verdicts")) return;
+      const questions = JSON.parse(messages.at(-1)!.text.split("[questions]\n")[1]!);
+      sizes.push(questions.length);
+      const answer = { text: JSON.stringify({ verdicts: [{ id: "q0", choice: "done" }] }) };
+      return sizes.length === 1 ? first.promise.then(() => answer) : Promise.resolve(answer);
+    },
+  });
+  const turn = h.turn("Close the door");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const pending = [...sizes];
+  first.resolve();
+  const { added } = await turn;
+  assert.deepEqual(pending, [1, 8], "the second batch starts while the first is still pending");
+  assert.deepEqual(sizes, [1, 8, 1]);
+  const statuses = added[0]!.changes.findLast((c) => c.plugin === "official.plot" && c.key === "points");
+  assert.deepEqual(statuses?.value, { public: "done", "hidden-0": "missed", "hidden-8": "done" });
+});
 
 test("hidden events stay secret until unlocked, expose localized hidden choices, grant rewards, and survive undo/branch/restore", async () => {
   const points: Json = [

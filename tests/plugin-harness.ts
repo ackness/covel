@@ -56,6 +56,7 @@ export async function createPluginHarness(
 
   const makeKernel = () => {
     const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
+      async supportsParallelText() { return true; },
       async text({ purpose, messages, tools }) {
         asked.push({ purpose, last: messages.at(-1)!.text, messages: structuredClone(messages), tools: (tools ?? []).map((t) => t.name) });
         const custom = options.onModel?.({ purpose, messages, tools: tools ?? [] });

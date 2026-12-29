@@ -39,7 +39,8 @@ export type StageViewProps = {
   steps: readonly ShownStep[];
   preview: string;
   screenGen: number;
-  busy?: boolean;
+  busy: boolean;
+  statusKey: string;
   prompting?: boolean;
   immersive?: boolean;
   onRewind?: (parent: number) => void;
@@ -50,7 +51,7 @@ export type StageViewProps = {
  * Full-canvas visual-novel stage driven 100% by theme `--stage-*` CSS tokens and stable `data-slot` hooks:
  * widescreen backdrop, tall cast portraits anchored to the dialogue frame, line-by-line reader, auto-play, and history dialog.
  */
-export function StageView({ gameId, world, scene, steps, preview, screenGen, busy = false, prompting, immersive = false, onRewind, onToggleImmersive }: StageViewProps) {
+export function StageView({ gameId, world, scene, steps, preview, screenGen, busy, statusKey, prompting, immersive = false, onRewind, onToggleImmersive }: StageViewProps) {
   const { info, language, openOverlays, t } = useApp();
   const { prefs } = useReadingPrefs();
   const lineId = useId();
@@ -83,6 +84,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
   );
   const cast = useMemo(() => castFromScene(scene), [scene]);
   const showPreview = Boolean(preview && prefs.streamText);
+  const streaming = showPreview && statusKey !== "settling";
 
   const latest = useMemo(() => {
     if (showPreview) return { seq: -2, text: preview, updates: [] };
@@ -94,8 +96,8 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
   }, [showPreview, preview, steps]);
 
   const lines = useMemo(
-    () => (latest.text ? parseDialogue(latest.text, cast, showPreview) : []),
-    [latest.text, cast, showPreview],
+    () => (latest.text ? parseDialogue(latest.text, cast, streaming) : []),
+    [latest.text, cast, streaming],
   );
 
   /* Scope line index to `(screenGen, seq)` while preserving reading position smoothly when a live preview commits. */
@@ -582,15 +584,15 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
               {busy ? (
                 <span role="status" aria-live="polite" className="ms-auto inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] px-2 py-0.5 text-xs font-medium text-[var(--stage-hud-text)]">
                   <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                  <span>{t("waiting")}</span>
+                  <span>{t(statusKey)}</span>
                 </span>
               ) : null}
             </div>
             {/* A focused scroll area loses its native tab stop when a shorter line replaces the text. */}
             <p id={lineId} ref={lineRef} tabIndex={lineFocused ? 0 : undefined} onFocus={() => setLineFocused(true)} onBlur={() => setLineFocused(false)}
               className="stage-line-text covel-scroll max-h-[clamp(3lh,round(down,28cqh,1lh),7lh)] overscroll-contain break-words font-[family-name:var(--story-font,var(--serif))] text-[var(--stage-box-text)] [&_em]:text-[var(--em-color)]">
-              {parsedCurrent ? (parsedCurrent.displayText ? renderInline(parseInline(parsedCurrent.displayText, showPreview && atEnd)) : "") : (busy ? t("waiting") : t("stage_empty"))}
-              {showPreview && atEnd ? <span className="covel-caret" aria-hidden="true" /> : null}
+              {parsedCurrent ? (parsedCurrent.displayText ? renderInline(parseInline(parsedCurrent.displayText, streaming && atEnd)) : "") : (busy ? t(statusKey) : t("stage_empty"))}
+              {streaming && atEnd ? <span className="covel-caret" aria-hidden="true" /> : null}
             </p>
           </div>
 

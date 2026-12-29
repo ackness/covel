@@ -239,7 +239,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     input.setSelectionRange(len, len);
   }, [snap.editing?.seq]);
 
-  const busy = snap.sending || snap.working;
+  const busy = snap.sending || Boolean(snap.working);
+  const statusKey = isStudio ? "studio_working" : snap.working || (snap.pendingSaid ? "generating_story" : "waiting");
   const focusBlocks = useMemo(
     () => (snap.views?.focus ?? []).filter((item) => item.block.type !== "sound"),
     [snap.views?.focus],
@@ -915,6 +916,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                     preview={snap.preview}
                     screenGen={snap.screenGen}
                     busy={busy}
+                    statusKey={statusKey}
                     prompting={needsChoice || hasIdeaForm}
                     immersive={stageImmersive}
                     onRewind={canSubmit ? rewindTo : undefined}
@@ -947,6 +949,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                   generatingAlts={snap.generatingAlts}
                   autoCompareSeq={snap.autoCompareSeq}
                   busy={busy || Boolean(snap.pendingSaid)}
+                  statusKey={statusKey}
                   canAct={canSubmit}
                   editingSeq={snap.editing?.seq}
                   forkingSeq={forkingSeq}
@@ -1154,7 +1157,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                       <div className="mb-0.5 flex shrink-0 items-center gap-2">
                         <span role="status" aria-live="polite" className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
                           <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden="true" />
-                          <span>{t(isStudio ? "studio_working" : "waiting")}</span>
+                          <span>{t(statusKey)}</span>
                         </span>
                         <Button variant="destructive" size="sm" loading={stopping} onClick={handleStop} className="stop shrink-0">
                           {!stopping ? <Square aria-hidden="true" /> : null}

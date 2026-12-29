@@ -37,6 +37,7 @@ function webReply(purpose: string, messages: readonly Message[], options: DemoOp
 export function modelDemo(onRequest: (request: Request) => void = () => {}, web?: DemoOptions) {
   return definePlugin({ id: "official.model-demo", scope: "host" })
     .provide(model, {
+      async supportsParallelText() { return true; },
       async text({ purpose, messages, tools, preview }, ctx) {
         onRequest({ purpose, messages, tools });
         const said = messages.at(-1)?.text.split("[passage]\n").at(-1)!.split("\n\n[facts]")[0] ?? ""; // Only what is new.

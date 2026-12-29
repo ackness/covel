@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, main, view, type BlockInput, type Ctx, type Json } from "#kernel";
 import { clipText, MAX_CONTEXT, MAX_INPUT } from "#contracts/agent";
-import { model, type Message } from "#contracts/model";
+import { messageChars, model, type Message } from "#contracts/model";
 import { relations, type relationEdgeSchema, type relationNodeSchema } from "#contracts/relations";
 import { studio, studioKindSchema, studioPatchSchema, type StudioKind, type StudioPatch } from "#contracts/studio";
 import { formatWatchLine, signals, watch, watchIdSchema } from "#contracts/watch";
@@ -178,6 +178,7 @@ export function studioPlugin(host: StudioHost) {
         return null;
       },
       async respond({ text }, ctx) {
+        await ctx.emit("narration", "generating_story");
         const meta = metaOf(ctx);
         const patches = [...(await ctx.state.get("patches"))];
         const past = (await ctx.state.get("history")).slice(-MAX_HISTORY);
@@ -297,7 +298,7 @@ export function studioPlugin(host: StudioHost) {
             { role: "assistant", text: `[Executed tools: ${summarizeCalls(reply.toolCalls)}]` },
             { role: "user", text: `[Tool results]\n${JSON.stringify(results)}` },
           );
-          let totalChars = messages.reduce((sum, m) => sum + m.text.length, 0);
+          let totalChars = messageChars(messages);
           for (let i = 1; totalChars > MAX_LOOP_CHARS && i < messages.length - 12; i++) {
             const msg = messages[i]!;
             if (msg.role === "user" && msg.text.startsWith("[Tool results]\n") && msg.text.length > 400) {

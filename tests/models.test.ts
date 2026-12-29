@@ -40,6 +40,107 @@ function setup(body: string | ((signal: AbortSignal) => Response | Promise<Respo
   return { ask, requests, previews };
 }
 
+test("the model reports context rejection before output without disclosing the upstream body", async () => {
+  for (const [status, error] of [
+    [400, { code: "context_length_exceeded", message: "private details" }],
+    [400, { type: "exceed_context_size_error", message: "private details" }],
+    [422, { message: "Your input exceeds the context window of this model" }],
+    [400, { message: "This request exceeds the available context size" }],
+    [400, { message: "This model's maximum context length is 4096 tokens" }],
+    [400, { message: "The input token count (8193) exceeds the maximum number of tokens allowed" }],
+    [400, { message: "prompt is too long: private details" }],
+    [413, { message: "private details" }],
+    [400, { message: "unknown parameter: private details" }],
+  ] as const) {
+    const { ask, requests, previews } = setup(() => Response.json({ error }, { status }));
+    await assert.rejects(ask([{ role: "user", text: "Go." }], "narrate"), (e: Error) => {
+      assert.doesNotMatch(e.message, /private details/);
+      assert.equal(e.message.includes("context length exceeded"), !error.message.startsWith("unknown"));
+      return true;
+    });
+    assert.equal(requests.length, 1);
+    assert.deepEqual(previews, []);
+  }
+  const input = "Is this prompt too long?";
+  const detail = [{ input, msg: "Required field missing" }];
+  const reason = "prompt is too long: 123 > 100";
+  for (const body of [{ detail: reason }, { error: { message: "Bad request", detail: reason } }, { error: "Bad request", detail: reason }]) {
+    const tooLong = setup(() => Response.json(body, { status: 422 }));
+    await assert.rejects(tooLong.ask([{ role: "user", text: "Go" }], "narrate"), /context length exceeded/);
+  }
+  for (const body of [
+    JSON.stringify({ detail }),
+    JSON.stringify({ error: { message: "Unsupported parameter" }, detail }),
+    JSON.stringify({ error: { message: `Unsupported input: ${input}` } }),
+    `{"input":"${input}"`,
+  ]) {
+    const rejected = setup(() => new Response(body, { status: 422 }));
+    await assert.rejects(rejected.ask([{ role: "user", text: input }], "narrate"), /request rejected \(HTTP 422\)/);
+    assert.equal(rejected.requests.length, 1);
+  }
+  const coded = { code: "context_length_exceeded", message: "private details" };
+  const typed = { type: "context_length_exceeded", message: "Input is too long: private details" };
+  for (const [prefix, error, recover] of [
+    ["", coded, true],
+    ["", typed, true],
+    ["", { type: "context_length_exceeded" }, true],
+    ["", { type: "exceed_context_size_error" }, true],
+    ["", { code: "context_window_exceeded" }, true],
+    ["", { type: "invalid_request_error" }, false],
+    ["", { type: "invalid_request_error", message: "request exceeds the available context size" }, true],
+    ["", { type: "invalid_request_error", message: "invalid context size parameter" }, false],
+    ["", { message: "prompt is too long: private details" }, true],
+    ["", { code: "invalid_request_error", message: "maximum context length: private details" }, true],
+    ["", { message: "connection lost: private details" }, false],
+    [chunk({ content: "Visible" }), coded, false],
+    [chunk({ content: "Visible" }), typed, false],
+    [chunk({ reasoning_content: "Thinking" }), coded, false],
+  ] as const) {
+    const stream = setup(prefix + `data: ${JSON.stringify({ error })}\n\n`);
+    await assert.rejects(stream.ask([{ role: "user", text: "Go." }], "narrate"), (e: Error) => {
+      assert.doesNotMatch(e.message, /private details/);
+      assert.equal(e.message.includes("context length exceeded"), recover);
+      return true;
+    });
+    assert.equal(stream.requests.length, 1);
+  }
+});
+
+test("suggestions have one deadline across fallback and active streaming, independent of narration", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const messages = [{ role: "user", text: "Look around." }];
+  const streams: { signal: AbortSignal; stream: ReadableStreamDefaultController<Uint8Array> }[] = [];
+  const { ask, requests, previews } = setup((signal) => {
+    if (requests.length === 1) {
+      t.mock.timers.tick(2_000);
+      return new Response("Unsupported reasoning", { status: 400 });
+    }
+    return new Response(new ReadableStream({
+      start(stream) {
+        streams.push({ signal, stream });
+        signal.addEventListener("abort", () => stream.error(signal.reason), { once: true });
+      },
+    }), { headers: { "content-type": "text/event-stream" } });
+  });
+  const suggestion = assert.rejects(ask(messages, "suggest"), /request timed out/);
+  await flush();
+  const narration = ask(messages, "narrate");
+  await flush();
+  assert.equal(streams.length, 2);
+  t.mock.timers.tick(5_999);
+  streams[0]!.stream.enqueue(Buffer.from(chunk({ content: "Try" })));
+  await flush();
+  assert.deepEqual(previews, ["Try"]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(streams.map(({ signal }) => signal.aborted), [true, false]);
+  streams[1]!.stream.enqueue(Buffer.from(chunk({ content: "Dusk." }, "stop") + "data: [DONE]\n\n"));
+  streams[1]!.stream.close();
+  await suggestion;
+  assert.equal((await narration).text, "Dusk.");
+  assert.equal(requests.length, 3);
+});
+
 test("streaming, tool round-trip, purpose routing, generation params, prices, and config validation", async () => {
   const { ask, requests, previews } = setup(
     chunk({ role: "assistant", reasoning_content: "hmm" }) + chunk({ content: "Look " }) + chunk({ content: "out!" }) +

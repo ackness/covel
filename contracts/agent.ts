@@ -47,6 +47,8 @@ export type ProposedAction = z.infer<typeof proposedActionSchema>;
 
 export const agent = defineContract("agent@1", {
   methods: {
+    /** Opt in only when two judge calls can run without conflicting state writes. */
+    canJudgeConcurrently: { input: z.null(), output: z.boolean(), effect: "read", optional: true },
     judge: {
       description:
         "Evaluate a batch of semantic questions against separated authoritative state, context, and untrusted input. Returns one validated verdict per question; null choice means uncertain.",

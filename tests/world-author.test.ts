@@ -613,11 +613,12 @@ test("Studio save separates disk commit from runtime reload: reload failure pres
   await rm(tmpStageRoot, { recursive: true, force: true });
 });
 
-test("Studio SSE follow() keeps views, preview, and seen snapshot-consistent across concurrent commits and expired previews", async () => {
+test("Studio SSE follow() keeps views, preview, and seen snapshot-consistent across concurrent commits and expired previews", async (t) => {
   const studioTexts = { "official.studio": readTexts(join(import.meta.dirname, "../plugins/studio/texts")) };
-  const previewStarted = Promise.withResolvers<void>();
-  const releasePreview = Promise.withResolvers<void>();
-  let zeroPatchCalls = 0;
+  let previewStarted = Promise.withResolvers<void>();
+  let releasePreview = Promise.withResolvers<void>();
+  let previewCalls = 0;
+  const editing = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   let failPreview = false;
   let threePatchCalls = 0;
   const host: StudioHost = {
@@ -629,7 +630,7 @@ test("Studio SSE follow() keeps views, preview, and seen snapshot-consistent acr
     validateEdit: () => null,
     checkDraft: async () => ({ ok: true, problems: [] }),
     async previewDraft(_meta, patches) {
-      if (patches.length === 0 && ++zeroPatchCalls === 2) {
+      if (++previewCalls === 2) {
         previewStarted.resolve();
         await releasePreview.promise;
       }
@@ -647,7 +648,8 @@ test("Studio SSE follow() keeps views, preview, and seen snapshot-consistent acr
     dryRunDraft: async () => ({ ok: true, digest: "0".repeat(64), uses: [], summary: "Ok", problems: [] }),
   };
 
-  const kernel = createKernel({ plugins: [storageMemory(), modelDemo(), studioPlugin(host)], texts: studioTexts });
+  const author = modelDemo();
+  const kernel = createKernel({ plugins: [storageMemory(), author, studioPlugin(host)], texts: studioTexts });
   const game = await kernel.create({
     id: "studio-sse-consistency",
     main: "official.studio",
@@ -711,7 +713,30 @@ test("Studio SSE follow() keeps views, preview, and seen snapshot-consistent acr
     await gotNonExpiredFail.promise;
     assert.equal(viewsEvents.at(-1)!.seen, 4);
     assert.equal(failedEvents.at(-1)!.error.code, "unavailable");
+
+    // A joining page's slow panel preview must not unlock input during another page's edit.
+    previewStarted = Promise.withResolvers();
+    releasePreview = Promise.withResolvers();
+    previewCalls = 0;
+    follow(game, "en", fakeRes, findPacks(), true);
+    await previewStarted.promise;
+    const before = viewsEvents.length;
+    t.mock.method(author.provides.get(model.name)!.methods, "text", async () => {
+      editing.resolve();
+      await finish.promise;
+      return { model: "test", text: "Done.", toolCalls: [], usage: { input: 1, cached: 0, output: 1 } };
+    });
+    const pending = game.call("main@1/respond", { text: "Inspect" });
+    await editing.promise;
+    releasePreview.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(viewsEvents.length, before);
+    finish.resolve();
+    assert.ok((await pending).ok);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(viewsEvents.slice(before).map((e) => e.seen), [5, 5]);
   } finally {
+    finish.resolve();
     (fakeRes as unknown as { writableEnded: boolean }).writableEnded = true;
     emitter.emit("close");
   }
