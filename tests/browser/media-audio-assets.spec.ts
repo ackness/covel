@@ -8,6 +8,7 @@ import type { Browser } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
 import { createAssetStore } from "../../plugins/assets/index.ts";
 import {
+  BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertInViewport,
   assertNoOverflow,
@@ -28,7 +29,7 @@ import {
   waitForState,
 } from "./harness.ts";
 
-describe("media-audio-assets", () => {
+describe("media-audio-assets", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });

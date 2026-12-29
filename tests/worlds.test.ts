@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cp, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { describe, test } from "node:test";
+import { describe, test, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { createKernel, defineContract, definePlugin, type Game } from "#kernel";
 import { sheet } from "#contracts/sheet";
@@ -14,7 +14,7 @@ import type { SceneState } from "../contracts/scene.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { cleanup } from "./cleanup.ts";
-import { runNodeStdin } from "./http-harness.ts";
+import { runNodeStdin, tempDir } from "./http-harness.ts";
 import { faces, official } from "./plugin-harness.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -34,11 +34,11 @@ async function viewJson(game: Game, language?: string): Promise<string> {
 const runNode = (args: string[], input = "") => runNodeStdin(args, input, REPO_ROOT);
 
 describe("worlds", { concurrency: true }, () => {
-test("all 4 official worlds pass bilingual checkPack, have zero V1 leftovers, and reference 100% of disk images", async () => {
-  const packs = findPacks();
-  assert.equal(packs.errors.size, 0);
-
-  for (const slug of ["mistport", "haruka-academy", "lantern-barrow", "last-train"] as const) {
+for (const slug of ["mistport", "haruka-academy", "lantern-barrow", "last-train"]) {
+  test(`${slug} passes bilingual checkPack, has zero V1 leftovers, and references all disk images`, async () => {
+    // loadPlugins annotates the manifest entries during checkPack.
+    const packs = findPacks();
+    assert.equal(packs.errors.size, 0);
     const dir = join(worldsFolder, slug);
     const { games, problems } = await checkPack(packs, dir);
     assert.deepEqual(problems, [], `${slug} checkPack problems`);
@@ -62,13 +62,12 @@ test("all 4 official worlds pass bilingual checkPack, have zero V1 leftovers, an
       for (const [, name] of JSON.stringify(start.settings).matchAll(pattern)) referenced.add(name!);
     }
     assert.deepEqual(diskImages, [...referenced].sort(), `${slug}: disk images must match referenced assets`);
-  }
-});
+  });
+}
 
 test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity, hidden choice, undo/restart/restore, and zh smoke", async (t) => {
   const clean = cleanup(t);
-  const dir = await mkdtemp(join(tmpdir(), "covel-haruka-"));
-  clean.dir(dir);
+  const dir = await tempDir(clean, "covel-haruka-");
   const harukaDir = join(worldsFolder, "haruka-academy");
 
   // Full English playthrough to Festival Day (120 turns = 20 days).
@@ -130,7 +129,11 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   assert.equal((await game.views()).filter((v) => v.block.type === "card").map((v) => JSON.stringify(game.render(v, "en"))).join("\n").includes("Preserved"), false);
   assert.ok((await game.call("sheet@1/set", { id: "club_review", value: "Preserved" })).ok);
 
-  for (let i = 0; i < 232; i++) assert.ok((await game.call("main@1/respond", { text: `Festival prep ${i + 1}` })).ok);
+  for (let i = 0; i < 232; i++) {
+    assert.ok((await game.call("main@1/respond", { text: `Festival prep ${i + 1}` })).ok);
+    // Let the concurrent template tests process file and child-process events between turns.
+    await setImmediate();
+  }
   assert.ok((await viewJson(game, "en")).includes("Festival Day"));
 
   const saved = await prog.kernel.save("haruka-en");
@@ -165,20 +168,21 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   assert.ok((await viewJson(zhGame, "zh")).includes("\u6210\u529f\u4fdd\u7559"));
 });
 
-test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadlines, endings, undo/restart/restore, and zh", async (t) => {
+async function worldKernels(t: TestContext, queue: number[] = []) {
   const clean = cleanup(t);
-  const dir = await mkdtemp(join(tmpdir(), "covel-worlds-play-"));
-  clean.dir(dir);
-  const queue: number[] = [];
-  const makeKernel = (dbName: string) => {
-    const store = storageSqlite(join(dir, dbName));
+  const dir = await tempDir(clean, "covel-worlds-play-");
+  return () => {
+    const store = storageSqlite(join(dir, "games.db"));
     clean.add(() => store.close());
     return createKernel({ plugins: [store, modelDemo(), ...official.plugins], texts: official.texts, random: () => queue.shift() ?? 0.5 });
   };
+}
 
-  // --- Lantern Barrow ---
+test("Lantern Barrow plays through point-buy, checks, combat, ending, undo/restart/restore, and zh", async (t) => {
+  const queue: number[] = [];
+  const makeKernel = await worldKernels(t, queue);
   const barrowDir = join(worldsFolder, "lantern-barrow");
-  const kBarrow = makeKernel("barrow.db");
+  const kBarrow = makeKernel();
   const bStart = (await loadWorld(barrowDir, "en")).start;
   const bg = await kBarrow.create({ id: "barrow-en", ...bStart });
   await bg.resume();
@@ -235,7 +239,7 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
   assert.ok((await bg.call("sheet@1/set", { id: "lantern_heart", value: "Returned" })).ok);
 
   const bSaved = await kBarrow.save("barrow-en");
-  const kBarrow2 = makeKernel("barrow.db");
+  const kBarrow2 = makeKernel();
   assert.match(await viewJson(await kBarrow2.open("barrow-en")), /The Lantern's Fate/);
   assert.match(await viewJson(await kBarrow2.restore("barrow-copy", bSaved)), /The Lantern's Fate/);
 
@@ -249,10 +253,12 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
   assert.ok((await bZh.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
   assert.ok((await bZh.call("sheet@1/set", { id: "lantern_heart", value: "\u5df2\u5f52\u4f4d\u91cd\u71c3" })).ok);
   assert.match(await viewJson(bZh), /\u53e4\u706f\u7684\u5f52\u5904/);
+});
 
-  // --- Last Train ---
+test("Last Train plays through point-buy, deadlines, ending, undo/restart/restore, and zh", async (t) => {
+  const makeKernel = await worldKernels(t);
   const trainDir = join(worldsFolder, "last-train");
-  const kTrain = makeKernel("train.db");
+  const kTrain = makeKernel();
   const tg = await kTrain.create({ id: "train-en", ...(await loadWorld(trainDir, "en")).start });
   await tg.resume();
   assert.ok((await tg.call("character@1/choose", { option: "helped-commuter" })).ok);
@@ -286,7 +292,7 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
   assert.ok((await tg.call("plot@1/choose", { id: "force-chain-bar" })).ok);
 
   const tSaved = await kTrain.save("train-en");
-  const kTrain2 = makeKernel("train.db");
+  const kTrain2 = makeKernel();
   assert.match(await viewJson(await kTrain2.open("train-en")), /The Last Exit/);
   assert.match(await viewJson(await kTrain2.restore("train-copy", tSaved)), /The Last Exit/);
 
@@ -307,8 +313,9 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
   assert.ok((await tZh.call("main@1/respond", { text: "\u7b2c 11 \u56de\u5408\u3002" })).ok);
   const turn11 = await viewJson(tZh);
   assert.ok(turn11.includes("02:51") && !turn11.includes("00:06") && turn11.includes("16"));
+});
 
-  // Parameterized hidden-choice check across mistport, lantern-barrow, and last-train (locked -> unlocked -> claimed once -> rejected -> undo restores).
+describe("hidden choices", { concurrency: true }, () => {
   const bumpContract = defineContract("bump@1", {
     methods: { bump: { input: z.object({ id: z.string(), by: z.int() }), output: z.null(), effect: "write", callers: ["player"] } },
   });
@@ -320,9 +327,9 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
     { world: "lantern-barrow", stat: "brannoc", by: 20, choice: "take-brannoc-token", label: "Accept Brannoc's dented watch-token and swear to bring back word of his band", rewardText: "Brannoc's watch-token" },
     { world: "last-train", stat: "dara", by: 18, choice: "wire-auxiliary-pack", label: "Bridge Dara's auxiliary dry-cell pack onto the train's reserve bus", rewardText: "+15" },
   ] as const;
-  for (const c of cases) {
-    const store = storageSqlite(join(dir, `hidden-${c.world}.db`));
-    clean.add(() => store.close());
+  for (const c of cases) test(`${c.world} unlocks at threshold, rejects duplicate claims, and restores on undo`, async (t) => {
+    const store = storageSqlite(join(await tempDir(t), "hidden.db"));
+    cleanup(t).add(() => store.close());
     const k = createKernel({ plugins: [store, modelDemo(), bumpPlugin, ...official.plugins], texts: official.texts });
     const loaded = (await loadWorld(resolve(REPO_ROOT, "worlds", c.world), "en")).start;
     const { "official.character": _char, ...settings } = loaded.settings;
@@ -338,13 +345,11 @@ test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadl
     assert.equal((await g.call("plot@1/choose", { id: c.choice })).ok, false, `${c.world}: duplicate claim must be rejected`);
     assert.ok((await g.call("kernel@1/undo", null)).ok);
     assert.equal((await viewJson(g)).includes(c.label), true, `${c.world}: undo must restore hidden choice`);
-  }
+  });
 });
 
-test("world and plugin templates pass pack check, bilingual CLI play, trust, and standalone type-check", async (t) => {
-  const clean = cleanup(t);
-  const root = await mkdtemp(join(tmpdir(), "covel-templates-"));
-  clean.dir(root);
+test("world template passes pack check and bilingual CLI play", async (t) => {
+  const root = await tempDir(t, "covel-world-template-");
   const packs = join(root, "packs");
   const games = join(root, "games.db");
   const models = join(root, "models.json");
@@ -367,7 +372,12 @@ test("world and plugin templates pass pack check, bilingual CLI play, trust, and
     assert.doesNotMatch(play.stdout, /^\s*!/m, play.stdout);
     assert.ok(play.stdout.includes(expectedRole) && play.stdout.includes("Open the door") && play.stdout.includes(expectedUndone));
   }
+});
 
+test("plugin template passes trust, pack check, and standalone type-check", async (t) => {
+  const root = await tempDir(t, "covel-plugin-template-");
+  const packs = join(root, "packs");
+  const games = join(root, "games.db");
   const pluginFolder = join(packs, "watch");
   await cp(resolve(REPO_ROOT, "templates/plugin"), pluginFolder, { recursive: true });
   await writeFile(join(pluginFolder, "tsconfig.json"), JSON.stringify({

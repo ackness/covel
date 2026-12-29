@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createUpdateService } from "../web/build-info.ts";
 import { changelog, selectNotes } from "../web/changelog.ts";
 import assert from "node:assert/strict";
@@ -26,7 +25,7 @@ import { extractTarGz, packTarGz } from "../desktop/src/tar.ts";
 import { RELEASES_PAGE_URL, compareVersions, createDesktopControlServer, createDesktopUpdater } from "../desktop/src/update.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 import { cleanup } from "./cleanup.ts";
-import { startMockHttp, startProgramWeb, startWeb } from "./http-harness.ts";
+import { runCli, startMockHttp, startProgramWeb, startWeb } from "./http-harness.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
@@ -435,8 +434,9 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   const bundledRoot = join(root, "bundled");
   await makeRuntimeDir(bundledRoot, "0.1.0", "console.log('v0.1.0');\n");
   const out = join(root, "pack-notes");
-  execFileSync(process.execPath, ["desktop/scripts/pack-runtime.ts", "--stage", bundledRoot, "--out", out,
+  const packNotes = await runCli(["desktop/scripts/pack-runtime.ts", "--stage", bundledRoot, "--out", out,
     "--commit", "1".repeat(40)], { cwd: REPO_ROOT, env: { ...process.env, COVEL_UPDATE_PRIVATE_KEY: "" } });
+  assert.equal(packNotes.status, 0, packNotes.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(out, "covel-changelog.json"), "utf8")),
     JSON.parse(readFileSync(join(REPO_ROOT, "web/covel-changelog.json"), "utf8")));
   const bundledLayers = await collectRuntimeLayers(bundledRoot);

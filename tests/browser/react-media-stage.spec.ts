@@ -608,17 +608,31 @@ test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Co
 
   const server = await scriptedDialogue(t, packsDir, ["--games", join(root, "games.db")]);
   const { page, assertClean } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
+  // Hold the first polling cycle open while all 15 avatar consumers mount.
+  const avatarInfo = `/assets/${suPending.id}/info`;
+  const release = await page.evaluateHandle((path) => {
+    const gate = Promise.withResolvers<void>();
+    const send = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await send(...args);
+      if (response.url.endsWith(path)) await gate.promise;
+      return response;
+    };
+    return () => { window.fetch = send; gate.resolve(); };
+  }, avatarInfo);
   let infoPolls = 0;
-  page.on("request", (req) => { if (new URL(req.url()).pathname === `/assets/${suPending.id}/info`) infoPolls++; });
+  page.on("request", (req) => { if (new URL(req.url()).pathname === avatarInfo) infoPolls++; });
 
-  // 15 dialogue lines referencing the SAME pending avatar trigger 1 shared /info poll per cycle, not 15!
   const manyLines = "Cold mist.\n" + Array.from({ length: 15 }, (_, i) => `Su Yao: "Line ${i + 1}."\nA beat passes.`).join("\n");
-  await startDemoGame(page, { world: "Pending Stage", intro: manyLines });
+  await Promise.all([
+    page.waitForRequest(`**${avatarInfo}`),
+    startDemoGame(page, { world: "Pending Stage", intro: manyLines }),
+  ]);
   await page.locator(".story .dialogue-line").first().waitFor({ state: "visible" });
   assert.equal(await page.locator(".story .dialogue-line").count(), 15);
   assert.equal(await page.locator(`.dialogue-avatar[data-asset-id="${suPending.id}"]`).count(), 0);
-  await page.waitForTimeout(150);
   assert.ok(infoPolls >= 1 && infoPolls <= 2, `expected 1-2 deduplicated /info polls, got ${infoPolls}`);
+  await release.evaluate((resume) => resume());
 
   // Stage pending backdrop & Su Yao monogram -> out-of-band put auto-swaps Stage AND all 15 Read avatars!
   await page.locator(".view-toggle").getByRole("button", { name: "Stage" }).click();
