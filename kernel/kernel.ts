@@ -102,7 +102,7 @@ export type Kernel = {
 };
 
 const KERNEL = "kernel";
-const validIdentity = (id: string) => typeof id === "string" && /^[\w.-]{1,64}$/.test(id);
+const validIdentity = (id: string) => typeof id === "string" && /^[\w.-]{1,64}$/.test(id) && safeProp(id);
 const noSettings = z.strictObject({});
 const settingsSchema = z.record(z.string(), z.record(z.string(), z.json()));
 type Settings = Record<string, Record<string, Json>>;
@@ -799,9 +799,12 @@ export function createKernel(options: {
         if (actor !== undefined && !validIdentity(actor)) throw fail("invalid_input", "Invalid actor");
         if (request !== undefined) {
           actor ??= "local";
+          if (lastStopped.size >= 256 && !lastStopped.has(actor)) lastStopped.delete(lastStopped.keys().next().value!);
           lastStopped.set(actor, request);
           for (const turn of pending) if (turn.actor === actor && turn.request === request) turn.cancelled = true;
           if (activeTurn?.request !== request) return;
+        } else if (actor !== undefined) {
+          for (const turn of pending) if (turn.actor === actor) turn.cancelled = true;
         }
         if (actor !== undefined && actor !== activeTurn?.actor) return;
         resumeVersion++;

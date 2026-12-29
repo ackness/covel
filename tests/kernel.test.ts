@@ -455,11 +455,22 @@ test("actors isolate stored results, cancellations and failed attempts sharing a
 
   // Stop A once with B queued, then again with B running.
   const send = (actor: string) => game.call("main@1/respond", { text: "go" }, "shared", undefined, actor);
-  game.subscribe(e => { if (e.type === "preview") game.stop("shared", "seat-a"); });
+  const stopA = game.subscribe(e => { if (e.type === "preview") game.stop("shared", "seat-a"); });
   const [a, b] = await Promise.all([send("seat-a"), send("seat-b")]);
+  stopA();
   assert.equal(!a.ok && a.error.code, "cancelled");
   assert.ok(b.ok);
   assert.deepEqual(game.steps().at(-1)!.shows[0]!.block, { type: "text", text: "seat-b" });
+  // Actor-scoped stop without request cancels only that actor's queued turn without aborting another running actor.
+  const stopB = game.subscribe(e => { if (e.type === "preview") game.stop(undefined, "seat-b"); });
+  const [a2, b2] = await Promise.all([
+    game.call("main@1/respond", { text: "keep" }, "q1", undefined, "seat-a"),
+    game.call("main@1/respond", { text: "drop" }, "q2", undefined, "seat-b"),
+  ]);
+  stopB();
+  assert.ok(a2.ok);
+  assert.equal(!b2.ok && b2.error.code, "cancelled");
+  assert.deepEqual(game.steps().at(-1)!.shows[0]!.block, { type: "text", text: "seat-a" });
   game.stop("early", "seat-a");
   assert.ok((await game.call("counter@1/add", { by: 1 }, "early", undefined, "seat-b")).ok);
 
@@ -1031,7 +1042,7 @@ test("nested calls inherit the actor across saved handoffs, while views use only
   assert.deepEqual(game.steps().at(-1)!.shows[0]!.block, { type: "text", text: "-:-" });
   assert.deepEqual(await game.call("identity@1/read", null), { ok: true, value: "local:-" });
   assert.deepEqual(await game.call("identity@1/read", null, undefined, undefined, "seat-b"), { ok: true, value: "seat-b:-" });
-  for (const id of ["", " ", " padded", "x".repeat(65)]) {
+  for (const id of ["", " ", " padded", "x".repeat(65), "__proto__", "constructor", "prototype"]) {
     const invalid = await game.call("identity@1/read", null, undefined, undefined, id);
     assert.equal(!invalid.ok && invalid.error.code, "invalid_input");
     assert.throws(() => game.stop("give", id), { code: "invalid_input" });
