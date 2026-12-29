@@ -82,10 +82,11 @@ const newGame = z.object({
   settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
   gameplay: z.string().trim().min(1).optional(), main: z.string().trim().min(1).optional(), plugins: z.array(z.string().trim().min(1)).min(1).max(64).optional(),
 });
+const AUTHOR_BODY_BYTES = 512_000;
 const authorCreateReq = z.strictObject({
   prompt: z.string().trim().max(8000).default(""),
   book: bookSourceSchema.optional(),
-  language: z.string().trim().min(1).default("en"),
+  language: z.string().trim().min(1).optional(),
   gameplay: z.string().trim().min(1).optional(),
   slug: z.string().trim().min(1).optional(),
 }).refine((v) => v.prompt.length > 0 || v.book !== undefined, "Provide a world prompt or a source book");
@@ -697,9 +698,9 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       if (request.method === "POST" && area === "worlds" && id === "editor" && action && (rest[0] === "check" || rest[0] === "save")) {
         requireFeature(canAuthorWorlds, "World editor is not enabled here");
         const slug = decode(action);
-        if (rest[0] === "check") return sendJson(response, await checkWorldEditorData(packsDir!, slug, await body(request, editorSubmitSchema), gamesPath));
+        if (rest[0] === "check") return sendJson(response, await checkWorldEditorData(packsDir!, slug, await body(request, editorSubmitSchema, AUTHOR_BODY_BYTES, "pack_too_large"), gamesPath));
         const { wrap, tail } = captureReload();
-        const saved = await saveWorldEditorData(packsDir!, slug, await body(request, editorSaveSchema), { gamesFile: gamesPath, commitWrap: wrap });
+        const saved = await saveWorldEditorData(packsDir!, slug, await body(request, editorSaveSchema, AUTHOR_BODY_BYTES, "pack_too_large"), { gamesFile: gamesPath, commitWrap: wrap });
         return sendJson(response, { ok: true, id: saved.id, files: saved.files, version: saved.version, ...tail(), worlds: describeWorlds(language) });
       }
       if (request.method === "POST" && area === "worlds" && id && id !== "editor" && id !== "author" && action === "remove" && rest.length === 0) {
@@ -769,7 +770,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         requireFeature(canAuthorWorlds, "World authoring is not enabled here");
         const { wrap, tail } = captureReload();
         const base = { packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap: wrap };
-        const out = action === "create" ? await authorCreateWorld({ ...base, ...(await body(request, authorCreateReq, 512_000, "pack_too_large")) })
+        const out = action === "create" ? await authorCreateWorld({ ...base, ...(await body(request, authorCreateReq, AUTHOR_BODY_BYTES, "pack_too_large")) })
           : action === "revise" ? await authorReviseWorld({ ...base, ...(await body(request, authorReviseReq)) })
             : await authorTranslateWorld({ ...base, ...(await body(request, authorTranslateReq)) });
         return sendJson(response, { ok: true, id: out.id, title: out.title, files: out.files, ...tail(), worlds: describeWorlds(language) });
@@ -927,7 +928,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       if (request.method === "POST" && area === "studio") {
         const mgr = await getStudio();
         if (id === undefined) {
-          const input = await body(request, createStudioReqSchema, 512_000, "pack_too_large");
+          const input = await body(request, createStudioReqSchema, AUTHOR_BODY_BYTES, "pack_too_large");
           return sendJson(response, await mgr.createSession({ ...input, language: input.language ?? input.book?.language ?? language }), 201);
         }
         const sid = decode(id);

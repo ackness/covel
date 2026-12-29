@@ -65,7 +65,7 @@ node cli/pack.ts check ~/.covel/packs/cloud-lens
 
 - **纯数据约束**：只生成 `world.json`、`.md` 与 `.json` 数据文件，绝不写入 `.ts` 或 `.js` 代码。
 - **零依赖书籍解析**：在网页**创作新世界**弹窗中附带书籍文件，或通过 `cli/pack.ts create --book <file>` 导入（最大 **20 MiB**，支持 **1–60 章**，默认 `24` 章），全程在本地解析且不修改原文件。未加密的 UTF-8 EPUB 按阅读顺序与目录标签提取；`.txt` 支持中文章回、带编号英文标题及 `Prologue`/`Epilogue`；`.md`/`.markdown` 按代码块外的 `#`/`##` 标题和单行 YAML 前置字段（`title`、`author`、`language`/`lang`、`summary`）分章。语言依次取 `--language`、书籍元数据或中英文推断。
-- **原生复用世界机制**：导入的书籍直接走所选玩法包的现有插件体系（`world.md`、多开场选择 `openings`、`official.lore`、`official.plot`、`official.scene`、`official.relations`、`official.sheet` 等）并经 `checkPack` 校验，无需额外伴生插件。在网页端附带书籍后也可点击**在工坊中细化**进入 Pack Studio：原书摘录仅以只读 `book` 指南形式保存在草稿 `base/` 目录之外供工坊按需查阅，绝不会被导出到最终世界包中。
+- **原生复用世界机制**：导入的书籍直接走所选玩法包的现有插件体系（`world.md`、多开场选择 `openings`、`official.lore`、`official.plot`、`official.scene`、`official.relations`、`official.sheet` 等）并经 `checkPack` 校验，无需额外伴生插件。配置在线模型进行创作时，书籍元数据、章节大纲与最多六段抽样摘录会发送给该模型；离线演示模式完全在本地完成。在网页端附带书籍后也可点击**在工坊中细化**进入 Pack Studio：原书摘录仅保存在 `base/` 目录之外的只读 `book` 指南中（初始 `world.md` 仅写入书名、简介与你的可选指导，绝不会把原书摘录复制进初始草稿或导出到最终世界包中）。
 - **原子提交**：每次草稿都会在临时目录通过 `checkPack` 全量校验（含双语结构与引用一致性、开场与一轮演示回合），通过后才落盘替换；失败不会修改现有文件。
 - **受保护目标**：内置 `worlds/` 目录、符号链接、路径穿越与含代码插件包均禁止覆盖。
 

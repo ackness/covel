@@ -12,7 +12,7 @@ type GuideSource = { id: string; title: string; path: string; kind: "md" | "dir"
 const GUIDE_SOURCES = JSON.parse(readFileSync(join(import.meta.dirname, "studio-guides.json"), "utf8")) as readonly GuideSource[];
 export const STUDIO_GUIDE_PATHS: readonly string[] = GUIDE_SOURCES.map((g) => g.path);
 
-export type GuideSection = { heading: string; body: string };
+type GuideSection = { heading: string; body: string };
 
 export function parseMarkdownSections(md: string): GuideSection[] {
   const sections: GuideSection[] = [];
@@ -41,7 +41,7 @@ export function readMarkdownSections(secs: readonly GuideSection[], topic: strin
   const needle = section.trim().toLowerCase();
   const hits = secs.filter((s) => s.heading.toLowerCase().includes(needle));
   if (hits.length === 0) return `No section matching "${section}" in "${topic}". Available:\n${secs.map((s) => `- ${s.heading}`).join("\n")}`;
-  return hits.map((s) => `## ${s.heading}\n${s.body}`).join("\n\n").slice(0, 10_000);
+  return hits.map((s) => (/^#/.test(s.body) ? s.body : `## ${s.heading}\n${s.body}`)).join("\n\n").slice(0, 10_000);
 }
 
 function readDirBundle(relPath: string): GuideSection[] {

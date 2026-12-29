@@ -18,6 +18,7 @@ import { isEditablePluginPack, packFolderVersion, stageThemeDraft, validatePlugi
 import { buildWorldInspectorPanels } from "../cli/studio-preview.ts";
 import { readTexts } from "../cli/texts.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldEditorState, readWorldPackData, saveWorldEditorData, saveWorldPackData } from "../cli/world-author.ts";
+import { bookSourceSchema } from "../plugins/world-author/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { studioPlugin, type StudioHost } from "../plugins/studio/index.ts";
@@ -123,6 +124,10 @@ test("book import parses front matter, skips fenced headings and limits UTF-8 pr
   const long = Buffer.from("x".repeat(3500 * 65));
   assert.equal(parseBook(long, "long.md").chapters.length, 24);
   assert.equal(parseBook(long, "long.txt", { maxChapters: 60 }).chapters.length, 60);
+  // Overlong BCP-47 tags and C0 control chars normalize into schema-valid BookSource payloads.
+  const oddBook = parseBook(Buffer.from("---\nlang: en-x-aaaaaaaa-bbbbbbbb-cccccccc-dddddddd\n---\n# Ch\n\x01\x02Hello\x07 world."), "odd.md");
+  assert.equal(bookSourceSchema.parse(oddBook).language, "en");
+  assert.equal(oddBook.chapters[0]!.excerpt, "Hello world.");
   for (const maxChapters of [0, 1.5, 61]) assert.throws(() => parseBook(raw, "long.txt", { maxChapters }), { code: "invalid_input" });
   assert.throws(() => parseBook(Buffer.from([0xff]), "bad.txt"), { code: "invalid_input" });
   assert.throws(() => parseBook(Buffer.alloc(20 * 1024 * 1024 + 1), "large.md"), { code: "pack_too_large" });
@@ -191,33 +196,56 @@ test("create --book integrates book sources with WorldAuthor, native openings, g
   assert.ok("narrator-openings.en.json" in readWorldPackData(packsDir, llmWorld.id).files);
 
   // 3. Pack Studio attaches book as a read-only `book` guide outside base/ so raw book text never ships in saved packs.
-  let readBookResult = "";
+  const book24 = parseBook(Buffer.from(Array.from({ length: 24 }, (_, i) => `# Chapter ${i + 1}\nUnique body ${i + 1} ${"x".repeat(400)}`).join("\n\n")), "long24.md");
+  const guideResults: string[] = [];
+  let studioTurn = 0;
   const studioModel = definePlugin({ id: "test.studio-book", scope: "host" }).provide(model, {
     async text({ messages }) {
       const last = messages.at(-1)?.text ?? "";
       if (last.startsWith("[Tool results]")) {
-        readBookResult = last;
-        return { model: "mock", text: "Loaded chapter 2.", toolCalls: [], usage: { input: 5, cached: 0, output: 5 } };
+        guideResults.push(last);
+        return { model: "mock", text: "Loaded.", toolCalls: [], usage: { input: 5, cached: 0, output: 5 } };
       }
-      assert.match(messages[0]!.text, /- book:/);
-      return { model: "mock", text: "", toolCalls: [{ name: "read_guide", input: { topic: "book", section: "2." } }], usage: { input: 5, cached: 0, output: 5 } };
+      assert.match(messages[0]!.text, /- book: Attached source book reference/);
+      const calls = studioTurn++ === 0
+        ? [{ name: "read_guide", input: { topic: "book" } }, { name: "read_guide", input: { topic: "book", section: "2." } }, { name: "read_guide", input: { topic: "book", section: "0" } }]
+        : [{ name: "read_guide", input: { topic: "book", section: "1" } }];
+      return { model: "mock", text: "", toolCalls: calls, usage: { input: 5, cached: 0, output: 5 } };
     },
   });
   const studioMgr = await createStudioManager({ packsDir, gamesPath: gamesFile, modelPlugin: studioModel });
   clean.add(() => studioMgr.close());
   await assert.rejects(studioMgr.createSession({ kind: "theme", mode: "blank", book }), { code: "invalid_input" });
-  const sess = await studioMgr.createSession({ kind: "world", mode: "blank", book, prompt: "Darker tone", gameplay: "chronicle", slug: "studio-book-world" });
+  const sess = await studioMgr.createSession({ kind: "world", mode: "blank", book: book24, prompt: "Darker tone", gameplay: "chronicle", slug: "studio-book-world" });
   assert.equal(existsSync(join(dir, "studio", sess.id, "book.md")), true);
   assert.equal(existsSync(join(dir, "studio", sess.id, "base", "book.md")), false);
   const sGame = await studioMgr.openSession(sess.id);
   await sGame.resume();
   assert.equal((await sGame.call("main@1/respond", { text: "Check chapter 2" })).ok, true);
-  assert.match(readBookResult, /Stormfront[\s\S]*The bridge falls/);
+  const firstBatch = JSON.parse(guideResults[0]!.replace("[Tool results]\n", "")) as { result: string }[];
+  assert.equal((firstBatch[0]!.result.match(/- Overview/g) ?? []).length, 1);
+  assert.match(firstBatch[1]!.result, /^## 2\. Chapter 2\n\nUnique body 2 /);
+  assert.doesNotMatch(firstBatch[1]!.result, /Unique body 12|Unique body 22|## 2\. Chapter 2\n## 2\./);
+  assert.match(firstBatch[2]!.result, /No chapter 0/);
   const saved = await studioMgr.saveSession(sess.id, { language: "en" });
   assert.equal(existsSync(join(packsDir, saved.id, "book.md")), false);
+  const savedWorldMd = await readFile(join(packsDir, saved.id, "world.en.md"), "utf8");
+  assert.match(savedWorldMd, /Darker tone/);
+  assert.doesNotMatch(savedWorldMd, /Unique body 1/);
   assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), join(packsDir, saved.id), gamesFile)).problems, []);
   await studioMgr.removeSession(sess.id);
   assert.equal(existsSync(join(dir, "studio", sess.id)), false);
+
+  // Standalone prompt (up to 8000 chars) seeds blank Studio worlds; failed kernel.create cleans up session directory with no orphans.
+  const promptOnly = await studioMgr.createSession({ kind: "world", mode: "blank", prompt: "P".repeat(5000), slug: "prompt-studio" });
+  assert.match(await readFile(join(dir, "studio", promptOnly.id, "base", "world.en.md"), "utf8"), /P{100}/);
+  await studioMgr.removeSession(promptOnly.id);
+  const beforeDirs = new Set(await import("node:fs").then((fs) => fs.readdirSync(join(dir, "studio"))));
+  const createMock = t.mock.method(studioMgr.kernel, "create", async () => { throw fail("unavailable", "boom"); });
+  await assert.rejects(studioMgr.createSession({ kind: "world", mode: "blank", book, slug: "orphan-check" }), { code: "unavailable" });
+  createMock.mock.restore();
+  assert.deepEqual(await import("node:fs").then((fs) => fs.readdirSync(join(dir, "studio")).filter((d) => !beforeDirs.has(d))), []);
+  assert.equal((await studioMgr.listSessions()).some((s) => s.slug === "orphan-check"), false);
 });
 
 test("author create/revise/translate: retry-on-invalid, bilingual checkPack, regional tags, partial merge, point-buy, and checkPack ref validation", async (t) => {
@@ -412,17 +440,23 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   assert.deepEqual([start.canAuthorWorlds, start.worlds.find((w) => w.id === "mistport")?.editable, start.worlds.find((w) => w.id === "glass-lake")?.editable], [true, undefined, true]);
   assert.equal((await web.post("/worlds/author/revise", { slug: "mistport", request: "edit" }, auth)).status, 403);
 
-  // Book upload parsing: rejects CSRF-simple text/plain & missing filename, auto-detects book language independent of UI language, and feeds create & studio cleanly.
-  const zhBook = Buffer.from("# \u7b2c\u4e00\u7ae0 \u96fe\u6e2f\n\u949f\u58f0\u5728\u6d77\u96fe\u4e2d\u54cd\u8d77\u3002\n## \u7b2c\u4e8c\u7ae0 \u706f\u5854\n\u5b88\u5854\u4eba\u70b9\u4eae\u63d0\u706f\u3002");
-  const badMime = await fetch(`${web.base}/worlds/author/parse-book?name=fog.md`, { method: "POST", headers: { ...auth, "content-type": "text/plain" }, body: zhBook });
+  // Book upload parsing: rejects CSRF-simple text/plain, auto-detects language, inherits book.language when omitted, and edits 24-ch Chinese worlds cleanly (>100KB payload).
+  const zh24 = Buffer.from(Array.from({ length: 24 }, (_, i) => `# \u7b2c${i + 1}\u7ae0 \u96fe\u6e2f\n${"\u949f\u58f0\u5728\u6d77\u96fe\u4e2d\u54cd\u8d77\u3002".repeat(160)}`).join("\n\n"));
+  const badMime = await fetch(`${web.base}/worlds/author/parse-book?name=fog.md`, { method: "POST", headers: { ...auth, "content-type": "text/plain" }, body: zh24 });
   assert.equal(badMime.status, 400);
-  const parsedRes = await fetch(`${web.base}/worlds/author/parse-book?name=fog.md&language=en`, { method: "POST", headers: { ...auth, "content-type": "application/octet-stream" }, body: zhBook });
+  const parsedRes = await fetch(`${web.base}/worlds/author/parse-book?name=fog.md&language=en`, { method: "POST", headers: { ...auth, "content-type": "application/octet-stream" }, body: zh24 });
   assert.equal(parsedRes.status, 200);
   const parsedBook = (await parsedRes.json() as { ok: true; book: ReturnType<typeof parseBook> }).book;
   assert.equal(parsedBook.language, "zh");
-  const fromBook = await web.post("/worlds/author/create?language=en", { book: parsedBook, slug: "fog-book", language: parsedBook.language, gameplay: "chronicle" }, auth);
+  const fromBook = await web.post("/worlds/author/create?language=en", { book: parsedBook, slug: "fog-book", gameplay: "chronicle" }, auth);
   assert.equal(fromBook.status === 200 && fromBook.body.id === "fog-book", true);
-  const studioFromBook = await web.post("/studio?language=en", { kind: "world", mode: "blank", book: parsedBook, gameplay: "chronicle", slug: "fog-studio" }, auth);
+  assert.deepEqual(Object.keys(readWorldPackData(packsDir, "fog-book").manifest.title), ["zh"]);
+  const edFog = (await web.get("/worlds/editor/fog-book?language=zh", auth)).body as { version: string; language: string; title: string; summary: string; main: string; plugins: string[]; settings: Record<string, Record<string, unknown>> };
+  const edPayload = { version: edFog.version, language: edFog.language, title: "\u96fe\u6e2f\u65b0\u540d", summary: edFog.summary, main: edFog.main, plugins: edFog.plugins, settings: edFog.settings };
+  assert.ok(Buffer.byteLength(JSON.stringify(edPayload), "utf8") > 100_000);
+  assert.equal((await web.post("/worlds/editor/fog-book/check?language=zh", edPayload, auth)).status, 200);
+  assert.equal((await web.post("/worlds/editor/fog-book/save?language=zh", edPayload, auth)).status, 200);
+  const studioFromBook = await web.post("/studio?language=en", { kind: "world", mode: "blank", book: parsedBook, prompt: "G".repeat(5000), gameplay: "chronicle", slug: "fog-studio" }, auth);
   assert.equal(studioFromBook.status, 201);
   await web.post(`/studio/${encodeURIComponent(studioFromBook.body.id as string)}/remove`, null, auth);
 

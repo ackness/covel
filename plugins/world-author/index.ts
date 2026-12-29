@@ -38,7 +38,7 @@ export const worldPackSchema = z.strictObject({ manifest: worldManifestSchema, f
 export type WorldManifest = z.output<typeof worldManifestSchema>;
 export type WorldPackData = z.output<typeof worldPackSchema>;
 
-export const bookChapterSchema = z.strictObject({
+const bookChapterSchema = z.strictObject({
   id: z.string().trim().min(1).max(32),
   title: z.string().trim().min(1).max(160),
   summary: z.string().trim().min(1).max(320),

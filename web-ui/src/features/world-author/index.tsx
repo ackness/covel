@@ -75,6 +75,8 @@ export default function WorldAuthorDialog({
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const bookInputRef = useRef<HTMLInputElement | null>(null);
+  const preBookLangRef = useRef<string>(initialLang);
+  const langTouchedAfterBookRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -113,6 +115,8 @@ export default function WorldAuthorDialog({
       const data = (await res.json()) as ParseBookRes;
       if (ac.signal.aborted || !mountedRef.current) return;
       if ("ok" in data && data.ok) {
+        if (!book) preBookLangRef.current = targetLang;
+        langTouchedAfterBookRef.current = false;
         setBook(data.book);
         setTargetLang(data.book.language);
       } else {
@@ -164,7 +168,8 @@ export default function WorldAuthorDialog({
   };
 
   const requestClose = async () => {
-    if (submittingRef.current || hasDraft) {
+    if (submittingRef.current) return;
+    if (hasDraft) {
       const discard = await confirm({
         title: t("unsaved_changes"),
         description: t("editor_discard_title"),
@@ -175,7 +180,6 @@ export default function WorldAuthorDialog({
       if (!discard) return;
     }
     abortRef.current?.abort();
-    submittingRef.current = false;
     onOpenChange(false);
   };
 
@@ -267,7 +271,7 @@ export default function WorldAuthorDialog({
                   ref={bookInputRef}
                   type="file"
                   accept=".epub,.txt,.md,.markdown"
-                  className="sr-only"
+                  hidden
                   aria-label={t("author_book_pick")}
                   onChange={(e) => void handleBookSelected(e)}
                 />
@@ -292,7 +296,10 @@ export default function WorldAuthorDialog({
                       aria-label={t("author_book_clear")}
                       onClick={() => {
                         setBook(null);
-                        if (!baseAvailableLangs.includes(targetLang)) setTargetLang(initialLang);
+                        if (!langTouchedAfterBookRef.current || !baseAvailableLangs.includes(targetLang)) {
+                          const prev = preBookLangRef.current;
+                          setTargetLang(baseAvailableLangs.includes(prev) ? prev : initialLang);
+                        }
                       }}
                     >
                       <X className="size-3.5" aria-hidden="true" />
@@ -314,6 +321,7 @@ export default function WorldAuthorDialog({
                   id="author-prompt"
                   autoGrow
                   rows={4}
+                  maxLength={8000}
                   required={!(mode === "create" && book)}
                   disabled={busy}
                   placeholder={mode === "create" && book ? t("author_book_prompt_hint") : promptLabel}
@@ -358,7 +366,10 @@ export default function WorldAuthorDialog({
                   id="author-language"
                   aria-label={t(mode === "translate" ? "author_target_lang" : "language")}
                   value={targetLang}
-                  onValueChange={setTargetLang}
+                  onValueChange={(next) => {
+                    if (book) langTouchedAfterBookRef.current = true;
+                    setTargetLang(next);
+                  }}
                   disabled={busy}
                   options={availableLangs.map((code) => ({ value: code, label: `${languageDisplayName(code, language)} (${code})` }))}
                 />
@@ -386,7 +397,7 @@ export default function WorldAuthorDialog({
               dirtyLabel={t("unsaved_changes")}
               end={
                 <>
-                  <Button variant="ghost" onClick={() => handleClose(false)}>
+                  <Button variant="ghost" disabled={submitting} onClick={() => handleClose(false)}>
                     {t("cancel")}
                   </Button>
                   {mode === "create" && book && onOpenStudio ? (
