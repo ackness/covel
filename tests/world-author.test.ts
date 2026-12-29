@@ -15,7 +15,7 @@ import { snapshot } from "../cli/plugins.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
 import { createStudioManager } from "../cli/studio.ts";
 import { isEditablePluginPack, packFolderVersion, stageThemeDraft, validatePluginDraftStatic, validateThemeCss } from "../cli/studio-packs.ts";
-import { buildWorldInspectorPanels } from "../cli/studio-preview.ts";
+import { buildWorldInspectorPanels, extractWorldPreviewSample } from "../cli/studio-preview.ts";
 import { readTexts } from "../cli/texts.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldEditorState, readWorldPackData, saveWorldEditorData, saveWorldPackData } from "../cli/world-author.ts";
 import { bookSourceSchema } from "../plugins/world-author/index.ts";
@@ -325,6 +325,12 @@ test("create --book integrates book sources with WorldAuthor, native openings, g
   assert.match(worldPreviewHtml, /--theme-glow: 24%/);
   assert.match(worldPreviewHtml, /nonce="n-world"/);
   assert.doesNotMatch(worldPreviewHtml, /<script/i);
+  const nestedCommentSample = extractWorldPreviewSample(
+    { title: { en: "C" }, summary: { en: "C" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: { file: { en: "world.en.md" } } } } },
+    new Map([["world.en.md", "# Title\n\n<!<!-- -->-- hidden -->Fog drifts across the old stone quay.<!-- trailing unclosed"]]),
+    "en",
+  );
+  assert.equal(nestedCommentSample.prose, "Fog drifts across the old stone quay.");
   const fallbackPreviewHtml = await studioMgr.renderThemePreview(sess.id, { nonce: "n-safe", theme: "../etc/passwd", mode: "dark", language: "en" });
   assert.match(fallbackPreviewHtml, /data-mode="dark"/);
   assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);

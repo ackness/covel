@@ -218,7 +218,11 @@ function resolveDraftValue(val: unknown, textFiles: ReadonlyMap<string, string>,
 }
 
 function firstProseParagraph(md: string): string {
-  const cleaned = md.replace(/<!--[\s\S]*?-->/g, "").replace(/\r\n?/g, "\n");
+  let cleaned = md.replace(/\r\n?/g, "\n");
+  for (let s = cleaned.indexOf("<!--"); s >= 0; s = cleaned.indexOf("<!--")) {
+    const e = cleaned.indexOf("-->", s + 4);
+    cleaned = e >= 0 ? cleaned.slice(0, s) + cleaned.slice(e + 3) : cleaned.slice(0, s);
+  }
   let fallback = "";
   for (const para of cleaned.split(/\n{2,}/)) {
     const lines = para.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
