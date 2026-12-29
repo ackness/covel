@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, main, stepKey, view, type BlockInput, type Ctx, type Place } from "#kernel";
-import { activity } from "./activity.ts";
+import { appendOnly, definePlugin, every, fail, kernel, main, stepKey, view, type BlockInput, type Ctx, type Place } from "#kernel";
+import { activity, requireUnlocked } from "./activity.ts";
 import { after } from "./after.ts";
 import { buildCompactedMessages, compactAtSchema, compactBacklog, compactRetry, maybeCompactTalk, summaryPanelBlocks, type CompactParams, type EpisodeSummary, type ExcerptBounds, type RetryState, type SummaryModelParams } from "./compaction.ts";
 import { diffFacts, facts } from "./facts.ts";
 import { history, talkHistoryMethods, talkState } from "./history.ts";
 import { isContextLimit, messageChars, model, type Message } from "./model.ts";
+import { narration } from "./narration.ts";
 import { handleOpeningPick, handleOpeningRespond, handleOpeningTakeOver, opening, openingFocusIfAwaiting, openingsSchema, type Opening } from "./opening.ts";
 import { plot } from "./plot.ts";
 import { review, runTurnHooks, type Passage } from "./review.ts";
@@ -19,6 +20,8 @@ export const standardStyleFields = {
 };
 
 export const standardNarratorUses = {
+  kernel,
+  locks: every(activity),
   model,
   facts: every(facts),
   reviewers: every(review),
@@ -28,6 +31,25 @@ export const standardNarratorUses = {
 
 type Narration = Pick<Ctx<typeof standardNarratorUses>, "use" | "t" | "language" | "signal" | "step"> & { state: RetryState };
 type Changes = Record<string, string | null>;
+
+// Nested calls share a step signal, including facts, reviewers and after-hooks.
+const narrating = new WeakSet<AbortSignal>();
+export async function runNarration(signal: AbortSignal, run: () => Promise<null>) {
+  narrating.add(signal);
+  try { return await run(); }
+  finally { narrating.delete(signal); }
+}
+
+export function narrationMethods(id: string) {
+  return {
+    async continue(_: null, ctx: Pick<Narration, "use" | "signal">) {
+      if (narrating.has(ctx.signal)) throw fail("conflict", "Narration is already in progress");
+      await requireUnlocked(ctx.use.locks);
+      await ctx.use.kernel.handoff({ to: id, data: { reason: "continue" } });
+      return null;
+    },
+  };
+}
 
 /** Snapshot writable facts once, even if a shorter prompt needs all facts again. */
 export async function collectFacts(ctx: Narration, news: string, before: string) {
@@ -181,16 +203,16 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
     await ctx.state.append("talk", { role: "assistant", text });
   }
 
-  async function seed(ctx: StandardNarratorCtx<G>, chosen: Opening) {
+  const seed = (ctx: StandardNarratorCtx<G>, chosen: Opening) => runNarration(ctx.signal, async () => {
     await ctx.state.append("talk", systemOf(ctx));
     const news = '[event] {"reason":"start"}';
     const { text, changes } = (await learn(ctx, news, ""))(false);
     await record(ctx, userMessage(news, text), chosen.text, changes);
     await ctx.show({ type: "text", text: chosen.text });
     return null;
-  }
+  });
 
-  async function tell(ctx: StandardNarratorCtx<G>, promptNews: string, hookNews = promptNews): Promise<null> {
+  const tell = (ctx: StandardNarratorCtx<G>, promptNews: string, hookNews = promptNews) => runNarration(ctx.signal, async () => {
     await ctx.emit("narration", "generating_story");
     const talk = await ctx.state.get("talk");
     const before = talk.at(-1)?.text ?? "";
@@ -206,10 +228,11 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
     if (compacted) await ctx.state.append("summary", compacted);
     await record(ctx, user, text, changes);
     return finishPassage(ctx, { before, news: hookNews, story: text });
-  }
+  });
   const promptPrefix = spec.promptPrefix ?? "[player]";
   const openCtx = (ctx: StandardNarratorCtx<G>) => ({ state: ctx.state, show: ctx.show, settings: ctx.settings as BaseSettings });
   return definePlugin({ id: spec.id, uses: standardNarratorUses, state: standardNarratorState, settings: spec.settings })
+    .provide(narration, narrationMethods(spec.id))
     .provide(main, {
       respond: ({ text }, ctx) => handleOpeningRespond(openCtx(ctx), () => tell(ctx, `${promptPrefix} ${text}`, `[player] ${text}`)),
       takeOver: async ({ data }, ctx) =>
