@@ -176,7 +176,19 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await geminiCard.getByRole("textbox", { name: "Name" }).fill("gemini");
   await selectRadixOption(page, geminiCard.getByRole("combobox", { name: "API type" }), "Google (Gemini)");
   await geminiCard.getByRole("textbox", { name: "API address" }).fill("https://gemini-proxy.example.test/v1beta");
-  await dialog.getByRole("textbox", { name: "Bookkeeping & rules (judge)" }).fill("gemini/gemini-2.5-flash");
+  const judge = dialog.getByRole("textbox", { name: "Bookkeeping & rules (judge)" });
+  const suggest = dialog.getByRole("textbox", { name: "Suggestions (suggest)" });
+  const copyJudge = dialog.getByRole("button", { name: "Copy judge model" });
+  assert.equal(await suggest.getAttribute("placeholder"), "Leave blank to use default");
+  assert.equal(await dialog.getByRole("textbox", { name: "Decision (decision)" }).getAttribute("placeholder"), "Optional · off when blank");
+  assert.equal(await copyJudge.count(), 0);
+  await judge.fill("main/quick");
+  assert.equal(await suggest.inputValue(), "");
+  await copyJudge.click();
+  assert.equal(await suggest.inputValue(), "main/quick");
+  await judge.fill("gemini/gemini-2.5-flash");
+  assert.equal(await copyJudge.count(), 0);
+  await dialog.getByRole("textbox", { name: "History summaries (compact)" }).fill("main/summary");
 
   const tasksSection = dialog.locator("section", { hasText: "Tasks" });
   const defaultTask = tasksSection.locator('[data-slot="surface-card"]').first();
@@ -215,6 +227,9 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   assert.deepEqual(savedModelsJson.providers.claude, { type: "anthropic" });
   assert.deepEqual(savedModelsJson.providers.gemini, { type: "google", url: "https://gemini-proxy.example.test/v1beta" });
   assert.equal(savedModelsJson.text.judge, "gemini/gemini-2.5-flash");
+  assert.equal(savedModelsJson.text.suggest, "main/quick");
+  assert.equal(savedModelsJson.text.compact, "main/summary");
+  assert.equal(savedModelsJson.text.narrate, undefined);
   assert.equal(savedModelsJson.text.combat, "claude/claude-sonnet-4-5");
   assert.equal(savedModelsJson.params?.default?.reasoningEffort, "low");
   assert.equal(savedModelsJson.params?.default?.temperature, 0.7);

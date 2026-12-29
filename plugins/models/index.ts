@@ -3,11 +3,11 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { APICallError, createGateway, experimental_decide, generateText, jsonSchema, streamText, tool, type Experimental_DecisionModel, type JSONSchema7, type LanguageModel } from "ai";
+import { APICallError, createGateway, experimental_decide, generateText, jsonSchema, StreamProviderError, streamText, tool, TypeValidationError, type Experimental_DecisionModel, type JSONSchema7, type LanguageModel } from "ai";
 import type { z } from "zod";
 import { definePlugin, fail, toFailure, type Json, type Plugin } from "#kernel";
 import { decision } from "#contracts/decision";
-import { model } from "#contracts/model";
+import { CONTEXT_LIMIT, model } from "#contracts/model";
 import {
   cleanParams, cleanWith, describeUpstreamError, effectiveProviderUrl, errorChain, findCovelError, formatUpstream,
   keyNeedles, readSource, resolveOrFail, resolveParams, resolveProviderSpec, temporary,
@@ -20,22 +20,43 @@ type TextOutput = z.output<typeof model.methods.text.output>;
 type DecisionOutput = z.output<typeof decision.methods.decide.output>;
 
 const IDLE_TIMEOUT = 90_000, MAX_STREAM_TIMEOUT = 30 * 60_000, TIMEOUT = 180_000, TEST_TIMEOUT = 60_000, MAX_REASONING_CHARS = 16_384;
+const SUGGEST_TIMEOUT = 8_000;
 const CONCISE_PURPOSES = new Set(["judge", "suggest"]);
 
-function createIdleAbort(idleMs: number, maxMs: number, external: readonly AbortSignal[]) {
+// Validation errors can quote player text after the diagnostic.
+function contextLimit(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const text = value.trimStart().replace(/[_-]/g, " ").replace(/^(?:your|the|this) /i, "");
+  return /^(?:context (?:length|window|size) exceeded|(?:model's )?maximum context length|prompt (?:is )?too long|input token count[\d (),]*exceeds)\b/i.test(text)
+    || /^(?:(?:request|input|prompt)(?: \([\d,]+ tokens?\))? )?exceeds? (?:the )?(?:available )?context (?:size|window|length)\b/i.test(text);
+}
+function contextRejected(error: unknown): boolean {
+  let body: unknown = error;
+  if (TypeValidationError.isInstance(error)) body = (error.value as { error?: unknown } | null)?.error;
+  else if (StreamProviderError.isInstance(error) || APICallError.isInstance(error)) {
+    if (error.statusCode === 413) return true;
+    if (error.statusCode !== undefined && ![200, 400, 422].includes(error.statusCode)) return false;
+    if ("responseBody" in error && error.responseBody) {
+      try { body = JSON.parse(error.responseBody); }
+      catch { return contextLimit(error.responseBody); }
+    }
+  } else return false;
+  return [body, (body as { error?: unknown } | null)?.error].some((item) => {
+    if (!item || typeof item !== "object") return contextLimit(item);
+    const { type, code, message, detail } = item as Record<string, unknown>;
+    return [type, code, message, detail].some(contextLimit);
+  });
+}
+
+function createIdleAbort(idleMs: number, maxMs: number, external: AbortSignal[]) {
   const ac = new AbortController();
-  const onExt = (e: Event) => ac.abort((e.target as AbortSignal).reason);
-  for (const s of external) {
-    if (s.aborted) { ac.abort(s.reason); return { signal: ac.signal, touch: () => {}, clear: () => {} }; }
-    s.addEventListener("abort", onExt, { once: true });
-  }
   const fire = () => ac.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
-  let idle = setTimeout(fire, idleMs); idle.unref?.();
-  const max = setTimeout(fire, Math.max(idleMs, maxMs)); max.unref?.();
+  const idle = setTimeout(fire, idleMs).unref();
+  const max = setTimeout(fire, maxMs).unref();
   return {
-    signal: ac.signal,
-    touch: () => { clearTimeout(idle); idle = setTimeout(fire, idleMs); idle.unref?.(); },
-    clear: () => { clearTimeout(idle); clearTimeout(max); for (const s of external) s.removeEventListener("abort", onExt); },
+    signal: AbortSignal.any([ac.signal, ...external]),
+    touch: () => idle.refresh(),
+    clear: () => { clearTimeout(idle); clearTimeout(max); },
   };
 }
 
@@ -55,33 +76,25 @@ function scrubJson(value: Json, clean: (text: string) => string): Json {
   }));
 }
 
-type ProviderInit = { name: string; baseURL: string; apiKey?: string; fetch?: typeof fetch };
-type NativeProviderType = Exclude<ProviderType, "openai-compatible">;
 type TargetInit = { type?: ProviderType; name: string; model: string; url?: string; apiKey?: string; fetch?: typeof fetch };
-type NativeProvider = { text: (m: string) => LanguageModel; decision: (m: string) => Experimental_DecisionModel };
+type NativeProvider = { (model: string): LanguageModel; decisionModel(model: string): Experimental_DecisionModel };
 /** Explicit baseURL and apiKey prevent SDK fallbacks to ambient host environment variables or OIDC tokens. */
-function makeNative(type: NativeProviderType, { name, baseURL, apiKey, fetch }: ProviderInit): NativeProvider {
-  if (type === "openai") { const p = createOpenAI({ name, baseURL, apiKey: apiKey ?? "", fetch }); return { text: (m) => p(m), decision: (m) => p.decisionModel(m) }; }
-  if (type === "anthropic") { const p = createAnthropic({ name, baseURL, apiKey: apiKey ?? "", fetch }); return { text: (m) => p(m), decision: (m) => p.decisionModel(m) }; }
-  if (type === "google") { const p = createGoogleGenerativeAI({ name, baseURL, apiKey: apiKey ?? "", fetch }); return { text: (m) => p(m), decision: (m) => p.decisionModel(m) }; }
-  const p = createGateway({ baseURL, apiKey: apiKey || (() => ""), fetch });
-  return { text: (m) => p(m), decision: (m) => p.decisionModel(m) };
-}
-
-function initProvider(o: TargetInit): { type: ProviderType; init: ProviderInit } {
-  const type = o.type ?? "openai-compatible", baseURL = effectiveProviderUrl({ type, url: o.url });
-  if (!baseURL) throw fail("invalid_input", `The provider "${o.name}" requires a url`);
-  return { type, init: { name: o.name, baseURL, apiKey: o.apiKey, fetch: o.fetch } };
+function nativeProvider({ type, name, url, apiKey, fetch }: TargetInit): NativeProvider {
+  if (!type || type === "openai-compatible") throw fail("not_allowed", 'Provider type "openai-compatible" does not support decision models');
+  const baseURL = effectiveProviderUrl({ type, url });
+  if (!baseURL) throw fail("invalid_input", `The provider "${name}" requires a url`);
+  const init = { name, baseURL, apiKey: apiKey ?? "", fetch };
+  if (type === "openai") return createOpenAI(init);
+  if (type === "anthropic") return createAnthropic(init);
+  if (type === "google") return createGoogleGenerativeAI(init);
+  return createGateway({ baseURL, apiKey: apiKey || (() => ""), fetch });
 }
 function createModel(o: TargetInit): LanguageModel {
-  const { type, init } = initProvider(o);
-  return type === "openai-compatible" ? createOpenAICompatible({ ...init, includeUsage: true })(o.model) : makeNative(type, init).text(o.model);
+  if (o.type && o.type !== "openai-compatible") return nativeProvider(o)(o.model);
+  if (!o.url) throw fail("invalid_input", `The provider "${o.name}" requires a url`);
+  return createOpenAICompatible({ name: o.name, baseURL: o.url, apiKey: o.apiKey, fetch: o.fetch, includeUsage: true })(o.model);
 }
-function createDecisionModel(o: TargetInit): Experimental_DecisionModel {
-  if ((o.type ?? "openai-compatible") === "openai-compatible") throw fail("not_allowed", 'Provider type "openai-compatible" does not support decision models');
-  const { type, init } = initProvider(o);
-  return makeNative(type as NativeProviderType, init).decision(o.model);
-}
+const createDecisionModel = (o: TargetInit): Experimental_DecisionModel => nativeProvider(o).decisionModel(o.model);
 
 function resolveTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch) {
   const { name, providerName, modelId, type, baseURL, apiKey } = resolveProviderSpec(config, keys, purpose, true);
@@ -114,20 +127,24 @@ export function models(
   source: ModelsSource,
   options: { fetch?: typeof fetch; timeout?: number; fallback?: Plugin; onReasoning?: (text: string) => void } = {},
 ) {
-  const demo = options.fallback?.provides.get(model.name)?.methods.text;
+  const fallback = options.fallback?.provides.get(model.name)?.methods;
   const demoDecide = options.fallback?.provides.get(decision.name)?.methods.decide;
   const noAutoReasoning = new Set<string>();
   if (typeof source !== "function") for (const purpose of Object.keys(source.text)) resolveTarget(source, {}, purpose, options.fetch);
 
   return definePlugin({ id: "official.models", scope: "host" })
     .provide(model, {
+      async supportsParallelText(_, ctx) {
+        return !fallback?.text || await fallback.supportsParallelText?.(null, ctx) === true;
+      },
       async text(input, ctx) {
         const { config, keys = {}, fetch: sourceFetch, scrub, scrubTerms, signal: sourceSignal } = readSource(source);
-        if (!config) { if (!demo) throw fail("unavailable", "No model is configured"); return (await demo(input, ctx)) as TextOutput; }
+        if (!config) { if (!fallback?.text) throw fail("unavailable", "No model is configured"); return (await fallback.text(input, ctx)) as TextOutput; }
         const { purpose, messages, tools, toolChoice, preview } = input;
         const { name, apiKey, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch);
         const { reasoningEffort, ...callParams } = params, names = new Map(tools.map((t) => [encode(t.name), t.name]));
-        const idleAbort = createIdleAbort(options.timeout ?? IDLE_TIMEOUT, MAX_STREAM_TIMEOUT, [ctx.signal, ...(sourceSignal ? [sourceSignal] : [])]);
+        const maxMs = purpose === "suggest" ? SUGGEST_TIMEOUT : MAX_STREAM_TIMEOUT;
+        const idleAbort = createIdleAbort(options.timeout ?? IDLE_TIMEOUT, maxMs, [ctx.signal, ...(sourceSignal ? [sourceSignal] : [])]);
         const abortSignal = idleAbort.signal;
         const clean = cleanWith(scrub, apiKey);
         const allNeedles = [...new Set([...keyNeedles(apiKey), ...(scrubTerms ?? []).filter(Boolean)])].sort((a, b) => b.length - a.length);
@@ -174,6 +191,7 @@ export function models(
             if (part.type === "text-delta") await textOut?.push(part.text);
             else if (part.type === "reasoning-delta" && !reasoningFull && part.text) await thinkOut.push(part.text);
           }
+          abortSignal.throwIfAborted();
           await textOut?.end(); await thinkOut.end();
           if (failure) throw failure;
           const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
@@ -198,6 +216,7 @@ export function models(
           }
           return await attempt();
         } catch (error) {
+          if (!output && !abortSignal.aborted && errorChain(error).some(contextRejected)) throw fail("unavailable", CONTEXT_LIMIT);
           const code = findCovelError(error)?.code ?? toFailure(error).code;
           throw fail(code === "not_allowed" ? "not_allowed" : "unavailable", formatUpstream(name, error, abortSignal, clean), { retryable: !output && !abortSignal.aborted && temporary(error) });
         } finally { idleAbort.clear(); }
