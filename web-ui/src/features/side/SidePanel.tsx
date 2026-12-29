@@ -63,25 +63,35 @@ type GraphState = {
   data: RelationsGraphData | null;
 };
 
-function SessionUsageCard({ encodedId, seen, onOpenDeveloper }: { encodedId: string; seen: number; onOpenDeveloper: () => void }) {
+function isDeveloperModeEnabled(): boolean {
+  try { return localStorage.getItem("developerMode") === "1"; } catch { return false; }
+}
+
+function SessionUsageCard({ encodedId, seen, onOpenSettings }: { encodedId: string; seen: number; onOpenSettings: (tab: string) => void }) {
   const { t } = useApp();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<DebugReportView | null>(null);
   const [error, setError] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  const [devEnabled, setDevEnabled] = useState(isDeveloperModeEnabled);
 
   useEffect(() => {
-    setReport(null);
-    setError(false);
-  }, [encodedId]);
+    const sync = () => setDevEnabled(isDeveloperModeEnabled());
+    window.addEventListener("covel:dev-mode", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("covel:dev-mode", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     const ac = new AbortController();
     setLoading(true);
     setError(false);
-    void fetch(`/debug?game=${encodedId}`, { signal: ac.signal })
+    void fetch(`/debug?game=${encodedId}&summary=1`, { signal: ac.signal })
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
         return (await res.json()) as DebugReportView;
@@ -100,6 +110,16 @@ function SessionUsageCard({ encodedId, seen, onOpenDeveloper }: { encodedId: str
 
   const fmtCost = (cost?: number) => (cost === undefined ? t("debug_unpriced") : `$${cost < 0.01 ? cost.toFixed(5) : cost.toFixed(4)}`);
   const totals = report?.totals;
+  const okCalls = totals ? Math.max(0, totals.calls - totals.failed) : 0;
+  const reportedCalls = totals?.reportedCalls ?? okCalls;
+  const pricedCalls = totals?.pricedCalls ?? 0;
+  const costLabel = !totals
+    ? ""
+    : totals.cost === undefined
+      ? t("debug_unpriced")
+      : pricedCalls < okCalls
+        ? `~${fmtCost(totals.cost)} (${pricedCalls}/${okCalls})`
+        : fmtCost(totals.cost);
 
   return (
     <section
@@ -122,23 +142,27 @@ function SessionUsageCard({ encodedId, seen, onOpenDeveloper }: { encodedId: str
             <p>{t("debug_empty")}</p>
           ) : (
             <div className="covel-tabular space-y-1">
-              <div className="flex items-center justify-between gap-2 text-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-foreground">
                 <span>{t("debug_calls_count", { count: totals.calls })}</span>
-                <span className="font-mono">{fmtCost(totals.cost)}</span>
+                <span className="font-mono">{costLabel}</span>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span>{`${t("debug_input", { count: totals.input })} / ${t("debug_output", { count: totals.output })}`}</span>
-                <span>{`${t("debug_cache")} ${totals.cacheShare}%`}</span>
-              </div>
+              {reportedCalls > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {`${t("debug_input", { count: totals.input })} / ${t("debug_output", { count: totals.output })}${reportedCalls < okCalls ? ` (${reportedCalls}/${okCalls})` : ""}`}
+                  </span>
+                  {totals.input > 0 ? <span>{`${t("debug_cache")} ${totals.cacheShare}%`}</span> : null}
+                </div>
+              ) : null}
             </div>
           )}
-          <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
             <Button type="button" variant="ghost" size="xs" disabled={loading} onClick={() => setReloadTick((n) => n + 1)}>
               <RefreshCw className={cn(loading && "animate-spin")} aria-hidden="true" />
               {t("debug_refresh")}
             </Button>
-            <Button type="button" variant="secondary" size="xs" onClick={onOpenDeveloper}>
-              {t("developer")}
+            <Button type="button" variant="secondary" size="xs" onClick={() => onOpenSettings(devEnabled ? "developer" : "general")}>
+              {t(devEnabled ? "developer" : "developer_mode")}
             </Button>
           </div>
         </CollapsibleContent>
@@ -177,6 +201,7 @@ export function SidePanel({
   const [graphState, setGraphState] = useState<GraphState>({ key: "", status: "idle", data: null });
   const [graphRetry, setGraphRetry] = useState(0);
 
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => window.matchMedia("(min-width: 64rem)").matches);
   const [userWidth, setUserWidth] = useState<number | null>(readStoredPanelWidth);
   const [measuredWidth, setMeasuredWidth] = useState<number>(() => readStoredPanelWidth() ?? DEFAULT_PANEL_WIDTH);
   const [dragging, setDragging] = useState(false);
@@ -327,8 +352,10 @@ export function SidePanel({
   /* Keep bounds, floating panel & mobile Sheet synchronized across viewport resizes. */
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 64rem)");
+    setIsDesktop(mq.matches);
     if (!mq.matches) setPoppedTab(null);
     const onMqChange = (e: MediaQueryListEvent) => {
+      setIsDesktop(e.matches);
       if (e.matches) {
         onMobileOpenChange(false);
       } else {
@@ -398,7 +425,7 @@ export function SidePanel({
             {world.summary ? <p className="break-words text-xs leading-relaxed text-muted-foreground">{world.summary}</p> : null}
           </section>
           {info?.canDebug && !info.publicMode && !studioKind ? (
-            <SessionUsageCard encodedId={encodedId} seen={seen} onOpenDeveloper={() => openSettings("developer")} />
+            <SessionUsageCard encodedId={encodedId} seen={seen} onOpenSettings={openSettings} />
           ) : null}
         </div>
       );
@@ -516,7 +543,7 @@ export function SidePanel({
 
   return (
     <>
-      {desktopOpen && hasSideContent ? (
+      {isDesktop && desktopOpen && hasSideContent ? (
         <aside
           ref={asideRef}
           aria-label={t("panel")}

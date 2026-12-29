@@ -33,7 +33,7 @@ export const model = defineContract("model@1", {
         text: z.string(),
         reasoning: z.string().optional(),
         toolCalls: z.array(z.object({ name: z.string(), input: json })),
-        usage: z.object({ input: z.number(), cached: z.number(), output: z.number() }),
+        usage: z.object({ input: z.number(), cached: z.number(), output: z.number(), reported: z.boolean().optional() }),
       }),
       // Costs money, so a view may not call it.
       effect: "write",

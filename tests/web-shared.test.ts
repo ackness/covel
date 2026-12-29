@@ -593,4 +593,53 @@ test("streamEventFeed resets silent-stall watchdog on SSE keepalives, disconnect
     { stallTimeoutMs: 500, fetch: silentFetch },
   );
   assert.equal(abortedDisconnected, 0);
+
+  // 4. Hanging non-200 error body stalls into onDisconnect (never hangs) and caller abort stays silent (no onHttpError).
+  const hanging503 = (async () =>
+    new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode('{"error":')); } }), { status: 503 })) as typeof fetch;
+  let errStallDisconnects = 0, errStallHttp = 0;
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onDisconnect: () => { errStallDisconnects += 1; }, onHttpError: () => { errStallHttp += 1; } },
+    new AbortController().signal,
+    { stallTimeoutMs: 40, fetch: hanging503 },
+  );
+  assert.deepEqual([errStallDisconnects, errStallHttp], [1, 0]);
+
+  let errAbortDisconnects = 0, errAbortHttp = 0;
+  const errAc = new AbortController();
+  setTimeout(() => errAc.abort(), 15);
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onDisconnect: () => { errAbortDisconnects += 1; }, onHttpError: () => { errAbortHttp += 1; } },
+    errAc.signal,
+    { stallTimeoutMs: 500, fetch: hanging503 },
+  );
+  assert.deepEqual([errAbortDisconnects, errAbortHttp], [0, 0]);
+
+  // 5. Normal non-200 JSON error still reports onHttpError cleanly.
+  const json503 = (async () =>
+    new Response(JSON.stringify({ error: { code: "unavailable", message: "Busy", retryable: true } }), { status: 503 })) as typeof fetch;
+  const httpErrors: unknown[] = [];
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onHttpError: (e) => httpErrors.push(e) },
+    new AbortController().signal,
+    { stallTimeoutMs: 500, fetch: json503 },
+  );
+  assert.deepEqual(httpErrors, [{ status: 503, failure: { code: "unavailable", message: "Busy", retryable: true } }]);
+
+  // 6. Late response arriving after stall timeout cancels body and disconnects instead of hanging.
+  let lateDisc = 0, lateCancelled = false;
+  const lateFetch = (async () => {
+    await new Promise((r) => setTimeout(r, 60));
+    return new Response(new ReadableStream({ start() {}, cancel() { lateCancelled = true; } }), { status: 200 });
+  }) as typeof fetch;
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onDisconnect: () => { lateDisc += 1; } },
+    new AbortController().signal,
+    { stallTimeoutMs: 25, fetch: lateFetch },
+  );
+  assert.deepEqual([lateDisc, lateCancelled], [1, true]);
 });

@@ -147,7 +147,7 @@ export type DebugCallView = {
 };
 export type DebugReportView = {
   calls: DebugCallView[]; games: string[]; retention: DebugRetentionView; file: boolean;
-  totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number };
+  totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; reportedCalls?: number; pricedCalls?: number; cost?: number };
 };
 
 export type ThemeSettingTarget = { cssVar: string; attr?: undefined } | { attr: string; cssVar?: undefined };

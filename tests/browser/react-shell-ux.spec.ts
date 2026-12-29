@@ -71,6 +71,17 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   assert.equal(await wizard.getByLabel("Default model").inputValue(), "openai/gpt-4o-mini");
   await wizard.getByLabel("API address").fill(mock.baseUrl);
   await wizard.getByLabel("API key").fill("sk-mock-key");
+  // Discovered OpenRouter model with same-name provider prefix ("openrouter/auto") must keep its upstream prefix on test.
+  await page.route("**/models/discover", (route) =>
+    route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ ok: true, models: ["openrouter/auto", "openai/gpt-4o-mini"] }) }),
+  );
+  await wizard.getByRole("button", { name: "Fetch models" }).click();
+  await wizard.getByRole("button", { name: "openrouter/auto", exact: true }).click();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.getByText("Connected").waitFor({ state: "visible" });
+  assert.equal(testPayloads.at(-1)?.["model"], "openrouter/auto", "discovered same-prefix model must retain upstream provider prefix");
+  await wizard.getByRole("button", { name: "openai/gpt-4o-mini", exact: true }).click();
+  await page.unroute("**/models/discover");
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.getByText("Connected").waitFor({ state: "visible" });
   assert.equal(testPayloads.at(-1)?.["model"], "openai/gpt-4o-mini", "OpenRouter test must keep upstream slash model");
@@ -125,9 +136,9 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await page.goto(`${server.url}/#/${encodeURIComponent(created.id)}`);
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
 
-  // World tab shows optional collapsed-by-default Usage & cache disclosure; only fetches /debug when expanded.
+  // World tab shows optional collapsed-by-default Usage & cache disclosure; only fetches lightweight /debug?game=...&summary=1 when expanded.
   let debugGets = 0;
-  const onDebugReq = (req: { url(): string }) => { if (req.url().includes("/debug?game=")) debugGets += 1; };
+  const onDebugReq = (req: { url(): string }) => { if (req.url().includes("/debug?game=") && req.url().includes("summary=1")) debugGets += 1; };
   page.on("request", onDebugReq);
   const side = page.locator('[data-slot="side-panel"]');
   await side.getByRole("tab", { name: "World" }).click();

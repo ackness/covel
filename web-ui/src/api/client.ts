@@ -5,7 +5,7 @@ import type {
   InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
   Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, UpdateStatusView, ViewBlock, WorldEditorState,
 } from "../../../web/messages.ts";
-import { STREAM_STALL_MS, streamEventFeed, type StreamError } from "../../../web/shared/sse.ts";
+import { streamEventFeed, type StreamError } from "../../../web/shared/sse.ts";
 import {
   applyAppearanceToElement, applyThemeSettingsToElement, enforceSafeModeOnDocument, isSafeMode,
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, pluginSchemasOf,
@@ -85,7 +85,7 @@ export async function postApi<T>(path: string, body: Json | File, signal?: Abort
   }
 }
 
-export { STREAM_STALL_MS, type StreamError };
+export { type StreamError };
 
 /**
  * Connects to `POST /games/:id/events` SSE stream cleanly and yields parsed ScreenEvents.
@@ -101,9 +101,8 @@ export function streamGameEvents(
   },
   signal: AbortSignal,
   apiPrefix = "/games",
-  stallTimeoutMs = STREAM_STALL_MS,
 ): Promise<void> {
-  return streamEventFeed(withLanguage(`${apiPrefix}/${encodedGameId}/events`, language), handlers, signal, { stallTimeoutMs });
+  return streamEventFeed(withLanguage(`${apiPrefix}/${encodedGameId}/events`, language), handlers, signal);
 }
 
 /* Browser-persisted plugin defaults & public model session flag helpers. */

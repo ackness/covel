@@ -199,7 +199,10 @@ export function models(
           return {
             model: name, text: clean(text), ...(reasoning.trim() ? { reasoning } : {}),
             toolCalls: toolCalls.map((call) => ({ name: names.get(call.toolName) ?? call.toolName, input: apiKey || scrub ? scrubJson(call.input as Json, clean) : (call.input as Json) })),
-            usage: { input: usage.inputTokens ?? 0, cached: usage.inputTokenDetails.cacheReadTokens ?? 0, output: usage.outputTokens ?? 0 },
+            usage: {
+              input: usage.inputTokens ?? 0, cached: usage.inputTokenDetails.cacheReadTokens ?? 0, output: usage.outputTokens ?? 0,
+              ...(usage.inputTokens == null && usage.outputTokens == null ? { reported: false } : {}),
+            },
           };
         };
         try {
@@ -234,7 +237,13 @@ export function models(
             model: decisionModel, state: input.state, questions: input.questions, maxRetries: 0, abortSignal,
             ...(maxOutputTokens !== undefined && { maxOutputTokens }), ...(reasoningEffort && reasoningEffort !== "provider-default" && { reasoning: reasoningEffort }),
           });
-          return { model: name, answers: res.answers as DecisionOutput["answers"], usage: { input: res.usage.inputTokens ?? 0, cached: 0, output: res.usage.outputTokens ?? 0 } };
+          return {
+            model: name, answers: res.answers as DecisionOutput["answers"],
+            usage: {
+              input: res.usage.inputTokens ?? 0, cached: 0, output: res.usage.outputTokens ?? 0,
+              ...(res.usage.inputTokens == null && res.usage.outputTokens == null ? { reported: false } : {}),
+            },
+          };
         } catch (error) {
           const code = findCovelError(error)?.code ?? toFailure(error).code;
           throw fail(code === "not_allowed" || code === "invalid_input" ? code : "unavailable", formatUpstream(name, error, abortSignal, clean), { retryable: !abortSignal.aborted && temporary(error) });

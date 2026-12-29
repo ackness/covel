@@ -18,10 +18,10 @@ const PRESETS = PROVIDER_PRESETS.filter((p) => p.onboarding);
 
 type StepId = "lang" | "model" | "theme";
 
-function resolveOnboardingModel(providerName: string, rawModel: string): { model: string; fullRef: string } {
+function resolveOnboardingModel(providerName: string, rawModel: string, discoveredModels: readonly string[] = []): { model: string; fullRef: string } {
   const trimmed = rawModel.trim();
   const prefix = `${providerName}/`;
-  const model = trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
+  const model = !discoveredModels.includes(trimmed) && trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
   return { model, fullRef: model ? `${prefix}${model}` : "" };
 }
 
@@ -40,7 +40,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
   const testReqRef = useRef(0);
   const discoverReqRef = useRef(0);
   const draftKey = JSON.stringify([draft.name, draft.type, draft.url.trim(), draft.apiKey, draft.model.trim()]);
-  const resolved = resolveOnboardingModel(draft.name, draft.model);
+  const resolved = resolveOnboardingModel(draft.name, draft.model, discovered.models);
   const canDiscover = Boolean(draft.name.trim() && draft.type !== "vercel" && (draft.type !== "openai-compatible" || draft.url.trim()));
 
   useEffect(() => {
@@ -132,6 +132,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
     if (!resolved.fullRef || busy !== "idle") return;
     const reqId = ++testReqRef.current;
     discoverReqRef.current += 1;
+    setDiscovered((d) => (d.status === "loading" ? { status: "idle", models: [] } : d));
     const reqKey = draftKey;
     setBusy("save");
     setStatus(null);

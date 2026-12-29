@@ -214,6 +214,16 @@ test("in-memory debug store leaves undo/restart unaffected and web /debug enforc
   assert.ok(Math.abs((webRep.totals.cost ?? 0) - 0.003075) < 1e-9);
   assert.equal(JSON.stringify(webRep).includes(fakeKey) || JSON.stringify(webRep).includes(dir), false);
 
+  // Unreported usage is tracked separately from real zeros, excluded from pricing, and ?summary=1 omits per-call payloads.
+  prog.debug.record({
+    time: new Date().toISOString(), game: "g-priced", step: 2, id: 2, parent: null, plugin: "official.models", name: "model@1/text",
+    input: { purpose: "narrate", messages: [{ role: "user", text: "second" }] },
+    result: { ok: true, value: { model: "main/story", text: "ok", toolCalls: [], usage: { input: 0, cached: 0, output: 0, reported: false } } }, ms: 50,
+  });
+  const sumRep = (await priv.get("/debug?game=g-priced&summary=1", auth)).body;
+  assert.deepEqual([sumRep.calls.length, sumRep.totals.calls, sumRep.totals.reportedCalls, sumRep.totals.pricedCalls], [0, 2, 1, 1]);
+  assert.ok(Math.abs((sumRep.totals.cost ?? 0) - 0.003075) < 1e-9);
+
   assert.equal((await priv.post("/debug/retention", { days: 0, maxRecords: 50 }, auth)).status, 400);
   assert.deepEqual((await priv.post("/debug/retention", { days: 30, maxRecords: 200 }, auth)).body.retention, { days: 30, maxRecords: 200 });
   writeFileSync(modelsPath, "{not valid json");

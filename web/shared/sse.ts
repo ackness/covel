@@ -8,7 +8,7 @@ export const STREAM_STALL_MS = 45_000;
 
 /**
  * Connects to a POST fetch SSE endpoint, parsing `data:` frames while enforcing a silent-stall
- * watchdog that resets on every incoming chunk (including `:\n\n` keepalive heartbeats).
+ * watchdog across connect, error-body reads, and every incoming stream chunk (including `:\n\n` heartbeats).
  */
 export async function streamEventFeed(
   url: string,
@@ -52,17 +52,50 @@ export async function streamEventFeed(
     if (!signal.aborted) handlers.onDisconnect?.();
     return;
   }
-  if (signal.aborted) {
+  if (streamSignal.aborted) {
     clearStall();
+    void response.body?.cancel().catch(() => {});
+    if (!signal.aborted) handlers.onDisconnect?.();
     return;
   }
   if (!response.ok || !response.body) {
-    clearStall();
     let failure: Failure = { code: "unavailable", message: `HTTP ${response.status}`, retryable: response.status >= 500 || response.status === 429 };
-    try {
-      const parsed = (await response.json()) as { error?: Failure };
-      if (parsed?.error?.code) failure = parsed.error;
-    } catch {}
+    if (response.body) {
+      const errReader = response.body.getReader();
+      const onErrAbort = () => { void errReader.cancel().catch(() => {}); };
+      streamSignal.addEventListener("abort", onErrAbort, { once: true });
+      const errDecoder = new TextDecoder();
+      let raw = "";
+      armStall();
+      try {
+        for (;;) {
+          const { value, done } = await errReader.read();
+          if (done || streamSignal.aborted) break;
+          if (value && value.byteLength > 0) {
+            raw += errDecoder.decode(value, { stream: true });
+            if (raw.length > 65_536) break;
+          }
+        }
+        raw += errDecoder.decode();
+        if (!streamSignal.aborted && raw) {
+          const parsed = JSON.parse(raw) as { error?: Failure };
+          if (parsed?.error?.code) failure = parsed.error;
+        }
+      } catch {
+        // Non-JSON body, aborted, or stalled while reading error body.
+      } finally {
+        clearStall();
+        streamSignal.removeEventListener("abort", onErrAbort);
+        void errReader.cancel().catch(() => {});
+      }
+    } else {
+      clearStall();
+    }
+    if (signal.aborted) return;
+    if (stallAc.signal.aborted) {
+      handlers.onDisconnect?.();
+      return;
+    }
     handlers.onHttpError?.({ status: response.status, failure });
     return;
   }
