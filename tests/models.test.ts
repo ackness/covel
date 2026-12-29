@@ -464,3 +464,23 @@ test("reasoning-delta streams only when preview=true, scrubs keys, caps at 16KB,
   assert.equal("reasoning_effort" in choiceBodies[2], false);
   assert.equal("reasoning_effort" in choiceBodies[3], false);
 });
+
+test("supportsParallelText checks live config before fallback capability", async () => {
+  const cfg = { providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" } }, text: { default: "one/m" } };
+  const serialFallback = definePlugin({ id: "test.serial-fallback", scope: "host" }).provide(model, {
+    text: async () => ({ model: "fallback", text: "", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } }),
+  });
+  const parallelFallback = definePlugin({ id: "test.parallel-fallback", scope: "host" }).provide(model, {
+    supportsParallelText: async () => true,
+    text: async () => ({ model: "fallback", text: "", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } }),
+  });
+  const check = (p: ReturnType<typeof models>) => p.provides.get("model@1")!.methods.supportsParallelText!(null, {});
+
+  let live: typeof cfg | undefined = cfg;
+  const withSerial = models(() => (live ? { config: live } : {}), { fallback: serialFallback });
+  assert.equal(await check(withSerial), true, "live config supports parallel text even with a non-parallel fallback");
+  live = undefined;
+  assert.equal(await check(withSerial), false, "unconfigured source with non-parallel fallback returns false");
+  assert.equal(await check(models(() => ({}))), false, "unconfigured source with no fallback returns false");
+  assert.equal(await check(models(() => ({}), { fallback: parallelFallback })), true, "unconfigured source delegates to parallel-capable fallback");
+});

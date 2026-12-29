@@ -36,7 +36,10 @@ export function diffFacts(
   const added: string[][] = [];
   for (const entries of groups) {
     const fresh = entries.filter(([id, text]) => told.get(id) !== text);
-    for (const [id] of entries) (told.delete(id), prev.delete(id));
+    for (const [id] of entries) {
+      told.delete(id);
+      prev.delete(id);
+    }
     for (const [id, text] of fresh) changes[id] = text;
     if (fresh.length > 0) added.push(fresh.map(([, text]) => text));
   }

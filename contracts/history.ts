@@ -83,9 +83,7 @@ export function projectTalkTurns(talk: readonly Message[], startTurn = 0): Histo
   return turns;
 }
 
-/** Tokenizes multilingual text (Unicode NFKC, Latin/Cyrillic words, CJK bigrams + optional single-char unigrams). */
-export function tokenizeMultilingual(raw: string, includeSingleCjk = false): string[] {
-  const norm = raw.normalize("NFKC").toLowerCase();
+function tokenizeNormalized(norm: string, includeSingleCjk = false): string[] {
   const tokens: string[] = [];
   for (const m of norm.matchAll(CJK_RUN)) {
     const run = m[0];
@@ -100,6 +98,10 @@ export function tokenizeMultilingual(raw: string, includeSingleCjk = false): str
   for (const m of nonCjk.matchAll(WORD_RUN)) tokens.push(m[0]);
   return tokens;
 }
+
+/** Tokenizes multilingual text (Unicode NFKC, Latin/Cyrillic words, CJK bigrams + optional single-char unigrams). */
+export const tokenizeMultilingual = (raw: string, includeSingleCjk = false): string[] =>
+  tokenizeNormalized(raw.normalize("NFKC").toLowerCase(), includeSingleCjk);
 
 function makeSnippet(text: string, queryNorm: string, terms: readonly string[]): string {
   const clean = text.replace(/\s+/g, " ").trim();
@@ -129,7 +131,7 @@ export function searchHistoryTurns(
     return { totalTurns: turns.length, episodes, totalHits: 0, nextCursor: null, hits: [] };
   }
   const qNorm = qRaw.normalize("NFKC").toLowerCase();
-  const qTerms = [...new Set(tokenizeMultilingual(qRaw))];
+  const qTerms = [...new Set(tokenizeNormalized(qNorm))];
   const qTermSet = new Set(qTerms);
   const hasSingleCjk = qTerms.some((t) => {
     CJK_RUN.lastIndex = 0;
@@ -145,7 +147,7 @@ export function searchHistoryTurns(
     const combined = turn.player ? `${turn.player}\n${turn.story}` : turn.story;
     const norm = combined.normalize("NFKC").toLowerCase();
     const exact = norm.includes(qNorm);
-    const toks = tokenizeMultilingual(combined, hasSingleCjk);
+    const toks = tokenizeNormalized(norm, hasSingleCjk);
     totalLen += toks.length;
     let tf: Map<string, number> | undefined;
     if (qTermSet.size > 0) {

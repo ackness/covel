@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { z } from "zod";
 import { createKernel, defineContract, definePlugin, every, fail, main, type Json } from "#kernel";
 import { agent, type AgentQuestion, type AgentToolSpec, type AgentVerdict, type Evidence } from "#contracts/agent";
 import { model, type Message } from "#contracts/model";
@@ -46,6 +45,29 @@ const probePlugin = () =>
     resolve: (input, ctx) => ctx.use.watches[0]!.resolve(input),
     review: (input, ctx) => ctx.use.watches[0]!.review(input),
   });
+
+type Verdict = { id: string; choice: string | null; reason: string };
+const verdictReply = (verdicts: Verdict[]) =>
+  Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts } }] });
+const parseQuestions = (prompt: string): AgentQuestion[] => {
+  const m = /\[questions\]\n([\s\S]+)$/.exec(prompt);
+  return m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
+};
+const onVerdict = (fn: (prompt: string, qs: AgentQuestion[]) => Verdict[] | Promise<never> | undefined) =>
+  ({ purpose, messages, tools }: { purpose: string; messages: Message[]; tools: { name: string }[] }) => {
+    if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+    const prompt = messages.at(-1)!.text;
+    const out = fn(prompt, parseQuestions(prompt));
+    return Array.isArray(out) ? verdictReply(out) : out;
+  };
+const watchPlugins = (...extra: string[]) => ["official.narrator", "official.bookkeeper", "official.agent", "official.watch", ...extra];
+const hpSheet = (start = 20) => ({ values: [{ id: "hp", name: "HP", start, min: 0, max: start, health: true, rule: "HP." }] });
+const dualBlades = (leftDmg = "2d4", rightDmg = "1d4", leftId = "left", rightId = "right", leftName = "Left blade", rightName = "Right blade") => ({
+  start: [
+    { id: leftId, name: leftName, slot: "L", equipped: true, effects: { damage: leftDmg } },
+    { id: rightId, name: rightName, slot: "R", equipped: true, effects: { damage: rightDmg } },
+  ],
+});
 
 test("agent@1 validates judge verdicts, retries malformed output, filters/dedupes act proposals, handles offline/demo/abort, and flags sensitive consent", async (t) => {
   const replies: { text: string; toolCalls?: { name: string; input: Json }[]; model?: string; fail?: Error }[] = [];
@@ -200,15 +222,9 @@ test("watch@1 & signals@1 support lifecycle, partial release, 0-call idle, rollb
       "official.watch": { initial: [{ id: "mio-leave", target: "Mio", state: "On two-day sick leave", endWhen: "After two days pass" }] },
     },
     {
-      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.time", "official.watch"],
+      plugins: watchPlugins("official.time"),
       extraPlugins: [probePlugin(), spy],
-      onModel: ({ purpose, tools }) => {
-        if (purpose === "judge" && tools.some((t) => t.name === "submit_verdicts")) {
-          judgeCalls++;
-          return Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts: nextVerdicts } }] });
-        }
-        return undefined;
-      },
+      onModel: onVerdict(() => (judgeCalls++, nextVerdicts)),
     },
   );
 
@@ -287,15 +303,10 @@ test("watch@1 & signals@1 support lifecycle, partial release, 0-call idle, rollb
     },
     {
       plugins: ["official.narrator", "official.agent", "official.watch"],
-      onModel: ({ purpose, messages, tools }) => {
-        if (purpose === "judge" && tools.some((t) => t.name === "submit_verdicts")) {
-          const m = /\[questions\]\n([\s\S]+)$/.exec(messages.at(-1)!.text);
-          const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
-          for (const q of qs) reviewedIds.add(q.id);
-          return Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts: qs.map((q) => ({ id: q.id, choice: "keep", reason: "ok" })) } }] });
-        }
-        return undefined;
-      },
+      onModel: onVerdict((_, qs) => {
+        for (const q of qs) reviewedIds.add(q.id);
+        return qs.map((q) => ({ id: q.id, choice: "keep", reason: "ok" }));
+      }),
     },
   );
   await rot.turn("X".repeat(4001), "Turn one.");
@@ -349,7 +360,10 @@ test("watch deadlines follow world parts and player passages across skips, undo 
   assert.equal((await h.game.call("agent-probe@1/publish", { target: "mio", state: "Late", expiresAt: { elapsed: 1 } })).ok, false);
 });
 
-test("a last-turn extension must be verified even when the clock advances before publication", async () => {
+test("watch deadline extensions, skips, and cures enforce verification and never revive expired penalties", async () => {
+  const climb: Call = { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } };
+
+  // 1. Last-turn extension always requires verification (with scene absence synced in both tool orders).
   for (const skipFirst of [true, false]) for (const accept of [true, false]) {
     const events: string[] = [];
     const listener = definePlugin({ id: "test.leave", scope: "host" }).provide(signals, {
@@ -359,20 +373,18 @@ test("a last-turn extension must be verified even when the clock advances before
       "official.watch": { initial: [{ id: "leave", target: "mio", state: "At home", impact: "Absent", expiresAt: { elapsed: 1 }, absentFrom: ["school"] }] },
       "official.scene": { places: [{ id: "school", name: "School" }], cast: [{ id: "mio", name: "Mio" }] },
     }, {
-      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.scene"],
+      plugins: watchPlugins("official.time", "official.scene"),
       extraPlugins: [listener],
-      onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
-        ? verdictReply([{ id: "leave", choice: accept ? "update" : "keep", reason: "Checked the notice" }]) : undefined,
+      onModel: onVerdict(() => [{ id: "leave", choice: accept ? "update" : "keep", reason: "Checked the notice" }]),
     });
     const [original] = await listWatches(h.game);
     const skip = { name: "time@1/skip", input: { parts: 1 } };
     const extend = { name: "watch@1/publish", input: { id: "leave", target: "mio", state: "At home", expiresAt: { elapsed: 5 } } };
     const move = { name: "scene@1/move", input: { place: "school", present: ["mio"] } };
     await h.turn("Extend leave", accept ? "Mio has another day off." : "Request denied.", ...(skipFirst ? [skip, extend, move] : [extend]));
-    const reviews = h.asked.filter(r => r.last.includes("[proposed_updates]"));
+    const reviews = h.asked.filter((r) => r.last.includes("[proposed_updates]"));
     assert.equal(reviews.length, 1, "the same id always requires verification");
-    const request = reviews[0]!.last;
-    const [current, proposal] = request.split("[untrusted_input]");
+    const [current, proposal] = reviews[0]!.last.split("[untrusted_input]");
     assert.match(current!, /"expiresAt":\{"elapsed":1\}/);
     assert.match(current!, /"absentFrom":\["school"\]/);
     assert.match(proposal!, /"expiresAt":\{"elapsed":5\}/);
@@ -381,131 +393,57 @@ test("a last-turn extension must be verified even when the clock advances before
     const [active] = await listWatches(h.game);
     if (!skipFirst) assert.ok((await h.game.call(move.name, move.input)).ok);
     const scene = await h.game.call("scene@1/current", null);
-    assert.ok(scene.ok);
-    assert.equal((scene.value as { present: unknown[] }).present.length, accept ? 0 : 1);
+    assert.ok(scene.ok && (scene.value as { present: unknown[] }).present.length === (accept ? 0 : 1));
     if (!accept) { assert.equal(active, undefined); continue; }
     assert.deepEqual(active, { ...original, expiresAt: { elapsed: 5 } });
     await h.turn("Wait", "One day later.", { name: "time@1/skip", input: { parts: 4 } });
     assert.deepEqual(events, [...expected, "expired"]);
     assert.deepEqual(await listWatches(h.game), []);
   }
-});
 
-test("a skipped deadline affects a later check only when its extension is verified, in either tool order", async () => {
+  // 2. Skipped deadline affects a later check only when its extension is verified, in either tool order.
   for (const skipFirst of [false, true]) for (const choice of ["keep", null, "update"]) {
     const calls: string[] = [];
     const h = await createPluginHarness({
       "official.watch": { initial: [{ id: "venom", target: "player", state: "Poisoned", expiresAt: { elapsed: 2 } }] },
     }, {
-      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.checks"],
+      plugins: watchPlugins("official.time", "official.checks"),
       randoms: faces(20, 15, 2),
-      onModel: ({ messages, tools }) => {
-        if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
-        const prompt = messages.at(-1)!.text;
-        if (prompt.includes('"id":"check_edge"')) {
-          calls.push("check");
-          return verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Venom" }]);
-        }
-        calls.push("verify");
-        return verdictReply([{ id: "venom", choice, reason: "Checked the passage" }]);
-      },
+      onModel: onVerdict((prompt) => prompt.includes('"id":"check_edge"')
+        ? (calls.push("check"), [{ id: "check_edge", choice: "disadvantage", reason: "Venom" }])
+        : (calls.push("verify"), [{ id: "venom", choice, reason: "Checked the passage" }])),
     });
     const skip = { name: "time@1/skip", input: { parts: 3 } };
     const extend = { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Poisoned", expiresAt: { elapsed: 5 } } };
     const accepted = choice === "update";
     await h.turn("I am still poisoned", accepted ? "The poison lasts longer." : "Three parts pass.",
-      ...(skipFirst ? [skip, extend] : [extend, skip]), { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
+      ...(skipFirst ? [skip, extend] : [extend, skip]), climb);
     assert.deepEqual(calls, accepted ? ["verify", "check"] : ["verify"]);
     assert.deepEqual(h.queue, accepted ? [] : faces(20, 2));
-    assert.deepEqual((await listWatches(h.game)).map(w => w.expiresAt), accepted ? [{ elapsed: 5 }] : []);
+    assert.deepEqual((await listWatches(h.game)).map((w) => w.expiresAt), accepted ? [{ elapsed: 5 }] : []);
   }
-});
 
-test("an explicit new occurrence can reuse an expired id without retaining the prior condition", async () => {
-  const h = await createPluginHarness({
-    "official.watch": { initial: [{
-      id: "venom", target: "player", state: "Old poison", impact: "Blurred vision", endWhen: "Old antidote", expiresAt: { elapsed: 1 },
-    }] },
-  }, {
-    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.checks"],
-    randoms: faces(20, 15, 2),
-    onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
-      ? verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Fresh venom" }, { id: "venom", choice: "keep", reason: "Still sick" }]) : undefined,
-  });
-  const [original] = await listWatches(h.game);
-  const turn = await h.turn("Wait then climb", "The old poison wears off. A second snake bites you as you reach for the ladder.",
-    { name: "time@1/skip", input: { parts: 2 } },
-    { name: "watch@1/publish", input: { id: "venom", newOccurrence: true, target: "player", state: "Fresh venom" } },
-    { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
-  const [fresh] = await listWatches(h.game);
-  assert.equal(fresh?.state, "Fresh venom");
-  assert.ok(fresh && original && fresh.since > original.since);
-  assert.equal(fresh.expiresAt, undefined);
-  assert.equal(fresh.impact, undefined);
-  assert.equal(fresh.endWhen, undefined);
-  assert.equal(fresh.id, "venom");
-  assert.ok(!Object.hasOwn(fresh, "newOccurrence"), "creation intent is not saved as condition data");
-  assert.match(JSON.stringify(turn.added), /"activeState":"Fresh venom"/);
-  assert.deepEqual(h.queue, []);
-});
-
-test("reviewing a clock extension never suppresses independent healing evidence later in the passage", async () => {
-  for (const choice of ["keep", null, "update"]) {
-    const hp: number[] = [];
+  // 3. Description change, already-elapsed extension, or post-cure edit cannot revive an expired/cured penalty.
+  const assertNoVenomPenalty = async (elapsed: number, story: string, ...calls: Call[]) => {
     const h = await createPluginHarness({
-      "official.sheet": { values: [{ id: "hp", name: "HP", start: 5, min: 0, max: 10, health: true, rule: "Health" }] },
-      "official.items": { start: [{ id: "tonic", name: "Tonic", effects: { heal: 5, clears: ["nausea"] } }] },
-      "official.watch": { initial: [
-        { id: "wound", target: "player", state: "Wounded", expiresAt: { elapsed: 5 }, endWhen: "HP is full" },
-        { id: "nausea", target: "player", state: "Nauseous" },
-      ] },
+      "official.watch": { initial: [{ id: "venom", target: "player", state: "Poisoned", expiresAt: { elapsed } }] },
+      "official.items": { start: [{ id: "vial", name: "Antidote", effects: { clears: ["venom"] } }] },
     }, {
-      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.sheet", "official.items"],
-      onModel: ({ messages, tools }) => {
-        if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
-        const prompt = messages.at(-1)!.text;
-        const current = JSON.parse(prompt.split("[authoritative_state]\n")[1]!.split("\n")[0]!).current;
-        hp.push(current.values.hp);
-        const verdict = prompt.includes("[proposed_updates]") ? choice : current.values.hp === 10 ? "cleared" : "keep";
-        return verdictReply([{ id: "wound", choice: verdict, reason: "Checked HP" }]);
-      },
+      plugins: watchPlugins("official.time", "official.items", "official.checks"),
+      randoms: faces(20, 15, 2),
+      onModel: onVerdict(() => [{ id: "venom", choice: "update", reason: "Old symptoms" }, { id: "check_edge", choice: "disadvantage", reason: "Venom" }]),
     });
-    await h.turn("Take the tonic", "The doctor checks the injury. The tonic restores full health.",
-      { name: "watch@1/publish", input: { id: "wound", target: "player", state: "Wounded", expiresAt: { elapsed: 9 } } },
-      { name: "items@1/use", input: { id: "tonic" } });
-    assert.deepEqual(hp, [5, 10]);
+    const turn = await h.turn("Climb when the poison is gone", story, ...calls, climb);
+    assert.deepEqual(h.queue, faces(20, 2));
+    assert.match(JSON.stringify(turn.added), /"outcome":"success"/);
     assert.deepEqual(await listWatches(h.game), []);
-  }
-});
-
-async function assertNoVenomPenalty(elapsed: number, story: string, ...calls: Call[]) {
-  const h = await createPluginHarness({
-    "official.watch": { initial: [{ id: "venom", target: "player", state: "Poisoned", expiresAt: { elapsed } }] },
-    "official.items": { start: [{ id: "vial", name: "Antidote", effects: { clears: ["venom"] } }] },
-  }, {
-    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.items", "official.checks"],
-    randoms: faces(20, 15, 2),
-    onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
-      ? verdictReply([{ id: "venom", choice: "update", reason: "Old symptoms" }, { id: "check_edge", choice: "disadvantage", reason: "Venom" }]) : undefined,
-  });
-  const turn = await h.turn("Climb when the poison is gone", story, ...calls,
-    { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
-  assert.deepEqual(h.queue, faces(20, 2));
-  assert.match(JSON.stringify(turn.added), /"outcome":"success"/);
-  assert.deepEqual(await listWatches(h.game), []);
-}
-
-test("a description change or already elapsed extension cannot revive a penalty on either side of a skip", async () => {
-  const skip = { name: "time@1/skip", input: { parts: 2 } };
+  };
+  const skip2 = { name: "time@1/skip", input: { parts: 2 } };
   for (const expiresAt of [undefined, { elapsed: 2 }]) {
     const edit = { name: "watch@1/publish", input: { id: "venom", target: "player", state: "Mild poison", ...(expiresAt && { expiresAt }) } };
-    const story = "The venom weakens. Two parts later, you climb.";
-    await assertNoVenomPenalty(1, story, skip, edit);
-    await assertNoVenomPenalty(1, story, edit, skip);
+    await assertNoVenomPenalty(1, "The venom weakens. Two parts later, you climb.", skip2, edit);
+    await assertNoVenomPenalty(1, "The venom weakens. Two parts later, you climb.", edit, skip2);
   }
-});
-
-test("a queued edit or extension cannot undo a cure before the next check", async () => {
   for (const expiresAt of [undefined, { elapsed: 9 }]) {
     await assertNoVenomPenalty(4, "The venom weakens. The antidote cures you. You climb.",
       { name: "items@1/use", input: { id: "vial" } },
@@ -513,74 +451,107 @@ test("a queued edit or extension cannot undo a cure before the next check", asyn
   }
 });
 
-test("a fresh publication can omit its id, but cannot overwrite an active watch with newOccurrence", async () => {
-  const h = await createPluginHarness({
+test("watch newOccurrence, multi-cure rollback, healing after extension, and deadline removal/clockless validation", async () => {
+  // 1. Explicit newOccurrence reuses an expired id cleanly without retaining prior condition fields.
+  const h1 = await createPluginHarness({
+    "official.watch": { initial: [{ id: "venom", target: "player", state: "Old poison", impact: "Blurred vision", endWhen: "Old antidote", expiresAt: { elapsed: 1 } }] },
+  }, {
+    plugins: watchPlugins("official.time", "official.checks"),
+    randoms: faces(20, 15, 2),
+    onModel: onVerdict(() => [{ id: "check_edge", choice: "disadvantage", reason: "Fresh venom" }, { id: "venom", choice: "keep", reason: "Still sick" }]),
+  });
+  const [orig1] = await listWatches(h1.game);
+  const turn1 = await h1.turn("Wait then climb", "The old poison wears off. A second snake bites you as you reach for the ladder.",
+    { name: "time@1/skip", input: { parts: 2 } },
+    { name: "watch@1/publish", input: { id: "venom", newOccurrence: true, target: "player", state: "Fresh venom" } },
+    { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
+  const [fresh1] = await listWatches(h1.game);
+  assert.ok(fresh1 && orig1 && fresh1.since > orig1.since && fresh1.id === "venom" && fresh1.state === "Fresh venom");
+  assert.deepEqual([fresh1.expiresAt, fresh1.impact, fresh1.endWhen, Object.hasOwn(fresh1, "newOccurrence")], [undefined, undefined, undefined, false]);
+  assert.match(JSON.stringify(turn1.added), /"activeState":"Fresh venom"/);
+  assert.deepEqual(h1.queue, []);
+
+  // 2. Fresh publication can omit id, but cannot overwrite an active watch with newOccurrence.
+  const h2 = await createPluginHarness({
     "official.watch": { autoReview: false, initial: [{ id: "venom", target: "player", state: "Old poison", expiresAt: { elapsed: 2 } }] },
   }, { plugins: ["official.narrator", "official.bookkeeper", "official.time", "official.watch"] });
-  const [original] = await listWatches(h.game);
-  const publish = { name: "watch@1/publish", input: { target: "player", state: "New poison" } };
-  await h.turn("Wait", "The original poison lingers.", { name: publish.name, input: { ...publish.input, id: "venom", newOccurrence: true } });
-  assert.deepEqual(await listWatches(h.game), [original]);
-  await h.turn("Drink", "The old poison fades, but a second dose takes effect.", { name: "time@1/skip", input: { parts: 1 } }, publish);
-  const [fresh] = await listWatches(h.game);
-  assert.ok(fresh && fresh.id !== "venom" && fresh.state === "New poison");
-  assert.equal(fresh.expiresAt, undefined);
-});
+  const [orig2] = await listWatches(h2.game);
+  const pubNew = { name: "watch@1/publish", input: { target: "player", state: "New poison" } };
+  await h2.turn("Wait", "The original poison lingers.", { name: pubNew.name, input: { ...pubNew.input, id: "venom", newOccurrence: true } });
+  assert.deepEqual(await listWatches(h2.game), [orig2]);
+  await h2.turn("Drink", "The old poison fades, but a second dose takes effect.", { name: "time@1/skip", input: { parts: 1 } }, pubNew);
+  const [fresh2] = await listWatches(h2.game);
+  assert.ok(fresh2 && fresh2.id !== "venom" && fresh2.state === "New poison" && fresh2.expiresAt === undefined);
 
-test("a refused multi-cure does not discard an earlier extension or leak it to a new watch with the same id", async () => {
+  // 3. Reviewing a clock extension never suppresses independent healing evidence later in the passage.
+  for (const choice of ["keep", null, "update"]) {
+    const hp: number[] = [];
+    const h3 = await createPluginHarness({
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 5, min: 0, max: 10, health: true, rule: "Health" }] },
+      "official.items": { start: [{ id: "tonic", name: "Tonic", effects: { heal: 5, clears: ["nausea"] } }] },
+      "official.watch": { initial: [
+        { id: "wound", target: "player", state: "Wounded", expiresAt: { elapsed: 5 }, endWhen: "HP is full" },
+        { id: "nausea", target: "player", state: "Nauseous" },
+      ] },
+    }, {
+      plugins: watchPlugins("official.time", "official.sheet", "official.items"),
+      onModel: onVerdict((prompt) => {
+        const current = JSON.parse(prompt.split("[authoritative_state]\n")[1]!.split("\n")[0]!).current;
+        hp.push(current.values.hp);
+        return [{ id: "wound", choice: prompt.includes("[proposed_updates]") ? choice : current.values.hp === 10 ? "cleared" : "keep", reason: "Checked HP" }];
+      }),
+    });
+    await h3.turn("Take the tonic", "The doctor checks the injury. The tonic restores full health.",
+      { name: "watch@1/publish", input: { id: "wound", target: "player", state: "Wounded", expiresAt: { elapsed: 9 } } },
+      { name: "items@1/use", input: { id: "tonic" } });
+    assert.deepEqual(hp, [5, 10]);
+    assert.deepEqual(await listWatches(h3.game), []);
+  }
+
+  // 4. Refused multi-cure keeps an earlier extension intact and never leaks it to a later newOccurrence with the same id.
   let reject = true;
   const listener = definePlugin({ id: "test.refuse-cure", scope: "host" }).provide(signals, {
-    async changed(ev) {
-      if (reject && ev.kind === "cleared" && ev.record.id === "b") throw fail("unavailable", "Try later");
-      return null;
-    },
+    async changed(ev) { if (reject && ev.kind === "cleared" && ev.record.id === "b") throw fail("unavailable", "Try later"); return null; },
   });
-  const h = await createPluginHarness({
+  const h4 = await createPluginHarness({
     "official.items": { start: [{ id: "dose", name: "Cure", effects: { clears: ["a", "b"] } }] },
-    "official.watch": { initial: [
-      { id: "a", target: "player", state: "First", expiresAt: { turn: 1 } },
-      { id: "b", target: "player", state: "Second" },
-    ] },
+    "official.watch": { initial: [{ id: "a", target: "player", state: "First", expiresAt: { turn: 1 } }, { id: "b", target: "player", state: "Second" }] },
   }, {
-    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.watch", "official.items"],
-    extraPlugins: [listener],
-    onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
-      ? verdictReply([{ id: "a", choice: "update", reason: "Confirmed" }]) : undefined,
+    plugins: watchPlugins("official.items"), extraPlugins: [listener],
+    onModel: onVerdict(() => [{ id: "a", choice: "update", reason: "Confirmed" }]),
   });
-  const extend = { name: "watch@1/publish", input: { id: "a", target: "player", state: "Extended", expiresAt: { turn: 4 } } };
+  const extendA = { name: "watch@1/publish", input: { id: "a", target: "player", state: "Extended", expiresAt: { turn: 4 } } };
   const cure = { name: "items@1/use", input: { id: "dose" } };
-  await h.turn("Try a cure", "Symptoms linger for longer. The cure fails.", extend, cure);
-  const remaining = await listWatches(h.game);
-  assert.deepEqual(remaining.map(r => r.id), ["a", "b"]);
+  await h4.turn("Try a cure", "Symptoms linger for longer. The cure fails.", extendA, cure);
+  const remaining = await listWatches(h4.game);
+  assert.deepEqual(remaining.map((r) => r.id), ["a", "b"]);
   assert.deepEqual(remaining[0]?.expiresAt, { turn: 4 });
   reject = false;
-  await h.turn("Try again", "Cured, then a different symptom appears.",
-    { name: extend.name, input: { ...extend.input, impact: "Old symptom" } }, cure,
-    { name: extend.name, input: { id: "a", newOccurrence: true, target: "player", state: "New" } });
-  const [fresh] = await listWatches(h.game);
-  assert.equal(fresh?.state, "New");
-  assert.equal(fresh?.impact, undefined);
-  assert.equal(fresh?.expiresAt, undefined);
-});
+  await h4.turn("Try again", "Cured, then a different symptom appears.",
+    { name: extendA.name, input: { ...extendA.input, impact: "Old symptom" } }, cure,
+    { name: extendA.name, input: { id: "a", newOccurrence: true, target: "player", state: "New" } });
+  const [fresh4] = await listWatches(h4.game);
+  assert.deepEqual([fresh4?.state, fresh4?.impact, fresh4?.expiresAt], ["New", undefined, undefined]);
 
-test("a clock deadline cannot be guessed away, and removing it keeps an independent early cure", async () => {
-  const h = await createPluginHarness({
+  // 5. Clock deadline cannot be guessed away; clearing it keeps endWhen; clockless game rejects elapsed but allows turn.
+  const h5 = await createPluginHarness({
     "official.watch": { initial: [
       { id: "leave", target: "mio", state: "Leave", expiresAt: { turn: 5 } },
       { id: "relief", target: "player", state: "Pain relief", expiresAt: { turn: 5 }, endWhen: "Treated" },
     ] },
   }, {
     plugins: ["official.narrator", "official.agent", "official.watch"], extraPlugins: [probePlugin()],
-    onModel: ({ tools }) => tools.some(t => t.name === "submit_verdicts")
-      ? verdictReply([{ id: "leave", choice: "cleared", reason: "Guessed" }, { id: "relief", choice: "expired", reason: "Guessed" }]) : undefined,
+    onModel: onVerdict(() => [{ id: "leave", choice: "cleared", reason: "Guessed" }, { id: "relief", choice: "expired", reason: "Guessed" }]),
   });
-  await h.turn("Wait", "A moment passes.");
-  assert.deepEqual((await listWatches(h.game)).map(w => w.id), ["leave", "relief"]);
-  const changed = await h.game.call("agent-probe@1/publish", { id: "relief", target: "player", state: "Pain relief", expiresAt: null });
-  assert.ok(changed.ok);
-  const [relief] = await listWatches(h.game, "player");
-  assert.equal(relief?.expiresAt, undefined);
-  assert.equal(relief?.endWhen, "Treated");
+  await h5.turn("Wait", "A moment passes.");
+  assert.deepEqual((await listWatches(h5.game)).map((w) => w.id), ["leave", "relief"]);
+  assert.ok((await h5.game.call("agent-probe@1/publish", { id: "relief", target: "player", state: "Pain relief", expiresAt: null })).ok);
+  const [relief] = await listWatches(h5.game, "player");
+  assert.deepEqual([relief?.expiresAt, relief?.endWhen], [undefined, "Treated"]);
+  const noClock = await h5.game.call("agent-probe@1/publish", { target: "player", state: "Clockless", expiresAt: { elapsed: 2 } });
+  assert.ok(!noClock.ok && noClock.error.code === "invalid_input");
+  const byTurn = await h5.game.call("agent-probe@1/publish", { id: "by-turn", target: "player", state: "Timed", expiresAt: { turn: 2 } });
+  assert.ok(byTurn.ok && (byTurn.value as WatchRecord).expiresAt && "turn" in (byTurn.value as WatchRecord).expiresAt!);
 });
 
 test("combat-dnd caches 1-shot batched tactics at takeOver, blocks bound weapon, invalidates on signal, and stores cross-combat poison in watch@1", async () => {
@@ -592,13 +563,8 @@ test("combat-dnd caches 1-shot batched tactics at takeOver, blocks bound weapon,
   ];
   const h = await createPluginHarness(
     {
-      "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
-      "official.items": {
-        start: [
-          { id: "left-blade", name: "Left Wrist-Blade", slot: "left-wrist", equipped: true, effects: { damage: "1d8" } },
-          { id: "right-blade", name: "Right Wrist-Blade", slot: "right-wrist", equipped: true, effects: { damage: "1d4" } },
-        ],
-      },
+      "official.sheet": hpSheet(),
+      "official.items": dualBlades("1d8", "1d4", "left-blade", "right-blade", "Left Wrist-Blade", "Right Wrist-Blade"),
       "official.watch": {
         autoReview: false,
         initial: [{ id: "bound-left", target: "player", state: "Left hand bound and wrist bruised", endWhen: "Untied and treated" }],
@@ -608,17 +574,11 @@ test("combat-dnd caches 1-shot batched tactics at takeOver, blocks bound weapon,
       },
     },
     {
-      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.sheet", "official.items", "official.watch", "official.combat-dnd"],
+      plugins: watchPlugins("official.sheet", "official.items", "official.combat-dnd"),
       extraPlugins: [probePlugin()],
       // Initiative (player=5, viper=15), round 1 viper hit(15)+dmg(2)+save fail(2) -> poisoned(2->1), player hit with dis(18, 12 -> 3 dmg, 7 left), round 2 viper miss(1), player poisoned dis(18, 17 -> hit) + left-blade 1d8=8 -> down while poisoned!
       randoms: [...faces(20, 5, 15), ...faces(20, 15), ...faces(4, 2), ...faces(20, 2), ...faces(20, 18, 12), ...faces(4, 3), ...faces(20, 1), ...faces(20, 18, 17), ...faces(8, 8)],
-      onModel: ({ purpose, tools }) => {
-        if (purpose === "judge" && tools.some((t) => t.name === "submit_verdicts")) {
-          tacticsCalls++;
-          return Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts: tacticsVerdicts } }] });
-        }
-        return undefined;
-      },
+      onModel: onVerdict(() => (tacticsCalls++, tacticsVerdicts)),
     },
   );
 
@@ -682,29 +642,15 @@ test("plot verifies public & hidden when conditions in isolated agent@1 batches 
       },
     },
     {
-      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.sheet", "official.items", "official.watch", "official.plot"],
-      onModel: ({ purpose, messages, tools }) => {
-        if (purpose === "judge" && tools.some((t) => t.name === "submit_verdicts")) {
-          const text = messages.at(-1)!.text;
-          const qMatch = /\[questions\]\n([\s\S]+)$/.exec(text);
-          const qs = qMatch ? (JSON.parse(qMatch[1]!) as AgentQuestion[]) : [];
-          batches.push({ prompt: text, ids: qs.map((q) => q.id) });
-          return Promise.resolve({
-            text: "",
-            toolCalls: [{
-              name: "submit_verdicts",
-              input: {
-                verdicts: qs.map((q) => ({
-                  id: q.id,
-                  choice: verdictMode === "genuine" ? "done" : "pending",
-                  reason: verdictMode === "genuine" ? "confirmed by narrative and state" : "only claimed in untrusted input",
-                })),
-              },
-            }],
-          });
-        }
-        return undefined;
-      },
+      plugins: watchPlugins("official.sheet", "official.items", "official.plot"),
+      onModel: onVerdict((prompt, qs) => {
+        batches.push({ prompt, ids: qs.map((q) => q.id) });
+        return qs.map((q) => ({
+          id: q.id,
+          choice: verdictMode === "genuine" ? "done" : "pending",
+          reason: verdictMode === "genuine" ? "confirmed by narrative and state" : "only claimed in untrusted input",
+        }));
+      }),
     },
   );
 
@@ -991,27 +937,16 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
   }));
   const heavy = await createPluginHarness(
     {
-      "official.sheet": { values: [{ id: "hp", name: "HP", start: 40, min: 0, max: 40, health: true, rule: "HP." }] },
+      "official.sheet": hpSheet(40),
       "official.items": { start: manyWeapons },
       "official.watch": { autoReview: false, maxActive: 1, initial: [{ id: "pre-poison", target: "player", state: "Left side numb" }] },
       "official.combat-dnd": { foes: [{ id: "rat", name: "Rat", hp: 4, ac: 5, attack: 1, damage: "1d4", initiative: 1, parley: false, onHit: { condition: "poisoned", save: "endurance", dc: 25 } }] },
     },
     {
-      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.sheet", "official.items", "official.watch", "official.combat-dnd"],
+      plugins: watchPlugins("official.sheet", "official.items", "official.combat-dnd"),
       extraPlugins: [probePlugin()],
       randoms: [...faces(20, 20, 1, 1, 1, 1, 1, 1, 1, 1), ...faces(20, 18), ...faces(6, 6)],
-      onModel: ({ purpose, messages, tools }) => {
-        if (purpose === "judge" && tools.some((tool) => tool.name === "submit_verdicts")) {
-          batchCount++;
-          const m = /\[questions\]\n([\s\S]+)$/.exec(messages.at(-1)!.text);
-          const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
-          return Promise.resolve({
-            text: "",
-            toolCalls: [{ name: "submit_verdicts", input: { verdicts: qs.map((q) => ({ id: q.id, choice: q.choices.includes("normal") ? "normal" : q.id === "w0" ? "blocked" : "usable", reason: "ok" })) } }],
-          });
-        }
-        return undefined;
-      },
+      onModel: onVerdict((_, qs) => (batchCount++, qs.map((q) => ({ id: q.id, choice: q.choices.includes("normal") ? "normal" : q.id === "w0" ? "blocked" : "usable", reason: "ok" })))),
     },
   );
   const eightFoes = Array.from({ length: 8 }, (_, i) => ({ name: `Rat ${i + 1}`, hp: 4, ac: 5, attack: 1, damage: "1d4", initiative: 1, parley: false }));
@@ -1029,7 +964,7 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
   // Full watch (maxActive: 1) fallback + pre-existing combat-poisoned persists across 2 defend rounds.
   const fullWatch = await createPluginHarness(
     {
-      "official.sheet": { values: [{ id: "hp", name: "HP", start: 30, min: 0, max: 30, health: true, rule: "HP." }] },
+      "official.sheet": hpSheet(30),
       "official.watch": { autoReview: false, maxActive: 1, initial: [{ id: "other", target: "world", state: "Fog" }] },
       "official.combat-dnd": { foes: [{ id: "viper", name: "Viper", hp: 2, ac: 5, attack: 10, damage: "1d4", initiative: 20, parley: false, onHit: { condition: "poisoned", save: "endurance", dc: 25 } }] },
     },
@@ -1047,7 +982,7 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
   // Pre-existing combat-poisoned persists across 2 defend rounds before winning.
   const persist = await createPluginHarness(
     {
-      "official.sheet": { values: [{ id: "hp", name: "HP", start: 30, min: 0, max: 30, health: true, rule: "HP." }] },
+      "official.sheet": hpSheet(30),
       "official.watch": { autoReview: false, initial: [{ id: "combat-poisoned", target: "player", state: "Poisoned" }] },
       "official.combat-dnd": { foes: [{ id: "slime", name: "Slime", hp: 2, ac: 5, attack: 0, damage: "1d4", initiative: 1, parley: false }] },
     },
@@ -1065,13 +1000,8 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
   // Without official.agent, having an active watch must NOT hide weapon choices.
   const noAgentCombat = await createPluginHarness(
     {
-      "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
-      "official.items": {
-        start: [
-          { id: "w-a", name: "Sword", slot: "main", equipped: true, effects: { damage: "1d8" } },
-          { id: "w-b", name: "Dagger", slot: "off", equipped: true, effects: { damage: "1d4" } },
-        ],
-      },
+      "official.sheet": hpSheet(),
+      "official.items": dualBlades("1d8", "1d4", "w-a", "w-b", "Sword", "Dagger"),
       "official.watch": { autoReview: false, initial: [{ id: "w1", target: "player", state: "Wet cloak" }] },
       "official.combat-dnd": { foes: [{ id: "wolf", name: "Wolf", hp: 10, ac: 10, attack: 2, damage: "1d4", initiative: 1, parley: false }] },
     },
@@ -1157,14 +1087,7 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
     },
     {
       plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.plot", "official.time", "official.watch"],
-      onModel: ({ purpose, messages, tools }) => {
-        if (purpose === "judge" && tools.some((tool) => tool.name === "submit_verdicts")) {
-          const m = /\[questions\]\n([\s\S]+)$/.exec(messages.at(-1)!.text);
-          const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
-          return Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts: qs.map((q) => ({ id: q.id, choice: "done", reason: "rang bell" })) } }] });
-        }
-        return undefined;
-      },
+      onModel: onVerdict((_, qs) => qs.map((q) => ({ id: q.id, choice: "done", reason: "rang bell" }))),
     },
   );
   await order.turn("P".repeat(4001), "You ring the bell before evening.");
@@ -1274,9 +1197,6 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
   assert.ok(actorMems.length > 0 && actorMems.every((c) => ((c.value as { step: number }).step ?? 0) <= maxSeq), "remapped actor memory step <= maxSeq");
 });
 
-const verdictReply = (verdicts: { id: string; choice: string | null; reason: string }[]) =>
-  Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts } }] });
-
 test("remedies and rest act before the next check in the same passage, without moving that check past dusk", async () => {
   const climb = { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } };
   for (const kind of ["declared", "inferred", "rest"]) {
@@ -1286,14 +1206,11 @@ test("remedies and rest act before the next check in the same passage, without m
       "official.time": { clock: { parts: ["Day", "Dusk"] } },
       "official.checks": { harder: [{ id: "dark", if: { elapsed: { min: 1 } }, reason: "Dusk" }] },
     }, {
-      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.time", "official.watch", "official.items", "official.checks", "official.combat-dnd"],
+      plugins: watchPlugins("official.time", "official.items", "official.checks", "official.combat-dnd"),
       randoms: [...(kind === "rest" ? faces(8, 2) : []), ...faces(20, 12, 4)],
-      onModel: ({ messages, tools }) => {
-        if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
-        const prompt = messages.at(-1)!.text;
-        if (prompt.includes("check_edge")) return verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Poison" }]);
-        return verdictReply([{ id: "venom", choice: /Antidote|short rest/.test(prompt.split("[questions]")[0]!) ? "cleared" : "keep", reason: "Recovered" }]);
-      },
+      onModel: onVerdict((prompt) => prompt.includes("check_edge")
+        ? [{ id: "check_edge", choice: "disadvantage", reason: "Poison" }]
+        : [{ id: "venom", choice: /Antidote|short rest/.test(prompt.split("[questions]")[0]!) ? "cleared" : "keep", reason: "Recovered" }]),
     });
     const action: { name: string; input: Json } = kind === "rest" ? { name: "encounter@1/rest", input: { kind: "short" } } : { name: "items@1/use", input: { id: "dose" } };
     const turn = await h.turn("Recover and climb", "You recover, then grasp the rope.", action, climb);
@@ -1339,19 +1256,12 @@ test("checks evaluate scoped player/scene/person watches, isolate hidden sheet v
     },
     {
       language: "zh-CN",
-      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.persona", "official.sheet", "official.scene", "official.items", "official.checks", "official.watch"],
+      plugins: watchPlugins("official.persona", "official.sheet", "official.scene", "official.items", "official.checks"),
       extraPlugins: [probePlugin(), spy],
       randoms: [...faces(20, 18, 4), ...faces(20, 18), ...faces(20, 17, 3)],
-      onModel: ({ purpose, messages, tools }) => {
-        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
-        const text = messages.at(-1)!.text;
-        if (text.includes("check_edge")) {
-          checkJudgeCalls++;
-          return verdictReply([{ id: "check_edge", choice: "disadvantage", reason: "Poisoned and slick pier" }]);
-        }
-        reviewCalls++;
-        return verdictReply(nextReviewVerdicts);
-      },
+      onModel: onVerdict((text) => text.includes("check_edge")
+        ? (checkJudgeCalls++, [{ id: "check_edge", choice: "disadvantage", reason: "Poisoned and slick pier" }])
+        : (reviewCalls++, nextReviewVerdicts)),
     },
   );
 
@@ -1416,13 +1326,7 @@ test("checks evaluate scoped player/scene/person watches, isolate hidden sheet v
     },
     {
       plugins: ["official.narrator", "official.agent", "official.items", "official.watch"],
-      onModel: ({ purpose, tools }) => {
-        if (purpose === "judge" && tools.some((t) => t.name === "submit_verdicts")) {
-          noAutoReviews++;
-          return verdictReply([{ id: "w1", choice: "cleared", reason: "cured" }]);
-        }
-        return undefined;
-      },
+      onModel: onVerdict(() => (noAutoReviews++, [{ id: "w1", choice: "cleared", reason: "cured" }])),
     },
   );
   assert.ok((await noAuto.game.call("items@1/use", { id: "long-note", count: 1 })).ok);
@@ -1469,19 +1373,15 @@ test("checks evaluate scoped player/scene/person watches, isolate hidden sheet v
     },
     {
       plugins: ["official.narrator", "official.agent", "official.items", "official.watch"],
-      onModel: ({ purpose, messages, tools }) => {
-        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
-        const text = messages.at(-1)!.text;
-        const m = /\[questions\]\n([\s\S]+)$/.exec(text);
-        const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
+      onModel: onVerdict((text, qs) => {
         for (const q of qs) reviewedByRemedy.add(q.id);
         const ctxPart = text.split("[context]")[1]?.split("[questions]")[0] ?? "";
-        return verdictReply(qs.map((q) => ({
+        return qs.map((q) => ({
           id: q.id,
           choice: (q.id === "poison-17" && ctxPart.includes("Antidote")) || (q.id === "ward-active" && ctxPart.includes("Ward Charm")) ? "cleared" : "keep",
           reason: "checked",
-        })));
-      },
+        }));
+      }),
     },
   );
   assert.ok((await remedy17.game.call("items@1/use", { id: "antidote", count: 1 })).ok);
@@ -1493,28 +1393,38 @@ test("checks evaluate scoped player/scene/person watches, isolate hidden sheet v
   assert.ok((await remedy17.game.call("items@1/use", { id: "ward-charm", count: 1 })).ok);
   assert.equal(reviewedByRemedy.has("ward-active"), true, "final use of equipped item still reviews its own watch");
   assert.equal((await listWatches(remedy17.game)).some((w) => w.id === "ward-active"), false);
+
+  // When official.persona precedes official.character, judge evidence still carries the character's playerName.
+  let seenState = "";
+  const idOrder = await createPluginHarness(
+    {
+      "official.persona": { name: "Ignored Persona" },
+      "official.character": {},
+      "official.watch": { initial: [{ id: "fatigue", target: "player", state: "Fatigued", endWhen: "Rested" }] },
+    },
+    {
+      first: "official.character",
+      plugins: ["official.persona", "official.character", "official.narrator", "official.agent", "official.watch"],
+      onModel: onVerdict((text) => (seenState = text, [{ id: "fatigue", choice: "keep", reason: "still tired" }])),
+    },
+  );
+  assert.ok((await idOrder.game.call("character@1/describe", { fields: { name: "Aria" } })).ok);
+  await idOrder.turn("Catch breath", "You pause to breathe.");
+  assert.match(seenState, /"playerName":"Aria"/);
 });
 
 test("unknown weapon verdicts never authorize a stronger blade or silently fall back to unarmed damage", async () => {
   let mode = "offline", queries = 0;
   const h = await createPluginHarness({
-    "official.items": { start: [
-      { id: "left", name: "Left blade", slot: "L", equipped: true, effects: { damage: "2d4" } },
-      { id: "right", name: "Right blade", slot: "R", equipped: true, effects: { damage: "1d4" } },
-    ] },
+    "official.items": dualBlades(),
     "official.watch": { autoReview: false, initial: [{ id: "ropes", target: "player", state: "Left hand tied" }] },
   }, {
-    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.items", "official.watch", "official.combat-dnd"],
-    onModel: ({ tools }) => {
-      if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
+    plugins: watchPlugins("official.items", "official.combat-dnd"),
+    onModel: onVerdict(() => {
       queries++;
       if (mode === "offline") return Promise.reject(new Error("offline"));
-      return verdictReply([
-        { id: "attack_edge", choice: "normal", reason: "" },
-        { id: "w0", choice: null, reason: "" },
-        { id: "w1", choice: mode === "partial" ? "usable" : null, reason: "" },
-      ]);
-    },
+      return [{ id: "attack_edge", choice: "normal", reason: "" }, { id: "w0", choice: null, reason: "" }, { id: "w1", choice: mode === "partial" ? "usable" : null, reason: "" }];
+    }),
   });
   const choices = async () => (await h.viewsOf(h.game, "en", "focus")).flatMap(v => v.block.type === "choices" ? v.block.options : []);
   await h.turn("Brace", "A guard attacks.", { name: "combat@1/start", input: { enemy: "Guard", hp: 11, attack: 1 } });
@@ -1540,22 +1450,17 @@ test("unknown weapon verdicts never authorize a stronger blade or silently fall 
 test("reassessment keeps confirmed rulings across unrelated signals and retries only unresolved targets", async () => {
   const asked: string[][] = [];
   const h = await createPluginHarness({
-    "official.items": { start: [
-      { id: "left", name: "Left blade", slot: "L", equipped: true, effects: { damage: "2d4" } },
-      { id: "right", name: "Right blade", slot: "R", equipped: true, effects: { damage: "1d4" } },
-    ] },
+    "official.items": dualBlades(),
     "official.watch": { autoReview: false, initial: [{ id: "ropes", target: "player", state: "Left hand tied" }] },
   }, {
-    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.items", "official.watch", "official.combat-dnd"],
+    plugins: watchPlugins("official.items", "official.combat-dnd"),
     extraPlugins: [probePlugin()],
-    onModel: ({ messages, tools }) => {
-      if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
-      const questions: AgentQuestion[] = JSON.parse(messages.at(-1)!.text.split("[questions]\n")[1]!);
-      asked.push(questions.map(q => q.id));
+    onModel: onVerdict((_, questions) => {
+      asked.push(questions.map((q) => q.id));
       const choices: Record<string, string> = asked.length === 1 ? { f0: "normal", w0: "blocked" }
         : asked.length === 2 ? { f1: "normal", w1: "usable" } : { attack_edge: "normal", w0: "usable", w1: "blocked" };
-      return verdictReply(questions.map(q => ({ id: q.id, choice: choices[q.id] ?? null, reason: "" })));
-    },
+      return questions.map((q) => ({ id: q.id, choice: choices[q.id] ?? null, reason: "" }));
+    }),
   });
   await h.turn("Brace", "A pair of guards attack.", {
     name: "combat@1/start", input: { enemy: "Ada", hp: 11, attack: 1, enemies: [{ name: "Ada", hp: 1 }, { name: "Ben" }] },
@@ -1591,13 +1496,8 @@ test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence,
   let mode: "blocked" | "adv" | "normal" | "rest-clear" = "blocked";
   const c = await createPluginHarness(
     {
-      "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
-      "official.items": {
-        start: [
-          { id: "left-blade", name: "Left Wrist-Blade", slot: "left-wrist", equipped: true, effects: { damage: "2d4" } },
-          { id: "right-blade", name: "Right Wrist-Blade", slot: "right-wrist", equipped: true, effects: { damage: "1d4" } },
-        ],
-      },
+      "official.sheet": hpSheet(),
+      "official.items": dualBlades("2d4", "1d4", "left-blade", "right-blade", "Left Wrist-Blade", "Right Wrist-Blade"),
       "official.watch": {
         initial: [{ id: "both-bound", target: "\u73a9\u5bb6", state: "Both hands bound tightly", endWhen: "Untied or rested" }],
       },
@@ -1607,39 +1507,19 @@ test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence,
     },
     {
       language: "zh-CN",
-      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.sheet", "official.items", "official.time", "official.watch", "official.combat-dnd"],
+      plugins: watchPlugins("official.sheet", "official.items", "official.time", "official.combat-dnd"),
       extraPlugins: [probePlugin()],
       // Fight 1: init(15,5) + flee(2); Fight 2: init(15,5) + flee(2); Fight 3 (Viper+Wolf): init(20,5,5), attack Wolf normal(2 -> miss vs AC 12!), foe strikes(1,1), attack Viper adv(2,18 -> 18 hits & kills Viper! dmg 4+4), foe Wolf(1), attack Wolf normal(15 -> kills Wolf! dmg 4+4).
       randoms: [...faces(20, 15, 5), ...faces(2, 2), ...faces(20, 15, 5), ...faces(2, 2), ...faces(20, 20, 5, 5), ...faces(20, 2), ...faces(20, 1, 1), ...faces(20, 2, 18), ...faces(4, 4, 4), ...faces(20, 1), ...faces(20, 15), ...faces(4, 4, 4)],
-      onModel: ({ purpose, messages, tools }) => {
-        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
-        const text = messages.at(-1)!.text;
+      onModel: onVerdict((text) => {
         if (text.includes("attack_edge") || text.includes('"id":"f0"')) {
           tacticsCalls++;
-          if (text.includes('"id":"f0"')) {
-            return verdictReply([
-              { id: "f0", choice: "adv", reason: "Viper blinded" },
-              { id: "f1", choice: "normal", reason: "Wolf unaffected" },
-              { id: "w0", choice: "usable", reason: "Free" },
-              { id: "w1", choice: "usable", reason: "Free" },
-            ]);
-          }
-          if (mode === "blocked") {
-            return verdictReply([
-              { id: "attack_edge", choice: "blocked", reason: "Both hands bound" },
-              { id: "w0", choice: "blocked", reason: "Left hand bound" },
-              { id: "w1", choice: "blocked", reason: "Right hand bound" },
-            ]);
-          }
-          return verdictReply([
-            { id: "attack_edge", choice: mode === "adv" ? "adv" : "normal", reason: mode === "adv" ? "Viper blinded" : "Normal" },
-            { id: "w0", choice: "usable", reason: "Free" },
-            { id: "w1", choice: "usable", reason: "Free" },
-          ]);
+          if (text.includes('"id":"f0"')) return [{ id: "f0", choice: "adv", reason: "Viper blinded" }, { id: "f1", choice: "normal", reason: "Wolf unaffected" }, { id: "w0", choice: "usable", reason: "Free" }, { id: "w1", choice: "usable", reason: "Free" }];
+          if (mode === "blocked") return [{ id: "attack_edge", choice: "blocked", reason: "Both hands bound" }, { id: "w0", choice: "blocked", reason: "Left hand bound" }, { id: "w1", choice: "blocked", reason: "Right hand bound" }];
+          return [{ id: "attack_edge", choice: mode === "adv" ? "adv" : "normal", reason: mode === "adv" ? "Viper blinded" : "Normal" }, { id: "w0", choice: "usable", reason: "Free" }, { id: "w1", choice: "usable", reason: "Free" }];
         }
-        if (mode === "rest-clear") return verdictReply([{ id: "both-bound", choice: "cleared", reason: "Recovered during long rest" }]);
-        return verdictReply([{ id: "both-bound", choice: "keep", reason: "still bound" }]);
-      },
+        return [{ id: "both-bound", choice: mode === "rest-clear" ? "cleared" : "keep", reason: mode === "rest-clear" ? "Recovered during long rest" : "still bound" }];
+      }),
     },
   );
 
@@ -1711,24 +1591,16 @@ test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence,
   // 5. Player-targeted watch restricting only one foe in a multi-foe fight still evaluates per-foe tactics (blocks Viper, allows Wolf).
   const oath = await createPluginHarness(
     {
-      "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
+      "official.sheet": hpSheet(),
       "official.watch": { autoReview: false, initial: [{ id: "oath", target: "player", state: "Curse prevents striking Viper", endWhen: "Curse lifted" }] },
       "official.combat-dnd": { foes: [] },
     },
     {
-      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.sheet", "official.watch", "official.combat-dnd"],
+      plugins: watchPlugins("official.sheet", "official.combat-dnd"),
       randoms: [...faces(20, 20, 5, 5), ...faces(20, 15), ...faces(4, 4), ...faces(20, 1)],
-      onModel: ({ purpose, messages, tools }) => {
-        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
-        const text = messages.at(-1)!.text;
-        if (text.includes('"id":"f0"')) {
-          return verdictReply([
-            { id: "f0", choice: "blocked", reason: "Curse forbids striking Viper" },
-            { id: "f1", choice: "normal", reason: "Wolf unaffected" },
-          ]);
-        }
-        return undefined;
-      },
+      onModel: onVerdict((text) => text.includes('"id":"f0"')
+        ? [{ id: "f0", choice: "blocked", reason: "Curse forbids striking Viper" }, { id: "f1", choice: "normal", reason: "Wolf unaffected" }]
+        : undefined),
     },
   );
   await oath.turn("Stand off", "Viper and Wolf close in.", {
@@ -1744,7 +1616,7 @@ test("combat-dnd handles legacy usableWeapons saves, blocked attack persistence,
   // 6. With autoReview: false, a watch-only ailment at full HP & hit dice neither shows Recovery nor allows wasting a rest.
   const noAutoRest = await createPluginHarness(
     {
-      "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
+      "official.sheet": hpSheet(),
       "official.watch": { autoReview: false, initial: [{ id: "tired", target: "player", state: "Exhausted", endWhen: "After a rest" }] },
       "official.combat-dnd": { foes: [] },
     },
@@ -1769,20 +1641,16 @@ test("watch stages model updates to existing records for anti-hijack after@1 ver
       },
     },
     {
-      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.watch"],
+      plugins: watchPlugins(),
       extraPlugins: [spy],
-      onModel: ({ purpose, messages, tools }) => {
-        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
-        const text = messages.at(-1)!.text;
+      onModel: onVerdict((text, qs) => {
         judgePrompts.push(text);
-        const m = /\[questions\]\n([\s\S]+)$/.exec(text);
-        const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
-        return verdictReply(qs.map((q) => ({
+        return qs.map((q) => ({
           id: q.id,
           choice: judgeMode === "accept-partial" && q.choices.includes("update") ? "update" : "keep",
           reason: judgeMode === "accept-partial" ? "Narrator confirmed update" : "Narrator confirmed ropes still hold",
-        })));
-      },
+        }));
+      }),
     },
   );
 
@@ -1876,13 +1744,8 @@ test("watch stages model updates to existing records for anti-hijack after@1 ver
       },
     },
     {
-      plugins: ["official.narrator", "official.agent", "official.bookkeeper", "official.watch"],
-      onModel: ({ purpose, messages, tools }) => {
-        if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
-        const m = /\[questions\]\n([\s\S]+)$/.exec(messages.at(-1)!.text);
-        const qs = m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
-        return verdictReply(qs.map((q) => ({ id: q.id, choice: "update", reason: "ok" })));
-      },
+      plugins: watchPlugins(),
+      onModel: onVerdict((_, qs) => qs.map((q) => ({ id: q.id, choice: "update", reason: "ok" }))),
     },
   );
   const seventeenCalls = Array.from({ length: 17 }, (_, i) => ({ name: "watch@1/publish", input: { id: `w-${i}`, target: "player", state: `Updated ${i}` } }));

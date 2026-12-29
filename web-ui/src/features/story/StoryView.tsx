@@ -71,6 +71,62 @@ export type StoryViewProps = {
 
 type SpeechState = { key: string; status: "loading" | "playing" };
 
+type StoryEntryActionsProps = {
+  showProse: boolean; hasSpeech: boolean; hasImage: boolean;
+  speechState: SpeechState["status"] | null; isDrawing: boolean; err?: string;
+  onListen: () => void; onIllustrate: () => void;
+  onFork?: () => void; onAlt?: () => void;
+  forkingThis: boolean; forkDisabled: boolean; generatingAlts: boolean; altDisabled: boolean;
+  t: (key: string) => string;
+};
+
+function StoryEntryActions({
+  showProse, hasSpeech, hasImage, speechState, isDrawing, err,
+  onListen, onIllustrate, onFork, onAlt, forkingThis, forkDisabled, generatingAlts, altDisabled, t,
+}: StoryEntryActionsProps) {
+  const showTurn = Boolean(onFork || onAlt);
+  if (!showProse && !showTurn) return null;
+  const speechLabel = speechState === "loading" ? t("listen_loading") : speechState === "playing" ? t("listen_stop") : t("listen");
+  const SpeechIcon = speechState === "loading" ? Loader2 : speechState === "playing" ? Square : Volume2;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {showProse ? (
+        <div className="prose-actions flex flex-wrap items-center gap-1.5">
+          {hasSpeech ? (
+            <Button variant="ghost" size="xs" aria-pressed={speechState !== null} onClick={onListen} className="prose-listen text-muted-foreground hover:text-foreground">
+              <SpeechIcon className={speechState === "loading" ? "animate-spin" : undefined} aria-hidden="true" />
+              {speechLabel}
+            </Button>
+          ) : null}
+          {hasImage ? (
+            <Button variant="ghost" size="xs" loading={isDrawing} disabled={isDrawing} onClick={onIllustrate} className="prose-illustrate text-muted-foreground hover:text-foreground">
+              {!isDrawing ? <ImagePlus aria-hidden="true" /> : null}
+              {isDrawing ? t("illustrate_loading") : t("illustrate")}
+            </Button>
+          ) : null}
+          {err ? <small role="alert" className="speech-error text-xs text-destructive">{err}</small> : null}
+        </div>
+      ) : null}
+      {showTurn ? (
+        <div data-slot="turn-actions" className="flex flex-wrap items-center gap-1.5">
+          {onFork ? (
+            <Button variant="ghost" size="xs" data-slot="fork-step-btn" loading={forkingThis} disabled={forkDisabled} onClick={onFork} className="text-muted-foreground hover:text-foreground">
+              {!forkingThis ? <GitBranch aria-hidden="true" /> : null}
+              {t("fork_from_step")}
+            </Button>
+          ) : null}
+          {onAlt ? (
+            <Button variant="ghost" size="xs" data-slot="alt-replies-btn" loading={generatingAlts} disabled={altDisabled} onClick={onAlt} className="text-muted-foreground hover:text-foreground">
+              {!generatingAlts ? <Sparkles aria-hidden="true" /> : null}
+              {generatingAlts ? t("generating_alternatives") : t("generate_alternatives")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function StoryView({
   gameId,
   active = true,
@@ -528,92 +584,32 @@ export function StoryView({
                           const slotKey = `${step.seq}:${sIdx}`;
                           const text = item.block.type === "text" ? item.block.text : "";
                           const picAsset = illustrations[slotKey];
-                          const isDrawing = drawingKeys.has(slotKey);
-                          const speechState = speech?.key === slotKey ? speech.status : null;
-                          const err = entryErrors[slotKey];
-                          const showProseActions = (hasSpeech || hasImage) && Boolean(text.trim());
-                          const showForkAction = !isStudio && Boolean(onFork && sIdx === storyShows.length - 1);
-                          const showAltAction = !isStudio && Boolean(
-                            onGenerateAlternatives && isLatestStory && sIdx === storyShows.length - 1 && step.parent !== null && step.said,
-                          );
-                          const showTurnActions = showForkAction || showAltAction;
+                          const isLastShow = sIdx === storyShows.length - 1;
+                          const showProse = (hasSpeech || hasImage) && Boolean(text.trim());
+                          const showFork = !isStudio && Boolean(onFork && isLastShow);
+                          const showAlt = !isStudio && Boolean(onGenerateAlternatives && isLatestStory && isLastShow && step.parent !== null && step.said);
 
                           return (
                             <div key={sIdx} className="space-y-2.5">
                               <BlockView block={item.block} isStory cast={cast} {...blockProps} />
 
-                              {showProseActions || showTurnActions ? (
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {showProseActions ? (
-                                    <div className="prose-actions flex flex-wrap items-center gap-1.5">
-                                      {hasSpeech ? (
-                                        <Button
-                                          variant="ghost"
-                                          size="xs"
-                                          aria-pressed={speechState !== null}
-                                          onClick={() => void handleListen(slotKey, text)}
-                                          className="prose-listen text-muted-foreground hover:text-foreground"
-                                        >
-                                          {speechState === "loading" ? (
-                                            <Loader2 className="animate-spin" aria-hidden="true" />
-                                          ) : speechState === "playing" ? (
-                                            <Square aria-hidden="true" />
-                                          ) : (
-                                            <Volume2 aria-hidden="true" />
-                                          )}
-                                          {speechState === "loading"
-                                            ? t("listen_loading")
-                                            : speechState === "playing"
-                                              ? t("listen_stop")
-                                              : t("listen")}
-                                        </Button>
-                                      ) : null}
-                                      {hasImage ? (
-                                        <Button
-                                          variant="ghost"
-                                          size="xs"
-                                          loading={isDrawing}
-                                          disabled={isDrawing}
-                                          onClick={() => void handleIllustrate(slotKey, text)}
-                                          className="prose-illustrate text-muted-foreground hover:text-foreground"
-                                        >
-                                          {!isDrawing ? <ImagePlus aria-hidden="true" /> : null}
-                                          {isDrawing ? t("illustrate_loading") : t("illustrate")}
-                                        </Button>
-                                      ) : null}
-                                      {err ? (
-                                        <small role="alert" className="speech-error text-xs text-destructive">
-                                          {err}
-                                        </small>
-                                      ) : null}
-                                    </div>
-                                  ) : null}
-                                  {showTurnActions ? (
-                                    <div data-slot="turn-actions" className="flex flex-wrap items-center gap-1.5">
-                                      {showForkAction ? (
-                                        <Button
-                                          variant="ghost"
-                                          size="xs"
-                                          data-slot="fork-step-btn"
-                                          loading={forkingSeq === step.seq}
-                                          disabled={!canAct || forkingSeq !== null}
-                                          onClick={() => onFork?.(step.seq)}
-                                          className="text-muted-foreground hover:text-foreground"
-                                        >
-                                          {forkingSeq !== step.seq ? <GitBranch aria-hidden="true" /> : null}
-                                          {t("fork_from_step")}
-                                        </Button>
-                                      ) : null}
-                                      {showAltAction ? (
-                                        <Button variant="ghost" size="xs" data-slot="alt-replies-btn" loading={generatingAlts} disabled={!canAct || editingSeq !== undefined || generatingAlts || forkingSeq !== null} onClick={() => onGenerateAlternatives?.(step)} className="text-muted-foreground hover:text-foreground">
-                                          {!generatingAlts ? <Sparkles aria-hidden="true" /> : null}
-                                          {generatingAlts ? t("generating_alternatives") : t("generate_alternatives")}
-                                        </Button>
-                                      ) : null}
-                                    </div>
-                                  ) : null}
-                                </div>
-                              ) : null}
+                              <StoryEntryActions
+                                showProse={showProse}
+                                hasSpeech={hasSpeech}
+                                hasImage={hasImage}
+                                speechState={speech?.key === slotKey ? speech.status : null}
+                                isDrawing={drawingKeys.has(slotKey)}
+                                err={entryErrors[slotKey]}
+                                onListen={() => void handleListen(slotKey, text)}
+                                onIllustrate={() => void handleIllustrate(slotKey, text)}
+                                onFork={showFork ? () => onFork?.(step.seq) : undefined}
+                                onAlt={showAlt ? () => onGenerateAlternatives?.(step) : undefined}
+                                forkingThis={forkingSeq === step.seq}
+                                forkDisabled={!canAct || forkingSeq !== null}
+                                generatingAlts={generatingAlts}
+                                altDisabled={!canAct || editingSeq !== undefined || generatingAlts || forkingSeq !== null}
+                                t={t}
+                              />
 
                               {picAsset ? (
                                 <div className="prose-picture overflow-hidden rounded-md border border-border bg-secondary/40 shadow-[var(--shadow-sm)]">

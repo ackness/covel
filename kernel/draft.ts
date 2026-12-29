@@ -53,8 +53,11 @@ export class Draft {
 
   get(plugin: string, key: string, before = this.changes.length): Json | undefined {
     let value = this.base(plugin, key);
-    for (const change of this.changes.slice(0, before))
+    const limit = Math.min(before, this.changes.length);
+    for (let i = 0; i < limit; i++) {
+      const change = this.changes[i]!;
       if (change.plugin === plugin && change.key === key) value = apply(value, change);
+    }
     return value;
   }
 
@@ -66,15 +69,17 @@ export class Draft {
 
   absorb(child: Draft): void {
     // Only calls running side by side can get here; keeping the last one would lose the other.
-    const meanwhile = this.changes.slice(child.start);
-    for (const ch of child.changes) {
-      if (ch.op === "set" && meanwhile.some((c) => c.plugin === ch.plugin && c.key === ch.key))
-        throw fail("conflict", `Two calls changed ${ch.plugin}/${ch.key} at the same time`);
-      if (
-        (ch.op === "put" || ch.op === "del") &&
-        meanwhile.some((c) => c.plugin === ch.plugin && c.key === ch.key && (c.op === "set" || ((c.op === "put" || c.op === "del") && c.entry === ch.entry)))
-      )
-        throw fail("conflict", `Two calls changed ${ch.plugin}/${ch.key}[${ch.entry}] at the same time`);
+    if (child.start < this.changes.length) {
+      for (const ch of child.changes) {
+        if (ch.op !== "set" && ch.op !== "put" && ch.op !== "del") continue;
+        for (let i = child.start; i < this.changes.length; i++) {
+          const c = this.changes[i]!;
+          if (c.plugin !== ch.plugin || c.key !== ch.key) continue;
+          if (ch.op === "set") throw fail("conflict", `Two calls changed ${ch.plugin}/${ch.key} at the same time`);
+          if (c.op === "set" || ((c.op === "put" || c.op === "del") && c.entry === ch.entry))
+            throw fail("conflict", `Two calls changed ${ch.plugin}/${ch.key}[${ch.entry}] at the same time`);
+        }
+      }
     }
     this.changes.push(...child.changes);
     this.shows.push(...child.shows);

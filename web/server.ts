@@ -62,6 +62,7 @@ const isKnownGetRoute = (area: string | undefined, id: string | undefined, actio
     (area === "games" && Boolean(id) && action === "save" && rest.length === 0) ||
     (area === "assets" && (id === undefined || (Boolean(id) && (action === undefined || action === "info") && rest.length === 0))));
 const decode = (part: string) => safeDecode(part, "Bad address", "not_found");
+const mediaType = (request: IncomingMessage) => (request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
 const isStory = (s: Shown): s is Shown & { block: { type: "text"; text: string } } =>
   s.block.type === "text" && typeof s.block.text === "string";
@@ -570,7 +571,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       if (request.method === "POST" && area === "assets" && id === "upload" && action === undefined) {
         denyPublic();
         if (!assets) throw fail("unavailable", "Assets are not enabled");
-        const rawType = (request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+        const rawType = mediaType(request);
         if (rawType && !["image/png", "image/jpeg", "image/webp", "application/octet-stream"].includes(rawType))
           throw fail("invalid_input", "Only PNG, JPEG or WebP images may be uploaded");
         const bytes = await rawBody(request, MAX_IMAGE_BYTES);
@@ -648,7 +649,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         denyPublic();
         if (!modelsPath) throw fail("unavailable", "Models file is not configured");
         const audioBytes = await rawBody(request, MAX_TRANSCRIBE_BYTES);
-        const mime = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() || undefined;
+        const mime = mediaType(request) || undefined;
         const query = {
           ...(url.searchParams.get("language") ? { language: url.searchParams.get("language")! } : {}),
           ...(url.searchParams.get("prompt") ? { prompt: url.searchParams.get("prompt")! } : {}),
@@ -717,8 +718,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           return sendJson(response, await serializeTrust(async () => ({ ok: true, sources: op === "add" ? addTrustedSource(gamesPath!, source) : removeTrustedSource(gamesPath!, source) })));
         }
         if (id === "install" && action === "zip") {
-          const rawType = (request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
-          if (!["application/zip", "application/octet-stream", "application/x-zip-compressed"].includes(rawType)) throw fail("invalid_input", "Send a ZIP file");
+          if (!["application/zip", "application/octet-stream", "application/x-zip-compressed"].includes(mediaType(request))) throw fail("invalid_input", "Send a ZIP file");
           const zipBytes = await rawBody(request, ZIP_LIMITS.maxArchiveBytes, "pack_too_large");
           const prepared = prepareZipPack({
             zipBytes, slug: url.searchParams.get("slug") || undefined, name: url.searchParams.get("name") || undefined,

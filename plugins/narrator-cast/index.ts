@@ -65,7 +65,8 @@ const settings = z
   .refine(({ cast }) => new Set(cast.map((c) => c.id)).size === cast.length, "cast entries must have distinct ids");
 
 type C = Ctx<typeof uses, typeof state, typeof settings>;
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const norm = (s: string) => s.trim().toLowerCase();
+const same = (a: string, b: string) => norm(a) === norm(b);
 const uniq = (xs: readonly string[]) => xs.filter((x, i) => x.trim() && xs.findIndex((y) => same(x, y)) === i);
 const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 3)}...`);
 const isNews = (e: { kind?: string; speaker: string }) => (e.kind ? e.kind === "news" : e.speaker === "_news");
@@ -141,53 +142,44 @@ async function seedOpening(ctx: C, chosen: Opening): Promise<null> {
 }
 
 function matchLore(
-  profiles: LoreProfile[],
-  ids: readonly string[],
-  names: readonly string[],
-  reservedProfileIds: ReadonlySet<string>,
-  usedProfileIds: Set<string>,
+  profiles: LoreProfile[], ids: readonly string[], names: readonly string[],
+  reservedProfileIds: ReadonlySet<string>, usedProfileIds: Set<string>,
 ): LoreProfile | undefined {
-  const norm = (s: string) => s.trim().toLowerCase();
   const byId = profiles.find((l) => !usedProfileIds.has(norm(l.id)) && ids.some((id) => same(l.id, id)));
-  if (byId) {
-    usedProfileIds.add(norm(byId.id));
-    return byId;
-  }
-  const byName = profiles.filter(
+  const byName = byId ? [] : profiles.filter(
     (l) => !usedProfileIds.has(norm(l.id)) && !reservedProfileIds.has(norm(l.id)) && names.some((n) => same(l.name, n)),
   );
-  if (byName.length === 1) {
-    usedProfileIds.add(norm(byName[0]!.id));
-    return byName[0];
-  }
-  return undefined;
+  const hit = byId ?? (byName.length === 1 ? byName[0] : undefined);
+  if (hit) usedProfileIds.add(norm(hit.id));
+  return hit;
 }
 
 async function eligibleCast(ctx: C, spokenIds: ReadonlySet<string> = new Set()): Promise<{ eligible: ResolvedActor[]; scoped: boolean }> {
   const profiles: LoreProfile[] = [];
   for (const lorePlugin of ctx.use.lores) profiles.push(...(await lorePlugin.profiles({})));
-  const norm = (s: string) => s.trim().toLowerCase();
   const usedProfileIds = new Set<string>();
+  const buildActor = (
+    id: string, name: string, aliases: readonly string[], profile: LoreProfile | undefined,
+    actor?: z.output<typeof actorSchema>, fallbackVoice = "",
+  ): ResolvedActor => {
+    const voice = actor?.voice || profile?.voice || profile?.text || fallbackVoice;
+    const background = profile?.text && profile.text !== voice ? profile.text : undefined;
+    return {
+      id, name, aliases: uniq([...aliases, ...(profile?.keys ?? [])]), voice,
+      ...(background ? { background } : {}),
+      rules: uniq([...(actor?.rules ?? []), ...(profile?.rules ?? [])]),
+      secrets: uniq([...(actor?.secrets ?? []), ...(profile?.secrets ?? [])]),
+    };
+  };
 
   const scenePlugin = ctx.use.scenes[0];
   if (!scenePlugin) {
     const reserved = new Set(ctx.settings.cast.map((c) => norm(c.id)));
     return {
       scoped: false,
-      eligible: ctx.settings.cast.map((c) => {
-        const profile = matchLore(profiles, [c.id], [c.name], reserved, usedProfileIds);
-        const voice = c.voice || profile?.voice || profile?.text || "";
-        const background = profile?.text && profile.text !== voice ? profile.text : undefined;
-        return {
-          id: c.id,
-          name: c.name,
-          aliases: uniq([...c.aliases, ...(profile?.keys ?? [])]),
-          voice,
-          ...(background ? { background } : {}),
-          rules: uniq([...c.rules, ...(profile?.rules ?? [])]),
-          secrets: uniq([...c.secrets, ...(profile?.secrets ?? [])]),
-        };
-      }),
+      eligible: ctx.settings.cast.map((c) =>
+        buildActor(c.id, c.name, c.aliases, matchLore(profiles, [c.id], [c.name], reserved, usedProfileIds), c),
+      ),
     };
   }
 
@@ -203,24 +195,11 @@ async function eligibleCast(ctx: C, spokenIds: ReadonlySet<string> = new Set()):
     const byName = byId ? undefined : ctx.settings.cast.find((c) => same(c.name, p.name));
     if (byName && presentIds.has(norm(byName.id))) continue;
     const found = byId ?? (byName && !spokenIds.has(norm(byName.id)) ? byName : undefined);
-    const resolvedId = p.id;
-    if (seen.has(resolvedId)) continue;
-    seen.add(resolvedId);
-    const resolvedName = found?.name ?? p.name;
-    const baseAliases = uniq([...(found?.aliases ?? []), ...p.aliases]);
-    const loreIds = found ? uniq([resolvedId, found.id]) : [resolvedId];
-    const profile = matchLore(profiles, loreIds, uniq([resolvedName, p.name]), reserved, usedProfileIds);
-    const voice = found?.voice || profile?.voice || profile?.text || p.expression || "";
-    const background = profile?.text && profile.text !== voice ? profile.text : undefined;
-    out.push({
-      id: resolvedId,
-      name: resolvedName,
-      aliases: uniq([...baseAliases, ...(profile?.keys ?? [])]),
-      voice,
-      ...(background ? { background } : {}),
-      rules: uniq([...(found?.rules ?? []), ...(profile?.rules ?? [])]),
-      secrets: uniq([...(found?.secrets ?? []), ...(profile?.secrets ?? [])]),
-    });
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    const name = found?.name ?? p.name;
+    const profile = matchLore(profiles, found ? uniq([p.id, found.id]) : [p.id], uniq([name, p.name]), reserved, usedProfileIds);
+    out.push(buildActor(p.id, name, [...(found?.aliases ?? []), ...p.aliases], profile, found, p.expression ?? ""));
   }
   return { scoped: true, eligible: out };
 }
@@ -253,13 +232,8 @@ function pickSpeakers(eligible: ResolvedActor[], news: string, maxSpeakers: numb
 }
 
 async function pickSmartSpeakers(
-  ctx: C,
-  eligible: ResolvedActor[],
-  news: string,
-  before: string,
-  maxSpeakers: number,
-  lastSpeaker: string | null,
-  cursor: number,
+  ctx: C, eligible: ResolvedActor[], news: string, before: string,
+  maxSpeakers: number, lastSpeaker: string | null, cursor: number,
 ) {
   const decider = ctx.use.decisions[0];
   if (eligible.length > 1 && decider) {
@@ -339,7 +313,7 @@ async function tell(ctx: C, news: string): Promise<null> {
   for (const keeper of ctx.use.plots) await keeper.settle(null);
   const factGroups = await collectFacts(ctx, news, before);
   const turn = log.reduce((count, entry) => isNews(entry) ? count + 1 : count, 0);
-  const spokenIds = new Set(allTalk.filter((t) => !isNarrator(t) && !isNews(t)).map((t) => t.speaker.trim().toLowerCase()));
+  const spokenIds = new Set(allTalk.filter((t) => !isNarrator(t) && !isNews(t)).map((t) => norm(t.speaker)));
   const { eligible, scoped } = await eligibleCast(ctx, spokenIds);
   const present = scoped ? { present: eligible.map((a) => a.id) } : {};
   const appendLog = async (kind: "news" | "actor" | "narrator", speaker: string, text: string) => {

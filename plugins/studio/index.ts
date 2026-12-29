@@ -6,13 +6,7 @@ import { relations, type relationEdgeSchema, type relationNodeSchema } from "#co
 import { studio, studioKindSchema, studioPatchSchema, type StudioKind, type StudioPatch } from "#contracts/studio";
 import { formatWatchLine, signals, watch, watchIdSchema } from "#contracts/watch";
 
-export type StudioMeta = {
-  kind: StudioKind;
-  slug: string;
-  language: string;
-  sessionId: string;
-  sourceSlug?: string;
-};
+export type StudioMeta = { kind: StudioKind; slug: string; language: string; sessionId: string; sourceSlug?: string };
 
 export type StudioFileEntry = { path: string; kind: "text" | "binary"; bytes: number };
 export type StudioPreviewResult = {
@@ -114,12 +108,8 @@ const STUDIO_TOOLS = [
 function systemPrompt(ctx: C, meta: StudioMeta, host: StudioHost): string {
   const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
   return ctx.t("prompt_system", {
-    kind: meta.kind,
-    slug: meta.slug,
-    packLanguage: meta.language,
-    language,
-    kindRule: ctx.t(`prompt_kind_${meta.kind}`),
-    guideCatalog: host.guideCatalog(),
+    kind: meta.kind, slug: meta.slug, packLanguage: meta.language, language,
+    kindRule: ctx.t(`prompt_kind_${meta.kind}`), guideCatalog: host.guideCatalog(),
   });
 }
 
@@ -157,6 +147,83 @@ function summarizeCalls(calls: readonly { name: string; input: Json }[]): string
     .join(", ");
 }
 
+type StudioTurn = {
+  ctx: C; host: StudioHost; meta: StudioMeta; patches: StudioPatch[]; applied: StudioPatch[];
+  pendingResolves: { id: string; reason: string }[]; latestProblems: string[]; nextIdeas?: string[]; editFailed: boolean;
+  noteStep: (line: string) => Promise<void>;
+};
+
+async function runStudioTool(turn: StudioTurn, call: { name: string; input: Json }): Promise<Json> {
+  const { ctx, host, meta, patches, applied, pendingResolves, noteStep } = turn;
+  let rawInput: unknown = call.input;
+  if (typeof call.input === "string") try { rawInput = JSON.parse(call.input); } catch {}
+  const failEdit = (error: string): Json => {
+    turn.editFailed = true;
+    pendingResolves.length = 0;
+    return { ok: false, error };
+  };
+  try {
+    switch (call.name) {
+      case "read_guide": {
+        const args = readGuideArgs.parse(rawInput);
+        await noteStep(ctx.t("progress_guide", { topic: args.section ? `${args.topic}#${args.section}` : args.topic }));
+        return host.readGuide(args.topic, args.section);
+      }
+      case "inspect_schema": {
+        const args = inspectSchemaArgs.parse(rawInput);
+        await noteStep(ctx.t("progress_schema", { id: args.id }));
+        return await host.inspectSchema(args.id);
+      }
+      case "list_files":
+        listFilesArgs.parse(rawInput ?? {});
+        await noteStep(ctx.t("progress_files"));
+        return host.listFiles(meta, patches);
+      case "read_file": {
+        const args = readFileArgs.parse(rawInput);
+        await noteStep(ctx.t("progress_read", { path: args.path }));
+        return host.readFile(meta, patches, args.path, args.startLine, args.endLine);
+      }
+      case "edit_files": {
+        const args = editFilesArgs.parse(rawInput);
+        await noteStep(ctx.t("progress_edit", { count: args.changes.length }));
+        const rejected = host.validateEdit(meta, patches, args.changes);
+        if (rejected) return failEdit(rejected);
+        const checked = await host.checkDraft(meta, [...patches, ...args.changes]);
+        patches.push(...args.changes);
+        applied.push(...args.changes);
+        if (args.nextIdeas?.length) turn.nextIdeas = args.nextIdeas;
+        turn.latestProblems = checked.problems;
+        turn.editFailed = !checked.ok;
+        if (!checked.ok) pendingResolves.length = 0;
+        await noteStep(ctx.t(checked.ok ? "progress_check_ok" : "progress_check_issues", { count: checked.problems.length }));
+        return { ok: checked.ok, edited: args.changes.map((c) => c.path), problems: checked.problems, files: host.listFiles(meta, patches).map((f) => f.path) };
+      }
+      case "track_requirement": {
+        const args = trackReqArgs.parse(rawInput);
+        const watchSvc = ctx.use.watches[0];
+        if (!watchSvc) return { ok: false, error: "Requirement tracking is not enabled in this session" };
+        if (args.resolve) {
+          if (!args.id) return { ok: false, error: "id is required to complete a requirement" };
+          if (turn.latestProblems.length > 0 || turn.editFailed) return { ok: false, error: "Cannot mark requirement completed while draft validation has problems" };
+          if (!(await watchSvc.list({ target: "draft" })).some((r) => r.id === args.id)) return { ok: false, error: `No active requirement "${args.id}"` };
+          pendingResolves.push({ id: args.id, reason: args.reason });
+          await noteStep(ctx.t("progress_req_done", { id: args.id }));
+          return { ok: true, pending: true, id: args.id };
+        }
+        if (!args.requirement) return { ok: false, error: "requirement text is required" };
+        await noteStep(ctx.t("progress_req_save"));
+        const record = await watchSvc.publish({ ...(args.id ? { id: args.id } : {}), target: "draft", state: args.requirement, ...(args.endWhen !== undefined ? { endWhen: args.endWhen } : {}) });
+        return { ok: true, record };
+      }
+      default:
+        return { ok: false, error: `Unknown tool ${call.name}` };
+    }
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    return call.name === "edit_files" ? failEdit(error) : { ok: false, error };
+  }
+}
+
 /** Conversational Pack Studio agent running inside an isolated Studio kernel (zero disk write authority). */
 export function studioPlugin(host: StudioHost) {
   return definePlugin({ id: "official.studio", uses, state, settings })
@@ -170,10 +237,7 @@ export function studioPlugin(host: StudioHost) {
         const files = host.listFiles(meta, patches);
         await ctx.show({
           type: "text",
-          text: {
-            key: meta.sourceSlug ? "welcome_from" : `welcome_blank_${meta.kind}`,
-            values: { slug: meta.slug, source: meta.sourceSlug ?? "", files: files.length },
-          },
+          text: { key: meta.sourceSlug ? "welcome_from" : `welcome_blank_${meta.kind}`, values: { slug: meta.slug, source: meta.sourceSlug ?? "", files: files.length } },
         });
         return null;
       },
@@ -196,28 +260,24 @@ export function studioPlugin(host: StudioHost) {
           { role: "user", text: userMessage },
         ];
 
-        const applied: StudioPatch[] = [];
-        const pendingResolves: { id: string; reason: string }[] = [];
         const trace: string[] = [];
-        const noteStep = async (line: string) => { trace.push(line); await ctx.preview(`- ${line}\n`); };
-        let finalReply = "", latestProblems = problems, nextIdeas: string[] | undefined, editFailed = false;
+        const turn: StudioTurn = {
+          ctx, host, meta, patches, applied: [], pendingResolves: [], latestProblems: problems, editFailed: false,
+          noteStep: async (line) => { trace.push(line); await ctx.preview(`- ${line}\n`); },
+        };
+        let finalReply = "";
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
           if (ctx.signal.aborted) throw fail("cancelled", "Stopped");
-          const reply = await ctx.use.model.text({
-            purpose: "author",
-            messages,
-            tools: STUDIO_TOOLS,
-            preview: false,
-          });
+          const reply = await ctx.use.model.text({ purpose: "author", messages, tools: STUDIO_TOOLS, preview: false });
           if (reply.model === "demo" && reply.toolCalls.length === 0) {
             const patch = demoFallbackPatch(meta, patches, host, text);
             if (!host.validateEdit(meta, patches, [patch])) {
               patches.push(patch);
-              applied.push(patch);
-              latestProblems = (await host.checkDraft(meta, patches)).problems;
+              turn.applied.push(patch);
+              turn.latestProblems = (await host.checkDraft(meta, patches)).problems;
             }
-            finalReply = ctx.t("demo_updated", { slug: meta.slug, count: applied.length });
+            finalReply = ctx.t("demo_updated", { slug: meta.slug, count: turn.applied.length });
             break;
           }
           if (reply.toolCalls.length === 0) {
@@ -228,70 +288,7 @@ export function studioPlugin(host: StudioHost) {
           const results: { name: string; result: Json }[] = [];
           for (const call of reply.toolCalls) {
             if (ctx.signal.aborted) throw fail("cancelled", "Stopped");
-            const rawInput = typeof call.input === "string" ? (() => { try { return JSON.parse(call.input); } catch { return call.input; } })() : call.input;
-            try {
-              if (call.name === "read_guide") {
-                const args = readGuideArgs.parse(rawInput);
-                await noteStep(ctx.t("progress_guide", { topic: args.section ? `${args.topic}#${args.section}` : args.topic }));
-                results.push({ name: call.name, result: host.readGuide(args.topic, args.section) });
-              } else if (call.name === "inspect_schema") {
-                const args = inspectSchemaArgs.parse(rawInput);
-                await noteStep(ctx.t("progress_schema", { id: args.id }));
-                results.push({ name: call.name, result: await host.inspectSchema(args.id) });
-              } else if (call.name === "list_files") {
-                listFilesArgs.parse(rawInput ?? {});
-                await noteStep(ctx.t("progress_files"));
-                results.push({ name: call.name, result: host.listFiles(meta, patches) });
-              } else if (call.name === "read_file") {
-                const args = readFileArgs.parse(rawInput);
-                await noteStep(ctx.t("progress_read", { path: args.path }));
-                results.push({ name: call.name, result: host.readFile(meta, patches, args.path, args.startLine, args.endLine) });
-              } else if (call.name === "edit_files") {
-                const args = editFilesArgs.parse(rawInput);
-                await noteStep(ctx.t("progress_edit", { count: args.changes.length }));
-                const rejected = host.validateEdit(meta, patches, args.changes);
-                if (rejected) {
-                  editFailed = true;
-                  pendingResolves.length = 0;
-                  results.push({ name: call.name, result: { ok: false, error: rejected } });
-                } else {
-                  const candidate = [...patches, ...args.changes];
-                  const checked = await host.checkDraft(meta, candidate);
-                  for (const ch of args.changes) (patches.push(ch), applied.push(ch));
-                  if (args.nextIdeas?.length) nextIdeas = args.nextIdeas;
-                  latestProblems = checked.problems;
-                  editFailed = !checked.ok;
-                  if (!checked.ok) pendingResolves.length = 0;
-                  await noteStep(ctx.t(checked.ok ? "progress_check_ok" : "progress_check_issues", { count: checked.problems.length }));
-                  results.push({ name: call.name, result: { ok: checked.ok, edited: args.changes.map((c) => c.path), problems: checked.problems, files: host.listFiles(meta, patches).map((f) => f.path) } });
-                }
-              } else if (call.name === "track_requirement") {
-                const args = trackReqArgs.parse(rawInput);
-                const watchSvc = ctx.use.watches[0];
-                if (!watchSvc) {
-                  results.push({ name: call.name, result: { ok: false, error: "Requirement tracking is not enabled in this session" } });
-                } else if (args.resolve) {
-                  if (!args.id) results.push({ name: call.name, result: { ok: false, error: "id is required to complete a requirement" } });
-                  else if (latestProblems.length > 0 || editFailed) results.push({ name: call.name, result: { ok: false, error: "Cannot mark requirement completed while draft validation has problems" } });
-                  else if (!(await watchSvc.list({ target: "draft" })).some((r) => r.id === args.id)) results.push({ name: call.name, result: { ok: false, error: `No active requirement "${args.id}"` } });
-                  else {
-                    pendingResolves.push({ id: args.id, reason: args.reason });
-                    await noteStep(ctx.t("progress_req_done", { id: args.id }));
-                    results.push({ name: call.name, result: { ok: true, pending: true, id: args.id } });
-                  }
-                } else if (!args.requirement) {
-                  results.push({ name: call.name, result: { ok: false, error: "requirement text is required" } });
-                } else {
-                  await noteStep(ctx.t("progress_req_save"));
-                  results.push({ name: call.name, result: { ok: true, record: await watchSvc.publish({ ...(args.id ? { id: args.id } : {}), target: "draft", state: args.requirement, ...(args.endWhen !== undefined ? { endWhen: args.endWhen } : {}) }) } });
-                }
-              } else {
-                results.push({ name: call.name, result: { ok: false, error: `Unknown tool ${call.name}` } });
-              }
-            } catch (err) {
-              if (call.name === "edit_files") (editFailed = true, pendingResolves.length = 0);
-              results.push({ name: call.name, result: { ok: false, error: err instanceof Error ? err.message : String(err) } });
-            }
+            results.push({ name: call.name, result: await runStudioTool(turn, call) });
           }
 
           messages.push(
@@ -312,6 +309,7 @@ export function studioPlugin(host: StudioHost) {
             finalReply = stripRawToolMarkup(closing.text);
           }
         }
+        const { applied, pendingResolves, latestProblems, nextIdeas, editFailed } = turn;
         if (!finalReply) {
           finalReply = applied.length > 0
             ? ctx.t("done_edited", { count: applied.length, issues: latestProblems.length })

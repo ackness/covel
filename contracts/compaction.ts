@@ -121,10 +121,10 @@ async function runSummaryModel(
   retry?.bounds.set(retry.stream, search);
   const { gains } = search;
   // Sparse gains index whole excerpts. The array length is one past the largest accepted size.
-  const next = () => ends.findLastIndex(({ raw }, i) => i <= search.high && gains[i] === undefined && raw > gains[search.best]!);
-  const replay = (used = 0) => retry?.paired && search.best !== used && search.best <= search.high ? search.best : 0;
-  let target = next(), priorLength = Infinity;
-  if (target < gains.length && !resume) target = replay() || target;
+  const nextCandidate = () => ends.findLastIndex((entry, i) => i <= search.high && gains[i] === undefined && entry.raw > gains[search.best]!);
+  const replayBest = (used = 0) => (retry?.paired && search.best !== used && search.best <= search.high ? search.best : 0);
+  let target = nextCandidate(), priorLength = Infinity;
+  if (target < gains.length && !resume) target = replayBest() || target;
   else if (target >= gains.length && search.high < ends.length - 1) target = Math.ceil((gains.length + target) / 2);
   let rules: Message | undefined;
   for (let remaining = typeof resume === "number" ? resume : 3; remaining && target > 0; remaining--) {
@@ -147,21 +147,25 @@ async function runSummaryModel(
       if (params.signal.aborted) throw error;
       if (!isContextLimit(error)) break;
       search.high = take - 1;
-      search.exhausted = next() < 1 && !replay(take);
-      target = search.high >= gains.length ? Math.ceil((gains.length + search.high) / 2) : resume ? 0 : replay();
-      if (!target && retry?.manual && remaining > 1 && next() > 0) retry.resume = remaining - 1;
+      const candidate = nextCandidate();
+      search.exhausted = candidate < 1 && !replayBest(take);
       if (gains.length === 1 && take > 1) {
         // Halve in whole turns, counting a short opening by its actual length.
         const half = ends[take]!.end * Math.floor(take / 2) / take;
         target = ends.findIndex(({ end }, i) => i > 0 && (i === search.high || (end + ends[i + 1]!.end) / 2 >= half));
+      } else if (search.high >= gains.length) {
+        target = Math.ceil((gains.length + search.high) / 2);
+      } else {
+        target = resume ? 0 : replayBest();
+        if (!target && retry?.manual && remaining > 1 && candidate > 0) retry.resume = remaining - 1;
       }
       continue;
     }
     if (!text) break;
     gains[take] = ends[take]!.raw - text.length;
     if (gains[take]! > gains[search.best]!) search.best = take;
-    const more = next();
-    search.exhausted = more < 1 && !replay(take);
+    const more = nextCandidate();
+    search.exhausted = more < 1 && !replayBest(take);
     if (retry && remaining > 1 && (more > take || (retry.manual && more > 0))) retry.resume = remaining - 1;
     if (retry && prior) await retry.state.del("compactRetry", retry.stream);
     return { depth: 1, from, until: ends[take]!.until, text };

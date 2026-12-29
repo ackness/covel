@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { definePlugin, every, fail, keyed, view, type Ctx, type Json, type Text } from "#kernel";
 import { after } from "#contracts/after";
-import { agent, canonicalJson, clipText, isStartNews, MAX_CONTEXT, MAX_INPUT, MAX_QUESTION } from "#contracts/agent";
+import { agent, canonicalJson, clipText, isStartNews, MAX_CONTEXT, MAX_INPUT, MAX_QUESTION, passageEvidence } from "#contracts/agent";
 import { changes } from "#contracts/changes";
 import { persona } from "#contracts/character";
 import { facts } from "#contracts/facts";
@@ -42,6 +42,7 @@ const uses = {
 
 const state = {
   items: keyed(watchRecordSchema),
+  initialized: z.boolean().default(false),
   seededCount: z.int().min(0).default(0),
   turns: z.int().nonnegative().default(0),
   reviewCursor: z.int().min(0).default(0),
@@ -84,32 +85,30 @@ async function notify(ctx: C, ev: WatchSignal): Promise<void> {
   }
 }
 
-function initialId(index: number, raw?: string): string {
-  return raw ?? `init-${index + 1}`;
-}
-
-function passageEvidence({ before, news, story }: z.infer<typeof review.methods.review.input>) {
-  const input = news.startsWith("[player]") ? news.slice("[player]".length).trim() : undefined;
-  const context = [
-    before && `[before]\n${before}`, !input && news, story && `[narrator]\n${story}`,
-  ].filter(Boolean).join("\n\n");
-  return { context, ...(input && { input }) };
-}
+const initialId = (index: number, raw?: string) => raw ?? `init-${index + 1}`;
 
 async function records(ctx: C, settle = false, reviewing?: ReadonlyMap<string, WatchRecord>) {
-  const [count, map] = await Promise.all([ctx.state.get("seededCount"), ctx.state.get("items")]);
+  const [initialized, count, map] = await Promise.all([ctx.state.get("initialized"), ctx.state.get("seededCount"), ctx.state.get("items")]);
   const { initial } = ctx.settings;
   if (count < initial.length) {
     const now = settle ? await ctx.use.time[0]?.now(null) : undefined;
+    const added: WatchRecord[] = [];
     for (const [offset, item] of initial.slice(count).entries()) {
       const id = initialId(count + offset, item.id);
       if (Object.hasOwn(map, id)) continue;
       const record = { ...item, id, since: settle ? ctx.step.seq : 0, ...(now?.formatted ? { sinceTime: clipText(now.formatted, 120) } : {}) };
       map[id] = record;
-      if (settle) await ctx.state.put("items", id, record);
+      if (settle) {
+        await ctx.state.put("items", id, record);
+        if (initialized || count > 0) added.push(record);
+      }
     }
-    if (settle) await ctx.state.set("seededCount", initial.length);
+    if (settle) {
+      await ctx.state.set("seededCount", initial.length);
+      for (const r of added) { assertNotDispatching(ctx); await notify(ctx, { kind: "published", record: r }); }
+    }
   }
+  if (settle && !initialized) await ctx.state.set("initialized", true);
   const timed = Object.values(map).filter(r => r.expiresAt);
   if (timed.length) {
     const due = await deadlineCheck(ctx);
@@ -156,8 +155,9 @@ type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 
 async function evidence(ctx: C, { values, names, scene, items }: Snapshot): Promise<Json> {
   const now = await ctx.use.time[0]?.now(null);
+  const playerName = names.find(Boolean);
   return {
-    ...(names[0] && { playerName: names[0] }),
+    ...(playerName && { playerName }),
     turn: await ctx.state.get("turns"),
     ...(now && { time: { day: now.day, part: now.part, days: now.days, elapsed: now.elapsed, formatted: now.formatted } }),
     values,
@@ -263,11 +263,11 @@ async function judgeRecords(ctx: C, input: ReviewInput, ordered: WatchRecord[], 
       questions,
       purpose: "judge",
     });
-    const byId = new Map(batch.map((r) => [r.id, r]));
+    const byId = new Map(batch.map((record, i) => [record.id, { record, choices: questions[i]!.choices }]));
     for (const v of verdicts) {
-      if (!v.choice || v.choice === "keep" || !questions.find(q => q.id === v.id)?.choices.includes(v.choice)) continue;
-      const record = byId.get(v.id);
-      if (!record) continue;
+      const entry = byId.get(v.id);
+      if (!entry || !v.choice || v.choice === "keep" || !entry.choices.includes(v.choice)) continue;
+      const { record } = entry;
       const live = await ctx.state.entry("items", record.id);
       const proposed = staged?.get(record.id);
       if (v.choice === "update" && proposed) {
@@ -325,6 +325,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
         ...(impact && { impact }), ...(endWhen && { endWhen }), ...(expiresAt && { expiresAt }),
         ...(absentFrom?.length && { absentFrom }), since: existing?.since ?? ctx.step.seq, ...(sinceTime && { sinceTime }),
       };
+      if (expiresAt && "elapsed" in expiresAt && !ctx.use.time[0]) throw fail("invalid_input", "Clock-based deadline requires time@1");
       if (expiresAt && (await deadlineCheck(ctx))(record)) throw fail("invalid_input", "Deadline must be in the future");
       if (managed) record.managed = true;
       if (existing && canonicalJson(existing) === canonicalJson(record)) {
