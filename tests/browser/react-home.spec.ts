@@ -79,10 +79,12 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   const checkedNarrator = narratorGroup.locator('[role="radio"][aria-checked="true"]');
   assert.equal(await checkedNarrator.getAttribute("tabindex"), "0");
   const beforeNarrator = (await checkedNarrator.textContent())?.trim();
-  await checkedNarrator.focus();
+  await page.locator("#getting-ready-pack:focus").waitFor();
+  await page.keyboard.press("Tab");
   await page.keyboard.press("ArrowRight");
-  const afterNarrator = (await narratorGroup.locator('[role="radio"][aria-checked="true"]').textContent())?.trim();
+  const afterNarrator = (await checkedNarrator.textContent())?.trim();
   assert.notEqual(afterNarrator, beforeNarrator, "ArrowRight must move radio selection in GettingReady");
+  assert.ok(await checkedNarrator.evaluate((el) => el === document.activeElement));
   assert.equal(await page.locator("#getting-ready-pack").textContent(), "Customized", "manual plugin override must show Customized in pack select");
   // Restore Stage & Romance pack, then re-click already-selected Mistport card: customization must NOT be silently dropped!
   await page.locator("#getting-ready-pack").click();

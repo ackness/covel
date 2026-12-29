@@ -43,7 +43,7 @@ export function SessionNoticeAlert({ notice, canConfigureModels, onOpenSettings,
     const stoppedOpening = notice.failure.code === "cancelled" && Boolean(notice.fromResume) && Boolean(notice.retry);
     const showModels = modelErr && canConfigureModels;
     const showRetry = Boolean(notice.retry) && (notice.failure.retryable || modelErr);
-    body = <span>{label}{detail ? ` \u00b7 ${detail}` : ""}</span>;
+    body = <span className="block max-h-20 overflow-y-auto whitespace-pre-wrap break-words">{label}{detail ? ` \u00b7 ${detail}` : ""}</span>;
     if (stoppedOpening) {
       action = <Button variant="secondary" size="xs" onClick={notice.retry}>{t("continue")}</Button>;
     } else if (showModels || showRetry) {

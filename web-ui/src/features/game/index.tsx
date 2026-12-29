@@ -1,11 +1,11 @@
 import type { Json } from "#kernel";
 import {
-  ArrowLeft, BookOpen, Check, Download, FileText, GitBranch, Loader2, Mic, MoreVertical, Music2, PanelRight, Play, RotateCcw,
+  ArrowLeft, BookOpen, Check, Download, FileText, GitBranch, Lightbulb, Loader2, Mic, MoreVertical, Music2, PanelRight, Play, RotateCcw,
   Save, Search, Send, Sparkles, Square, Trash2, Volume2, VolumeX, X,
 } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { postApi, statusOf, withLanguage, type OpenHandoff, type ShownStep } from "@/api/client.ts";
+import { postApi, statusOf, withLanguage, type ShownStep } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { MediaLightboxHost } from "@/components/MediaLightbox.tsx";
 import { NotFoundView } from "@/components/NotFoundView.tsx";
@@ -23,13 +23,12 @@ import { viewBlockKeys } from "@/features/story/FormBlock.tsx";
 import { BlockView, StoryView } from "@/features/story/index.ts";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
 import { useSoundPrefs } from "@/hooks/use-sound-prefs.ts";
-import { persistLiveSave, readBrowserSave, restoreBrowserSave, saveIssueKey } from "@/lib/headless.ts";
-import { rehydratePublicModel } from "@/lib/public-model-store.ts";
+import { persistLiveSave, readBrowserSave, saveIssueKey } from "@/lib/headless.ts";
 import { cn, downloadBlob, formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
-import { OverlayTracker } from "@/state/overlays.tsx";
+import { guardCloseAutoFocus, OverlayTracker } from "@/state/overlays.tsx";
 import { useToast } from "@/state/toast.tsx";
-import { useGameSession } from "./session.ts";
+import { canAct, useGameSession } from "./session.ts";
 import { HistoryDialog } from "./HistoryDialog.tsx";
 import { SessionNoticeAlert } from "./SessionNoticeAlert.tsx";
 import { formatStoryMarkdown, markdownFilename } from "../../../../web/shared/export-markdown.ts";
@@ -58,7 +57,6 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const [studioAction, setStudioAction] = useState<"save" | "reload" | null>(null);
   const studioOpRef = useRef(0);
   const [studioSavedBanner, setStudioSavedBanner] = useState<{ kind: "world" | "theme" | "plugin"; id: string; reloadError?: string } | null>(null);
-  const [draft, setDraft] = useState("");
   const [ideaUndoDraft, setIdeaUndoDraft] = useState<string | null>(null);
   const [pendingChoiceKey, setPendingChoiceKey] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -70,22 +68,19 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const recorderRef = useRef<MediaRecorder | null>(null);
   const voiceStreamRef = useRef<MediaStream | null>(null);
   const voiceAbortRef = useRef<AbortController | null>(null);
-  const voiceSessionRef = useRef(0);
-  const draftRef = useRef("");
-  const preEditDraftRef = useRef<string | null>(null);
+  const voiceSessionRef = useRef<{ target: string; text?: string } | null>(null);
   const stoppingRef = useRef(false);
   const forkingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const focusRef = useRef<HTMLDivElement | null>(null);
   const infoRef = useRef(info);
   const removingRef = useRef(false);
-  const preserveDraftForRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const activeEncodedRef = useRef(encodedId);
   activeEncodedRef.current = encodedId;
 
   const cancelVoiceInput = useCallback(() => {
-    voiceSessionRef.current += 1;
+    voiceSessionRef.current = null;
     const rec = recorderRef.current;
     recorderRef.current = null;
     if (rec) {
@@ -107,11 +102,6 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     };
   }, [cancelVoiceInput]);
 
-  const updateDraft = useCallback((next: string) => {
-    draftRef.current = next;
-    setDraft(next);
-  }, []);
-
   useLayoutEffect(() => {
     infoRef.current = info;
   }, [info]);
@@ -124,7 +114,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     void refreshStart();
   }, [info, gameMeta, gameId, refreshStart]);
 
-  /* Reset draft & active voice recording when navigating to a different game unless carried over by a public-mode save remap. */
+  /* Cancel any recording and pending studio actions when leaving a game. */
   const prevEncodedRef = useRef(encodedId);
   useEffect(() => {
     if (prevEncodedRef.current === encodedId) return;
@@ -133,20 +123,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     setStudioAction(null);
     setStudioSavedBanner(null);
     cancelVoiceInput();
-    if (preserveDraftForRef.current === encodedId) {
-      preserveDraftForRef.current = null;
-      return;
-    }
-    updateDraft("");
-  }, [encodedId, updateDraft, cancelVoiceInput]);
-
-  const remapNavigate = useCallback(
-    (nextGameId: string, handoff?: OpenHandoff) => {
-      preserveDraftForRef.current = encodeURIComponent(nextGameId);
-      navigateGame(nextGameId, handoff);
-    },
-    [navigateGame],
-  );
+    setIdeaUndoDraft(null);
+  }, [encodedId, cancelVoiceInput]);
 
   const [viewPref, setViewPref] = useState<"read" | "stage">(() =>
     localStorage.getItem("viewMode") === "stage" ? "stage" : "read",
@@ -185,14 +163,16 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     getInfo: () => infoRef.current,
     refreshStart,
     consumeHandoff,
-    navigateGame: remapNavigate,
+    navigateGame,
     clearModelLost,
     modelLost,
     isRemoving: () => removingRef.current,
-    getDraft: () => draftRef.current,
-    setDraft: updateDraft,
     t,
   });
+  const { draft } = snap;
+  const updateDraft = session.setDraft;
+  const canSubmit = canAct(snap);
+  const canUndo = canSubmit && Boolean(snap.views?.undo);
 
   /* Share live steps, views & direct call bridge with GameSettingsSheet and CommandPalette (never runs on preview frames). */
   const sessionError = snap.notice?.kind === "error" ? t(snap.notice.failure.code) : "";
@@ -202,13 +182,13 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
       removed: snap.removed,
       steps: snap.removed ? [] : snap.steps,
       hasScene: !snap.removed && snap.hasScene,
-      undoable: !snap.removed && snap.undoable,
+      undoable: canUndo,
       muted: !sound.enabled,
       views: snap.removed ? null : snap.views,
       error: snap.removed ? "" : sessionError,
       call: session.callDirect,
     });
-  }, [encodedId, snap.removed, snap.steps, snap.hasScene, snap.undoable, sound.enabled, snap.views, sessionError, session, setActiveGame]);
+  }, [encodedId, snap.removed, snap.steps, snap.hasScene, canUndo, sound.enabled, snap.views, sessionError, session, setActiveGame]);
   useEffect(() => () => setActiveGame(null), [setActiveGame]);
 
   /* Always attempt live `/games/:id/save` first so quota/storage failures never lose the latest turn; fall back with timestamp or error toast. */
@@ -268,8 +248,27 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const needsChoice = focusBlocks.length > 0;
   const composerHidden = needsChoice && !snap.editing;
   const showAutoBar = Boolean(snap.repeatAction) && !needsChoice;
+  const autoRunning = snap.autoLeft > 0;
   const inStage = snap.hasScene && viewPref === "stage";
   const stageImmersive = inStage && immersive;
+  const hasIdeaForm = ideaBlocks.some(({ block }) => block.type === "form");
+  const hideIdeas = !hasIdeaForm && (!canSubmit || stageImmersive);
+  const prompts = needsChoice ? focusBlocks : hideIdeas ? [] : ideaBlocks;
+  const stageIdeas = inStage && !needsChoice && prompts.every(({ block }) =>
+    block.type === "choices" && block.options.every((choice) => choice.call === "main@1/respond"));
+  const promptKeys = viewBlockKeys(prompts, needsChoice ? "focus:" : "idea:");
+  const composerPrompt = t(isStudio ? "studio_prompt" : hasIdeaForm ? "ideas_form_prompt" : "say");
+
+  // The keyboard can shrink the prompt after the browser has already focused a field.
+  useEffect(() => {
+    const viewport = window.visualViewport ?? window;
+    const revealField = () => {
+      const field = document.activeElement;
+      if (field?.matches("input, textarea") && focusRef.current?.contains(field)) field.scrollIntoView({ block: "nearest" });
+    };
+    viewport.addEventListener("resize", revealField);
+    return () => viewport.removeEventListener("resize", revealField);
+  }, []);
 
   useEffect(() => {
     if (!inStage && immersive) setImmersive(false);
@@ -291,6 +290,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   useEffect(() => {
     if (prevScreenGen.current !== snap.screenGen) {
       prevScreenGen.current = snap.screenGen;
+      setIdeaUndoDraft(null);
       setMobileSideOpen(false);
     }
   }, [snap.screenGen]);
@@ -314,31 +314,31 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
 
   const enterEdit = useCallback(
     (step: ShownStep) => {
-      if (!snap.editing) preEditDraftRef.current = draftRef.current;
       setIdeaUndoDraft(null);
       session.setEditing(step);
     },
-    [session, snap.editing],
+    [session],
   );
 
-  const cancelEdit = useCallback(() => {
-    const restore = preEditDraftRef.current;
-    preEditDraftRef.current = null;
-    session.setEditing(undefined, false);
-    updateDraft(restore ?? "");
-  }, [session, updateDraft]);
+  const cancelEdit = useCallback(() => session.setEditing(), [session]);
 
   const rewindTo = useCallback((parent: number) => {
-    if (busy) return;
-    const wasEditing = Boolean(snap.editing);
+    if (!canSubmit) return;
     void session.stopAuto(false);
-    void session.call("kernel@1/goto", { step: parent }).then((ok) => {
-      if (!ok || !mountedRef.current) return;
-      preEditDraftRef.current = null;
-      setIdeaUndoDraft(null);
-      if (wasEditing) session.setEditing(undefined, true);
-    });
-  }, [busy, session, snap.editing]);
+    void session.rewrite(parent);
+  }, [canSubmit, session]);
+
+  // A language switch replaces the session, but keeps the same turn and edit target.
+  const voiceTarget = JSON.stringify([encodedId, snap.seen, snap.editing?.seq]);
+  useLayoutEffect(() => {
+    const recording = voiceSessionRef.current;
+    if (!recording || !snap.views || busy) return;
+    if (recording.target !== voiceTarget) return cancelVoiceInput();
+    if (!recording.text) return;
+    voiceSessionRef.current = null;
+    session.setDraft([session.getSnapshot().draft.trim(), recording.text].filter(Boolean).join(" "));
+    inputRef.current?.focus();
+  }, [voiceTarget, voiceState, snap.views, busy, session, cancelVoiceInput]);
 
   const toggleVoiceInput = useCallback(async () => {
     if (voiceState === "transcribing" || voiceState === "requesting") return;
@@ -347,17 +347,19 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
       toast({ title: t("voice_mic_denied"), variant: "warning" });
       return;
     }
-    const mySession = ++voiceSessionRef.current;
-    const originEncoded = activeEncodedRef.current;
+    const recording: NonNullable<typeof voiceSessionRef.current> = { target: voiceTarget };
+    voiceSessionRef.current = recording;
+    const current = () => voiceSessionRef.current === recording;
     setVoiceState("requesting");
     let stream: MediaStream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
     catch {
-      if (mountedRef.current && voiceSessionRef.current === mySession) setVoiceState("idle");
-      if (mountedRef.current) toast({ title: t("voice_mic_denied"), variant: "warning" });
+      if (!current()) return;
+      setVoiceState("idle");
+      toast({ title: t("voice_mic_denied"), variant: "warning" });
       return;
     }
-    if (!mountedRef.current || voiceSessionRef.current !== mySession || activeEncodedRef.current !== originEncoded) {
+    if (!current()) {
       stream.getTracks().forEach((tr) => tr.stop());
       return;
     }
@@ -373,7 +375,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         stream.getTracks().forEach((tr) => tr.stop());
         if (voiceStreamRef.current === stream) voiceStreamRef.current = null;
         if (recorderRef.current === rec) recorderRef.current = null;
-        if (!mountedRef.current || voiceSessionRef.current !== mySession || activeEncodedRef.current !== originEncoded) return;
+        if (!current()) return;
         const blob = new Blob(chunks, { type: rec.mimeType || mime || "application/octet-stream" });
         if (blob.size === 0) { setVoiceState("idle"); return; }
         const ac = new AbortController();
@@ -382,21 +384,16 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         void fetch(withLanguage("/transcribe", language), { method: "POST", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob, signal: ac.signal })
           .then(async (res) => {
             const data = (await res.json()) as { ok?: boolean; text?: string; error?: { message?: string } };
-            if (!mountedRef.current || ac.signal.aborted || voiceSessionRef.current !== mySession || activeEncodedRef.current !== originEncoded) return;
+            if (!current()) return;
             if (!res.ok || !data.ok) { toast({ title: t("voice_failed"), description: data.error?.message, variant: "destructive" }); return; }
-            const text = data.text?.trim();
-            if (text) {
-              const cur = draftRef.current.trim();
-              updateDraft(cur ? `${cur} ${text}` : text);
-              inputRef.current?.focus();
-            }
+            recording.text = data.text?.trim();
           })
           .catch(() => {
-            if (mountedRef.current && !ac.signal.aborted && voiceSessionRef.current === mySession) toast({ title: t("voice_failed"), variant: "destructive" });
+            if (current()) toast({ title: t("voice_failed"), variant: "destructive" });
           })
           .finally(() => {
             if (voiceAbortRef.current === ac) voiceAbortRef.current = null;
-            if (mountedRef.current && voiceSessionRef.current === mySession) setVoiceState("idle");
+            if (current()) setVoiceState("idle");
           });
       };
       setVoiceState("recording");
@@ -405,12 +402,12 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
       stream.getTracks().forEach((tr) => tr.stop());
       if (voiceStreamRef.current === stream) voiceStreamRef.current = null;
       recorderRef.current = null;
-      if (mountedRef.current && voiceSessionRef.current === mySession) {
+      if (current()) {
         setVoiceState("idle");
         toast({ title: t("voice_failed"), variant: "destructive" });
       }
     }
-  }, [language, t, toast, updateDraft, voiceState]);
+  }, [language, t, toast, voiceState, voiceTarget]);
 
   const handleStop = useCallback(() => {
     if (stoppingRef.current) return;
@@ -437,33 +434,25 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
 
   const handleFork = useCallback(
     async (step?: number) => {
-      if (forkingRef.current || busy) return;
+      if (forkingRef.current || !canSubmit) return;
       const originEncoded = encodedId;
       const originHash = `#/${originEncoded}`;
       forkingRef.current = true;
       setForkingSeq(step ?? -1);
       try {
         const payload: Json = step !== undefined ? { step } : {};
-        let res = await postApi<{ id: string; world?: string | null; title?: string }>(
-          `/games/${originEncoded}/fork`,
-          payload,
+        const fork = (target: string) => postApi<{ id: string; world?: string | null; title?: string }>(
+          `/games/${target}/fork`, payload,
         );
-        if (
-          infoRef.current?.publicMode &&
-          "error" in res &&
-          res.error.code === "not_found" &&
-          statusOf(res) === 404
-        ) {
-          await rehydratePublicModel(language);
-          const restored = await restoreBrowserSave(gameId);
+        let res = await fork(originEncoded);
+        if (infoRef.current?.publicMode && "error" in res && res.error.code === "not_found" && statusOf(res) === 404) {
+          const restored = await session.restorePublicSession();
+          if (!restored) return;
           if (!restored.ok) {
             toast({ title: t(restored.code), variant: "destructive" });
             return;
           }
-          res = await postApi<{ id: string; world?: string | null; title?: string }>(
-            `/games/${encodeURIComponent(restored.id)}/fork`,
-            payload,
-          );
+          res = await fork(encodeURIComponent(restored.id));
         }
         if (!("id" in res) || typeof res.id !== "string") {
           const err = "error" in res ? res.error : undefined;
@@ -475,25 +464,11 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
           });
           return;
         }
-        if (infoRef.current?.publicMode) {
-          const persisted = await persistLiveSave(
-            res.id,
-            res.world ?? activeWorld?.id ?? gameMeta?.world ?? null,
-            res.title ?? gameMeta?.title,
-          );
-          const issue = persisted.issue ?? (!persisted.saved ? "unavailable" : undefined);
-          if (issue) {
-            toast({
-              title: t("fork_success"),
-              description: t(saveIssueKey(issue)),
-              variant: "warning",
-            });
-          } else {
-            toast({ title: t("fork_success"), variant: "success" });
-          }
-        } else {
-          toast({ title: t("fork_success"), variant: "success" });
-        }
+        const persisted = infoRef.current?.publicMode
+          ? await persistLiveSave(res.id, res.world ?? activeWorld?.id ?? gameMeta?.world ?? null, res.title ?? gameMeta?.title)
+          : undefined;
+        const issue = persisted && (persisted.issue ?? (!persisted.saved ? "unavailable" : undefined));
+        toast({ title: t("fork_success"), description: issue ? t(saveIssueKey(issue)) : undefined, variant: issue ? "warning" : "success" });
         await refreshStart();
         if (mountedRef.current && activeEncodedRef.current === originEncoded && location.hash === originHash) {
           navigateGame(res.id);
@@ -503,7 +478,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         if (mountedRef.current) setForkingSeq(null);
       }
     },
-    [activeWorld?.id, busy, encodedId, gameId, gameMeta?.title, gameMeta?.world, navigateGame, refreshStart, t, toast],
+    [activeWorld?.id, canSubmit, encodedId, gameMeta?.title, gameMeta?.world, navigateGame, refreshStart, session, t, toast],
   );
 
   const handleChoose = useCallback(
@@ -515,7 +490,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         }).then(() => undefined);
       }
       const next = (value as { text: string }).text;
-      const existing = draftRef.current;
+      const existing = session.getSnapshot().draft;
       if (existing.trim() && existing.trim() !== next.trim()) {
         setIdeaUndoDraft(existing);
       } else {
@@ -535,9 +510,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const handleSubmit = useCallback(
     (e?: React.FormEvent) => {
       e?.preventDefault();
-      const text = draftRef.current.trim();
-      if (!text || busy) return;
-      preEditDraftRef.current = null;
+      const text = session.getSnapshot().draft.trim();
+      if (!text || !canSubmit) return;
       setIdeaUndoDraft(null);
       void session.stopAuto(false);
       if (snap.editing) {
@@ -546,30 +520,38 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         void session.call("main@1/respond", { text });
       }
     },
-    [busy, session, snap.editing],
+    [canSubmit, session, snap.editing],
   );
 
-  /* Global shortcuts gated strictly by `openOverlays === 0`: Escape cancels Edit; 1-9 picks focus choices (or idea chips only when draft is empty). */
+  /* The ideas popover owns its own number shortcuts. Other overlays block game shortcuts. */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return;
-      if (openOverlays > 0) return;
+      const activeEl = document.activeElement;
+      if (openOverlays > 0 && !(openOverlays === 1 && stageIdeas && focusRef.current?.contains(activeEl))) return;
       if (event.key === "Escape" && snap.editing) {
         event.preventDefault();
         cancelEdit();
         return;
       }
-      if (!/^[1-9]$/.test(event.key) || busy) return;
-      const activeEl = document.activeElement;
+      if (!/^[1-9]$/.test(event.key) || !canSubmit || snap.editing) return;
       if (
         activeEl?.matches("input, textarea, select, [contenteditable]") ||
         activeEl?.closest("[data-slot='form-block'], [data-slot='point-buy'], [role='combobox'], [role='listbox']")
       ) {
         return;
       }
-      if (!needsChoice && draftRef.current.trim().length > 0) return;
-      const buttons = focusRef.current?.querySelectorAll<HTMLButtonElement>(".choices button");
-      const target = buttons?.[Number(event.key) - 1];
+      if (!needsChoice && session.getSnapshot().draft.trim().length > 0) return;
+      const index = Number(event.key) - 1;
+      if (stageIdeas) {
+        const option = prompts.flatMap(({ block }) => block.type === "choices" ? block.options : [])[index];
+        if (option) {
+          event.preventDefault();
+          void handleChoose(option);
+        }
+        return;
+      }
+      const target = focusRef.current?.querySelectorAll<HTMLButtonElement>(".choices button")[index];
       if (target && !target.disabled) {
         event.preventDefault();
         target.click();
@@ -577,13 +559,13 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [busy, cancelEdit, needsChoice, openOverlays, snap.editing]);
+  }, [canSubmit, cancelEdit, handleChoose, needsChoice, openOverlays, prompts, session, snap.editing, stageIdeas]);
 
   /* CommandPalette bridge: handle game actions via `covel:game-command` without cross-feature prop drilling. */
   useEffect(() => {
     const onCommand = (event: Event) => {
       const action = (event as CustomEvent<{ action?: string }>).detail?.action;
-      if (action === "undo" && !busy && snap.undoable) (void session.stopAuto(false), void session.call("kernel@1/undo", null));
+      if (action === "undo" && canUndo) (void session.stopAuto(false), void session.call("kernel@1/undo", null));
       else if (action === "toggle-view" && snap.hasScene) setViewMode(inStage ? "read" : "stage");
       else if (action === "immersive" && snap.hasScene) {
         if (!inStage) setViewMode("stage");
@@ -594,7 +576,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     };
     window.addEventListener("covel:game-command", onCommand);
     return () => window.removeEventListener("covel:game-command", onCommand);
-  }, [busy, inStage, isStudio, session, setViewMode, snap.hasScene, snap.undoable, snap.views?.canSearchHistory, sound]);
+  }, [canUndo, inStage, isStudio, session, setViewMode, snap.hasScene, snap.views?.canSearchHistory, sound]);
 
   const runStudioOp = useCallback(async (opKind: "save" | "reload", fn: (originEncoded: string, isCurrent: () => boolean) => Promise<void>) => {
     if (!isStudio || studioAction) return;
@@ -656,6 +638,24 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     ? (studioMeta?.title ?? t("studio_title"))
     : (activeWorld?.title || gameMeta?.title || gameId);
 
+  const promptArea = !snap.editing && prompts.length > 0 ? (
+    <div ref={focusRef} data-slot={needsChoice ? "focus-area" : "ideas-bar"} className={cn(
+      "focus min-h-0 scroll-py-1 space-y-2.5 overflow-y-auto overscroll-contain",
+      "pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11 pointer-coarse:[&_input]:text-base pointer-coarse:[&_textarea]:text-base",
+      !needsChoice && "ideas",
+    )}>
+      {!needsChoice ? (
+        <p className="ideas-intro flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Sparkles className="size-3.5 shrink-0 text-primary/80" aria-hidden="true" />
+          <span>{t(isStudio ? "studio_ideas_intro" : hasIdeaForm ? "ideas_form_intro" : "ideas_intro")}</span>
+        </p>
+      ) : null}
+      {prompts.map((item, i) => (
+        <BlockView key={promptKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={!canSubmit} showKeyCaps={needsChoice} pendingChoiceKey={pendingChoiceKey} onChoose={needsChoice ? handleFocusChoose : handleChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
+      ))}
+    </div>
+  ) : null;
+
   if (snap.removed) {
     return (
       <NotFoundView
@@ -682,6 +682,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         data-slot="topbar"
         className={cn(
           "topbar sticky top-0 z-[var(--z-sticky)] flex items-center justify-between gap-2 border-b border-border bg-[var(--header-bg)]/88 px-3 py-2 backdrop-blur-md sm:px-4",
+          inStage && "short-landscape:py-1",
           stageImmersive && "hidden",
         )}
       >
@@ -701,7 +702,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
           {isStudio ? (
             <StatusBadge tone="active" className="hidden sm:inline-flex">{t("studio_title")}</StatusBadge>
           ) : snap.turnCount > 0 ? (
-            <StatusBadge tone={busy ? "active" : "idle"} className="turn-badge covel-tabular hidden sm:inline-flex">
+            <StatusBadge tone={busy ? "active" : "idle"} className="turn-badge covel-tabular hidden shrink-0 whitespace-nowrap md:inline-flex">
               {t("turn", { count: snap.turnCount })}
             </StatusBadge>
           ) : null}
@@ -709,7 +710,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
 
         <div className="topbar-actions flex shrink-0 items-center gap-1 sm:gap-1.5">
           {isStudio ? (
-            <Button variant="primary" size="xs" disabled={busy || studioAction !== null} loading={studioAction === "save"} onClick={() => void handleSaveStudio()}>
+            <Button variant="primary" size="xs" disabled={!canSubmit || studioAction !== null} loading={studioAction === "save"} onClick={() => void handleSaveStudio()}>
               <Save aria-hidden="true" />
               {t("studio_save")}
             </Button>
@@ -796,11 +797,11 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                         const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
                         items[next]?.focus();
                       }}>
-                        <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/auto", null)} className={cls}><Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" /><span>{t("music_auto")}</span></button>
-                        <button type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/silence", null)} className={cls}><Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" /><span>{t("music_silence")}</span></button>
+                        <button type="button" role="menuitem" disabled={!canSubmit} onClick={() => runMusic("music@1/auto", null)} className={cls}><Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "auto" && "opacity-0")} aria-hidden="true" /><span>{t("music_auto")}</span></button>
+                        <button type="button" role="menuitem" disabled={!canSubmit} onClick={() => runMusic("music@1/silence", null)} className={cls}><Check className={cn("size-3.5 shrink-0", musicMenu.mode !== "muted" && "opacity-0")} aria-hidden="true" /><span>{t("music_silence")}</span></button>
                         <div className="-mx-1 my-1 h-px bg-border" />
                         {musicMenu.tracks.map((tr) => (
-                          <button key={tr.id} type="button" role="menuitem" disabled={busy} onClick={() => runMusic("music@1/play", { track: tr.id }, true)} className={cls}><Check className={cn("size-3.5 shrink-0", !(musicMenu.mode !== "muted" && musicMenu.track === tr.id) && "opacity-0")} aria-hidden="true" /><span className="truncate">{tr.title || tr.id}</span></button>
+                          <button key={tr.id} type="button" role="menuitem" disabled={!canSubmit} onClick={() => runMusic("music@1/play", { track: tr.id }, true)} className={cls}><Check className={cn("size-3.5 shrink-0", !(musicMenu.mode !== "muted" && musicMenu.track === tr.id) && "opacity-0")} aria-hidden="true" /><span className="truncate">{tr.title || tr.id}</span></button>
                         ))}
                       </div>
                     );
@@ -822,7 +823,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
-                disabled={busy || !snap.undoable}
+                disabled={!canUndo}
                 onSelect={() => {
                   void session.stopAuto(false);
                   void session.call("kernel@1/undo", null);
@@ -833,7 +834,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               </DropdownMenuItem>
               <DropdownMenuItem
                 data-slot="fork-save-item"
-                disabled={busy || forkingSeq !== null || snap.seen <= 0}
+                disabled={!canSubmit || forkingSeq !== null || snap.seen <= 0}
                 onSelect={() => {
                   void handleFork(snap.steps.at(-1)?.seq);
                 }}
@@ -894,10 +895,10 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         <div className="game-reading-stage flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <section
             data-slot="reading-column"
-            className="reading flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            className="reading @container-size/reading flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           >
             {inStage ? (
-              <div className={cn("flex min-h-0 w-full flex-1 flex-col", stageImmersive ? "p-0" : "p-2 sm:p-3.5")}>
+              <div className={cn("flex min-h-0 w-full flex-1 flex-col", stageImmersive ? "p-0" : "p-2 sm:p-3.5 short-landscape:p-0")}>
                 <ErrorBoundary
                   resetKey={`stage:${encodedId}`}
                   title={t("error_boundary_title")}
@@ -914,8 +915,9 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                     preview={snap.preview}
                     screenGen={snap.screenGen}
                     busy={busy}
+                    prompting={needsChoice || hasIdeaForm}
                     immersive={stageImmersive}
-                    onRewind={rewindTo}
+                    onRewind={canSubmit ? rewindTo : undefined}
                     onToggleImmersive={() => { setImmersive((v) => !v); setMobileSideOpen(false); }}
                   />
                 </ErrorBoundary>
@@ -944,7 +946,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                   turnReasoning={snap.turnReasoning}
                   generatingAlts={snap.generatingAlts}
                   autoCompareSeq={snap.autoCompareSeq}
-                  busy={busy}
+                  busy={busy || Boolean(snap.pendingSaid)}
+                  canAct={canSubmit}
                   editingSeq={snap.editing?.seq}
                   forkingSeq={forkingSeq}
                   cast={snap.cast}
@@ -964,215 +967,222 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               </ErrorBoundary>
             </div>
 
-            {/* Persistent Dock: Alerts + Focus/Ideas + Edit Banner + Spectator Auto + Composer */}
-            <div data-slot="composer-dock" className="composer-dock shrink-0 border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
-              <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3">
-              {isStudio && studioSavedBanner ? (
-                <Alert
-                  variant={studioSavedBanner.reloadError !== undefined ? "warning" : "info"}
-                  action={
-                    studioSavedBanner.reloadError !== undefined ? (
-                      <Button variant="secondary" size="xs" disabled={studioAction !== null} loading={studioAction === "reload"} onClick={() => void handleRetryStudioReload()}>
-                        <RotateCcw aria-hidden="true" />
-                        {t("studio_retry_reload")}
+            {/* Keep some scene context while long prompts scroll above the composer. */}
+            <div data-slot="composer-dock" className="composer-dock flex min-h-0 max-h-[calc(100%-min(25%,7rem))] flex-col border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
+              <div className="mx-auto flex min-h-0 w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3 compact-dock:py-1 compact-dock:gap-1.5 compact-dock:has-[>div>p:only-child]:flex-row">
+                <div className="flex min-h-0 flex-col gap-[inherit] overflow-y-auto empty:hidden [overflow-anchor:none] compact-dock:has-[>p:only-child]:max-w-2/5 compact-dock:has-[>p:only-child]:self-center">
+                  {isStudio && studioSavedBanner ? (
+                    <Alert
+                      variant={studioSavedBanner.reloadError !== undefined ? "warning" : "info"}
+                      action={
+                        studioSavedBanner.reloadError !== undefined ? (
+                          <Button variant="secondary" size="xs" disabled={studioAction !== null} loading={studioAction === "reload"} onClick={() => void handleRetryStudioReload()}>
+                            <RotateCcw aria-hidden="true" />
+                            {t("studio_retry_reload")}
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="primary"
+                            size="xs"
+                            onClick={() => openSettings(studioSavedBanner.kind === "plugin" ? "permissions" : "appearance")}
+                          >
+                            {t(studioSavedBanner.kind === "plugin" ? "permissions" : "appearance")}
+                          </Button>
+                        )
+                      }
+                    >
+                      {studioSavedBanner.reloadError !== undefined
+                        ? `${t("studio_saved_reload_failed")}${studioSavedBanner.reloadError ? ` (${studioSavedBanner.reloadError})` : ""}`
+                        : t(studioSavedBanner.kind === "plugin" ? "studio_saved_plugin_consent" : "studio_saved_theme_hint")}
+                    </Alert>
+                  ) : null}
+
+                  {snap.notice ? (
+                    <SessionNoticeAlert
+                      notice={snap.notice}
+                      canConfigureModels={!info?.publicMode || (info.publicModels?.allowed.length ?? 0) > 0}
+                      onOpenSettings={openSettings}
+                      onResumeIdle={() => void session.resumeIdle()}
+                      t={t}
+                    />
+                  ) : null}
+
+                  {snap.saveIssue ? (
+                    <Alert
+                      variant="warning"
+                      action={
+                        snap.saveIssue === "conflict" ? (
+                          <Button variant="secondary" size="xs" onClick={() => void session.retrySaveConflict()}>{t("retry")}</Button>
+                        ) : (
+                          <Button variant="secondary" size="xs" onClick={() => void handleDownloadSave()}><Download aria-hidden="true" />{t("download")}</Button>
+                        )
+                      }
+                    >
+                      {t(saveIssueKey(snap.saveIssue))}
+                    </Alert>
+                  ) : null}
+
+                  {stageIdeas ? null : promptArea}
+
+                  {ideaUndoDraft !== null && !snap.editing ? (
+                    <div data-slot="draft-undo-bar" className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/60 px-3 py-1 text-xs text-muted-foreground">
+                      <span className="truncate">{ideaUndoDraft}</span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button variant="ghost" size="xs" onClick={() => { updateDraft(ideaUndoDraft); setIdeaUndoDraft(null); inputRef.current?.focus(); }}>
+                          <RotateCcw aria-hidden="true" />
+                          {t("undo")}
+                        </Button>
+                        <IconButton variant="ghost" size="icon-sm" aria-label={t("close")} onClick={() => setIdeaUndoDraft(null)}>
+                          <X aria-hidden="true" />
+                        </IconButton>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {snap.editing ? (
+                    <div data-slot="editing-banner" className="editing flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs text-foreground compact-dock:py-1">
+                      <span>{t("editing")}</span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button variant="secondary" size="xs" disabled={!canSubmit} onClick={() => rewindTo(snap.editing!.parent)} className="editing-rewind">
+                          <RotateCcw aria-hidden="true" />
+                          {t("rewind_here")}
+                        </Button>
+                        <Button variant="ghost" size="xs" disabled={!canSubmit} onClick={cancelEdit}>
+                          <X aria-hidden="true" />
+                          {t("cancel")}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {showAutoBar ? (
+                    <div className="auto-bar flex flex-wrap items-center gap-2 rounded-md border border-border bg-secondary/50 px-3 py-2 compact-dock:py-1">
+                      <Button variant="secondary" size="xs" disabled={!canSubmit || autoRunning} onClick={() => snap.repeatAction && void session.call(snap.repeatAction.call, snap.repeatAction.input)}>
+                        <Play aria-hidden="true" />
+                        {snap.repeatAction?.label || t("continue")}
                       </Button>
-                    ) : (
-                      <Button
-                        variant="primary"
-                        size="xs"
-                        onClick={() => openSettings(studioSavedBanner.kind === "plugin" ? "permissions" : "appearance")}
-                      >
-                        {t(studioSavedBanner.kind === "plugin" ? "permissions" : "appearance")}
-                      </Button>
-                    )
-                  }
-                >
-                  {studioSavedBanner.reloadError !== undefined
-                    ? `${t("studio_saved_reload_failed")}${studioSavedBanner.reloadError ? ` (${studioSavedBanner.reloadError})` : ""}`
-                    : t(studioSavedBanner.kind === "plugin" ? "studio_saved_plugin_consent" : "studio_saved_theme_hint")}
-                </Alert>
-              ) : null}
+                      <Input
+                        type="number" min={1} max={20} value={autoTurns} disabled={!canSubmit || autoRunning} aria-label={t("auto_limit")}
+                        onChange={(e) => setAutoTurns(Math.min(20, Math.max(1, Math.trunc(Number(e.target.value) || 1))))}
+                        className="covel-tabular h-7 w-16 px-2 text-center text-xs"
+                      />
+                      {!autoRunning ? (
+                        <Button variant="primary" size="xs" disabled={!canSubmit} onClick={() => session.startAuto(autoTurns)}>{t("auto_start")}</Button>
+                      ) : (
+                        <StatusBadge tone="active" className="auto-status covel-tabular">{t("auto_progress", { count: snap.autoLeft })}</StatusBadge>
+                      )}
+                      {autoRunning || busy ? (
+                        <Button variant="destructive" size="xs" loading={stopping} onClick={handleStop}>{!stopping ? <Square aria-hidden="true" /> : null}{t("stop")}</Button>
+                      ) : null}
+                    </div>
+                  ) : null}
 
-              {snap.notice ? (
-                <SessionNoticeAlert
-                  notice={snap.notice}
-                  canConfigureModels={!info?.publicMode || (info.publicModels?.allowed.length ?? 0) > 0}
-                  onOpenSettings={openSettings}
-                  onResumeIdle={() => void session.resumeIdle()}
-                  t={t}
-                />
-              ) : null}
-
-              {snap.saveIssue ? (
-                <Alert
-                  variant="warning"
-                  action={
-                    snap.saveIssue === "conflict" ? (
-                      <Button variant="secondary" size="xs" onClick={() => void session.retrySaveConflict()}>{t("retry")}</Button>
-                    ) : (
-                      <Button variant="secondary" size="xs" onClick={() => void handleDownloadSave()}><Download aria-hidden="true" />{t("download")}</Button>
-                    )
-                  }
-                >
-                  {t(saveIssueKey(snap.saveIssue))}
-                </Alert>
-              ) : null}
-
-              {!snap.editing && (focusBlocks.length > 0 || (!busy && !stageImmersive && ideaBlocks.length > 0)) ? (() => {
-                const focusKeys = viewBlockKeys(focusBlocks, "focus:");
-                const visibleIdeas = busy || stageImmersive ? [] : ideaBlocks;
-                const ideaKeys = viewBlockKeys(visibleIdeas, "idea:");
-                const hasIdeaForm = visibleIdeas.some((b) => b.block.type === "form");
-                return (
-                <div ref={focusRef} data-slot={focusBlocks.length === 0 ? "ideas-bar" : "focus-area"} className={cn("focus space-y-2.5", focusBlocks.length === 0 && "ideas")}>
-                  {focusBlocks.map((item, i) => (
-                    <BlockView key={focusKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={busy} showKeyCaps pendingChoiceKey={pendingChoiceKey} onChoose={handleFocusChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
-                  ))}
-                  {focusBlocks.length === 0 && visibleIdeas.length > 0 ? (
-                    <p className="ideas-intro flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Sparkles className="size-3.5 shrink-0 text-primary/80" aria-hidden="true" />
-                      <span>{t(isStudio ? "studio_ideas_intro" : hasIdeaForm ? "ideas_form_intro" : "ideas_intro")}</span>
+                  {!isStudio && info && !info.hasModel && !snap.notice && !snap.editing && !needsChoice && !hasIdeaForm && snap.turnCount > 0 ? (
+                    <p role="status" className="text-xs leading-relaxed text-muted-foreground compact-dock:leading-4">
+                      {t(snap.steps.some((step) => step.said) ? "demo_action" : "demo_opening")}
                     </p>
                   ) : null}
-                  {visibleIdeas.map((item, i) => (
-                    <BlockView key={ideaKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={busy} pendingChoiceKey={pendingChoiceKey} onChoose={handleChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
-                  ))}
                 </div>
-                );
-              })() : null}
-
-              {ideaUndoDraft !== null && !snap.editing ? (
-                <div data-slot="draft-undo-bar" className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/60 px-3 py-1 text-xs text-muted-foreground">
-                  <span className="truncate">{ideaUndoDraft}</span>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button variant="ghost" size="xs" onClick={() => { updateDraft(ideaUndoDraft); setIdeaUndoDraft(null); inputRef.current?.focus(); }}>
-                      <RotateCcw aria-hidden="true" />
-                      {t("undo")}
-                    </Button>
-                    <IconButton variant="ghost" size="icon-sm" aria-label={t("close")} onClick={() => setIdeaUndoDraft(null)}>
-                      <X aria-hidden="true" />
-                    </IconButton>
-                  </div>
-                </div>
-              ) : null}
-
-              {snap.editing ? (
-                <div data-slot="editing-banner" className="editing flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs text-foreground">
-                  <span>{t("editing")}</span>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button variant="secondary" size="xs" disabled={busy} onClick={() => rewindTo(snap.editing!.parent)} className="editing-rewind">
-                      <RotateCcw aria-hidden="true" />
-                      {t("rewind_here")}
-                    </Button>
-                    <Button variant="ghost" size="xs" onClick={cancelEdit}>
-                      <X aria-hidden="true" />
-                      {t("cancel")}
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-
-              {showAutoBar ? (
-                <div className="auto-bar flex flex-wrap items-center gap-2 rounded-md border border-border bg-secondary/50 px-3 py-2">
-                  <Button variant="secondary" size="xs" disabled={busy || snap.autoRunning} onClick={() => snap.repeatAction && void session.call(snap.repeatAction.call, snap.repeatAction.input)}>
-                    <Play aria-hidden="true" />
-                    {snap.repeatAction?.label || t("continue")}
-                  </Button>
-                  <Input
-                    type="number" min={1} max={20} value={autoTurns} disabled={busy || snap.autoRunning} aria-label={t("auto_limit")}
-                    onChange={(e) => setAutoTurns(Math.min(20, Math.max(1, Math.trunc(Number(e.target.value) || 1))))}
-                    className="covel-tabular h-7 w-16 px-2 text-center text-xs"
-                  />
-                  {!snap.autoRunning ? (
-                    <Button variant="primary" size="xs" disabled={busy} onClick={() => session.startAuto(autoTurns)}>{t("auto_start")}</Button>
-                  ) : (
-                    <StatusBadge tone="active" className="auto-status covel-tabular">{t("auto_progress", { count: snap.autoLeft })}</StatusBadge>
-                  )}
-                  {snap.autoRunning || busy ? (
-                    <Button variant="destructive" size="xs" loading={stopping} onClick={handleStop}>{!stopping ? <Square aria-hidden="true" /> : null}{t("stop")}</Button>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {!composerHidden ? (
-                <form
-                  data-slot="composer"
-                  onSubmit={handleSubmit}
-                  className="composer-form flex items-end gap-2 rounded-[var(--radius)] border border-input bg-[var(--input-bg)] px-2.5 py-1.5 shadow-[var(--shadow-sm)] transition-[border-color,box-shadow] duration-[var(--dur-fast)] focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/25"
-                >
-                  <Textarea
-                    ref={inputRef}
-                    data-slot="composer-input"
-                    autoGrow
-                    rows={1}
-                    value={draft}
-                    placeholder={t(isStudio ? "studio_prompt" : (focusBlocks.length === 0 && ideaBlocks.some((b) => b.block.type === "form")) ? "ideas_form_prompt" : "say")}
-                    aria-label={t(isStudio ? "studio_prompt" : (focusBlocks.length === 0 && ideaBlocks.some((b) => b.block.type === "form")) ? "ideas_form_prompt" : "say")}
-                    onChange={(e) => {
-                      if (ideaUndoDraft !== null) setIdeaUndoDraft(null);
-                      updateDraft(e.target.value);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                      if (event.key === "Escape" && snap.editing) {
-                        event.preventDefault();
-                        cancelEdit();
-                        return;
-                      }
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        handleSubmit();
-                      }
-                    }}
-                    className="min-h-8 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 shadow-none focus-visible:outline-none focus-visible:ring-0"
-                  />
-                  {info?.hasTranscribe && typeof MediaRecorder !== "undefined" && !busy ? (
-                    <IconButton
-                      type="button"
-                      variant={voiceState === "recording" ? "destructive" : "ghost"}
-                      size="icon-sm"
-                      disabled={voiceState === "transcribing" || voiceState === "requesting"}
-                      aria-pressed={voiceState === "recording"}
-                      aria-label={t(voiceState === "recording" ? "voice_input_stop" : voiceState === "transcribing" || voiceState === "requesting" ? "voice_transcribing" : "voice_input")}
-                      onClick={() => void toggleVoiceInput()}
-                      className={cn("voice-input-btn mb-0.5 shrink-0", voiceState === "recording" && "animate-pulse")}
-                    >
-                      {voiceState === "transcribing" || voiceState === "requesting" ? <Loader2 className="animate-spin" aria-hidden="true" /> : voiceState === "recording" ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
-                    </IconButton>
-                  ) : null}
-                  {busy && !showAutoBar ? (
-                    <div className="mb-0.5 flex shrink-0 items-center gap-2">
-                      <span role="status" aria-live="polite" className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
-                        <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden="true" />
-                        <span>{t(isStudio ? "studio_working" : "waiting")}</span>
-                      </span>
-                      <Button variant="destructive" size="sm" loading={stopping} onClick={handleStop} className="stop shrink-0">
-                        {!stopping ? <Square aria-hidden="true" /> : null}
-                        {t("stop")}
+                {!composerHidden ? (
+                  <form
+                    data-slot="composer"
+                    onSubmit={handleSubmit}
+                    className="composer-form @container/composer flex items-end compact-dock:min-w-0 compact-dock:grow gap-2 rounded-[var(--radius)] border border-input bg-[var(--input-bg)] px-2.5 py-1.5 shadow-[var(--shadow-sm)] transition-[border-color,box-shadow] duration-[var(--dur-fast)] focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/25"
+                  >
+                    {stageIdeas && promptArea ? (
+                      <Popover.Root>
+                        <Popover.Trigger asChild>
+                          <Button variant="ghost" size="sm" aria-label={t("stage_ideas")} title={t("stage_ideas")} className="shrink-0 px-2 text-primary pointer-coarse:-my-1.5 pointer-coarse:h-11 pointer-coarse:min-w-11">
+                            <Lightbulb aria-hidden="true" />
+                            <span className="hidden @sm/composer:inline">{t("stage_ideas")}</span>
+                          </Button>
+                        </Popover.Trigger>
+                        <Popover.Portal>
+                          <Popover.Content side="top" align="start" sideOffset={10} collisionPadding={12} aria-label={t("stage_ideas")} onCloseAutoFocus={guardCloseAutoFocus}
+                            className="covel-popover z-[var(--z-popover)] flex max-h-[min(60dvh,var(--radix-popover-content-available-height))] w-[min(28rem,90vw)] flex-col rounded-md bg-popover p-3 text-popover-foreground shadow-[var(--shadow-md)]">
+                            <OverlayTracker />
+                            {promptArea}
+                          </Popover.Content>
+                        </Popover.Portal>
+                      </Popover.Root>
+                    ) : null}
+                    <Textarea
+                      ref={inputRef}
+                      data-slot="composer-input"
+                      autoGrow
+                      rows={1}
+                      value={snap.views || snap.editing ? draft : ""}
+                      readOnly={!snap.views || (busy && Boolean(snap.editing))}
+                      placeholder={composerPrompt}
+                      aria-label={composerPrompt}
+                      onChange={(e) => {
+                        if (ideaUndoDraft !== null) setIdeaUndoDraft(null);
+                        updateDraft(e.target.value);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                        if (event.key === "Escape" && snap.editing) {
+                          event.preventDefault();
+                          cancelEdit();
+                          return;
+                        }
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          handleSubmit();
+                        }
+                      }}
+                      className={cn(
+                        "min-h-8 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 shadow-none focus-visible:outline-none focus-visible:ring-0",
+                        inStage ? "max-h-[clamp(2rem,calc(100cqh-28rem),11rem)]" : "max-h-[clamp(2rem,calc(50cqh-3rem),11rem)]",
+                      )}
+                    />
+                    {info?.hasTranscribe && typeof MediaRecorder !== "undefined" && !busy ? (
+                      <IconButton
+                        type="button"
+                        variant={voiceState === "recording" ? "destructive" : "ghost"}
+                        size="icon-sm"
+                        disabled={voiceState === "transcribing" || voiceState === "requesting"}
+                        aria-pressed={voiceState === "recording"}
+                        aria-label={t(voiceState === "recording" ? "voice_input_stop" : voiceState === "transcribing" || voiceState === "requesting" ? "voice_transcribing" : "voice_input")}
+                        onClick={() => void toggleVoiceInput()}
+                        className={cn("voice-input-btn mb-0.5 shrink-0", voiceState === "recording" && "animate-pulse")}
+                      >
+                        {voiceState === "transcribing" || voiceState === "requesting" ? <Loader2 className="animate-spin" aria-hidden="true" /> : voiceState === "recording" ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
+                      </IconButton>
+                    ) : null}
+                    {busy && !showAutoBar ? (
+                      <div className="mb-0.5 flex shrink-0 items-center gap-2">
+                        <span role="status" aria-live="polite" className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
+                          <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden="true" />
+                          <span>{t(isStudio ? "studio_working" : "waiting")}</span>
+                        </span>
+                        <Button variant="destructive" size="sm" loading={stopping} onClick={handleStop} className="stop shrink-0">
+                          {!stopping ? <Square aria-hidden="true" /> : null}
+                          {t("stop")}
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="submit"
+                        data-slot="composer-send"
+                        variant="primary"
+                        size="sm"
+                        disabled={!canSubmit || !draft.trim()}
+                        className="mb-0.5 shrink-0 px-3.5"
+                      >
+                        <Send aria-hidden="true" />
+                        {t("send")}
                       </Button>
-                    </div>
-                  ) : (
-                    <Button
-                      type="submit"
-                      data-slot="composer-send"
-                      variant="primary"
-                      size="sm"
-                      disabled={busy || !draft.trim()}
-                      className="mb-0.5 shrink-0 px-3.5"
-                    >
-                      <Send aria-hidden="true" />
-                      {t("send")}
+                    )}
+                  </form>
+                ) : busy && !showAutoBar ? (
+                  <div className="flex justify-end">
+                    <Button variant="destructive" size="sm" loading={stopping} onClick={handleStop} className="stop">
+                      {!stopping ? <Square aria-hidden="true" /> : null}
+                      {t("stop")}
                     </Button>
-                  )}
-                </form>
-              ) : busy && !showAutoBar ? (
-                <div className="flex justify-end">
-                  <Button variant="destructive" size="sm" loading={stopping} onClick={handleStop} className="stop">
-                    {!stopping ? <Square aria-hidden="true" /> : null}
-                    {t("stop")}
-                  </Button>
-                </div>
-              ) : null}
+                  </div>
+                ) : null}
               </div>
             </div>
           </section>
@@ -1195,7 +1205,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
             status={snap.views?.status ?? []}
             panel={snap.views?.panel ?? []}
             trends={snap.trends}
-            busy={busy}
+            busy={!canSubmit}
             pendingChoiceKey={pendingChoiceKey}
             desktopOpen={desktopSideOpen && !stageImmersive}
             mobileOpen={mobileSideOpen && !stageImmersive}

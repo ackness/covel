@@ -1,5 +1,17 @@
 @import "tailwindcss";
 @custom-variant dark (&:where([data-mode="dark"], [data-mode="dark"] *));
+@custom-variant short-landscape {
+  @media (width >= 31rem) and (height < 30rem) { @slot; }
+}
+@custom-variant compact-dock {
+  @container reading (width >= 31rem) and (height < 18rem) { @slot; }
+}
+@custom-variant stage-short {
+  @container stage (height < 26rem) { @slot; }
+}
+@custom-variant stage-split {
+  @container stage (width >= 31rem) and (height < 25rem) { @slot; }
+}
 
 /* Bundled Latin variable faces (SIL OFL 1.1, served from /themes/default/). */
 @font-face {

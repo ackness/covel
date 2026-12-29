@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { postApi, statusOf } from "@/api/client.ts";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { moveActionDrafts } from "@/lib/action-drafts.ts";
 import { downloadBrowserSave, isLiveOnServer, removeBrowserSave } from "@/lib/headless.ts";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -50,6 +51,7 @@ export function useDeleteGame() {
       },
     });
     if (!confirmed) return false;
+    moveActionDrafts(id);
     if (activeWorld?.id) setLookingAt(activeWorld.id);
     toast({ title: t("removed"), variant: "success" });
     if (gameId === id) {

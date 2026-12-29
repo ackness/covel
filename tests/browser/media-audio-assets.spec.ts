@@ -4,19 +4,21 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
-import type { Browser, Page } from "playwright";
+import type { Browser } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
 import { createAssetStore } from "../../plugins/assets/index.ts";
 import {
   VIEWPORTS,
   assertInViewport,
   assertNoOverflow,
+  callMethod,
   launchBrowser,
   makeTestPng,
   makeTestWav,
   openApp,
   openGameSettings,
   openGlobalSettings,
+  openWorld,
   selectRadixOption,
   sendAnswer,
   startDemoGame,
@@ -30,24 +32,6 @@ describe("media-audio-assets", () => {
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
-
-async function openWorld(page: Page, title: string): Promise<void> {
-  await page.locator('[data-slot="world-selector"] button', { hasText: title }).click();
-  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
-  await page.locator(".game").waitFor({ state: "visible" });
-  await waitForState(page, "idle");
-}
-
-async function callMethod(page: Page, name: string, input: unknown): Promise<void> {
-  const ok = await page.evaluate(async ({ name, input }) => {
-    const res = await fetch(`/games/${location.hash.slice(2)}/call`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name, input, request: `m-${Date.now()}-${Math.random()}` }),
-    });
-    return res.ok && Boolean(((await res.json()) as { ok?: boolean }).ok);
-  }, { name, input });
-  assert.equal(ok, true, `call ${name} should succeed`);
-}
 
 test("Music MIME/controls/stinger/pending auto-start/cancel + F2 sound-only silence/setting undo + phone zh-CN Sound", async (t: TestContext) => {
   const root = await mkdtemp(join(tmpdir(), "covel-media-pack-"));
@@ -215,6 +199,32 @@ test("Music MIME/controls/stinger/pending auto-start/cancel + F2 sound-only sile
   assert.equal(await page.locator(".focus.ideas button", { hasText: "Listen closely" }).isVisible(), true);
   await page.locator('[data-slot="reading-scene"]', { hasText: "STAGE-BG" }).waitFor({ state: "visible" });
   assert.doesNotMatch(await page.locator("body").innerText(), /chime\.ogg|bgm\.ogg|panel\.ogg|focus\.ogg/);
+  const draft = page.locator('[data-slot="composer-input"]');
+  const ideas = page.getByRole("button", { name: "Action ideas" });
+  const calls: string[] = [];
+  page.on("request", (req) => { if (req.url().endsWith("/call")) calls.push(req.postDataJSON().name); });
+  for (const mode of ["read", "stage", "popover"]) {
+    if (mode === "stage") await page.locator(".view-toggle button").nth(1).click();
+    if (mode === "popover") await ideas.click();
+    else await page.locator(".view-toggle button").first().focus();
+    await page.keyboard.press("1");
+    assert.equal(await draft.inputValue(), "Listen closely", mode);
+    if (mode === "popover") await page.locator(".focus.ideas").waitFor({ state: "hidden" });
+    assert.equal(await draft.evaluate((el) => el === document.activeElement), true);
+    await draft.fill("");
+  }
+  assert.deepEqual(calls, [], "shortcuts only fill the draft");
+  await draft.fill("Wait here");
+  await ideas.focus();
+  await page.keyboard.press("1");
+  assert.equal(await draft.inputValue(), "Wait here");
+  await ideas.click();
+  await page.locator(".focus.ideas button", { hasText: "Listen closely" }).click();
+  await page.locator(".focus.ideas").waitFor({ state: "hidden" });
+  assert.equal(await draft.inputValue(), "Listen closely");
+  await page.locator('[data-slot="draft-undo-bar"]').getByRole("button", { name: "Undo" }).click();
+  assert.equal(await draft.inputValue(), "Wait here");
+  await page.locator(".view-toggle button").first().click();
   await sendAnswer(page, "Listen closely");
   assert.equal(await page.locator(".turn-updates").count(), 0);
   await callMethod(page, "kernel@1/change", { set: { "ann.f2": { tone: "tense" } } });

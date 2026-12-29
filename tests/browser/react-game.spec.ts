@@ -3,35 +3,49 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
-import type { Browser, Page } from "playwright";
+import type { Browser, Page, Route } from "playwright";
+import { createKernel, definePlugin, main } from "#kernel";
+import { findPacks } from "../../cli/packs.ts";
+import { storageMemory } from "../../plugins/storage-memory/index.ts";
+import { startWeb } from "../http-harness.ts";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertInViewport,
   assertNoOverflow,
+  assertParkedEdit,
   createAndOpenGame,
   finishSetupChoices,
   launchBrowser,
   openApp,
+  openGameSettings,
+  openGlobalSettings,
+  openPage,
+  openWorld,
+  prepareBagEdit,
+  readIdbSaves,
+  reloadGame,
+  selectRadixOption,
   sendAnswer,
   startDemoGame,
+  startServer,
+  switchBranch,
   toggleColorMode,
   undo,
   waitForState,
   waitUntil,
+  type DemoServer,
 } from "./harness.ts";
 
 describe("react-game", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
-before(async () => { browser = await launchBrowser(); });
-after(async () => { await browser?.close(); });
-
-async function openWorld(page: Page, worldTitle: string): Promise<void> {
-  await page.locator('[data-slot="world-selector"] button', { hasText: worldTitle }).click();
-  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
-  await page.locator(".game").waitFor({ state: "visible" });
-  await waitForState(page, "idle");
-}
+let gameServer: DemoServer;
+before(async () => {
+  browser = await launchBrowser();
+  gameServer = await startServer();
+});
+after(() => gameServer?.stop());
+after(() => browser?.close());
 
 async function makePlayModesPack(t: TestContext): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "covel-play-modes-"));
@@ -191,6 +205,30 @@ test("Story, Undo, Edit-Rewrite, Version Compare (desktop dark/light + phone zh-
   await assertClean();
 });
 
+async function raceRewind(page: Page, gameId: string) {
+  await page.route(`**/games/${encodeURIComponent(gameId)}/call`, async (route) => {
+    assert.equal(route.request().postDataJSON().name, "kernel@1/goto");
+    const gotoResp = await route.fetch();
+    const otherRes = await page.request.post(route.request().url(), {
+      data: { name: "main@1/respond", input: { text: "Concurrent client turn" }, request: "other-client-1" },
+    });
+    assert.equal(otherRes.status(), 200);
+    await page.locator(".story .said-text", { hasText: "Concurrent client turn" }).waitFor({ state: "visible" });
+    await route.fulfill({ response: gotoResp });
+  }, { times: 1 });
+}
+
+async function switchToJapanese(page: Page) {
+  const dialog = await openGlobalSettings(page);
+  await selectRadixOption(page, dialog.getByRole("combobox", { name: "Language" }), "\u65e5\u672c\u8a9e");
+  await page.getByRole("listbox").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.documentElement.lang === "ja");
+  await dialog.locator("button").first().focus();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await waitForState(page, "idle");
+}
+
 test("Concurrent ordinary rewrite stale-head conflict, same-game language switch edit preservation, and public Adjust callDirect 404 edit preservation", async (t) => {
   // Part A: Concurrent ordinary rewrite detects stale head after another client's turn, preserves draft, no raw title tooltip.
   const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
@@ -204,43 +242,21 @@ test("Concurrent ordinary rewrite stale-head conflict, same-game language switch
   await page.locator(".story .said-edit").last().click();
   await textarea.fill("Concurrent rewrite draft");
 
-  let intercepted = false;
-  await page.route(`**/games/${encodeURIComponent(gameId)}/call`, async (route) => {
-    const body = route.request().postDataJSON() as { name?: string };
-    if (body?.name !== "kernel@1/goto" || intercepted) return route.continue();
-    intercepted = true;
-    const gotoResp = await route.fetch();
-    const gotoBody = await gotoResp.text();
-    const otherRes = await page.request.post(`${page.url().split("#")[0]}games/${encodeURIComponent(gameId)}/call`, {
-      data: { name: "main@1/respond", input: { text: "Concurrent client turn" }, request: "other-client-1" },
-    });
-    assert.equal(otherRes.status(), 200);
-    await page.locator(".story .said-text", { hasText: "Concurrent client turn" }).waitFor({ state: "visible" });
-    await route.fulfill({ response: gotoResp, body: gotoBody });
-  });
+  await raceRewind(page, gameId);
 
   await form.locator('button[type="submit"]').click();
   const conflictAlert = page.locator('[role="alert"]', { hasText: /Something else changed it at the same time/i });
   await conflictAlert.waitFor({ state: "visible" });
   assert.equal(await conflictAlert.locator("span[title]").count(), 0);
   assert.equal(await textarea.inputValue(), "Concurrent rewrite draft");
+  assert.equal(await page.locator('[data-slot="editing-banner"]').count(), 0);
   assert.equal(await page.locator(".story .said-text", { hasText: "Concurrent rewrite draft" }).count(), 0);
-  await page.unroute(`**/games/${encodeURIComponent(gameId)}/call`);
 
   // Part B: Same-game language switch (en -> ja) while editing preserves edit target & rewrites cleanly.
   await sendAnswer(page, "English harbor line");
   await page.locator(".story .said-edit").last().click();
   await textarea.fill("Rewritten after Japanese switch");
-  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Settings" }).click();
-  const settingsDialog = page.getByRole("dialog");
-  await settingsDialog.getByRole("combobox", { name: "Language" }).click();
-  await page.getByRole("option", { name: "\u65e5\u672c\u8a9e" }).click();
-  await page.getByRole("listbox").waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.documentElement.lang === "ja");
-  await settingsDialog.locator("button").first().focus();
-  await page.keyboard.press("Escape");
-  await settingsDialog.waitFor({ state: "hidden" });
-  await waitForState(page, "idle");
+  await switchToJapanese(page);
   await page.locator(".game .editing").waitFor({ state: "visible" });
   assert.equal(await textarea.inputValue(), "Rewritten after Japanese switch");
   await form.locator('button[type="submit"]').click();
@@ -254,24 +270,8 @@ test("Concurrent ordinary rewrite stale-head conflict, same-game language switch
   await finishSetupChoices(pub.page);
   await sendAnswer(pub.page, "I am Ash");
   await sendAnswer(pub.page, "Before adjust recovery");
-  await waitUntil(
-    () =>
-      pub.page.evaluate(async () => {
-        const db = await new Promise<IDBDatabase>((res, rej) => {
-          const r = indexedDB.open("covel-browser-saves", 1);
-          r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves", { keyPath: "id" }); };
-          r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-        });
-        try {
-          if (!db.objectStoreNames.contains("saves")) return false;
-          const rows = await new Promise<Array<{ deleted?: boolean; save?: unknown }>>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(q.result as Array<{ deleted?: boolean; save?: unknown }>); q.onerror = () => rej(q.error); });
-          return rows.some((r) => !r.deleted && JSON.stringify(r.save ?? "").includes("Before adjust recovery"));
-        } finally { db.close(); }
-      }),
-    15_000,
-    "IDB(Before adjust recovery)",
-  );
-
+  await waitUntil(async () => (await readIdbSaves(pub.page)).some((row) =>
+    JSON.stringify(row.save).includes("Before adjust recovery")), 15_000, "IDB(Before adjust recovery)");
   await pub.page.locator(".story .said-edit").last().click();
   const pubForm = pub.page.locator('form[data-slot="composer"]');
   await pubForm.getByRole("textbox").fill("Edit preserved across adjust");
@@ -378,8 +378,7 @@ test("Offline Game chunk auto-retry, synchronous onEdit selection [0, 5] preserv
   assert.equal(Math.round((await aside.boundingBox())!.width), 280);
 
   await page.evaluate(() => { localStorage.setItem("theme", "ink-mist"); localStorage.setItem("mode", "light"); });
-  await page.reload();
-  await waitForState(page, "idle");
+  await reloadGame(page);
   const ink = await page.evaluate(() => ({
     backdrop: getComputedStyle(document.querySelector('[data-slot="backdrop"]')!).display,
     indent: parseFloat(getComputedStyle(document.querySelector(".prose p")!).textIndent),
@@ -393,8 +392,7 @@ test("Offline Game chunk auto-retry, synchronous onEdit selection [0, 5] preserv
   );
 
   await page.evaluate(() => { localStorage.setItem("theme", "default"); localStorage.setItem("mode", "dark"); });
-  await page.reload();
-  await waitForState(page, "idle");
+  await reloadGame(page);
   assert.deepEqual(
     await page.evaluate(() => ({ asideW: Math.round(document.querySelector('[data-slot="side-panel"]')!.getBoundingClientRect().width), staleIndent: document.documentElement.getAttribute("data-theme-indent") })),
     { asideW: 344, staleIndent: null },
@@ -458,6 +456,725 @@ test("Play modes: spectator bounded auto-advance, Stop, cross-tab goto cancel, n
   await phone.assertClean();
 });
 
+// Hold one event stream. A reconnect replays real committed steps.
+async function installStreamGate(page: Page, pauseViews = false) {
+  await page.evaluate((pauseViews) => {
+    const send = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await send(...args);
+      if (!response.url.includes("/events?")) return response;
+      window.fetch = send;
+      let held = false, holdViews = pauseViews, buffer = "", views = "";
+      const gate = Promise.withResolvers<void>();
+      window.addEventListener("hold-views", () => { holdViews = true; }, { once: true });
+      window.addEventListener("hold-stream", () => { held = true; }, { once: true });
+      window.addEventListener("release-stream", () => gate.resolve(), { once: true });
+      const frames = new TransformStream<string, string>({
+        start(controller) {
+          window.addEventListener("drop-stream", () => { controller.error(); gate.resolve(); }, { once: true });
+          window.addEventListener("repeat-views", () => controller.enqueue(views), { once: true });
+        },
+        async transform(chunk, controller) {
+          const complete = (buffer + chunk).split("\n\n");
+          buffer = complete.pop()!;
+          for (const frame of complete) {
+            if (held || (holdViews && frame.startsWith('data: {"type":"views"'))) {
+              document.documentElement.dataset.buffered = "true";
+              await gate.promise;
+            }
+            if (frame.startsWith('data: {"type":"views"')) views = frame + "\n\n";
+            controller.enqueue(frame + "\n\n");
+          }
+        },
+      });
+      return new Response(response.body!.pipeThrough(new TextDecoderStream()).pipeThrough(frames).pipeThrough(new TextEncoderStream()), response);
+    };
+  }, pauseViews);
+}
+
+async function secondTab(page: Page) {
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await waitForState(other, "idle");
+  return other;
+}
+
+async function holdCallResponse(page: Page) {
+  const release = Promise.withResolvers<void>();
+  await page.route("**/games/*/call", async (route) => {
+    const response = await route.fetch();
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  return release.resolve;
+}
+
+async function delayedEvents(t: TestContext, world = "haruka-academy") {
+  const app = await openApp(t, { browser, server: gameServer });
+  const { page } = app;
+  await installStreamGate(page);
+  const id = await createAndOpenGame(page, world);
+  await finishSetupChoices(page);
+  const input = page.locator('[data-slot="composer-input"]');
+  const said = page.locator(".story .said-text");
+  const submit = async (text: string) => {
+    await input.fill(text);
+    await page.evaluate(() => window.dispatchEvent(new Event("hold-stream")));
+    const response = page.waitForResponse("**/games/*/call");
+    await input.press("Enter");
+    assert.equal((await (await response).json()).ok, true);
+    await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  };
+  return { ...app, id, input, said, submit };
+}
+
+test("a successful action without a step leaves the composer ready", async (t) => {
+  const release = Promise.withResolvers<void>();
+  const quiet = definePlugin({ id: "test.quiet" }).provide(main, {
+    takeOver: async () => null,
+    async respond({ text }, ctx) {
+      if (text === "Preview") {
+        await ctx.emit("reasoning", "Temporary.");
+        await ctx.preview("Temporary.");
+        await release.promise;
+      } else if (text !== "Wait") await ctx.show({ type: "text", text: "Done" });
+      return null;
+    },
+  });
+  const kernel = createKernel({ plugins: [storageMemory(), quiet] });
+  await kernel.create({ id: "quiet", main: quiet.id, plugins: [quiet.id] });
+  const { base } = await startWeb(t, { kernel, packs: findPacks(), hasModel: false });
+  const { page, assertClean } = await openPage(t, { browser, url: base, path: "/#/quiet" });
+  await waitForState(page, "idle");
+  const input = page.locator("[data-slot=composer-input]");
+  await input.fill("Wait");
+  const response = page.waitForResponse("**/games/*/call");
+  await input.press("Enter");
+  const reply = await response;
+  const result = await reply.json();
+  assert.equal(result.ok, true);
+  assert.equal(result.seen, reply.request().postDataJSON().seen);
+  await waitForState(page, "idle");
+  await input.fill("Go");
+  assert.equal(await page.locator("[data-slot=composer-send]").isEnabled(), true);
+  const other = await secondTab(page);
+  await input.fill("Preview");
+  await input.press("Enter");
+  try { await waitForState(other, "working"); } finally { release.resolve(); }
+  for (const tab of [page, other]) {
+    await tab.waitForFunction(() => document.documentElement.dataset.state === "idle", undefined, { timeout: 5000 });
+    assert.doesNotMatch(await tab.locator(".story").innerText(), /Temporary/);
+  }
+  await sendAnswer(page, "Go");
+  assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["Go"]);
+  assert.equal(await page.locator("[data-slot=reasoning-disclosure]").count(), 0);
+  await assertClean();
+});
+
+test("a same-step reconnect keeps both the character form and unsaved game settings", async (t) => {
+  const { page, assertClean } = await delayedEvents(t, "mistport");
+  const name = page.locator('[data-slot="ideas-bar"] [data-field="name"] input');
+  await name.fill("Rowan");
+  const sheet = await openGameSettings(page);
+  const length = sheet.getByRole("combobox", { name: "Passage length" });
+  await selectRadixOption(page, length, "Long");
+  await installStreamGate(page, true);
+  await page.evaluate(() => window.dispatchEvent(new Event("drop-stream")));
+  await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
+  const save = sheet.getByRole("button", { name: "Save", exact: true }).first();
+  const calls: string[] = [];
+  page.on("request", (req) => { if (new URL(req.url()).pathname.endsWith("/call")) calls.push(req.postDataJSON().name); });
+  await save.click();
+  await sheet.getByRole("alert").waitFor({ timeout: 3000 });
+  assert.deepEqual(calls, []);
+  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  await waitForState(page, "idle");
+  assert.equal(await length.textContent(), "Long");
+  assert.equal(await name.inputValue(), "Rowan");
+  await assertClean();
+});
+
+test("undo waits for the new version even if old views arrive after HTTP", async (t) => {
+  const { page, input, said, assertClean } = await delayedEvents(t);
+  await sendAnswer(page, "Original");
+  await input.fill("Child draft");
+  await page.evaluate(() => window.dispatchEvent(new Event("hold-stream")));
+  const response = page.waitForResponse("**/games/*/call");
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').last().click();
+  await page.getByRole("menuitem", { name: "Undo" }).click();
+  assert.equal((await (await response).json()).ok, true);
+  await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
+  await page.evaluate(() => window.dispatchEvent(new Event("repeat-views")));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await page.locator("[data-slot=composer-send]").isDisabled(), true);
+  await input.press("Enter");
+  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  await said.waitFor({ state: "hidden" });
+  await waitForState(page, "idle");
+  assert.equal(await input.inputValue(), "");
+  await switchBranch(page);
+  assert.equal(await input.inputValue(), "Child draft");
+  await assertClean();
+});
+
+for (const httpFirst of [true, false]) test(`a bag change carries the draft across reconnect (HTTP first: ${httpFirst})`, async (t) => {
+  const { page, input, assertClean } = await delayedEvents(t, "lantern-barrow");
+  const aside = await prepareBagEdit(page);
+  await page.evaluate(() => window.dispatchEvent(new Event("hold-stream")));
+  const release = httpFirst ? undefined : await holdCallResponse(page);
+  const response = page.waitForResponse("**/games/*/call");
+  const item = aside.getByRole("button", { name: /^Unequip / }).first();
+  const name = (await item.textContent())!.replace("Unequip ", "Equip ");
+  await item.click();
+  try {
+    if (httpFirst) await response;
+    await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
+    await page.evaluate(() => window.dispatchEvent(new Event("drop-stream")));
+    await aside.getByRole("button", { name, exact: true }).waitFor();
+  } finally { release?.(); }
+  assert.equal((await (await response).json()).ok, true);
+  await waitForState(page, "idle");
+  assert.equal(await input.inputValue(), "Edited action");
+  await input.press("Escape");
+  assert.equal(await input.inputValue(), "Next action");
+  await assertClean();
+});
+
+test("the next action can be drafted but not sent before the previous turn arrives", async (t) => {
+  const { page, input, said, submit, assertClean } = await delayedEvents(t);
+  const seen: number[] = [];
+  page.on("request", (req) => { if (req.url().endsWith("/call")) seen.push(req.postDataJSON().seen); });
+  await submit("First");
+  await input.fill("Second");
+  const send = page.locator("[data-slot=composer-send]");
+  assert.equal(await send.isDisabled(), true);
+  await input.press("Enter");
+  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  await page.locator("[data-slot=composer-send]:enabled").waitFor();
+  assert.equal(await input.inputValue(), "Second");
+  assert.equal(seen.length, 1);
+  await send.click();
+  await said.filter({ hasText: "Second" }).waitFor();
+  await waitForState(page, "idle");
+  assert.deepEqual(await said.allTextContents(), ["First", "Second"]);
+  assert.ok(seen[1]! > seen[0]!);
+  await assertClean();
+});
+
+async function createSiblingBranches(page: Page) {
+  await sendAnswer(page, "Alpha");
+  await undo(page);
+  await sendAnswer(page, "Beta");
+}
+
+test("switching versions never assigns typing or an interrupted edit to the other branch", async (t) => {
+  const { page, input, said, assertClean } = await delayedEvents(t);
+  await createSiblingBranches(page);
+  await input.fill("Beta draft");
+  const versions = page.locator(".reply-versions").last();
+  await page.evaluate(() => window.dispatchEvent(new Event("hold-views")));
+  await versions.getByRole("button", { name: "Previous version" }).click();
+  await said.filter({ hasText: "Alpha" }).waitFor();
+  assert.equal(await input.isEditable(), false);
+  await input.press("x");
+  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  await waitForState(page, "idle");
+  assert.equal(await input.inputValue(), "");
+  await versions.getByRole("button", { name: "Next version" }).click();
+  await said.filter({ hasText: "Beta" }).waitFor();
+  await waitForState(page, "idle");
+  assert.equal(await input.inputValue(), "Beta draft");
+  await page.locator(".story .said-edit").last().click();
+  await input.fill("Beta edit");
+  assert.equal(await page.locator("[data-slot=alt-replies-btn]").isDisabled(), true);
+  const other = await secondTab(page);
+  await switchBranch(other);
+  await said.filter({ hasText: "Alpha" }).waitFor();
+  await waitForState(page, "failed");
+  await assertParkedEdit(page, "Beta edit", "", "Beta draft");
+  await reloadGame(page);
+  await switchBranch(page);
+  assert.equal(await input.inputValue(), "");
+  await assertClean();
+});
+
+for (const httpFirst of [true, false]) test(`intentional rewind after editing is consistent (HTTP first: ${httpFirst})`, async (t) => {
+  const { page, input, said, assertClean } = await delayedEvents(t);
+  await sendAnswer(page, "Original");
+  await page.locator(".story .said-edit").last().click();
+  await input.fill("Not submitted");
+  const release = httpFirst ? undefined : await holdCallResponse(page);
+  if (httpFirst) await page.evaluate(() => window.dispatchEvent(new Event("hold-stream")));
+  const response = page.waitForResponse("**/games/*/call");
+  await page.locator(".editing-rewind").click();
+  if (httpFirst) {
+    await response;
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  } else {
+    try { await said.waitFor({ state: "hidden" }); } finally { release?.(); }
+    await response;
+  }
+  await said.waitFor({ state: "hidden" });
+  assert.equal(await waitForState(page, ["idle", "failed"]), "idle");
+  assert.equal(await input.inputValue(), "");
+  assert.equal(await page.locator(".editing").count(), 0);
+  await reloadGame(page);
+  assert.equal(await input.inputValue(), "");
+  await assertClean();
+});
+
+for (const stop of [false, true]) test(`queued rewrite stays locked until views arrive (stop: ${stop})`, async (t) => {
+  const { page, input, said, submit, assertClean } = await delayedEvents(t);
+  await sendAnswer(page, "Original");
+  await page.locator(".story .said-edit").last().click();
+  await submit("Revised");
+
+  const calls: string[] = [];
+  page.on("request", (req) => { if (req.url().endsWith("/call")) calls.push(req.postDataJSON().name); });
+  if (stop) {
+    const stopped = page.waitForResponse("**/games/*/stop");
+    await page.locator(".composer-form .stop").click();
+    await stopped;
+  } else {
+    const cancel = page.locator('[data-slot="editing-banner"]').getByRole("button", { name: "Cancel" });
+    assert.equal(await cancel.isDisabled(), true);
+    assert.equal(await input.isEditable(), false);
+    await input.press("Escape");
+    assert.equal(await cancel.isVisible(), true);
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  if (!stop) await said.filter({ hasText: "Revised" }).waitFor();
+  await waitForState(page, "idle");
+  assert.deepEqual(calls, stop ? [] : ["main@1/respond"]);
+  assert.equal(await input.inputValue(), stop ? "Revised" : "");
+  await reloadGame(page);
+  assert.deepEqual(await said.allTextContents(), stop ? [] : ["Revised"]);
+  await assertClean();
+});
+
+for (const mode of ["direct", "reload", "switch"]) test(`rewriting leaves the parent draft intact (${mode})`, async (t) => {
+  const { page, input, said, assertClean } = await delayedEvents(t);
+  const parentDraft = mode === "direct" ? "Knock first" : "Check the window";
+  const edit = page.locator(".story .said-edit").last();
+  await sendAnswer(page, "Open the door");
+  await undo(page);
+  await input.fill(parentDraft);
+  await switchBranch(page);
+  await edit.click();
+  await input.fill("Knock first");
+  const replay = Promise.withResolvers<Route>();
+  await page.route("**/games/*/call", (r) => r.request().postDataJSON().name === "main@1/respond"
+    ? replay.resolve(r) : r.continue(), { times: 2 });
+  await input.press("Enter");
+  const route = await replay.promise;
+  if (mode === "direct") {
+    await input.fill("Next");
+    await page.evaluate(() => window.dispatchEvent(new Event("repeat-views")));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await input.inputValue(), "Next");
+    await route.continue();
+  } else {
+    await route.fulfill({ json: { ok: false, error: { code: "unavailable", message: "offline", retryable: true } } });
+    await waitForState(page, "failed");
+    await reloadGame(page);
+    assert.equal(await input.inputValue(), "Knock first");
+    if (mode === "switch") {
+      await switchBranch(page);
+      await edit.click();
+      assert.equal(await input.inputValue(), "Knock first");
+      await reloadGame(page);
+      await edit.click();
+      assert.equal(await input.inputValue(), "Knock first");
+    }
+    await input.press("Enter");
+  }
+  await said.filter({ hasText: "Knock first" }).waitFor();
+  await waitForState(page, "idle");
+  assert.equal(await input.inputValue(), mode === "direct" ? "Next" : "");
+  await reloadGame(page);
+  await undo(page);
+  assert.equal(await input.inputValue(), parentDraft);
+  if (mode === "switch") {
+    await switchBranch(page, "Open the door");
+    await edit.click();
+    assert.equal(await input.inputValue(), "Open the door");
+  }
+  await assertClean();
+});
+
+for (const cause of ["stop", "conflict"]) test(`interrupted rewrite retains both drafts after ${cause}`, async (t) => {
+  const { page, id, input, said, submit, assertClean } = await delayedEvents(t);
+  await sendAnswer(page, "Original");
+  await undo(page);
+  await input.fill("Keep at parent");
+  await switchBranch(page);
+  await page.locator(".story .said-edit").last().click();
+  if (cause === "stop") {
+    await submit("Unsent revision");
+    await page.locator(".composer-form .stop").click();
+    await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  } else {
+    await raceRewind(page, id);
+    await input.fill("Unsent revision");
+    await input.press("Enter");
+  }
+  await page.locator('.composer-dock [role="alert"]').waitFor();
+  assert.deepEqual(await said.allTextContents(), cause === "stop" ? [] : ["Concurrent client turn"]);
+  await assertParkedEdit(page, "Unsent revision", "Keep at parent");
+  await assertClean();
+});
+
+test("a cross-tab undo parks an interrupted edit without overwriting ordinary drafts", async (t) => {
+  const { page, input, assertClean } = await delayedEvents(t);
+  await sendAnswer(page, "Original");
+  await undo(page);
+  await input.fill("Parent draft");
+  await switchBranch(page);
+  await input.fill("Child draft");
+  const edit = page.locator(".story .said-edit").last();
+  await edit.click();
+  await input.fill("Unfinished rewrite");
+  const other = await secondTab(page);
+  await page.evaluate(() => window.dispatchEvent(new Event("hold-views")));
+  await undo(other);
+  await edit.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
+  assert.equal(await input.isEditable(), false, "editing stays locked until the new branch is selected");
+  await page.keyboard.type("X");
+  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  await waitForState(page, ["idle", "failed"]);
+  await assertParkedEdit(page, "Unfinished rewrite", "Parent draft", "Child draft");
+  await assertClean();
+});
+
+test("a late rewind response cannot copy a rewrite into an empty sibling draft", async (t) => {
+  const { page, input, said, assertClean } = await delayedEvents(t);
+  await createSiblingBranches(page);
+  const other = await secondTab(page);
+  await page.locator(".story .said-edit").last().click();
+  await input.fill("Beta edit");
+  const release = await holdCallResponse(page);
+  try {
+    await input.press("Enter");
+    await said.waitFor({ state: "hidden" });
+    await switchBranch(other, "Alpha");
+    await said.filter({ hasText: "Alpha" }).waitFor();
+  } finally { release(); }
+  await waitForState(page, "failed");
+  await assertParkedEdit(page, "Beta edit", "");
+  await switchBranch(page);
+  await reloadGame(page);
+  assert.equal(await input.inputValue(), "");
+  await assertClean();
+});
+
+for (const mode of ["ordinary", "rewrite", "rewrite after undo"]) test(`a failed reconnect blocks stale submissions (${mode})`, async (t) => {
+  const { page, input, said, submit, assertClean } = await delayedEvents(t);
+  const rewrite = mode !== "ordinary";
+  if (mode === "rewrite after undo") {
+    await sendAnswer(page, "Previous");
+    await undo(page);
+  }
+  await sendAnswer(page, "Original");
+  if (rewrite) {
+    await page.locator(".story .said-edit").last().click();
+    await submit("Interrupted");
+  }
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = (...args) => {
+      if (!String(args[0]).includes("/events?")) return fetch(...args);
+      window.fetch = fetch;
+      return Promise.resolve(new Response(null, { status: 503 }));
+    };
+    window.dispatchEvent(new Event("drop-stream"));
+  });
+  const retry = page.getByRole("button", { name: "Try again" });
+  await retry.waitFor();
+  assert.equal(await input.isEditable(), true);
+  await input.fill("My newer revision");
+  assert.equal(await page.locator("[data-slot=composer-send]").isDisabled(), true);
+  await input.press("Enter");
+  assert.equal(await retry.isVisible(), true);
+  await retry.click();
+  await page.locator('[data-slot="editing-banner"]').waitFor({ state: "hidden" });
+  await waitForState(page, ["idle", "failed"]);
+  assert.deepEqual(await said.allTextContents(), rewrite ? [] : ["Original"]);
+  assert.equal(await input.inputValue(), "My newer revision");
+  await reloadGame(page);
+  assert.deepEqual(await said.allTextContents(), rewrite ? [] : ["Original"]);
+  assert.equal(await input.inputValue(), "My newer revision");
+  await assertClean();
+});
+
+test("language replay never restores an action that has already committed", async (t) => {
+  const { page, input, said, submit, assertClean } = await delayedEvents(t);
+  await submit("Cast the vote");
+  await switchToJapanese(page);
+  assert.deepEqual(await said.allTextContents(), ["Cast the vote"]);
+  assert.equal(await input.inputValue(), "");
+  await reloadGame(page);
+  assert.equal(await input.inputValue(), "");
+  await assertClean();
+});
+
+async function undoUnseen(t: TestContext, lost: boolean) {
+  const app = await delayedEvents(t);
+  const { page, said, submit } = app;
+  const other = await secondTab(page);
+  const requests: string[] = [];
+  page.on("request", (req) => { if (req.url().endsWith("/call")) requests.push(req.postDataJSON().request); });
+  if (lost) await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (response.url.endsWith("/call")) {
+        await response.text();
+        throw new Error("response lost");
+      }
+      return response;
+    };
+  });
+  await submit("Walk across");
+  if (lost) await waitForState(page, "failed");
+  await other.locator(".story .said-text").waitFor();
+  await undo(other);
+  await reloadGame(page);
+  assert.equal(await said.count(), 0);
+  return { ...app, requests };
+}
+
+test("an undone unseen commit cannot take new parent drafts to the old branch", async (t) => {
+  const { page, input, assertClean } = await undoUnseen(t, false);
+  await input.fill("Stay here");
+  await switchBranch(page);
+  assert.equal(await input.inputValue(), "");
+  await undo(page);
+  assert.equal(await input.inputValue(), "Stay here");
+  await assertClean();
+});
+
+for (const lost of [false, true]) test(`resubmitting after another tab undoes an unseen commit (HTTP reply lost: ${lost})`, async (t) => {
+  const { page, input, requests, said, assertClean } = await undoUnseen(t, lost);
+  if (lost) assert.equal(await input.inputValue(), "Walk across");
+  else await input.fill("Walk across");
+  const response = page.waitForResponse("**/games/*/call");
+  await input.press("Enter");
+  assert.equal((await (await response).json()).ok, true);
+  assert.equal(requests.length, 2);
+  assert.notEqual(requests[0], requests[1]);
+  await reloadGame(page);
+  assert.deepEqual(await said.allTextContents(), ["Walk across"]);
+  assert.equal(await input.inputValue(), "");
+  await assertClean();
+});
+
+test("temporarily clearing the composer retains the link to an unseen commit", async (t) => {
+  const { page, input, said, submit, assertClean } = await delayedEvents(t);
+  await submit("Inspect the door");
+  await waitForState(page, "idle");
+  await input.fill("Typo");
+  await input.fill("");
+  await input.fill("Listen first");
+  await reloadGame(page);
+  assert.deepEqual(await said.allTextContents(), ["Inspect the door"]);
+  assert.equal(await input.inputValue(), "Listen first");
+  await assertClean();
+});
+
+test("delayed voice input belongs to the branch and edit where recording began", async (t) => {
+  const { page, assertClean } = await openApp(t, { browser, server: gameServer });
+  await page.route("**/start*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), hasTranscribe: true } });
+  });
+  await page.reload();
+  await page.locator('[data-slot="home-view"]').waitFor();
+  await installStreamGate(page);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => ({ getTracks: () => [] }) } });
+    Object.defineProperty(window, "MediaRecorder", { value: class {
+      static isTypeSupported() { return true; }
+      ondataavailable?: (event: { data: Blob }) => void;
+      onstop?: () => void;
+      start() {}
+      stop() { this.ondataavailable?.({ data: new Blob(["fixture"]) }); this.onstop?.(); }
+    } });
+  });
+  await createAndOpenGame(page, "haruka-academy");
+  await waitForState(page, "idle");
+  const input = page.locator('[data-slot="composer-input"]');
+  const mic = page.locator(".voice-input-btn");
+  const record = async (during: () => Promise<void>) => {
+    const pending = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/transcribe*", async (route) => {
+      pending.resolve();
+      await release.promise;
+      await route.fulfill({ json: { ok: true, text: "Recorded." } });
+    }, { times: 1 });
+    await mic.click();
+    await page.getByRole("button", { name: "Stop recording" }).click();
+    await pending.promise;
+    try { await during(); } finally { release.resolve(); }
+    await waitUntil(() => mic.isEnabled(), 5000, "transcription complete");
+  };
+  await sendAnswer(page, "Route A");
+  await input.fill("Draft A");
+  await undo(page);
+  await sendAnswer(page, "Route B");
+  await input.fill("Draft B");
+  await record(async () => {
+    await page.locator(".reply-versions").last().getByRole("button", { name: "Previous version" }).click();
+    await waitUntil(async () => (await input.inputValue()) === "Draft A");
+  });
+  assert.equal(await input.inputValue(), "Draft A");
+  await page.locator(".story .said-edit").last().click();
+  await record(() => input.press("Escape"));
+  assert.equal(await input.inputValue(), "Draft A");
+  await page.locator(".story .said-edit").last().click();
+  await input.fill("Unfinished edit");
+  const other = await secondTab(page);
+  const transcription = page.waitForResponse("**/transcribe*");
+  const inFlight = record(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("hold-views")));
+    await undo(other);
+    await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
+  });
+  await (await transcription).finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const locked = await input.inputValue();
+  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  await inFlight;
+  assert.equal(locked, "Unfinished edit");
+  assert.doesNotMatch(await input.inputValue(), /Recorded/);
+  await switchBranch(page, "Route A");
+  assert.equal(await input.inputValue(), "Draft A");
+  await record(() => switchToJapanese(page));
+  assert.equal(await input.inputValue(), "Draft A Recorded.");
+  await reloadGame(page);
+  assert.equal(await input.inputValue(), "Draft A Recorded.");
+  await assertClean();
+});
+
+test("action retries keep the request id only for the unchanged draft", async (t) => {
+  const { page, assertClean } = await openApp(t, { browser, server: gameServer });
+  await createAndOpenGame(page, "haruka-academy");
+  await waitForState(page, "idle");
+  const input = page.locator('[data-slot="composer-input"]');
+  const retry = page.locator('[data-slot="alert"]').getByRole("button", { name: "Try again" });
+  const calls: { request: string; input: { text: string } }[] = [];
+  let offline = true;
+  await page.route("**/games/*/call", (route) => {
+    calls.push(route.request().postDataJSON());
+    return offline ? route.fulfill({ json: { ok: false, error: { code: "unavailable", retryable: true, message: "offline" } } }) : route.continue();
+  });
+  const fail = async (text: string) => {
+    await input.fill(text);
+    await input.press("Enter");
+    await retry.waitFor();
+    assert.equal(await input.inputValue(), text);
+  };
+  await fail("Wait.");
+  offline = false;
+  await retry.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
+  await waitForState(page, "idle");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]!.request, calls[1]!.request);
+  offline = true;
+  await fail("Open the door.");
+  await input.fill("Check the water first.");
+  assert.equal(await retry.count(), 0);
+  await fail("Check the water first.");
+  offline = false;
+  await retry.click();
+  await waitForState(page, "idle");
+  assert.notEqual(calls[2]!.request, calls[3]!.request);
+  assert.deepEqual(calls.slice(2).map((c) => c.input.text), ["Open the door.", "Check the water first.", "Check the water first."]);
+  assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["Wait.", "Check the water first."]);
+  offline = true;
+  await input.fill("Unrelated draft");
+  await page.locator(".story .said-edit").last().click();
+  await fail("A revision");
+  await input.press("Escape");
+  assert.equal(await input.inputValue(), "Unrelated draft");
+  assert.equal(await retry.count(), 0);
+  await assertClean();
+});
+
+test("reopening during a failed or late submission only restores unsent text", async (t) => {
+  const { page, assertClean } = await openApp(t, { browser, server: gameServer });
+  const id = await createAndOpenGame(page, "haruka-academy");
+  await waitForState(page, "idle");
+  const input = page.locator('[data-slot="composer-input"]');
+  for (const late of [false, true]) {
+    const gate = Promise.withResolvers<void>();
+    const pattern = "**/games/*/call";
+    await page.route(pattern, async (route) => {
+      await gate.promise;
+      return route.fulfill({ json: { ok: false, error: { code: "unavailable", retryable: true, message: "offline" } } });
+    }, { times: 1 });
+    const sent = page.waitForRequest(pattern);
+    await input.fill("  Wait.  ");
+    await input.press("Enter");
+    const request = await sent;
+    await input.fill("Listen.");
+    if (late) {
+      gate.resolve();
+      await waitForState(page, "failed");
+      // The first request will arrive while the player is away. Its replacement never arrives.
+      await page.route(pattern, (route) => route.fulfill({ json: { ok: false, error: { code: "expired", retryable: false, message: "expired" } } }), { times: 1 });
+      await input.fill("Listen.");
+      await input.press("Enter");
+      await waitForState(page, "failed");
+      assert.equal(await input.inputValue(), "Listen.");
+    }
+    await page.locator(".game .back-link").click();
+    await page.locator('[data-slot="home-view"]').waitFor();
+    gate.resolve();
+    if (late) {
+      const response = await page.request.post(request.url(), { data: request.postDataJSON() });
+      assert.equal((await response.json()).ok, true);
+    }
+    await page.locator(`[data-game-id="${id}"] button`).first().click();
+    await waitForState(page, "idle");
+    assert.equal(await input.inputValue(), late ? "Listen." : "  Wait.  \nListen.");
+    assert.deepEqual(await page.locator(".story .said-text").allTextContents(), late ? ["Wait."] : []);
+  }
+  await assertClean();
+});
+
+test("ordinary drafts survive a reload and follow the selected branch, including in public play", async (t) => {
+  for (const args of [[], ["--public"]]) {
+    const { page, assertClean } = await openApp(t, { browser, serverOptions: { args } });
+    await createAndOpenGame(page, "haruka-academy");
+    await waitForState(page, "idle");
+    await sendAnswer(page, "First route");
+    const input = page.locator('[data-slot="composer-input"]');
+    const draft = "\u5148\u7b49\u7b49\u3002\n\n\u8fd8\u6709\u8c01\uff1f";
+    await input.fill(draft);
+    await reloadGame(page);
+    assert.equal(await input.inputValue(), draft);
+    await undo(page);
+    assert.equal(await input.inputValue(), "");
+    await sendAnswer(page, "Second route");
+    await input.fill("Other draft");
+    const bar = page.locator(".reply-versions").last();
+    for (const [label, expected] of [["Previous version", draft], ["Next version", "Other draft"]] as const) {
+      await bar.getByRole("button", { name: label }).click();
+      await waitUntil(async () => (await input.inputValue()) === expected, 3000, label);
+      await waitForState(page, "idle");
+    }
+    await input.fill("");
+    await reloadGame(page);
+    assert.equal(await input.inputValue(), "");
+    assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["Second route"]);
+    await assertClean();
+  }
+});
+
 test("Turn failure recovery: model auth failure opens Models settings + Retry, and stopping restores prompt with newer draft", async (t) => {
   const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
   await createAndOpenGame(page, "mistport", { gameplay: "story" });
@@ -482,14 +1199,13 @@ test("Turn failure recovery: model auth failure opens Models settings + Retry, a
   await page.unroute("**/games/*/call");
 
   // (b) Stopping an uncommitted turn restores the unsent prompt while preserving newer text typed in the composer.
-  let releaseCall!: () => void;
-  const callDone = new Promise<void>((r) => { releaseCall = r; });
+  const call = Promise.withResolvers<void>();
   await page.route("**/games/*/call", async (route) => {
-    await callDone;
+    await call.promise;
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "cancelled", message: "Cancelled", retryable: false } }) });
   });
   await page.route("**/games/*/stop", async (route) => {
-    releaseCall();
+    call.resolve();
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
   });
 
