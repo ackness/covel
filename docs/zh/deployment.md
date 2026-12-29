@@ -106,7 +106,7 @@ docker run --rm --env-file .env -p 127.0.0.1:3300:3300 covel
 pnpm --dir desktop run runtime:keygen
 ```
 
-请仅将私钥存放在 GitHub Actions Secret `COVEL_UPDATE_PRIVATE_KEY` 中，将公钥存放在 GitHub Actions Variable `COVEL_UPDATE_PUBLIC_KEY`（或 `desktop/src/update-key.ts`）中。配置私钥后，发布打包脚本会在清单旁生成 `covel-runtime-manifest.json.sig` 并写入 `SHA256SUMS.txt`。更新清单与更新日志规范见[更新日志与更新源说明](updates.md)。
+请仅将私钥存放在 GitHub Actions Secret `COVEL_UPDATE_PRIVATE_KEY` 中，将公钥存放在 GitHub Actions Variable `COVEL_UPDATE_PUBLIC_KEY`（或 `desktop/src/update-key.ts`）中。在 `.github/workflows/release.yml` 中，干跑演练（`publish_release: false`）不会注入私钥；正式发布（`publish_release: true`）强制要求同时配置公私钥，且仅在独立的 `pack-runtime.ts sign` 步骤中注入私钥、使用 `COVEL_UPDATE_PUBLIC_KEY` 反验 `covel-runtime-manifest.json.sig`，缺密钥或验签失败均会直接阻断发布。更新清单与更新日志规范见[更新日志与更新源说明](updates.md)。
 
 ## 安全说明
 
