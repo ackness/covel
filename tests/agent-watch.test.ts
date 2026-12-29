@@ -1198,13 +1198,10 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
   assert.ok(actorMems.length > 0 && actorMems.every((c) => ((c.value as { step: number }).step ?? 0) <= maxSeq), "remapped actor memory step <= maxSeq");
 });
 
-const verdictReply = (verdicts: { id: string; choice: string | null; reason: string }[]) =>
-  Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts } }] });
-
 test("Lantern Barrow checks follow changing restraints on the shortsword even when edge is off", async () => {
   for (const system of [{ kind: "d20", edge: false }, { kind: "pool", edge: "off" }]) {
     const h = await createPluginHarness({
-      "official.items": { start: z.json().parse(barrowItems) },
+      "official.items": { start: barrowItems as unknown as Json },
       "official.watch": { autoReview: false },
       "official.checks": { system },
     }, {

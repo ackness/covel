@@ -1,12 +1,13 @@
 import { z } from "zod";
-import { appendOnly, defineContract, definePlugin, every, fail, keyed, main, view, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, every, fail, keyed, main, view, type Ctx } from "#kernel";
 import { activity } from "#contracts/activity";
 import { compactAtSchema, compactRetry, episodeSummarySchema } from "#contracts/compaction";
 import { decision } from "#contracts/decision";
 import { history, projectPlayerPrompt, searchHistoryTurns, type HistoryTurn } from "#contracts/history";
 import { lore, type LoreProfile } from "#contracts/lore";
 import { messageSchema, type Message } from "#contracts/model";
-import { collectFacts, factUpdates, finishPassage, generatePassage, standardNarratorUses } from "#contracts/narrator";
+import { narration } from "#contracts/narration";
+import { collectFacts, factUpdates, finishPassage, generatePassage, narrationMethods, runNarration, standardNarratorUses } from "#contracts/narrator";
 import { handleOpeningPick, handleOpeningRespond, handleOpeningTakeOver, opening, openingFocusIfAwaiting, openingsSchema, type Opening } from "#contracts/opening";
 import { scene } from "#contracts/scene";
 
@@ -28,14 +29,10 @@ type ResolvedActor = {
   secrets: string[];
 };
 
-const loreMentions = defineContract("lore-mentions@1", {
-  methods: { match: { input: z.string(), output: z.array(z.string()), effect: "read" } },
-});
 const uses = {
   ...standardNarratorUses,
   scenes: every(scene),
   lores: every(lore),
-  mentions: every(loreMentions),
   decisions: every(decision),
 };
 const state = {
@@ -97,6 +94,7 @@ function projectCastLogTurns(log: readonly { kind?: string; speaker: string; tex
 
 /** Voices each speaking character in its own model@1 call and outputs plain `Name: "..."` lines. */
 export default definePlugin({ id: "official.narrator-cast", uses, state, settings })
+  .provide(narration, narrationMethods("official.narrator-cast"))
   .provide(main, {
     respond: ({ text }, ctx) => handleOpeningRespond(ctx, () => tell(ctx, `[player] ${text}`)),
     takeOver: async ({ data }, ctx) =>
@@ -125,7 +123,7 @@ export default definePlugin({ id: "official.narrator-cast", uses, state, setting
   })
   .provide(view, { show: async (_, ctx) => (await openingFocusIfAwaiting(ctx)) ?? [] });
 
-async function seedOpening(ctx: C, chosen: Opening): Promise<null> {
+const seedOpening = (ctx: C, chosen: Opening): Promise<null> => runNarration(ctx.signal, async () => {
   for (const keeper of ctx.use.plots) await keeper.settle(null);
   const news = '[event] {"reason":"start"}';
   const factGroups = await collectFacts(ctx, news, "");
@@ -146,7 +144,7 @@ async function seedOpening(ctx: C, chosen: Opening): Promise<null> {
   }
   await ctx.show({ type: "text", text: chosen.text });
   return null;
-}
+});
 
 function matchLore(
   profiles: LoreProfile[], ids: readonly string[], names: readonly string[],
@@ -323,15 +321,17 @@ async function witnessFacts(ctx: C, groups: [string, string][][], news: string, 
     else if (old?.text === text && shared(old.ids)) pending.delete(id);
   }
 
+  const matchers = ctx.use.lores.filter((provider) => typeof provider.match === "function");
+
   async function hear(line: string) {
     if (!pending.size) return;
     const mentioned = new Set<string>();
-    for (const provider of ctx.use.mentions) {
-      for (const id of await provider.match(line)) mentioned.add(id);
+    for (const provider of matchers) {
+      for (const id of (await provider.match!(line)) ?? []) mentioned.add(id);
     }
     for (const [id, text] of pending) {
       const old = known.get(id);
-      const isLore = id.startsWith("lore/") && ctx.use.mentions.length > 0;
+      const isLore = id.startsWith("lore/") && matchers.length > 0;
       const reviewed = /^(lore\/dyn|memory|relations|plot|watch)\//.test(id);
       const retold = isLore ? mentioned.has(id) : text.length > 0 && line.includes(text);
       let ids: string[] | null = present;
@@ -355,7 +355,7 @@ async function witnessFacts(ctx: C, groups: [string, string][][], news: string, 
   };
 }
 
-async function tell(ctx: C, news: string): Promise<null> {
+const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, async () => {
   await ctx.emit("narration", "generating_story");
   const allTalk = await ctx.state.get("talk");
   const allTold = await ctx.state.get("told");
@@ -445,4 +445,4 @@ async function tell(ctx: C, news: string): Promise<null> {
   await ctx.state.set("lastSpeaker", lastSpoke);
   await ctx.state.set("cursor", nextCursor);
   return finishPassage(ctx, { before, news, story: lines.join("\n\n") });
-}
+});

@@ -7,10 +7,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createKernel, definePlugin, view, type Json } from "#kernel";
+import { z } from "zod";
+import { createKernel, defineContract, definePlugin, view, type Json } from "#kernel";
+import { after } from "#contracts/after";
 import { decision, type DecisionAnswer } from "#contracts/decision";
 import { facts } from "#contracts/facts";
 import { model, type Message } from "#contracts/model";
+import { narration } from "#contracts/narration";
 import { signals } from "#contracts/watch";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { castFromScene, matchDialogueLine, parseDialogue } from "../web/shared/dialogue.ts";
@@ -1018,4 +1021,40 @@ test("repeat: true continue option matches manual vs CLI /auto input across UI l
   // Both manual continue and /auto must send the exact English continue_prompt from the plugin, never Chinese UI text.
   assert.equal((zhRun.stdout.match(/\[spectator\] Continue the story\./g) ?? []).length, 2);
   assert.doesNotMatch(zhRun.stdout, /\u7ee7\u7eed\u63a8\u8fdb\u6545\u4e8b/);
+});
+
+test("official.narrator-cast accepts narration@1/continue and blocks re-entrant after@1 requests", async () => {
+  const trigger = defineContract("cast-continue@1", {
+    methods: { go: { input: z.null(), output: z.null(), effect: "write", callers: ["player"] } },
+  });
+  let reentrantError = "";
+  const driver = definePlugin({ id: "test.cast-driver", uses: { narration } })
+    .provide(trigger, {
+      async go(_, ctx) {
+        await ctx.show({ type: "text", text: "Arrived at pier." });
+        await ctx.use.narration.continue(null);
+        return null;
+      },
+    })
+    .provide(after, {
+      async after(_, ctx) {
+        try { await ctx.use.narration.continue(null); } catch (e) { reentrantError = e instanceof Error ? e.message : String(e); }
+        return null;
+      },
+    });
+  let calls = 0;
+  const fakeModel = definePlugin({ id: "test.cast-cont-model", scope: "host" }).provide(model, {
+    async text() { calls++; return { model: "test", text: 'Ava: "You made it."', toolCalls: [], usage }; },
+  });
+  const k = createKernel({ plugins: [storageMemory(), fakeModel, driver, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const g = await k.create({
+    id: "cast-cont", main: "official.narrator-cast", plugins: ["official.narrator-cast", "test.cast-driver"],
+    settings: { "official.narrator-cast": { world: "Dock.", openings: [{ id: "o1", text: "At the dock." }], cast: [{ id: "ava", name: "Ava", voice: "Warm." }] } },
+  });
+  await g.resume();
+  assert.equal(calls, 0);
+  const res = await g.call("cast-continue@1/go", null);
+  assert.ok(res.ok, JSON.stringify(res));
+  assert.equal(calls, 1);
+  assert.match(reentrantError, /Narration is already in progress/);
 });

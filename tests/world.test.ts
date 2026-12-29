@@ -104,7 +104,7 @@ export default definePlugin({ id: "ann.weather", uses: { facts: every(facts) }, 
   assert.equal(refused.status === 1 && refused.stderr.includes(`node cli/pack.ts trust ${id} --packs '${packs}' --games '${games}'`), true);
   const trusted = cmd(["trust", id], "yes\n");
   assert.equal(trusted.status, 0, trusted.stderr);
-  for (const label of [id, "Forecast", "A wet day", JSON.stringify(folder), "Sandbox", "facts@1", "model@1, agent@1, and watch@1 can spend money", "story secrets"]) assert.ok(trusted.stdout.includes(label), trusted.stdout);
+  for (const label of [id, "Forecast", "A wet day", JSON.stringify(folder), "Sandbox", "facts@1", "model@1, agent@1, watch@1, and narration@1 can spend money", "story secrets"]) assert.ok(trusted.stdout.includes(label), trusted.stdout);
   assert.deepEqual([(await checkPack(findPacks({ packs }), folder, games)).problems, existsSync(marker)], [[], false]);
 
   // 2. Trusted plugin runs in sandbox, persists across reopen, works via loadExtension; edits/bad imports/bad exports fail closed.

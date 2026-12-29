@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appendOnly, defineContract, definePlugin, every, fail, view, type BlockInput, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, every, fail, view, type BlockInput, type Ctx } from "#kernel";
 import { facts } from "#contracts/facts";
 import { lore, loreCategorySchema, type LoreCategory, type LoreEntryView } from "#contracts/lore";
 import { scene } from "#contracts/scene";
@@ -118,10 +118,6 @@ async function collect(ctx: C) {
 const matchesQuery = (e: Merged, needle: string): boolean =>
   !needle || [e.name, e.about, ...e.keys, ...e.tags, ...(e.rarity ? [e.rarity] : [])].some((f) => f.toLowerCase().includes(needle));
 
-const loreMentions = defineContract("lore-mentions@1", {
-  methods: { match: { input: z.string(), output: z.array(z.string()), effect: "read" } },
-});
-
 async function passageMatches(ctx: C, rawPassage: string) {
   const met = new Set(await ctx.state.get("told"));
   const found = await ctx.state.get("found");
@@ -219,8 +215,6 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
           ...(e.voice ? { voice: e.voice } : {}), rules: [...e.rules], secrets: [...e.secrets],
         }));
     },
-  })
-  .provide(loreMentions, {
     async match(text, ctx) {
       const { found, active, inScene, triggers } = await passageMatches(ctx, text);
       const ids = ctx.settings.entries
