@@ -128,12 +128,11 @@ async function runSummaryModel(
   else if (target >= gains.length && search.high < ends.length - 1) target = Math.ceil((gains.length + target) / 2);
   let rules: Message | undefined;
   for (let remaining = typeof resume === "number" ? resume : 3; remaining && target > 0; remaining--) {
-    // Fit the translated template locally before asking the model.
+    // Fit the translated prompt locally. Only visible entries count toward its numbering.
     let take = 0, n = target, prompt = "";
     while (take < target) {
-      const { until, end } = ends[n]!;
       try {
-        prompt = t("compact_episode", { from: from + 1, until, excerpt: excerpt.slice(0, end) });
+        prompt = t("compact_episode", { from: from + 1, until: from + n, excerpt: excerpt.slice(0, ends[n]!.end) });
         take = n;
       } catch { target = search.high = n - 1; }
       n = Math.ceil((take + target) / 2);

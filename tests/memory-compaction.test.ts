@@ -557,6 +557,17 @@ test("a longer translation can shrink the summary excerpt without splitting pair
   const shorter = await compactBacklog({ ...params, compact: async (messages) =>
     messages[1]!.text.includes("Beat 7") ? params.compact(messages) : "Episode" });
   assert.equal(shorter, ["Episode", ...entries.slice(6)].join("\n\n"));
+
+  // A hidden tenth entry must not add a digit to a full nine-entry prompt.
+  const scene = entries.slice(0, 16);
+  scene[9] = "[event] check";
+  const covered = await compactBacklog({
+    ...params, entries: scene,
+    t: (key, values) => key === "compact_episode" ? `${values?.until}: ${values?.excerpt}` : params.t(key, values),
+    compact: async (messages) => { attempts.push(messages[1]!.text); return "Episode"; },
+  });
+  assert.match(attempts.at(-1)!, /^9: Beat 1.*Beat 9$/s);
+  assert.equal(covered, ["Episode", ...scene.slice(10)].join("\n\n"));
 });
 
 test("chunked compaction shrinks prompts, preserves full talk and prefixes, strips hidden facts, handles oversized turns, and runs playtest", async (t) => {
