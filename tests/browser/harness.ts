@@ -52,6 +52,7 @@ export type PageOptions = {
   browser?: Browser;
   url: string;
   viewport?: Viewport;
+  hasTouch?: boolean;
   locale?: string;
   path?: string;
   allowHttpErrors?: boolean;
@@ -305,6 +306,7 @@ export async function openPage(t: TestContext, options: PageOptions): Promise<Pa
 
   const context = await browser.newContext({
     viewport: options.viewport ?? VIEWPORTS.desktop,
+    hasTouch: options.hasTouch,
     locale: options.locale ?? "en-US",
     acceptDownloads: options.acceptDownloads ?? true,
   });

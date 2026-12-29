@@ -1,6 +1,6 @@
 import type { Json, ReadableBlock } from "#kernel";
 import { RotateCcw, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ActionBar } from "@/components/ActionBar.tsx";
 import { NumberStepper } from "@/components/NumberStepper.tsx";
 import { SearchField } from "@/components/SearchField.tsx";
@@ -538,6 +538,11 @@ export function FormBlock({
     }
 
     const strVal = String(values[field.name] ?? field.value);
+    const submitOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (canSubmit) submitValues({ ...values, [field.name]: strVal });
+    };
     if (field.name === "query") {
       return (
         <div key={field.name} data-slot="form-field" data-field={field.name} className="min-w-0 space-y-1">
@@ -549,12 +554,7 @@ export function FormBlock({
             aria-label={field.label}
             clearLabel={t("clear")}
             onValueChange={(next) => setFieldValue(field.name, next)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                event.preventDefault();
-                if (canSubmit) submitValues({ ...values, [field.name]: strVal });
-              }
-            }}
+            onKeyDown={submitOnEnter}
           />
         </div>
       );
@@ -574,60 +574,45 @@ export function FormBlock({
         {longText ? (
           <Textarea autoGrow rows={2} {...shared} className="min-h-[3.25rem] w-full min-w-0 px-2.5 py-1.5 text-xs" />
         ) : (
-          <Input
-            {...shared}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                event.preventDefault();
-                if (canSubmit) submitValues({ ...values, [field.name]: strVal });
-              }
-            }}
-            className="h-8 w-full min-w-0 px-2.5 text-xs"
-          />
+          <Input {...shared} onKeyDown={submitOnEnter} className="h-8 w-full min-w-0 px-2.5 text-xs" />
         )}
       </div>
     );
   };
 
   if (isBudgeted && budget) {
+    const remainingLabel = t(remaining < 0 ? "budget_over" : "budget_remaining", { count: Math.abs(remaining) });
     return (
       <form
         data-slot="form-block"
         data-plugin={plugin}
         onSubmit={handleSubmit}
         className={cn(
-          "card min-w-0 space-y-3 rounded-md border border-transparent bg-card p-3.5 shadow-[var(--card-shadow)] sm:p-4",
+          "card flex max-h-full min-w-0 flex-col rounded-md border border-transparent bg-card px-3.5 py-3 shadow-[var(--card-shadow)] sm:px-4",
           className,
         )}
       >
-        <div data-slot="point-buy" className="min-w-0 space-y-3">
+        <div data-slot="point-buy" className="@container/points flex min-h-0 flex-col gap-2 overflow-y-auto">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {block.title ? (
-              <h2 className="min-w-0 break-words text-sm font-semibold text-foreground">
-                {block.title}
-              </h2>
-            ) : (
-              <span />
-            )}
+            {block.title ? <h2 className="min-w-0 break-words text-sm font-semibold text-foreground">{block.title}</h2> : null}
             <Badge
               data-slot="budget-badge"
               variant={remaining < 0 ? "destructive" : remaining === 0 ? "success" : "secondary"}
-              className="covel-tabular shrink-0"
+              className="covel-tabular ms-auto shrink-0"
             >
-              {remaining < 0
-                ? t("budget_over", { count: -remaining })
-                : t("budget_remaining", { count: remaining })}
+              {remainingLabel}
             </Badge>
           </div>
 
           <progress
-            className="covel-progress"
+            className="covel-progress shrink-0"
             max={budget.total}
             value={Math.min(budget.total, Math.max(0, spent))}
-            aria-label={remaining < 0 ? t("budget_over", { count: -remaining }) : t("budget_remaining", { count: remaining })}
+            aria-label={remainingLabel}
           />
 
-          <div className="divide-y divide-border/60">
+          {/* Let the whole form scroll before the budget and actions squeeze out the last usable row. */}
+          <div className="min-h-24 divide-y divide-border/60 overflow-y-auto">
             {block.fields.map((field) => {
               if (field.kind !== "number") {
                 return (
@@ -675,6 +660,7 @@ export function FormBlock({
                   </div>
                   <NumberStepper
                     size="sm"
+                    className="flex-col items-end @sm/points:flex-row @sm/points:items-center"
                     value={val}
                     min={dom.min}
                     max={dom.max}
@@ -702,7 +688,7 @@ export function FormBlock({
           ) : null}
 
           <ActionBar
-            className="border-t border-border/70 pt-2.5"
+            className="border-t border-border/70 pt-2 [&_[data-slot=action-bar-start]]:flex-nowrap"
             start={
               <>
                 <Button
@@ -719,6 +705,7 @@ export function FormBlock({
                   variant="secondary"
                   size="sm"
                   data-slot="form-auto-fill"
+                  className="h-auto min-h-8 whitespace-normal"
                   disabled={disabled || submitting || !budgetFeasible || autoFillFailed}
                   onClick={handleAutoFill}
                 >

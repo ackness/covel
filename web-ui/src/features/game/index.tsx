@@ -270,6 +270,22 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const showAutoBar = Boolean(snap.repeatAction) && !needsChoice;
   const inStage = snap.hasScene && viewPref === "stage";
   const stageImmersive = inStage && immersive;
+  const hasIdeaForm = ideaBlocks.some(({ block }) => block.type === "form");
+  const hideIdeas = busy || (stageImmersive && !hasIdeaForm);
+  const prompts = needsChoice ? focusBlocks : hideIdeas ? [] : ideaBlocks;
+  const promptKeys = viewBlockKeys(prompts, needsChoice ? "focus:" : "idea:");
+  const composerPrompt = t(isStudio ? "studio_prompt" : hasIdeaForm ? "ideas_form_prompt" : "say");
+
+  // The keyboard can shrink the prompt after the browser has already focused a field.
+  useEffect(() => {
+    const viewport = window.visualViewport ?? window;
+    const revealField = () => {
+      const field = document.activeElement;
+      if (field?.matches("input, textarea") && focusRef.current?.contains(field)) field.scrollIntoView({ block: "nearest" });
+    };
+    viewport.addEventListener("resize", revealField);
+    return () => viewport.removeEventListener("resize", revealField);
+  }, []);
 
   useEffect(() => {
     if (!inStage && immersive) setImmersive(false);
@@ -914,6 +930,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                     preview={snap.preview}
                     screenGen={snap.screenGen}
                     busy={busy}
+                    prompting={needsChoice || hasIdeaForm}
                     immersive={stageImmersive}
                     onRewind={rewindTo}
                     onToggleImmersive={() => { setImmersive((v) => !v); setMobileSideOpen(false); }}
@@ -964,9 +981,9 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               </ErrorBoundary>
             </div>
 
-            {/* Persistent Dock: Alerts + Focus/Ideas + Edit Banner + Spectator Auto + Composer */}
-            <div data-slot="composer-dock" className="composer-dock shrink-0 border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
-              <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3">
+            {/* Keep some scene context while long prompts scroll above the composer. */}
+            <div data-slot="composer-dock" className="composer-dock flex min-h-0 max-h-[calc(100%-min(25%,7rem))] flex-col border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
+              <div className="mx-auto flex min-h-0 w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3">
               {isStudio && studioSavedBanner ? (
                 <Alert
                   variant={studioSavedBanner.reloadError !== undefined ? "warning" : "info"}
@@ -1018,28 +1035,23 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                 </Alert>
               ) : null}
 
-              {!snap.editing && (focusBlocks.length > 0 || (!busy && !stageImmersive && ideaBlocks.length > 0)) ? (() => {
-                const focusKeys = viewBlockKeys(focusBlocks, "focus:");
-                const visibleIdeas = busy || stageImmersive ? [] : ideaBlocks;
-                const ideaKeys = viewBlockKeys(visibleIdeas, "idea:");
-                const hasIdeaForm = visibleIdeas.some((b) => b.block.type === "form");
-                return (
-                <div ref={focusRef} data-slot={focusBlocks.length === 0 ? "ideas-bar" : "focus-area"} className={cn("focus space-y-2.5", focusBlocks.length === 0 && "ideas")}>
-                  {focusBlocks.map((item, i) => (
-                    <BlockView key={focusKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={busy} showKeyCaps pendingChoiceKey={pendingChoiceKey} onChoose={handleFocusChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
-                  ))}
-                  {focusBlocks.length === 0 && visibleIdeas.length > 0 ? (
+              {!snap.editing && prompts.length > 0 ? (
+                <div ref={focusRef} data-slot={needsChoice ? "focus-area" : "ideas-bar"} className={cn(
+                  "focus min-h-0 scroll-py-1 space-y-2.5 overflow-y-auto overscroll-contain",
+                  "pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11 pointer-coarse:[&_input]:text-base pointer-coarse:[&_textarea]:text-base",
+                  !needsChoice && "ideas",
+                )}>
+                  {!needsChoice ? (
                     <p className="ideas-intro flex items-center gap-1.5 text-xs text-muted-foreground">
                       <Sparkles className="size-3.5 shrink-0 text-primary/80" aria-hidden="true" />
                       <span>{t(isStudio ? "studio_ideas_intro" : hasIdeaForm ? "ideas_form_intro" : "ideas_intro")}</span>
                     </p>
                   ) : null}
-                  {visibleIdeas.map((item, i) => (
-                    <BlockView key={ideaKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={busy} pendingChoiceKey={pendingChoiceKey} onChoose={handleChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
+                  {prompts.map((item, i) => (
+                    <BlockView key={promptKeys[i]!} block={item.block} plugin={item.plugin} trends={snap.trends} disabled={busy} showKeyCaps={needsChoice} pendingChoiceKey={pendingChoiceKey} onChoose={needsChoice ? handleFocusChoose : handleChoose} loadingLabel={loadingLabel} failedLabel={failedLabel} />
                   ))}
                 </div>
-                );
-              })() : null}
+              ) : null}
 
               {ideaUndoDraft !== null && !snap.editing ? (
                 <div data-slot="draft-undo-bar" className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/60 px-3 py-1 text-xs text-muted-foreground">
@@ -1106,8 +1118,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                     autoGrow
                     rows={1}
                     value={draft}
-                    placeholder={t(isStudio ? "studio_prompt" : (focusBlocks.length === 0 && ideaBlocks.some((b) => b.block.type === "form")) ? "ideas_form_prompt" : "say")}
-                    aria-label={t(isStudio ? "studio_prompt" : (focusBlocks.length === 0 && ideaBlocks.some((b) => b.block.type === "form")) ? "ideas_form_prompt" : "say")}
+                    placeholder={composerPrompt}
+                    aria-label={composerPrompt}
                     onChange={(e) => {
                       if (ideaUndoDraft !== null) setIdeaUndoDraft(null);
                       updateDraft(e.target.value);

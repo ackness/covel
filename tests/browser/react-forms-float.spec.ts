@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import type { Browser } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
@@ -10,6 +10,7 @@ import {
   openApp,
   sendAnswer,
   waitForState,
+  waitUntil,
 } from "./harness.ts";
 
 describe("react-forms-float", { concurrency: BROWSER_CONCURRENCY }, () => {
@@ -23,17 +24,7 @@ after(async () => {
   await browser?.close();
 });
 
-test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, Reset, Auto-fill, single-submit) & 240px inline forms + unread dot", async (t) => {
-  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
-  await page.evaluate(() => localStorage.setItem("panelWidth", "240"));
-
-  await createAndOpenGame(page, "lantern-barrow");
-  await waitForState(page, "choice");
-
-  // Desktop focus choices display subtle 1-9 KeyCap hints.
-  assert.ok((await page.locator("[data-slot='focus-area'] [data-slot='keycap']").count()) >= 1);
-
-  // Advance through Lantern Barrow's question choices until the 27-point allocator form appears.
+async function reachAllocator(page: Page) {
   for (let i = 0; i < 6; i++) {
     if ((await page.locator("[data-slot='point-buy']").count()) > 0) break;
     const beforeFocus = (await page.locator(".focus").textContent()) ?? "";
@@ -47,6 +38,114 @@ test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, R
 
   const allocator = page.locator("[data-slot='point-buy']");
   await allocator.waitFor({ state: "visible" });
+  return allocator;
+}
+
+// Locator.click() can scroll an overflow-hidden ancestor that a player cannot scroll.
+async function assertExposed(target: Locator) {
+  await waitUntil(() => target.evaluate((el) => {
+    const { x, top, bottom, width } = el.getBoundingClientRect();
+    return [top + 2, (top + bottom) / 2, bottom - 2].every((y) => el.contains(document.elementFromPoint(x + width / 2, y)));
+  }), 3000, `${target} to be unobstructed before interaction`);
+}
+
+test("short screens: all six attributes scroll between the budget and actions, including with the public notice", async (t) => {
+  for (const publicMode of [false, true]) {
+    const viewport = publicMode ? { width: 375, height: 667 } : { width: 320, height: 568 };
+    const { page, assertClean } = await openApp(t, {
+      browser, locale: "zh-CN", hasTouch: true, viewport,
+      serverOptions: { args: publicMode ? ["--public"] : [] },
+    });
+    await createAndOpenGame(page, "lantern-barrow", { language: "zh" });
+    await waitForState(page, "choice");
+    const form = await reachAllocator(page);
+    if (publicMode) await assertExposed(page.locator('[data-slot="public-notice-dismiss"]'));
+    const badge = form.locator('[data-slot="budget-badge"]');
+    const fill = form.locator('[data-slot="form-auto-fill"]');
+    const rows = form.locator('[data-slot="point-buy-row"]');
+    assert.equal(await rows.count(), 6);
+    if (!publicMode) {
+      await page.setViewportSize({ width: 568, height: 320 });
+      await assertExposed(rows.first().getByRole("button").last());
+      await page.setViewportSize(viewport);
+    }
+    const lastPlus = rows.last().getByRole("button").last();
+    await assertExposed(fill);
+    await rows.first().hover();
+    await page.mouse.wheel(0, 1000);
+    await assertExposed(lastPlus);
+    const box = await lastPlus.boundingBox();
+    assert.ok(box && box.width >= 44 && box.height >= 44);
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await assertExposed(badge);
+    assert.match(await badge.innerText(), /26/);
+    await form.locator('[data-slot="form-reset"]').tap();
+    await assertExposed(fill);
+    await fill.tap();
+    const submit = form.locator('[data-slot="form-submit"]');
+    await assertExposed(submit);
+    if (!publicMode) {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await assertExposed(badge);
+      await assertExposed(submit);
+    }
+    await submit.tap();
+    await page.locator('[data-slot="ideas-bar"] input').first().waitFor();
+    await assertClean();
+  }
+});
+
+test("phone Stage leaves character choices, allocation and profile editable across view switches", async (t) => {
+  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.phone, locale: "zh-CN", hasTouch: true });
+  await createAndOpenGame(page, "last-train", { language: "zh" });
+  await waitForState(page, "choice");
+  const modes = page.locator(".view-toggle button");
+  const stage = modes.nth(1);
+  await stage.tap();
+  await assertExposed(page.locator(".focus .choices button").first());
+  const form = await reachAllocator(page);
+  assert.equal(await stage.getAttribute("aria-pressed"), "true");
+  const badge = form.locator('[data-slot="budget-badge"]');
+  await assertExposed(badge);
+  await form.locator('[data-slot="point-buy-row"]').first().getByRole("button").last().tap();
+  await modes.first().tap();
+  await stage.tap();
+  assert.match(await badge.innerText(), /4/);
+  await form.locator('[data-slot="form-auto-fill"]').tap();
+  await form.locator('[data-slot="form-submit"]').tap();
+  const profile = page.locator('[data-slot="ideas-bar"]');
+  const name = profile.locator("input").first();
+  await assertExposed(name);
+  assert.equal(await stage.getAttribute("aria-pressed"), "true");
+  await name.tap();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Kai");
+  await modes.first().tap();
+  await stage.tap();
+  assert.equal(await name.inputValue(), "Kai");
+  const note = profile.locator("textarea").last();
+  await note.tap();
+  // Simulate the content viewport shrinking after the software keyboard opens.
+  await page.setViewportSize({ width: 390, height: 475 });
+  await assertExposed(note);
+  await page.setViewportSize(VIEWPORTS.phone);
+  await profile.locator('[data-slot="form-submit"]').tap();
+  await page.locator(".story .prose", { hasText: "Kai" }).first().waitFor({ state: "attached" });
+  await page.locator('[data-slot="stage-dialogue"]').waitFor({ state: "visible" });
+  await assertClean();
+});
+
+test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, Reset, Auto-fill, single-submit) & 240px inline forms + unread dot", async (t) => {
+  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  await page.evaluate(() => localStorage.setItem("panelWidth", "240"));
+
+  await createAndOpenGame(page, "lantern-barrow");
+  await waitForState(page, "choice");
+
+  // Desktop focus choices display subtle 1-9 KeyCap hints.
+  assert.ok((await page.locator("[data-slot='focus-area'] [data-slot='keycap']").count()) >= 1);
+
+  const allocator = await reachAllocator(page);
   const badge = allocator.locator("[data-slot='budget-badge']");
   const submitBtn = allocator.locator("[data-slot='form-submit']");
   assert.match((await badge.textContent()) ?? "", /27 remaining/);

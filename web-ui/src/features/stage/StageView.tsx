@@ -29,6 +29,7 @@ export type StageViewProps = {
   preview: string;
   screenGen: number;
   busy?: boolean;
+  prompting?: boolean;
   immersive?: boolean;
   onRewind?: (parent: number) => void;
   onToggleImmersive?: () => void;
@@ -38,7 +39,7 @@ export type StageViewProps = {
  * Full-canvas visual-novel stage driven 100% by theme `--stage-*` CSS tokens and stable `data-slot` hooks:
  * widescreen backdrop, tall cast portraits anchored to the dialogue frame, line-by-line reader, auto-play, and history dialog.
  */
-export function StageView({ gameId, world, scene, steps, preview, screenGen, busy = false, immersive = false, onRewind, onToggleImmersive }: StageViewProps) {
+export function StageView({ gameId, world, scene, steps, preview, screenGen, busy = false, prompting, immersive = false, onRewind, onToggleImmersive }: StageViewProps) {
   const { info, language, openOverlays, t } = useApp();
   const { prefs } = useReadingPrefs();
 
@@ -91,6 +92,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
   const atStart = lineIndex <= 0;
   const atEnd = lines.length === 0 || lineIndex >= lines.length - 1;
   const current = lines[lineIndex];
+  const promptOnly = prompting && !current && !busy;
   const currentText = current?.text ?? "";
   const parsedCurrent = useMemo(() => (currentText ? parseSpeechLine(currentText) : null), [currentText]);
   const lineSig = currentText ? `${screenGen}:${lineIndex}:${currentText}` : "";
@@ -379,7 +381,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
     <div
       data-slot="stage"
       className={cn(
-        "stage-view @container/stage relative flex min-h-[24rem] w-full flex-1 flex-col justify-between overflow-hidden rounded-[var(--stage-radius)] border border-[var(--stage-border)] bg-[var(--ground)] shadow-[var(--card-shadow)]",
+        "stage-view @container-size/stage relative flex min-h-0 w-full flex-1 flex-col justify-between overflow-x-hidden overflow-y-auto rounded-[var(--stage-radius)] border border-[var(--stage-border)] bg-[var(--ground)] shadow-[var(--card-shadow)]",
         immersive && "rounded-none border-0",
       )}
     >
@@ -440,7 +442,10 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
       {/* Tall Visual-Novel Cast Lineup Anchored to Full Stage Height Behind Dialogue Frame */}
       <div
         data-slot="stage-cast"
-        className="stage-cast pointer-events-none absolute inset-x-0 bottom-0 top-10 z-10 flex flex-nowrap items-end justify-center gap-2 overflow-hidden px-3 @sm/stage:gap-5 @md/stage:gap-10"
+        className={cn(
+          "stage-cast pointer-events-none absolute inset-x-0 bottom-0 top-10 z-10 flex items-end justify-center gap-2 overflow-hidden px-3 @sm/stage:gap-5 @md/stage:gap-10",
+          promptOnly && "[@container_stage_(height<16rem)]:hidden",
+        )}
       >
         {roster.map(({ card, leaving }) => {
           const key = norm(card.title);
@@ -513,7 +518,7 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
       ) : null}
 
       {/* Theme-Driven Visual-Novel Dialogue Box & Controls */}
-      <div className="stage-reader relative z-20 mt-auto px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
+      <div hidden={promptOnly} className="stage-reader relative z-20 mt-auto px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
         <div
           data-slot="stage-dialogue"
           className="stage-box mx-auto w-full max-w-3xl rounded-[var(--stage-box-radius)] border border-[var(--stage-box-border)] [background:var(--stage-box-bg)] px-4 py-3.5 text-[var(--stage-box-text)] shadow-[var(--stage-box-shadow)] [backdrop-filter:var(--stage-box-blur)] sm:px-6 sm:py-4"
