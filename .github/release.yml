@@ -1,0 +1,36 @@
+changelog:
+  categories:
+    - title: Breaking Changes
+      labels:
+        - breaking-change
+    - title: Security
+      labels:
+        - security
+    - title: Features
+      labels:
+        - enhancement
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: Performance
+      labels:
+        - perf
+    - title: UI & Localization
+      labels:
+        - ui
+        - i18n
+    - title: Refactoring
+      labels:
+        - refactor
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Maintenance
+      labels:
+        - ci
+        - dependencies
+        - test
+        - chore
+    - title: Other Changes
+      labels:
+        - "*"

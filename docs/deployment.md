@@ -106,7 +106,7 @@ Desktop incremental and full-overwrite updates verify Ed25519 manifest signature
 pnpm --dir desktop run runtime:keygen
 ```
 
-Store the private key only in GitHub Actions Secret `COVEL_UPDATE_PRIVATE_KEY` and the public key in GitHub Actions Variable `COVEL_UPDATE_PUBLIC_KEY` (or `desktop/src/update-key.ts`). When the private key is set, the release packer writes `covel-runtime-manifest.json.sig` beside the manifest and includes it in `SHA256SUMS.txt`. See [Release notes and update sources](updates.md) for manifest and changelog conventions.
+Store the private key only in GitHub Actions Secret `COVEL_UPDATE_PRIVATE_KEY` and the public key in GitHub Actions Variable `COVEL_UPDATE_PUBLIC_KEY` (or `desktop/src/update-key.ts`). In `.github/workflows/release.yml`, dry-run rehearsals (`publish_release: false`) pack without the private key, while formal releases (`publish_release: true`) require both keys, inject the private key only into the dedicated `pack-runtime.ts sign` step, verify `covel-runtime-manifest.json.sig` against `COVEL_UPDATE_PUBLIC_KEY`, and fail closed if either key or the signature check fails. See [Release notes and update sources](updates.md) for manifest and changelog conventions.
 
 ## Security Notes
 

@@ -23,7 +23,7 @@
 - 使用不带前缀 `v` 与构建元数据的唯一语义化版本号；ISO 日期可选；至少包含一条 `items` 变更项。
 - `category` 可选 `features`、`improvements`、`performance`、`fixes` 或 `other`，`summary` 写成简短独立的一句话。可选字段包括模块名 `area`、展示在括号内的细项列表 `details`，以及正整数 PR 编号 `pr`。
 - 每条 `summary`、`area` 与 `details` 都必须提供非空的英文 `en` 文本，可按需补充 `zh`、`ja`、`ru`；缺失的语言会逐字段回退至英文。所有字段均为纯文本。
-- 桌面端运行时打包脚本会校验该文件结构、核对首条版本与运行时一致，并生成精简的 `covel-changelog.json`（上限 256 KiB）。手动发布工作流（`.github/workflows/release.yml`，通过 `workflow_dispatch` 触发，支持可选 `site_base` 与 `publish_release` 参数）要求该文件存在，将其写入 `SHA256SUMS.txt`，在配置 `COVEL_UPDATE_PRIVATE_KEY` 时使用 Ed25519 对 `covel-runtime-manifest.json` 签名生成 `covel-runtime-manifest.json.sig`（详见[桌面端更新签名密钥](deployment.md#桌面端更新签名密钥)），并将上述文件与桌面安装包及运行时归档一同上传。启用 `publish_release: true` 时要求当前位于匹配的 `v*` 语义化标签上，会附加构建溯源证明，并把带 `-` 的预发布标签（如 `v0.1.0-rc1`）标记为预发布。使用自定义 CDN 时，只需把 `covel-changelog.json`（及可选 `.sig` 文件）放到运行时清单同级 HTTPS 目录即可。
+- 桌面端运行时打包脚本会校验该文件结构、核对首条版本与运行时一致，并生成精简的 `covel-changelog.json`（上限 256 KiB）。手动发布工作流（`.github/workflows/release.yml`，通过 `workflow_dispatch` 触发，支持可选 `site_base` 与 `publish_release` 参数）在构建前会先运行 `preflight` 任务（校验版本一致、更新日志契约、高危依赖审计以及正式发布的标签/不可变性/密钥前置检查）。干跑演练（`publish_release: false`）不会读取 `COVEL_UPDATE_PRIVATE_KEY`；启用 `publish_release: true` 时要求当前位于 `origin/main` 历史中的匹配 `v*` 附注标签且同名正式版或残留草稿 Release 均不存在，强制要求配置 `COVEL_UPDATE_PRIVATE_KEY` 与 `COVEL_UPDATE_PUBLIC_KEY`，仅在独立签名步骤中生成并反验 `covel-runtime-manifest.json.sig`（详见[桌面端更新签名密钥](deployment.md#桌面端更新签名密钥)），逐层校验清单内全部归档的大小、摘要与 `SHA256SUMS.txt`，附加构建溯源证明，先创建草稿并核对全部远端附件 SHA-256 摘要后再一次性公开，同时将带 `-` 的预发布标签（如 `v0.1.0-rc1`）标记为预发布。使用自定义 CDN 时，请将 `covel-changelog.json` 与 `covel-runtime-manifest.json.sig` 放到运行时清单同级 HTTPS 目录。
 
 ## 读取更新说明
 

@@ -16,7 +16,7 @@ import { pathsOverlap, readUpdateChannelConfig, resolveDesktopPaths, validateCus
 import {
   backupDatabaseBestEffort, collectRuntimeLayers, confirmRuntimeHealthy, ensureManagedCompileCache, generateSigningKeyPair,
   launchRuntimeWithRollback, packRuntimeLayers, prepareStartupRuntime, readBuildInfoFile, readRuntimeState,
-  rollbackPendingRuntime, signManifestBytes, stageRuntimeUpdate,
+  rollbackPendingRuntime, signManifestBytes, stageRuntimeUpdate, verifyManifestSignature,
 } from "../desktop/src/runtime.ts";
 import { basicAuthHeader, isAllowedExternalUrl, isAppUrl } from "../desktop/src/security.ts";
 import { MAX_STARTUP_LOG_BYTES, appendBoundedLog, startCovelServer, type ServerExitInfo } from "../desktop/src/server.ts";
@@ -434,11 +434,52 @@ test("deterministic tar.gz, unified desktop paths, signed incremental & full-ove
   const bundledRoot = join(root, "bundled");
   await makeRuntimeDir(bundledRoot, "0.1.0", "console.log('v0.1.0');\n");
   const out = join(root, "pack-notes");
+  const checkLog = await runCli(["desktop/scripts/pack-runtime.ts", "check-changelog"], { cwd: REPO_ROOT });
+  assert.equal(checkLog.status, 0, checkLog.stderr);
   const packNotes = await runCli(["desktop/scripts/pack-runtime.ts", "--stage", bundledRoot, "--out", out,
-    "--commit", "1".repeat(40)], { cwd: REPO_ROOT, env: { ...process.env, COVEL_UPDATE_PRIVATE_KEY: "" } });
+    "--commit", "1".repeat(40)], { cwd: REPO_ROOT, env: { ...process.env, COVEL_UPDATE_PRIVATE_KEY: "", COVEL_UPDATE_PUBLIC_KEY: "" } });
   assert.equal(packNotes.status, 0, packNotes.stderr);
+  assert.equal(existsSync(join(out, "covel-runtime-manifest.json.sig")), false, "unsigned rehearsal must not emit .sig");
   assert.deepEqual(JSON.parse(readFileSync(join(out, "covel-changelog.json"), "utf8")),
     JSON.parse(readFileSync(join(REPO_ROOT, "web/covel-changelog.json"), "utf8")));
+  const signKeys = generateSigningKeyPair();
+  const wrongKeys = generateSigningKeyPair();
+  const sigPath = join(out, "covel-runtime-manifest.json.sig");
+  for (const envPatch of [
+    { COVEL_UPDATE_PRIVATE_KEY: "", COVEL_UPDATE_PUBLIC_KEY: signKeys.publicKey },
+    { COVEL_UPDATE_PRIVATE_KEY: signKeys.privateKey, COVEL_UPDATE_PUBLIC_KEY: "" },
+    { COVEL_UPDATE_PRIVATE_KEY: signKeys.privateKey, COVEL_UPDATE_PUBLIC_KEY: wrongKeys.publicKey },
+  ]) {
+    const failed = await runCli(["desktop/scripts/pack-runtime.ts", "sign", "--out", out], {
+      cwd: REPO_ROOT, env: { ...process.env, ...envPatch },
+    });
+    assert.notEqual(failed.status, 0, "sign must fail closed on missing or mismatched keys");
+    assert.equal(existsSync(sigPath), false, "failed sign must not leave a .sig file");
+  }
+  const signedOk = await runCli(["desktop/scripts/pack-runtime.ts", "sign", "--out", out], {
+    cwd: REPO_ROOT, env: { ...process.env, COVEL_UPDATE_PRIVATE_KEY: signKeys.privateKey, COVEL_UPDATE_PUBLIC_KEY: signKeys.publicKey },
+  });
+  assert.equal(signedOk.status, 0, signedOk.stderr);
+  assert.equal(
+    verifyManifestSignature(readFileSync(join(out, "covel-runtime-manifest.json")), readFileSync(sigPath, "utf8").trim(), signKeys.publicKey),
+    true,
+  );
+  // verify-bundle passes for complete signed bundle and fails closed on missing key, wrong key, or tampered layer.
+  const verifyOk = await runCli(["desktop/scripts/pack-runtime.ts", "verify-bundle", "--out", out, "--require-signature"], {
+    cwd: REPO_ROOT, env: { ...process.env, COVEL_UPDATE_PUBLIC_KEY: signKeys.publicKey },
+  });
+  assert.equal(verifyOk.status, 0, verifyOk.stderr);
+  const verifyWrongKey = await runCli(["desktop/scripts/pack-runtime.ts", "verify-bundle", "--out", out, "--require-signature"], {
+    cwd: REPO_ROOT, env: { ...process.env, COVEL_UPDATE_PUBLIC_KEY: wrongKeys.publicKey },
+  });
+  assert.notEqual(verifyWrongKey.status, 0);
+  const packedManifest = JSON.parse(readFileSync(join(out, "covel-runtime-manifest.json"), "utf8")) as { layers: { deps: { asset: string } } };
+  const depsFile = join(out, packedManifest.layers.deps.asset);
+  const depsBackup = readFileSync(depsFile);
+  writeFileSync(depsFile, Buffer.concat([depsBackup, Buffer.from("x")]));
+  const verifyTampered = await runCli(["desktop/scripts/pack-runtime.ts", "verify-bundle", "--out", out], { cwd: REPO_ROOT });
+  assert.notEqual(verifyTampered.status, 0, "verify-bundle must reject tampered deps layer");
+  writeFileSync(depsFile, depsBackup);
   const bundledLayers = await collectRuntimeLayers(bundledRoot);
   await writeFile(join(bundledRoot, "build-info.json"), JSON.stringify({
     version: "0.1.0", commit: "1111111111111111111111111111111111111111", repository: "https://github.com/ackness/covel",

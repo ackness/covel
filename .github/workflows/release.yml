@@ -24,12 +24,96 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.sha }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    name: Release preflight & audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check version alignment, tag immutability, and signing key presence
+        shell: bash
+        env:
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          REF_TYPE: ${{ github.ref_type }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          HAS_UPDATE_PRIVATE_KEY: ${{ secrets.COVEL_UPDATE_PRIVATE_KEY != '' }}
+          HAS_UPDATE_PUBLIC_KEY: ${{ vars.COVEL_UPDATE_PUBLIC_KEY != '' }}
+        run: |
+          set -euo pipefail
+          root_ver="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json","utf8")).version')"
+          desk_ver="$(node -p 'JSON.parse(require("node:fs").readFileSync("desktop/package.json","utf8")).version')"
+          if [[ -z "$root_ver" || "$root_ver" != "$desk_ver" ]]; then
+            echo "::error::Root package.json version ($root_ver) does not match desktop/package.json ($desk_ver)."
+            exit 1
+          fi
+          if [[ "$PUBLISH_RELEASE" == "true" ]]; then
+            if [[ "$REF_TYPE" != "tag" ]] || [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::publish_release requires running from an existing semantic-version tag such as v0.1.0."
+              exit 1
+            fi
+            if [[ "${RELEASE_TAG#v}" != "$desk_ver" ]]; then
+              echo "::error::Tag $RELEASE_TAG does not match desktop/package.json version $desk_ver."
+              exit 1
+            fi
+            ref="refs/tags/${RELEASE_TAG}"
+            refs="$(git ls-remote --tags origin "$ref" "${ref}^{}")"
+            tag_oid="$(printf '%s\n' "$refs" | awk -v r="$ref" '$2 == r { print $1 }')"
+            peeled_oid="$(printf '%s\n' "$refs" | awk -v r="${ref}^{}" '$2 == r { print $1 }')"
+            if [[ -z "$tag_oid" || -z "$peeled_oid" || "$peeled_oid" != "$GITHUB_SHA" ]]; then
+              echo "::error::Tag $RELEASE_TAG must be an annotated tag on origin pointing to $GITHUB_SHA."
+              exit 1
+            fi
+            git fetch --no-tags origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::Tag commit $GITHUB_SHA must be an ancestor of origin/main."
+              exit 1
+            fi
+            releases_json="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
+            existing_state="$(printf '%s' "$releases_json" | node -e '
+              const pages = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+              const tag = process.argv[1];
+              const hits = pages.flat().filter((r) => r && r.tag_name === tag);
+              if (hits.some((r) => !r.draft)) console.log("published");
+              else if (hits.length > 0) console.log("draft");
+              else console.log("none");
+            ' "$RELEASE_TAG")"
+            if [[ "$existing_state" == "published" ]]; then
+              echo "::error::A published GitHub Release already exists for $RELEASE_TAG; refusing to overwrite."
+              exit 1
+            fi
+            if [[ "$existing_state" == "draft" ]]; then
+              echo "::error::An existing draft GitHub Release for $RELEASE_TAG was found; inspect and delete the stale draft before re-running."
+              exit 1
+            fi
+            if [[ "$HAS_UPDATE_PRIVATE_KEY" != "true" || "$HAS_UPDATE_PUBLIC_KEY" != "true" ]]; then
+              echo "::error::publish_release requires both COVEL_UPDATE_PRIVATE_KEY (secret) and COVEL_UPDATE_PUBLIC_KEY (variable)."
+              exit 1
+            fi
+          fi
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: mise.toml
+      - run: pnpm install --frozen-lockfile
+      - name: Validate changelog contract
+        run: node desktop/scripts/pack-runtime.ts check-changelog
+      - name: Audit lockfiles (high+)
+        run: |
+          pnpm audit --audit-level=high
+          pnpm --dir web-ui audit --audit-level=high
+          pnpm --dir desktop audit --audit-level=high
+
   check:
     name: Check (${{ matrix.os }})
+    needs: [preflight]
     strategy:
       fail-fast: false
       matrix:
@@ -52,6 +136,7 @@ jobs:
 
   browser:
     name: Browser test
+    needs: [preflight]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -236,16 +321,24 @@ jobs:
       - name: Build incremental runtime layers and manifest
         env:
           COVEL_BUILD_COMMIT: ${{ github.sha }}
-          COVEL_UPDATE_PRIVATE_KEY: ${{ secrets.COVEL_UPDATE_PRIVATE_KEY }}
         run: |
           pnpm install --frozen-lockfile
           pnpm --dir web-ui install --frozen-lockfile
           pnpm run build:ui
           pnpm --dir desktop run stage
           node desktop/scripts/pack-runtime.ts --stage desktop/staging/app-server --out release-electron
+      - name: Sign and verify runtime manifest
+        if: ${{ inputs.publish_release == true }}
+        env:
+          COVEL_UPDATE_PRIVATE_KEY: ${{ secrets.COVEL_UPDATE_PRIVATE_KEY }}
+          COVEL_UPDATE_PUBLIC_KEY: ${{ vars.COVEL_UPDATE_PUBLIC_KEY }}
+        run: node desktop/scripts/pack-runtime.ts sign --out release-electron
       - name: Verify desktop artifact set and write SHA256SUMS.txt
         id: pack
         shell: bash
+        env:
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          COVEL_UPDATE_PUBLIC_KEY: ${{ vars.COVEL_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           commit="$(git rev-parse HEAD)"
@@ -260,6 +353,11 @@ jobs:
           fi
           echo "label=$label" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          verify_args=(desktop/scripts/pack-runtime.ts verify-bundle --out release-electron --version "$version")
+          if [[ "$PUBLISH_RELEASE" == "true" ]]; then
+            verify_args+=(--require-signature)
+          fi
+          node "${verify_args[@]}"
           expected=(
             "Covel-electron-${version}-mac-arm64.dmg"
             "Covel-electron-${version}-mac-arm64.zip"
@@ -282,6 +380,7 @@ jobs:
               sum_files+=(covel-runtime-manifest.json.sig)
             fi
             sha256sum -- "${sum_files[@]}" > SHA256SUMS.txt
+            sha256sum --check SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
       - name: Upload assembled Electron release bundle
@@ -336,12 +435,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Validate release tag matches desktop version
+      - name: Validate release tag matches desktop version and immutability
         shell: bash
         env:
           REF_TYPE: ${{ github.ref_type }}
           RELEASE_TAG: ${{ github.ref_name }}
           DESKTOP_VERSION: ${{ needs.package.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ "$REF_TYPE" != "tag" ]] || [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
@@ -352,41 +452,108 @@ jobs:
             echo "::error::Tag $RELEASE_TAG does not match desktop/package.json version $DESKTOP_VERSION."
             exit 1
           fi
+          ref="refs/tags/${RELEASE_TAG}"
+          refs="$(git ls-remote --tags origin "$ref" "${ref}^{}")"
+          tag_oid="$(printf '%s\n' "$refs" | awk -v r="$ref" '$2 == r { print $1 }')"
+          peeled_oid="$(printf '%s\n' "$refs" | awk -v r="${ref}^{}" '$2 == r { print $1 }')"
+          if [[ -z "$tag_oid" || -z "$peeled_oid" || "$peeled_oid" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $RELEASE_TAG must be an annotated tag on origin pointing to $GITHUB_SHA."
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag commit $GITHUB_SHA must be an ancestor of origin/main."
+            exit 1
+          fi
+          releases_json="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
+          existing_state="$(printf '%s' "$releases_json" | node -e '
+            const pages = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            const tag = process.argv[1];
+            const hits = pages.flat().filter((r) => r && r.tag_name === tag);
+            if (hits.some((r) => !r.draft)) console.log("published");
+            else if (hits.length > 0) console.log("draft");
+            else console.log("none");
+          ' "$RELEASE_TAG")"
+          if [[ "$existing_state" == "published" ]]; then
+            echo "::error::A published GitHub Release already exists for $RELEASE_TAG; refusing to overwrite."
+            exit 1
+          fi
+          if [[ "$existing_state" == "draft" ]]; then
+            echo "::error::An existing draft GitHub Release for $RELEASE_TAG was found; inspect and delete the stale draft before re-running."
+            exit 1
+          fi
       - name: Download assembled Electron release bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: covel-electron-release-${{ needs.package.outputs.label }}
           path: release/electron
+      - name: Verify bundle checksums and required manifest signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s release/electron/covel-runtime-manifest.json.sig || { echo "::error::Missing required covel-runtime-manifest.json.sig"; exit 1; }
+          grep -Fq "  covel-runtime-manifest.json.sig" release/electron/SHA256SUMS.txt || { echo "::error::covel-runtime-manifest.json.sig missing from SHA256SUMS.txt"; exit 1; }
+          (cd release/electron && sha256sum --check SHA256SUMS.txt)
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: release/electron/SHA256SUMS.txt
-      - name: Resolve release upload file list
-        id: files
+      - name: Create draft release, verify remote asset digests, and publish once
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          {
-            echo "list<<EOF"
-            echo "release/electron/*.dmg"
-            echo "release/electron/*.zip"
-            echo "release/electron/*.exe"
-            echo "release/electron/covel-runtime-*.tar.gz"
-            echo "release/electron/covel-changelog.json"
-            echo "release/electron/covel-runtime-manifest.json"
-            if [[ -f release/electron/covel-runtime-manifest.json.sig ]]; then
-              echo "release/electron/covel-runtime-manifest.json.sig"
-            fi
-            echo "release/electron/SHA256SUMS.txt"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-      - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
-        with:
-          name: Covel ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: ${{ steps.files.outputs.list }}
+          shopt -s nullglob
+          upload_files=(
+            release/electron/*.dmg
+            release/electron/*.zip
+            release/electron/*.exe
+            release/electron/covel-runtime-*.tar.gz
+            release/electron/covel-changelog.json
+            release/electron/covel-runtime-manifest.json
+            release/electron/covel-runtime-manifest.json.sig
+            release/electron/SHA256SUMS.txt
+          )
+          test "${#upload_files[@]}" -gt 0 || { echo "::error::No release files found to upload"; exit 1; }
+          notice='> **Signing & verification notice:** The macOS Apple Silicon build uses ad-hoc signing without Apple Developer ID notarization, and the Windows x64 build has no commercial publisher certificate. Verify downloaded installers and runtime archives against `SHA256SUMS.txt` or `gh attestation verify <file> --repo ackness/covel`.'
+          flags=(--draft --verify-tag --generate-notes --title "Covel $RELEASE_TAG" --notes "$notice")
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" "${upload_files[@]}" --repo "$GITHUB_REPOSITORY" "${flags[@]}"
+          # Verify exact remote asset set and SHA-256 digests on the draft before publishing.
+          expected_sums="$(cd release/electron && sha256sum -- "${upload_files[@]#release/electron/}")"
+          draft_json="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName,assets)"
+          printf '%s' "$draft_json" | node -e '
+            const draft = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            const tag = process.argv[1];
+            const expected = new Map();
+            for (const line of process.argv[2].trim().split("\n")) {
+              const m = /^([0-9a-f]{64})  (.+)$/.exec(line);
+              if (!m) throw new Error(`Bad checksum line: ${line}`);
+              expected.set(m[2], `sha256:${m[1]}`);
+            }
+            if (!draft.isDraft || draft.tagName !== tag) {
+              throw new Error(`Expected draft release for ${tag}, got draft=${draft.isDraft} tag=${draft.tagName}`);
+            }
+            const actual = new Map((draft.assets || []).map((a) => [a.name, a.digest]));
+            if (actual.size !== expected.size) {
+              throw new Error(`Remote asset count (${actual.size}) != expected (${expected.size})`);
+            }
+            for (const [name, digest] of expected) {
+              if (actual.get(name) !== digest) {
+                throw new Error(`Digest mismatch for ${name}: remote=${actual.get(name)} expected=${digest}`);
+              }
+            }
+            console.log(`Verified ${actual.size} draft release assets and SHA-256 digests for ${tag}`);
+          ' "$RELEASE_TAG" "$expected_sums"
+          # Recheck remote annotated tag still matches this exact commit before making the draft public.
+          ref="refs/tags/${RELEASE_TAG}"
+          peeled_oid="$(git ls-remote --tags origin "${ref}^{}" | awk -v r="${ref}^{}" '$2 == r { print $1 }')"
+          if [[ "$peeled_oid" != "$GITHUB_SHA" ]]; then
+            echo "::error::Remote tag $RELEASE_TAG changed before publish (expected $GITHUB_SHA, got ${peeled_oid:-none})."
+            exit 1
+          fi
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
