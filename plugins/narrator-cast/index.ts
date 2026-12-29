@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, keyed, main, view, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, every, fail, keyed, main, toFailure, view, type Ctx } from "#kernel";
 import { activity } from "#contracts/activity";
 import { compactAtSchema, compactRetry, episodeSummarySchema } from "#contracts/compaction";
 import { decision } from "#contracts/decision";
@@ -19,15 +19,7 @@ const actorSchema = z.strictObject({
   rules: z.array(z.string().trim().min(1)).default([]).describe("Roleplay rules for this character"),
   secrets: z.array(z.string().trim().min(1)).default([]).describe("Private knowledge or hidden agenda known only to this character"),
 });
-type ResolvedActor = {
-  id: string;
-  name: string;
-  aliases: string[];
-  voice: string;
-  background?: string;
-  rules: string[];
-  secrets: string[];
-};
+type ResolvedActor = z.output<typeof actorSchema> & { background?: string };
 
 const uses = {
   ...standardNarratorUses,
@@ -70,6 +62,7 @@ const settings = z
 
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 const norm = (s: string) => s.trim().toLowerCase();
+const optional = <T>(call: Promise<T>): Promise<T | undefined> => call.catch((e) => (toFailure(e).code === "unavailable" ? undefined : Promise.reject(e)));
 const same = (a: string, b: string) => norm(a) === norm(b);
 const uniq = (xs: readonly string[]) => xs.filter((x, i) => x.trim() && xs.findIndex((y) => same(x, y)) === i);
 const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 3)}...`);
@@ -353,17 +346,19 @@ async function witnessFacts(
     else if (old?.text === text && shared(old.ids)) pending.delete(id);
   }
 
-  const matchers = ctx.use.lores.filter((provider) => typeof provider.match === "function");
-
   async function hear(line: string) {
     if (!pending.size) return;
     const mentioned = new Set<string>();
-    for (const provider of matchers) {
-      for (const id of (await provider.match!(line)) ?? []) mentioned.add(id);
+    let hasMatcher = false;
+    for (const provider of ctx.use.lores) {
+      const hits = await optional(provider.match!(line));
+      if (!hits) continue;
+      hasMatcher = true;
+      for (const id of hits) mentioned.add(id);
     }
     for (const [id, text] of pending) {
       const old = known.get(id);
-      const isLore = id.startsWith("lore/") && matchers.length > 0;
+      const isLore = id.startsWith("lore/") && hasMatcher;
       const reviewed = /^(?:lore\/dyn|memory|relations|watch|sheet)\/|^items$|^plot(?:\/|$)/.test(id);
       const locationTriggered = !samePlace && /^(?:plot|scene|atlas)\//.test(id);
       const retold = isLore ? mentioned.has(id) : text.length > 0 && line.includes(text);
@@ -450,7 +445,19 @@ const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, a
     await appendLog(kind, speaker, line);
     return { line, raw: text };
   }
-  if (eligible.length === 0) return finishPassage(ctx, { before, news, story: (await speak()).line });
+  async function finish(story: string) {
+    await finishPassage(ctx, { before, news, story });
+    if (!present || (await ctx.use.scenes[0]?.current(null))?.place !== place) return null;
+    const known = new Map(Object.entries(await ctx.state.get("witnesses")));
+    for (const p of ctx.use.plots) {
+      const current = await optional(p.facts!(null));
+      if (!current) continue;
+      for (const [id, text] of Object.entries(current))
+        if (known.get(id)?.text !== text) await ctx.state.put("witnesses", id, { text, ids: present });
+    }
+    return null;
+  }
+  if (eligible.length === 0) return finish((await speak()).line);
 
   const lastSpeaker = await ctx.state.get("lastSpeaker");
   const cursor = await ctx.state.get("cursor");
@@ -482,14 +489,5 @@ const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, a
   await ctx.state.set("heard", heard);
   await ctx.state.set("lastSpeaker", lastSpoke);
   await ctx.state.set("cursor", nextCursor);
-  await finishPassage(ctx, { before, news, story: lines.join("\n\n") });
-  if (present && (await ctx.use.scenes[0]?.current(null))?.place === place) {
-    const known = new Map(Object.entries(await ctx.state.get("witnesses")));
-    for (const p of ctx.use.plots) {
-      if (typeof p.facts !== "function") continue;
-      for (const [id, text] of Object.entries((await p.facts(null)) ?? {}))
-        if (known.get(id)?.text !== text) await ctx.state.put("witnesses", id, { text, ids: present });
-    }
-  }
-  return null;
+  return finish(lines.join("\n\n"));
 });

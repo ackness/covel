@@ -12,8 +12,10 @@ import { createKernel, defineContract, definePlugin, view, type Json } from "#ke
 import { after } from "#contracts/after";
 import { decision, type DecisionAnswer } from "#contracts/decision";
 import { facts } from "#contracts/facts";
+import { lore } from "#contracts/lore";
 import { model, type Message } from "#contracts/model";
 import { narration } from "#contracts/narration";
+import { plot } from "#contracts/plot";
 import { signals } from "#contracts/watch";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { castFromScene, matchDialogueLine, parseDialogue } from "../web/shared/dialogue.ts";
@@ -1206,4 +1208,107 @@ test("official.narrator-cast prevents hidden lore/sheet/items/plot leaks on retu
   const avaM4 = m4Prompts.find((p) => p.speaker === "ava")!;
   assert.ok(benM4 && !benM4.text.includes("Secret Murder"), `Ben must not leak Secret Murder after witnesses emptied: ${benM4?.text}`);
   assert.ok(avaM4 && avaM4.text.includes("Secret Murder"), `Ava must see Secret Murder: ${avaM4?.text}`);
+
+  // Direct cross-scene jump without intermediate turn (both single-actor and solo present: []) + genuine pre-M4 mutation upgrade + legacy optional-method plugins.
+  for (const startPresent of [["ava"], []] as string[][]) {
+    let dirTurn = 0;
+    const dirPrompts: { speaker: string; full: string }[] = [];
+    const dirModel = definePlugin({ id: "test.cast-direct", scope: "host" }).provide(model, {
+      async text({ purpose, messages }) {
+        const sys = messages[0]?.text ?? "";
+        if (purpose === "narrate" || purpose === "actor") {
+          const speaker = sys.includes("Ava") ? "ava" : sys.includes("Ben") ? "ben" : "narrator";
+          dirPrompts.push({ speaker, full: messages.map((m) => m.text).join("\n") });
+          return { model: "test", text: `${speaker === "ben" ? "Ben" : "Ava"}: "Okay."`, toolCalls: [], usage };
+        }
+        if (purpose === "judge" && ++dirTurn === 1) {
+          return { model: "test", text: "", usage, toolCalls: [{ name: "plot@1/happened", input: { id: "pier_secret" } }] };
+        }
+        return { model: "test", text: "none", toolCalls: [], usage };
+      },
+    });
+    const dk = createKernel({ plugins: [storageMemory(), dirModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
+    const dg = await dk.create({
+      id: `direct-${startPresent.length}`, main: "official.narrator-cast",
+      plugins: ["official.narrator-cast", "official.bookkeeper", "official.scene", "official.plot"],
+      settings: {
+        "official.narrator-cast": {
+          world: "Dock.", openings: [{ id: "o1", text: "Dock." }],
+          cast: [{ id: "ava", name: "Ava", voice: "Quiet." }, { id: "ben", name: "Ben", voice: "Blunt." }],
+        },
+        "official.scene": { places: [{ id: "pier", name: "Pier" }, { id: "vault", name: "Vault" }], cast: [{ id: "ava", name: "Ava" }, { id: "ben", name: "Ben" }], start: { place: "pier", present: startPresent } },
+        "official.plot": { points: [{ id: "pier_secret", when: "Pier clue", tell: "PIER_MURDER_PLOT" }, { id: "vault_gold", if: { place: ["vault"] }, tell: "VAULT_SECRET_GOLD" }] },
+      },
+    });
+    await dg.resume();
+    assert.ok((await dg.call("main@1/respond", { text: "Inspect the pier." })).ok);
+    // Jump directly to vault with NO intermediate pier turn.
+    assert.ok((await dg.call("scene@1/move", { place: "vault", present: ["ben"] })).ok);
+    dirPrompts.length = 0;
+    assert.ok((await dg.call("main@1/respond", { text: "Ben, check the vault." })).ok);
+    const benDirect = dirPrompts.find((p) => p.speaker === "ben")!;
+    assert.ok(benDirect && benDirect.full.includes("VAULT_SECRET_GOLD") && !benDirect.full.includes("PIER_MURDER_PLOT"));
+  }
+
+  // Genuine pre-M4 upgrade: Ben saw 0/10 & nothing in allTold on Turn 1; Ava alone mutates to 7/10 & Bloody Dagger on Turn 2; strip witnesses/witnessed -> Ben must not leak 7/10 or Bloody Dagger.
+  let upTurn = 0;
+  const upPrompts: { speaker: string; full: string }[] = [];
+  const upModel = definePlugin({ id: "test.cast-prem4", scope: "host" }).provide(model, {
+    async text({ purpose, messages }) {
+      const sys = messages[0]?.text ?? "";
+      if (purpose === "narrate" || purpose === "actor") {
+        const speaker = sys.includes("Ava") ? "ava" : "ben";
+        upPrompts.push({ speaker, full: messages.map((m) => m.text).join("\n") });
+        return { model: "test", text: `${speaker === "ben" ? "Ben" : "Ava"}: "Fine."`, toolCalls: [], usage };
+      }
+      if (purpose === "judge" && ++upTurn === 2) {
+        return {
+          model: "test", text: "", usage,
+          toolCalls: [{ name: "sheet@1/change", input: { id: "conspiracy", by: 7 } }, { name: "items@1/gain", input: { name: "Bloody Dagger", count: 1 } }],
+        };
+      }
+      return { model: "test", text: "none", toolCalls: [], usage };
+    },
+  });
+  const uk = createKernel({ plugins: [storageMemory(), upModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const ug = await uk.create({
+    id: "prem4-mut", main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "official.bookkeeper", "official.scene", "official.sheet", "official.items"],
+    settings: {
+      "official.narrator-cast": { world: "Dock.", openings: [{ id: "o1", text: "Dock." }], cast: [{ id: "ava", name: "Ava", voice: "Quiet." }, { id: "ben", name: "Ben", voice: "Blunt." }] },
+      "official.scene": { places: [{ id: "pier", name: "Pier" }], cast: [{ id: "ava", name: "Ava" }, { id: "ben", name: "Ben" }], start: { place: "pier", present: ["ava", "ben"] } },
+      "official.sheet": { values: [{ id: "conspiracy", name: "Conspiracy", start: 0, min: 0, max: 10, hidden: true, rule: "Secret." }] },
+    },
+  });
+  await ug.resume();
+  assert.ok((await ug.call("main@1/respond", { text: "Ava and Ben, stand watch." })).ok);
+  assert.ok((await ug.call("scene@1/move", { place: "pier", present: ["ava"] })).ok);
+  assert.ok((await ug.call("main@1/respond", { text: "Ava, act now." })).ok);
+  const preM4Mut = (await uk.save("prem4-mut")).map((step) => ({
+    ...step, changes: step.changes.filter((c) => !(c.plugin === "official.narrator-cast" && (c.key === "witnesses" || c.key === "witnessed"))),
+  }));
+  const ugRestored = await uk.restore("prem4-mut-up", preM4Mut);
+  assert.ok((await ugRestored.call("scene@1/move", { place: "pier", present: ["ava", "ben"] })).ok);
+  upPrompts.length = 0;
+  assert.ok((await ugRestored.call("main@1/respond", { text: "Ben, any news?" })).ok);
+  const benMut = upPrompts.find((p) => p.speaker === "ben")!;
+  assert.ok(benMut && !benMut.full.includes("7/10") && !benMut.full.includes("Bloody Dagger"), `Ben must not leak mutated pre-M4 facts: ${benMut?.full}`);
+
+  // Legacy custom plot@1 / lore@1 plugins omitting optional facts / match degrade cleanly without throwing unavailable.
+  const legacyPlot = definePlugin({ id: "test.legacy-plot" }).provide(plot, {
+    happened: async () => null, lost: async () => null, begin: async () => null, choose: async () => null, search: async () => [], settle: async () => null,
+  });
+  const legacyLore = definePlugin({ id: "test.legacy-lore" }).provide(lore, {
+    learn: async () => ({ id: "x", created: false }), search: async () => ({ total: 0, counts: { person: 0, place: 0, item: 0, legend: 0 }, entries: [] }), profiles: async () => [],
+  }).provide(facts, { tell: async () => ({ "lore/custom": "Custom secret" }), check: async () => "" });
+  const lk = createKernel({ plugins: [storageMemory(), upModel, legacyPlot, legacyLore, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const lg = await lk.create({
+    id: "legacy-opt", main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.scene", legacyPlot.id, legacyLore.id],
+    settings: {
+      "official.narrator-cast": { world: "Dock.", cast: [{ id: "ava", name: "Ava", voice: "Quiet." }] },
+      "official.scene": { places: [{ id: "pier", name: "Pier" }], cast: [{ id: "ava", name: "Ava" }], start: { place: "pier", present: ["ava"] } },
+    },
+  });
+  await lg.resume();
+  assert.ok((await lg.call("main@1/respond", { text: "Ava, hello." })).ok);
 });
