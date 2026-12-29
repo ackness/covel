@@ -1,5 +1,5 @@
 import type { Json, ReadableBlock } from "#kernel";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AssetImage } from "@/components/AssetImage.tsx";
@@ -7,9 +7,11 @@ import { KeyCap } from "@/components/KeyCap.tsx";
 import { openLightboxFromElement } from "@/components/MediaLightbox.tsx";
 import { MediaView, safeHttpUrl } from "@/components/MediaView.tsx";
 import { MeterBar } from "@/components/patterns.tsx";
+import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { matchDialogueLine, parseInline, type CastMember, type Inline } from "@/lib/headless.ts";
 import { cn } from "@/lib/utils";
+import { useApp } from "@/state/app.tsx";
 import { FormBlock } from "./FormBlock.tsx";
 
 export type ChooseHandler = (option: { call: string; input: Json }, choiceKey?: string) => void | Promise<void>;
@@ -191,37 +193,135 @@ export function Prose({
   );
 }
 
-/**
- * Renders a ReadableBlock (text, card with unified MediaView & `<progress>` meters, choices, or form) while preserving
- * `[data-plugin="..."]`, `.card`, `.row`, `.choices`, and `data-slot` hooks for all themes & worlds.
- */
-export function BlockView({
-  block,
-  plugin,
-  isStory = false,
-  cast = [],
-  trends,
-  disabled = false,
-  showKeyCaps = false,
-  pendingChoiceKey = null,
-  onChoose,
-  loadingLabel,
-  failedLabel,
-  className,
-}: {
+type Choices = Extract<ReadableBlock, { type: "choices" }>;
+type Spatial = Extract<Choices["layout"], { kind: "spatial" }>;
+
+function ChoiceMap({ layout, button }: { layout: Spatial; button: (index: number, label?: string) => ReactNode }) {
+  const { nodes, edges } = layout;
+  const map = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const root = map.current!;
+    const markers = [...root.querySelectorAll<HTMLElement>("[data-slot=choice-node]")];
+    markers.forEach((marker, i) => {
+      marker.style.setProperty("--node-x", `${nodes[i]!.x}%`);
+      marker.style.setProperty("--node-y", `${nodes[i]!.y}%`);
+    });
+    // Narrow panels, translated labels or coincident points must never cover another action.
+    const fit = () => {
+      root.removeAttribute("data-crowded");
+      const bounds = root.getBoundingClientRect();
+      const rects = markers.map((el) => el.getBoundingClientRect());
+      const crowded = rects.some((r, i) => r.top < bounds.top || r.bottom > bounds.bottom || r.left < bounds.left || r.right > bounds.right ||
+        rects.some((s, j) => j < i && r.left < s.right && s.left < r.right && r.top < s.bottom && s.top < r.bottom));
+      root.toggleAttribute("data-crowded", crowded);
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(root);
+    for (const marker of markers) observer.observe(marker);
+    return () => observer.disconnect();
+  }, [nodes]);
+
+  return (
+    <div ref={map} data-slot="choice-map" className="w-full rounded-md border border-border bg-background">
+      <div className="relative">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" className="absolute inset-0 size-full stroke-input">
+          {edges?.map(([a, b], i) => (
+            <line key={i} x1={nodes[a]!.x} y1={nodes[a]!.y} x2={nodes[b]!.x} y2={nodes[b]!.y} vectorEffect="non-scaling-stroke" strokeWidth="1.5" />
+          ))}
+        </svg>
+        {nodes.map(({ label, current, option }, i) => (
+          <span key={i} data-slot="choice-node" aria-current={current ? "location" : undefined} className="grid w-28">
+            {option !== undefined ? button(option, label) : (
+              <Badge variant={current ? "default" : "secondary"} className="justify-center bg-card py-1 text-center wrap-anywhere">{label}</Badge>
+            )}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type BlockViewProps = {
   block: ReadableBlock;
   plugin?: string;
   isStory?: boolean;
   cast?: readonly CastMember[];
   trends?: ReadonlyMap<string, "up" | "down">;
   disabled?: boolean;
+  firstChoice?: number;
   showKeyCaps?: boolean;
   pendingChoiceKey?: string | null;
   onChoose?: ChooseHandler;
   loadingLabel: string;
   failedLabel: string;
   className?: string;
-}) {
+};
+
+function ChoiceList({
+  block, plugin, disabled, firstChoice = 1, showKeyCaps, pendingChoiceKey, onChoose, loadingLabel, failedLabel, className,
+}: BlockViewProps & { block: Choices }) {
+  const { safeMode } = useApp();
+  const layout = safeMode ? undefined : block.layout;
+  const hand = layout?.kind === "hand";
+  const cards = hand || layout?.kind === "grid";
+  const button = (i: number, nodeLabel?: string) => {
+    const option = block.options[i]!;
+    const number = firstChoice + i;
+    const choiceKey = `${plugin ?? ""}:${option.call}:${number - 1}`;
+    return (
+      <Button key={choiceKey} data-slot="choice-btn" data-choice-number={number} variant="secondary" size="sm"
+        loading={pendingChoiceKey === choiceKey} disabled={disabled} onClick={() => onChoose?.(option, choiceKey)}
+        className={cn("h-auto min-h-8 whitespace-normal py-1.5 text-start leading-snug",
+          layout && "min-h-11 min-w-11 border-input wrap-anywhere",
+          cards && "flex-col items-start justify-start rounded-md bg-card p-3 text-foreground shadow-sm",
+          hand && "min-h-32 basis-36 shrink-0 snap-start motion-safe:hover:-translate-y-1 motion-safe:focus-visible:-translate-y-1",
+        )}>
+        {showKeyCaps && number <= 9 ? <KeyCap size="xs" className={hand ? undefined : "hidden sm:inline-flex"} aria-hidden="true">{number}</KeyCap> : null}
+        {cards && option.image ? (
+          <AssetImage
+            assetRef={option.image}
+            loadingLabel={loadingLabel}
+            failedLabel={failedLabel}
+            className="h-20 w-full rounded-sm object-cover"
+            fallback={(failed) => <span className="flex h-20 w-full items-center justify-center rounded-sm border border-dashed border-border text-xs text-muted-foreground">{failed ? failedLabel : loadingLabel}</span>}
+          />
+        ) : null}
+        <span>
+          {nodeLabel && nodeLabel !== option.label ? <strong className="block">{nodeLabel}</strong> : null}
+          {option.label}
+        </span>
+        {cards && option.description ? <span className="text-muted-foreground">{option.description}</span> : null}
+      </Button>
+    );
+  };
+
+  const spatial = layout?.kind === "spatial" ? layout : undefined;
+  const mapped = spatial && new Set(spatial.nodes.map((node) => node.option));
+  const buttons = block.options.map((_, i) => mapped?.has(i) ? null : button(i));
+  let content: ReactNode = buttons;
+  if (layout?.kind === "grid") {
+    content = (
+      <div data-slot="choice-grid" className={cn("grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2",
+        layout.columns === 3 && "lg:grid-cols-3", layout.columns === 4 && "lg:grid-cols-4")}>{buttons}</div>
+    );
+  } else if (hand) {
+    content = <div data-slot="choice-hand" className="flex w-full min-w-0 snap-x gap-2 overflow-x-auto p-1.5">{buttons}</div>;
+  }
+  return (
+    <div data-slot="choice-list" data-plugin={plugin} className={cn("choices flex flex-wrap gap-2", className)}>
+      {spatial ? <ChoiceMap layout={spatial} button={button} /> : null}
+      {content}
+    </div>
+  );
+}
+
+/**
+ * Renders a ReadableBlock (text, card with unified MediaView & `<progress>` meters, choices, or form) while preserving
+ * `[data-plugin="..."]`, `.card`, `.row`, `.choices`, and `data-slot` hooks for all themes & worlds.
+ */
+export function BlockView(props: BlockViewProps) {
+  const { block, plugin, isStory, cast = [], trends, disabled, onChoose, loadingLabel, failedLabel, className } = props;
   if (block.type === "sound") return null;
 
   if (block.type === "form") {
@@ -287,21 +387,5 @@ export function BlockView({
     );
   }
 
-  if (block.type === "choices") {
-    return (
-      <div data-slot="choice-list" data-plugin={plugin} className={cn("choices flex flex-wrap gap-2", className)}>
-        {block.options.map((option, i) => {
-          const choiceKey = `${plugin ?? ""}:${option.call}:${i}`;
-          return (
-            <Button key={`${option.call}-${i}`} data-slot="choice-btn" variant="secondary" size="sm" loading={pendingChoiceKey === choiceKey} disabled={disabled} onClick={() => onChoose?.(option, choiceKey)} className="h-auto min-h-8 whitespace-normal py-1.5 text-start leading-snug">
-              {showKeyCaps && i < 9 ? <KeyCap size="xs" className="hidden sm:inline-flex" aria-hidden="true">{i + 1}</KeyCap> : null}
-              <span>{option.label}</span>
-            </Button>
-          );
-        })}
-      </div>
-    );
-  }
-
-  return null;
+  return <ChoiceList {...props} block={block} />;
 }

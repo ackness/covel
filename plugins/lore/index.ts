@@ -118,6 +118,30 @@ async function collect(ctx: C) {
 const matchesQuery = (e: Merged, needle: string): boolean =>
   !needle || [e.name, e.about, ...e.keys, ...e.tags, ...(e.rarity ? [e.rarity] : [])].some((f) => f.toLowerCase().includes(needle));
 
+async function passageMatches(ctx: C, rawPassage: string) {
+  const met = new Set(await ctx.state.get("told"));
+  const found = await ctx.state.get("found");
+  const unlocked = new Set(found.filter((r) => !r.dynamic).map((r) => r.id));
+  const present = new Set<string>();
+  for (const s of ctx.use.scenes) {
+    for (const p of (await s.current(null)).present) {
+      for (const k of [p.id, p.name, ...p.aliases]) {
+        const norm = k.trim().toLowerCase();
+        if (norm) present.add(norm);
+      }
+    }
+  }
+  const inScene = (e: z.output<typeof entrySchema>) =>
+    present.size > 0 && entryCategory(e) === "person" && [e.id, e.name, ...e.keys].some((k) => present.has(k.trim().toLowerCase()));
+  const lowerPassage = rawPassage.toLowerCase();
+  const hasWord = (w: string, cs = false) => { const s = w.trim(); return Boolean(s) && (cs ? rawPassage.includes(s) : lowerPassage.includes(s.toLowerCase())); };
+  const triggers = (e: { name: string; keys: string[]; caseSensitive?: boolean; secondaryKeys?: string[] }) =>
+    [e.name, ...e.keys].some((w) => hasWord(w, e.caseSensitive)) &&
+    (!e.secondaryKeys?.length || e.secondaryKeys.some((w) => hasWord(w, e.caseSensitive)));
+  const active = ({ hidden, always, id }: z.output<typeof entrySchema>) => (!hidden && (always || met.has(id))) || unlocked.has(id);
+  return { met, active, inScene, triggers };
+}
+
 /** Introduces lore as it comes up and keeps a player-safe almanac of discovered people, places, items and legends. */
 export default definePlugin({ id: "official.lore", uses, state, settings })
   .provide(lore, {
@@ -191,42 +215,33 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
           ...(e.voice ? { voice: e.voice } : {}), rules: [...e.rules], secrets: [...e.secrets],
         }));
     },
+    async match(text, ctx) {
+      const { active, inScene, triggers } = await passageMatches(ctx, text);
+      const ids = ctx.settings.entries
+        .filter((e) => active(e) && ((!e.hidden && (e.always || inScene(e))) || triggers(e)))
+        .map((e) => `lore/${e.id}`);
+      for (const e of (await collect(ctx)).all) if (e.dynamic && triggers(e)) ids.push(`lore/dyn/${e.id}`);
+      return ids;
+    },
   })
   .provide(facts, {
     async tell({ news, before }, ctx) {
       const { entries } = ctx.settings;
-      const metSet = new Set(await ctx.state.get("told"));
-      const unlocked = new Set((await ctx.state.get("found")).filter((r) => !r.dynamic).map((r) => r.id));
-      const present = new Set<string>();
-      for (const s of ctx.use.scenes) {
-        for (const p of (await s.current(null)).present) {
-          for (const k of [p.id, p.name, ...p.aliases]) {
-            const key = norm(k);
-            if (key) present.add(key);
-          }
-        }
-      }
-      const inScene = (e: z.output<typeof entrySchema>) =>
-        present.size > 0 && entryCategory(e) === "person" && [e.id, e.name, ...e.keys].some((k) => present.has(norm(k)));
-      const rawPassage = `${before}\n${news}`, lowerPassage = rawPassage.toLowerCase();
-      const hasWord = (w: string, cs: boolean) => { const s = w.trim(); return Boolean(s) && (cs ? rawPassage.includes(s) : lowerPassage.includes(s.toLowerCase())); };
-      const triggers = (e: z.output<typeof entrySchema>) =>
-        [e.name, ...e.keys].some((w) => hasWord(w, e.caseSensitive)) &&
-        (e.secondaryKeys.length === 0 || e.secondaryKeys.some((w) => hasWord(w, e.caseSensitive)));
+      const { met, active, inScene, triggers } = await passageMatches(ctx, `${before}\n${news}`);
       const indexed = entries.map((e, idx) => ({ e, idx, onStage: inScene(e) }));
       const byOrder = (a: (typeof indexed)[number], b: (typeof indexed)[number]) =>
         Number(b.onStage) - Number(a.onStage) || b.e.priority - a.e.priority || a.idx - b.idx;
       const newlyMet = indexed
-        .filter(({ e, onStage }) => !e.hidden && !metSet.has(e.id) && (triggers(e) || onStage))
+        .filter(({ e, onStage }) => !e.hidden && !met.has(e.id) && (triggers(e) || onStage))
         .sort(byOrder)
         .slice(0, AT_ONCE)
         .map(({ e }) => e);
       for (const { id } of newlyMet) {
-        metSet.add(id);
+        met.add(id);
         await ctx.state.append("told", id);
       }
       const out: [string, string][] = indexed
-        .filter(({ e: { id, always, hidden } }) => (!hidden && (always || metSet.has(id))) || unlocked.has(id))
+        .filter(({ e }) => active(e))
         .sort(byOrder)
         .map(({ e }) => [`lore/${e.id}`, formatFact(e)]);
       for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/dyn/${e.id}`, `${e.name}: ${e.about}`]);

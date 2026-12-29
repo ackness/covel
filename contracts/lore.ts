@@ -72,5 +72,13 @@ export const lore = defineContract("lore@1", {
       effect: "read",
       callers: ["plugin"],
     },
+    match: {
+      description: "Return active lore fact ids mentioned in a passage, for per-actor fact scoping.",
+      input: z.string(),
+      output: z.array(z.string()),
+      effect: "read",
+      callers: ["plugin"],
+      optional: true,
+    },
   },
 });

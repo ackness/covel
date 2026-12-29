@@ -16,6 +16,7 @@ import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { studioPlugin } from "../plugins/studio/index.ts";
 import { worldAuthor } from "../plugins/world-author/index.ts";
+import barrowItems from "../worlds/lantern-barrow/items.en.json" with { type: "json" };
 import { cleanup } from "./cleanup.ts";
 import { tempDir } from "./http-harness.ts";
 import { createPluginHarness, faces, official, type Call } from "./plugin-harness.ts";
@@ -1197,6 +1198,58 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
   assert.ok(actorMems.length > 0 && actorMems.every((c) => ((c.value as { step: number }).step ?? 0) <= maxSeq), "remapped actor memory step <= maxSeq");
 });
 
+test("Lantern Barrow checks follow changing restraints on the shortsword even when edge is off", async () => {
+  for (const system of [{ kind: "d20", edge: false }, { kind: "pool", edge: "off" }]) {
+    const h = await createPluginHarness({
+      "official.items": { start: barrowItems as unknown as Json },
+      "official.watch": { autoReview: false },
+      "official.checks": { system },
+    }, {
+      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.items", "official.watch", "official.checks"],
+      extraPlugins: [probePlugin()],
+      onModel: ({ messages, tools }) => {
+        if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
+        const prompt = messages.at(-1)!.text;
+        const tied = prompt.includes("Both hands tied");
+        return verdictReply([
+          { id: "check_edge", choice: tied && prompt.includes("cut the knot") ? "blocked" : "normal", reason: "Cannot grip the blade" },
+          { id: "item_0", choice: tied ? "inapplicable" : "applicable", reason: "" },
+        ]);
+      },
+    });
+    const attempt = (what: string) => h.turn(what, "You brace yourself.", {
+      name: "check@1/attempt", input: { what, kind: "might", difficulty: "normal" },
+    });
+    const forceDoor = async (bonus: boolean, calls: number) => {
+      h.queue.push(...(system.kind === "pool" ? faces(10, 8, 3, 4, ...(bonus ? [8, 1] : [])) : faces(20, 10)));
+      const { added } = await attempt("force the bronze door");
+      assert.deepEqual(added[1]!.call.input, { data: {
+        reason: "check", tried: "force the bronze door", kind: "might", outcome: bonus ? "success" : "failure",
+        ...(bonus && { modifiers: ["Shortsword (+2)"] }),
+      } });
+      assert.deepEqual(h.queue, []);
+      assert.equal(h.asked.filter(r => r.tools.includes("submit_verdicts")).length, calls);
+    };
+    const publish = async (id: string, state: string, target = "player") =>
+      assert.ok((await h.game.call("agent-probe@1/publish", { id, target, state })).ok);
+    await publish("rope", "Both hands tied");
+    const blocked = await attempt("cut the knot with the shortsword");
+    assert.match(JSON.stringify(blocked.added[1]!.call.input), /"outcome":"blocked"/);
+    const prompt = h.asked.find(r => r.tools.includes("submit_verdicts"))!.last;
+    assert.match(prompt, /"choices":\["normal","blocked"\]/);
+    assert.match(prompt, /"itemId":"shortsword"/);
+    assert.match(prompt, /prying bolts/);
+    await forceDoor(false, 1);
+    await publish("rope", "Right hand free, left wrist still tied");
+    await forceDoor(true, 1);
+    assert.ok((await h.game.call("agent-probe@1/resolve", { id: "rope", reason: "Untied" })).ok);
+    await forceDoor(true, 0);
+    await publish("other", "Both hands tied", "Mio");
+    await forceDoor(true, 0);
+    await publish("voice", "Hoarse voice");
+    await forceDoor(true, 1);
+  }
+});
 test("remedies and rest act before the next check in the same passage, without moving that check past dusk", async () => {
   const climb = { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } };
   for (const kind of ["declared", "inferred", "rest"]) {

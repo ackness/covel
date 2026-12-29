@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { dirname, extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, isNavigationCall, isNavigationStep, pick, resolveParents, toFailure, translate, type Failure, type Game, type Json, type Kernel, type Shown, type Step } from "#kernel";
-import { applyGameplaySelection, describeGameplayPacks, pluginSetConflict, pluginSlot, shouldAutoEnablePersona } from "../cli/gameplay.ts";
+import { applyGameplaySelection, describeGameplayPacks, pluginSetConflict, shouldAutoEnablePersona } from "../cli/gameplay.ts";
 import { readBodyBuffer, safeDecode } from "../cli/host-io.ts";
 import {
   DEFAULT_TRUSTED_SOURCES, addTrustedSource, commitPreparedPack, downloadCatalogPack, downloadGitHubPack, fetchCatalog,
@@ -377,7 +377,6 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       const entry = packs.plugins.get(perm.id);
       return canAuthorWorlds && entry && isEditablePluginPack(entry.folder, packsDir) ? { ...perm, editable: true } : perm;
     });
-  const describePluginViews = (language: string) => describePlugins(packs, language).map((p) => { const slot = pluginSlot(p.id); return slot ? { ...p, slot } : p; });
   const localizePack = (record: ReturnType<typeof listInstalledPacks>[number], language: string) => {
     const title = (packs.worlds.get(record.slug)?.title && pick(packs.worlds.get(record.slug)!.title, language))
       ?? (packs.themes.get(record.slug)?.title && pick(packs.themes.get(record.slug)!.title, language))
@@ -387,7 +386,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
   };
   const installedViews = (language: string) => listInstalledPacks(packsDir, gamesPath, false).map((r) => localizePack(r, language));
   const catalogViews = (language: string) => ({
-    permissions: describePermissions(language), plugins: describePluginViews(language),
+    permissions: describePermissions(language), plugins: describePlugins(packs, language),
     worlds: describeWorlds(language), themes: describeThemes(language),
   });
   const packState = (language: string) => ({
@@ -433,8 +432,8 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       : [];
     const defaultSources = [...DEFAULT_TRUSTED_SOURCES];
     return {
-      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}" })!])),
-      languages: Object.keys(texts), themes: describeThemes(language), plugins: describePluginViews(language),
+      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}", slot: "{slot}" })!])),
+      languages: Object.keys(texts), themes: describeThemes(language), plugins: describePlugins(packs, language),
       gameplayPacks: describeGameplayPacks(packs, texts, language),
       permissions: visitors ? [] : describePermissions(language), canEditPermissions,
       installedPacks: visitors ? [] : installedViews(language),
@@ -682,7 +681,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         return sendJson(response, await serializeTrust(async () => {
           if (isGrant) { grantPermission(packs, gamesPath!, payload as z.output<typeof grantPermissionSchema>); await refreshAfterTrust(); }
           else { const id = (payload as z.output<typeof revokePermissionSchema>).id; revokePermission(packs, gamesPath!, id); await refreshAfterTrust(id); }
-          return { ok: true, permissions: inspectPermissions(packs, gamesPath, language), plugins: describePluginViews(language), worlds: describeWorlds(language) };
+          return { ok: true, permissions: inspectPermissions(packs, gamesPath, language), plugins: describePlugins(packs, language), worlds: describeWorlds(language) };
         }));
       }
       if (request.method === "POST" && area === "worlds" && id === "editor" && action && (rest[0] === "check" || rest[0] === "save")) {
@@ -876,8 +875,12 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           if (method === "kernel@1/change" && payload && typeof payload === "object" && !Array.isArray(payload)) {
             const nextOn = new Set(game.plugins().filter((p) => p.on).map((p) => p.id));
             if (Array.isArray(payload.off)) for (const id of payload.off) if (typeof id === "string") nextOn.delete(id);
-            if (Array.isArray(payload.on)) for (const id of payload.on) if (typeof id === "string") nextOn.add(id);
-            const conflict = pluginSetConflict(nextOn);
+            if (Array.isArray(payload.on) && payload.on.length) {
+              // Concurrent enables must still target the set we checked when their turn arrives.
+              targetSeen ??= game.steps().at(-1)!.seq;
+              for (const id of payload.on) if (typeof id === "string") nextOn.add(id);
+            }
+            const conflict = pluginSetConflict(nextOn, snapPacks);
             if (conflict) throw fail("invalid_input", conflict);
             if (nextOn.has("official.sheet") && (nextOn.has("official.scene") || nextOn.has("official.time"))) {
               const curVals = storedSettings(game)["official.sheet"]?.values;

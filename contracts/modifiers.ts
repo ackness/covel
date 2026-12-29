@@ -4,6 +4,8 @@ import { defineContract } from "#kernel";
 export const modifierSchema = z.object({
   /** Short label shown on the check card and told to the narrator. */
   reason: z.string().trim().min(1),
+  /** Equipped source in items@1/list, when the modifier depends on an item. */
+  itemId: z.string().min(1).optional(),
   /** Added to a roll-over total, a roll-under target, or a dice pool's dice count. */
   bonus: z.int().optional(),
   /** Sets the base rating directly (such as a percentile skill or pool size). */

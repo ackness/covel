@@ -102,7 +102,9 @@ function print(game: Game, shown: Shown, silent = false): void {
   if (block.type === "choices") {
     const taken = options.length; // Several lists can be open at once.
     options.push(...block.options);
-    if (!silent) out(`${block.options.map((option, index) => `${taken + index + 1}. ${option.label}`).join("\n")}\n`);
+    if (!silent) block.options.forEach(({ label, description }, index) => {
+      out(`${taken + index + 1}. ${label}${description ? " - " + description : ""}\n`);
+    });
     return;
   }
   if (silent) return;

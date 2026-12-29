@@ -2,19 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { fail, translate, type Json, type NewGame, type Texts } from "#kernel";
-import { missing, type Packs } from "./packs.ts";
-
-export const EXCLUSIVE_SLOTS = {
-  main: ["official.narrator", "official.narrator-dialogue", "official.narrator-cast", "official.narrator-gm", "official.narrator-spectator"] as readonly string[],
-  combat: ["official.combat", "official.combat-dnd"] as readonly string[],
-} as const;
-
-export type PluginSlot = keyof typeof EXCLUSIVE_SLOTS;
-export function pluginSlot(id: string): PluginSlot | undefined {
-  if (EXCLUSIVE_SLOTS.main.includes(id)) return "main";
-  if (EXCLUSIVE_SLOTS.combat.includes(id)) return "combat";
-  return undefined;
-}
+import { missing, pluginSlot, type Packs } from "./packs.ts";
 
 const packSchema = z.strictObject({
   id: z.string().regex(/^[\w-]+$/),
@@ -33,29 +21,21 @@ export type GameplaySelection = {
   without?: string[];
 };
 
-export const CHARACTER_PLUGINS = ["official.character", "official.persona"] as const;
-export const CHARACTER_CONFLICT = "Choose only one player character plugin (official.character, official.persona)";
-
-/** Returns a validation error when mutually exclusive player character plugins are both active. */
-export function characterPluginConflict(plugins: Iterable<string>): string | undefined {
-  let seen = 0;
-  for (const id of new Set(plugins)) if ((CHARACTER_PLUGINS as readonly string[]).includes(id) && ++seen > 1) return CHARACTER_CONFLICT;
-  return undefined;
-}
+const characterPlugins = ["official.character", "official.persona"];
 
 /** Returns a validation error when mutually exclusive narrator, combat, or character plugins are enabled together. */
-export function pluginSetConflict(plugins: Iterable<string>): string | undefined {
-  const unique = [...new Set(plugins)];
-  const mains = unique.filter((id) => EXCLUSIVE_SLOTS.main.includes(id));
+export function pluginSetConflict(plugins: Iterable<string>, packs: Packs): string | undefined {
+  const active = [...new Set(plugins)];
+  const mains = active.filter((id) => pluginSlot(packs.plugins.get(id)) === "main");
   if (mains.length > 1) return `Choose only one narrator plugin (${mains.join(", ")})`;
-  const combats = unique.filter((id) => EXCLUSIVE_SLOTS.combat.includes(id));
+  const combats = active.filter((id) => pluginSlot(packs.plugins.get(id)) === "combat");
   if (combats.length > 1) return `Choose only one combat plugin (${combats.join(", ")})`;
-  return characterPluginConflict(unique);
+  if (characterPlugins.every((id) => active.includes(id))) return `Choose only one player character plugin (${characterPlugins.join(", ")})`;
 }
 
 /** True when enabling `id` conflicts with another already-active player character plugin. */
 export function conflictsWithCharacter(id: string, active: ReadonlySet<string>): boolean {
-  return (CHARACTER_PLUGINS as readonly string[]).includes(id) && CHARACTER_PLUGINS.some((other) => other !== id && active.has(other));
+  return characterPlugins.includes(id) && characterPlugins.some((other) => other !== id && active.has(other));
 }
 
 /** Determines whether `official.persona` should be auto-enabled for a new game given persona values and active plugins. */
@@ -75,9 +55,9 @@ const gameplayFile = join(import.meta.dirname, "gameplay.json");
 
 function validatePluginSet(plugins: string[], mainId: string, worldMain: string, packs: Packs): void {
   if (!plugins.includes(mainId)) throw fail("invalid_input", `Main plugin ${mainId} must be enabled`);
-  if (mainId !== worldMain && !EXCLUSIVE_SLOTS.main.includes(mainId))
+  if (mainId !== worldMain && pluginSlot(packs.plugins.get(mainId)) !== "main")
     throw fail("invalid_input", `Unsupported main plugin ${mainId}`);
-  const conflict = pluginSetConflict(plugins);
+  const conflict = pluginSetConflict(plugins, packs);
   if (conflict) throw fail("invalid_input", conflict);
   const problem = missing(packs, plugins);
   if (problem) throw fail("not_allowed", problem);
@@ -106,49 +86,41 @@ type WorldStart = Omit<NewGame, "id"> & {
 
 /** Applies an optional gameplay pack and/or explicit plugin overrides before creating a game. */
 export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Packs, selection: GameplaySelection = {}): T {
-  const hasPlugins = selection.plugins !== undefined;
-  const hasWithout = selection.without !== undefined && selection.without.length > 0;
-  const customized = Boolean(selection.gameplay || selection.main || hasPlugins || hasWithout);
+  const slotOf = (id: string) => pluginSlot(packs.plugins.get(id));
+  const isMain = (id: string) => id === start.main || slotOf(id) === "main";
+  const dropped = new Set(selection.without);
+  const customized = Boolean(selection.gameplay || selection.main || selection.plugins || dropped.size);
 
   let nextMain = start.main;
-  let nextPlugins = [...start.plugins];
+  let nextPlugins = start.plugins;
   if (selection.gameplay) {
     const found = loadGameplayPacks(packs).find((p) => p.id === selection.gameplay);
     if (!found) throw fail("not_found", `Unknown gameplay pack "${selection.gameplay}"`);
     nextMain = found.main;
-    nextPlugins = [...found.plugins];
+    nextPlugins = found.plugins;
   }
-  if (hasPlugins) {
-    nextPlugins = [...new Set(selection.plugins!)];
-    if (!selection.main) {
-      const pickedMain = nextPlugins.find((id) => EXCLUSIVE_SLOTS.main.includes(id) || id === start.main);
-      if (pickedMain) nextMain = pickedMain;
-    }
+  if (selection.plugins) {
+    nextPlugins = selection.plugins;
+    nextMain = nextPlugins.find(isMain) ?? nextMain;
   }
   if (selection.main) {
-    if (!hasPlugins && EXCLUSIVE_SLOTS.main.includes(selection.main)) {
-      nextPlugins = nextPlugins.filter((id) => !EXCLUSIVE_SLOTS.main.includes(id));
-    }
+    if (!selection.plugins) nextPlugins = nextPlugins.filter((id) => !isMain(id));
     nextMain = selection.main;
-    if (!nextPlugins.includes(nextMain)) nextPlugins.unshift(nextMain);
+    if (!nextPlugins.includes(nextMain)) nextPlugins = [nextMain, ...nextPlugins];
   }
-  const dropped = new Set(selection.without ?? []);
-  if (hasWithout) {
-    if (dropped.has(nextMain)) throw fail("invalid_input", `Cannot remove main plugin ${nextMain}`);
-    nextPlugins = nextPlugins.filter((id) => !dropped.has(id));
-  }
-  nextPlugins = [...new Set(nextPlugins)];
+  if (dropped.has(nextMain)) throw fail("invalid_input", `Cannot remove main plugin ${nextMain}`);
+  nextPlugins = [...new Set(nextPlugins)].filter((id) => !dropped.has(id));
   validatePluginSet(nextPlugins, nextMain, start.main, packs);
 
   const active = new Set(nextPlugins);
-  const occupiedSlots = new Set(nextPlugins.map(pluginSlot).filter((s): s is PluginSlot => Boolean(s)));
+  const occupiedSlots = new Set(nextPlugins.map(slotOf));
   const excluded = new Set<string>();
   let withChanged = false;
   const nextWith = start.with.map((extra) => {
     const origOn = extra.on ?? [];
     const on = origOn.filter((id) => {
       if (dropped.has(id) || conflictsWithCharacter(id, active)) { excluded.add(id); return false; }
-      const slot = pluginSlot(id);
+      const slot = slotOf(id);
       if (slot && occupiedSlots.has(slot) && !active.has(id)) { excluded.add(id); return false; }
       active.add(id);
       if (slot) occupiedSlots.add(slot);
@@ -162,22 +134,16 @@ export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Pa
   });
   if (!customized) return withChanged ? { ...start, with: nextWith } : start;
 
-  const nextSettings: Record<string, Record<string, Json>> = {};
-  for (const id of nextPlugins) {
-    if (Object.hasOwn(start.settings, id)) nextSettings[id] = start.settings[id]!;
-  }
-  if (
-    nextMain !== start.main &&
-    EXCLUSIVE_SLOTS.main.includes(start.main) &&
-    EXCLUSIVE_SLOTS.main.includes(nextMain) &&
-    !Object.hasOwn(nextSettings, nextMain)
-  ) {
-    const prev = start.settings[start.main];
+  const nextSettings = Object.fromEntries(Object.entries(start.settings).filter(([id]) => nextPlugins.includes(id)));
+  const target = packs.plugins.get(nextMain)?.settings;
+  if (nextMain !== start.main && target && !Object.hasOwn(nextSettings, nextMain)) {
+    const prev = start.settings[start.main] ?? {};
     const carried: Record<string, Json> = {};
-    if (typeof prev?.world === "string") carried.world = prev.world;
-    if (Array.isArray(prev?.openings)) carried.openings = prev.openings;
-    if (typeof prev?.compactAt === "number") carried.compactAt = prev.compactAt;
-    if (Object.keys(carried).length > 0) nextSettings[nextMain] = carried;
+    for (const key of ["world", "openings", "compactAt"]) {
+      const field = target.shape[key] as z.ZodType | undefined;
+      if (prev[key] !== undefined && field?.safeParse(prev[key]).success) carried[key] = prev[key];
+    }
+    if (Object.keys(carried).length) nextSettings[nextMain] = carried;
   }
   const first = start.first && nextPlugins.includes(start.first) ? start.first : undefined;
   return { ...start, main: nextMain, plugins: nextPlugins, first, settings: nextSettings, with: nextWith };

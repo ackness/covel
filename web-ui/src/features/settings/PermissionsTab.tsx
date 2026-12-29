@@ -14,6 +14,7 @@ const RISK_KEYS: Record<string, string> = {
   "model@1": "perm_risk_model",
   "agent@1": "perm_risk_agent",
   "watch@1": "perm_risk_watch",
+  "narration@1": "perm_risk_narration",
   "kernel@1": "perm_risk_kernel",
   "facts@1": "perm_risk_facts",
   "values@1": "perm_risk_values",
@@ -71,7 +72,7 @@ export function PermissionsTab() {
     });
     const res = await postApi<PermissionUpdate>(
       withLanguage(kind === "grant" ? "/permissions/grant" : "/permissions/revoke", language),
-      kind === "grant" ? { id: perm.id, digest: perm.digest!, uses: perm.uses } : { id: perm.id },
+      kind === "grant" ? { id: perm.id, digest: perm.digest!, uses: perm.uses, slot: perm.slot ?? null } : { id: perm.id },
     );
     setBusyId(null);
     if ("error" in res) {
@@ -132,7 +133,10 @@ export function PermissionsTab() {
           {info.permissions.map((perm) => {
             const busy = busyId === perm.id;
             const sensitive = new Set(perm.sensitive);
-            const risks = perm.sensitive.map((name) => RISK_KEYS[name]).filter((k): k is string => Boolean(k));
+            const risks = [
+              ...perm.sensitive.map((name) => RISK_KEYS[name]).filter((k): k is string => Boolean(k)),
+              ...(perm.slot ? [`perm_risk_slot_${perm.slot}`] : []),
+            ];
             const note = notices[perm.id];
 
             return (
@@ -149,6 +153,13 @@ export function PermissionsTab() {
 
                 {perm.status === "changed" ? (
                   <Alert variant="warning">{t("perm_changed_warning")}</Alert>
+                ) : null}
+
+                {perm.slot ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs text-muted-foreground">{`${t("perm_slot")}:`}</span>
+                    <Badge variant="warning">{t(`perm_slot_${perm.slot}`)}</Badge>
+                  </div>
                 ) : null}
 
                 <div className="flex flex-wrap items-center gap-1.5">

@@ -86,6 +86,28 @@ test("static permissions inspection, TOCTOU guards, CLI trust interop, revoke, a
   assert.throws(() => grantPermission(packs, games, { id, digest: dig, uses: ["facts@1", "model@1"] }), { code: "invalid_input" });
 });
 
+test("slot edits require fresh consent and a matching provided contract", async (t) => {
+  const { packsDir, packDir, id, games } = await makeExternalPack(t, { uses: [] });
+  const packs = findPacks({ packs: packsDir }), digest = snapshot(packDir).digest;
+  const grant = { id, digest, uses: [] };
+  grantPermission(packs, games, grant);
+  assert.equal(trustFile(games).trusted[id], digest + ":");
+  const path = join(packDir, "plugin.json"), manifest = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...manifest, slot: "combat" }));
+  assert.equal(inspectPermissions(packs, games, "en")[0]!.status, "changed");
+  assert.throws(() => grantPermission(packs, games, grant), { code: "conflict" });
+  const edited = findPacks({ packs: packsDir });
+  await loadPlugins(edited, games);
+  assert.match(edited.plugins.get(id)!.problem!, /not trusted/);
+  assert.throws(() => grantPermission(edited, games, { ...grant, slot: "main" }), { code: "conflict" });
+  grantPermission(edited, games, { ...grant, slot: "combat" });
+  assert.equal(trustFile(games).trusted[id], consent(digest, [], "combat"));
+  await loadPlugins(edited, games);
+  assert.match(edited.plugins.get(id)!.problem!, /slot/);
+  await writeFile(path, JSON.stringify({ ...manifest, slot: "other" }));
+  assert.match(findPacks({ packs: packsDir }).errors.get(packDir)!, /slot/);
+});
+
 test("web permissions API: auth, CSRF, TOCTOU 409, live SSE close on revoke, stalled call kill, :memory: 403, and path-free errors", async (t) => {
   const { clean, root, packsDir, packDir, id, marker, games } = await makeExternalPack(t);
   const prog = await createProgram({ packs: packsDir, games });
@@ -136,6 +158,25 @@ test("web permissions API: auth, CSRF, TOCTOU 409, live SSE close on revoke, sta
     setTimeout(async () => { try { await web.post("/permissions/revoke", { id }, auth); req.end('"input":{"text":"late"},"request":"stalled-1"}'); } catch (e) { req.destroy(e as Error); } }, 30);
   });
   assert.deepEqual([stalled.status, (JSON.parse(stalled.body) as { error: { code: string } }).error.code], [400, "missing_pack"]);
+
+  // Adding and later removing manifest slot on disk can be reviewed and granted over HTTP without restarting the server.
+  const manifestPath = join(packDir, "plugin.json");
+  const baseManifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
+  await writeFile(manifestPath, JSON.stringify({ ...baseManifest, slot: "combat" }));
+  assert.equal((await web.post("/permissions/grant", { id, digest: fresh.digest, uses: fresh.uses, slot: null }, auth)).status, 409);
+  const withSlot = (await web.get<{ permissions: ExternalPluginPermission[] }>("/permissions", auth)).body.permissions[0]!;
+  assert.deepEqual([withSlot.status, withSlot.slot], ["untrusted", "combat"]);
+  const grantedSlot = await web.post("/permissions/grant", { id, digest: withSlot.digest, uses: withSlot.uses, slot: withSlot.slot ?? null }, auth);
+  assert.equal(grantedSlot.status, 200);
+  assert.deepEqual([grantedSlot.body.permissions[0].status, grantedSlot.body.permissions[0].slot], ["trusted", "combat"]);
+
+  await writeFile(manifestPath, JSON.stringify(baseManifest));
+  assert.equal((await web.post("/permissions/grant", { id, digest: withSlot.digest, uses: withSlot.uses, slot: "combat" }, auth)).status, 409);
+  const noSlot = (await web.get<{ permissions: ExternalPluginPermission[] }>("/permissions", auth)).body.permissions[0]!;
+  assert.deepEqual([noSlot.status, noSlot.slot], ["changed", undefined]);
+  const grantedNoSlot = await web.post("/permissions/grant", { id, digest: noSlot.digest, uses: noSlot.uses, slot: noSlot.slot ?? null }, auth);
+  assert.equal(grantedNoSlot.status, 200);
+  assert.deepEqual([grantedNoSlot.body.permissions[0].status, grantedNoSlot.body.permissions[0].slot], ["trusted", undefined]);
 
   // :memory: disables permission mutations; dangling symlinks never leak host paths over HTTP.
   const memProg = await createProgram({ packs: packsDir, games: ":memory:" });

@@ -17,6 +17,7 @@ import {
   createAndOpenGame,
   finishSetupChoices,
   launchBrowser,
+  mockGameEvents,
   openApp,
   openGameSettings,
   openGlobalSettings,
@@ -32,6 +33,7 @@ import {
   switchBranch,
   toggleColorMode,
   undo,
+  viewsEv,
   waitForState,
   waitUntil,
   type DemoServer,
@@ -202,6 +204,59 @@ test("Story, Undo, Edit-Rewrite, Version Compare (desktop dark/light + phone zh-
   await page.locator(".story .said-rewind").last().click();
   await page.waitForFunction((n) => document.documentElement.dataset.state === "idle" && document.querySelectorAll(".story .prose").length === n, proseBase);
   assert.equal(await page.locator(".story .prose").count(), proseBase);
+  await assertClean();
+});
+
+test("choice layouts keep option numbers and calls across map order, card rows and Safe Mode", async (t) => {
+  const { page, assertClean } = await openApp(t, { browser, server: gameServer, locale: "zh-CN" });
+  const option = (label: string) => ({ label, call: "main@1/respond", input: { text: label } });
+  const cards = ["Cut", "Guard", "Step", "Focus", "Lunge"].map(option);
+  const focus = [
+    { type: "choices", options: ["Pier", "Gate", "Stay"].map(option), layout: {
+      kind: "spatial", nodes: [
+        { x: 100, y: 0, label: "Gate", option: 1 }, { x: 50, y: 50, label: "Here", current: true },
+        { x: 0, y: 100, label: "Pier", option: 0 },
+      ], edges: [[0, 1], [1, 2]],
+    } },
+    { type: "choices", layout: { kind: "hand" }, options: [{ ...cards[0], description: "Deal 4" }, ...cards.slice(1)] },
+    { type: "choices", layout: { kind: "grid", columns: 3 }, options: [
+      { ...option("Look"), image: "mistport/cover.webp" }, { ...option("Wait"), image: "data:text/html,blocked" }, option("End"),
+    ] },
+  ].map((block) => ({ plugin: "test.layout", block }));
+  await page.evaluate(mockGameEvents, [{ type: "screen", steps: [] }, viewsEv(1, { focus })]);
+  await page.route("**/games/*/call", (r) => r.fulfill({ json: { ok: true, value: null, seen: 1 } }));
+  await createAndOpenGame(page, "mistport");
+  await waitForState(page, "choice");
+  const area = page.locator("[data-slot=focus-area]");
+  const map = area.locator("[data-slot=choice-map]");
+  const hand = area.locator("[data-slot=choice-hand]");
+  const grid = area.locator("[data-slot=choice-grid]");
+  assert.equal(await map.locator("svg line").count(), 2);
+  assert.equal(await hand.locator("kbd").first().innerText(), "4");
+  assert.match(await hand.innerText(), /Deal 4/);
+  assert.equal(await grid.locator("img").count(), 1);
+  const choose = async (label: string, press: () => Promise<void>) => {
+    const request = page.waitForRequest("**/games/*/call");
+    await press();
+    assert.partialDeepStrictEqual((await request).postDataJSON(), { name: "main@1/respond", input: { text: label } });
+    await waitForState(page, "choice");
+  };
+  await choose("Pier", () => page.keyboard.press("1"));
+  await choose("Gate", () => map.getByRole("button", { name: "Gate" }).click());
+  await choose("Stay", () => area.getByRole("button", { name: "Stay" }).click());
+  await choose("Cut", () => page.keyboard.press("4"));
+  for (const [viewport, columns] of [[VIEWPORTS.desktop, 3], [{ width: 768, height: 900 }, 2], [VIEWPORTS.phone, 1]] as const) {
+    await page.setViewportSize(viewport);
+    assert.equal(await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length), columns);
+    assert.equal(await map.locator("svg").isVisible(), true);
+    assert.ok(await area.evaluate((el) => el.scrollWidth === el.clientWidth && [...el.querySelectorAll("button")].every((b) => b.offsetHeight >= 44)));
+    await assertNoOverflow(page);
+  }
+  assert.ok(await hand.evaluate((el) => el.scrollWidth > el.clientWidth));
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Escape");
+  await map.waitFor({ state: "detached" });
+  assert.equal(await area.locator("button").count(), 11);
+  await choose("Pier", () => page.keyboard.press("1"));
   await assertClean();
 });
 

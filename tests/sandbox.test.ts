@@ -10,11 +10,13 @@ import { findPacks } from "../cli/packs.ts";
 import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 import { limit, turnBudget } from "../cli/sandbox/limits.ts";
 import { sandbox } from "../cli/sandbox.ts";
+import { grantPermission, inspectPermissions } from "../cli/trust.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { Start } from "../web/messages.ts";
 import { cleanup } from "./cleanup.ts";
 import { startWeb, tempDir } from "./http-harness.ts";
+import { createPluginHarness } from "./plugin-harness.ts";
 
 const imports = `
   import { defineContract, definePlugin, appendOnly, keyed, main, view, kernel, every } from "#kernel";
@@ -202,6 +204,79 @@ test("guest isolation, schemas, globals, handoffs, bridge, errors, and resource 
     assert.equal(g5.steps().length, steps);
     assert.deepEqual(await read(g5), initial);
   }
+});
+
+test("sandboxed continuation commits before narration, survives Stop, and rejects locked or nested requests", async (t) => {
+  const root = await tempDir(cleanup(t), "covel-narration-");
+  const folder = join(root, "crossing"), games = join(root, "games.db"), id = "test.crossing";
+  await mkdir(folder);
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id, title: { en: "Crossing" }, summary: {}, uses: ["narration@1"] }));
+  await writeFile(join(folder, "index.ts"), imports + `
+    import { after } from "#contracts/after";
+    import { facts } from "#contracts/facts";
+    import { narration } from "#contracts/narration";
+    const crossing = defineContract("crossing@1", { methods: {
+      go: { input: z.boolean(), output: z.null(), effect: "write", callers: ["player"] },
+      crossed: { input: z.null(), output: z.boolean(), effect: "read", callers: ["player"] },
+    } });
+    export default definePlugin({ id: "test.crossing", uses: { narration }, state: { crossed: z.boolean().default(false) } })
+      .provide(crossing, {
+        async go(spoof, ctx) {
+          await ctx.state.set("crossed", true);
+          return ctx.use.narration.continue(spoof ? { reason: "start" } : null);
+        },
+        crossed: (_, ctx) => ctx.state.get("crossed"),
+      })
+      .provide(facts, {
+        tell: async (_, ctx) => await ctx.state.get("crossed") ? { crossing: "Across the river." } : {},
+        check: async () => "",
+      })
+      .provide(after, {
+        async after(_, ctx) {
+          try { await ctx.use.narration.continue(null); }
+          catch (error) { await ctx.show({ type: "text", text: error.code }); }
+          return null;
+        },
+      });
+  `);
+  const packs = findPacks({ packs: root });
+  const permission = inspectPermissions(packs, games, "en")[0]!;
+  assert.deepEqual(permission.sensitive, ["narration@1"]);
+  grantPermission(packs, games, { id, digest: permission.digest!, uses: permission.uses });
+  const guest = (await loadPlugins(packs, games)).plugins.find((p) => p.id === id)!;
+  const openings = [{ id: "a", text: "The ferry." }, { id: "b", text: "The bridge." }];
+  let stop: (() => void) | undefined;
+  const { game, asked, turn } = await createPluginHarness({ "official.narrator": { openings } }, {
+    plugins: ["official.narrator", "official.bookkeeper", "official.combat", id], extraPlugins: [guest],
+    onModel() { stop?.(); return undefined; },
+  });
+  const go = () => game.call("crossing@1/go", false);
+  const crossed = () => game.call("crossing@1/crossed", null);
+  assert.partialDeepStrictEqual(await go(), { ok: false, error: { code: "not_allowed" } });
+  assert.ok((await game.call("opening@1/pick", { id: "a" })).ok);
+  assert.partialDeepStrictEqual(await game.call("narration@1/continue", null), { ok: false, error: { code: "not_allowed" } });
+  assert.partialDeepStrictEqual(await game.call("crossing@1/go", true), { ok: false, error: { code: "invalid_input" } });
+  assert.deepEqual(await crossed(), { ok: true, value: false });
+
+  const before = game.steps().length;
+  stop = () => game.stop();
+  assert.ok((await go()).ok);
+  assert.deepEqual(game.steps().slice(before).map((s) => s.call.name), ["crossing@1/go"]);
+  assert.deepEqual(await crossed(), { ok: true, value: true });
+  assert.deepEqual(asked.map((q) => q.purpose), ["narrate"]);
+  assert.match(asked[0]!.last, /^\[event\] {"reason":"continue"}\n\n\[facts\]\nAcross the river\./);
+  stop = undefined;
+  assert.ok((await game.resume())?.ok);
+  assert.deepEqual(game.steps().slice(before).map((s) => s.call.name), ["crossing@1/go", "main@1/takeOver"]);
+  assert.equal(asked[1]!.last, asked[0]!.last);
+  assert.deepEqual(game.steps().at(-1)!.shows.at(-1)?.block, { type: "text", text: "conflict" });
+  assert.ok((await game.call(kernelContract.name + "/undo", null)).ok);
+  assert.deepEqual(await crossed(), { ok: true, value: false });
+  assert.equal(game.steps().at(-1)!.parent, before - 1);
+
+  await turn("Fight", "A wolf attacks.", { name: "combat@1/start", input: { enemy: "Wolf", hp: 4, attack: 1 } });
+  assert.ok((await game.views()).some((v) => v.plugin === "official.combat" && v.place === "focus"));
+  assert.partialDeepStrictEqual(await go(), { ok: false, error: { code: "not_allowed" } });
 });
 
 test("host contract preservation, schema/method/snapshot guards, formatting limits, and turn budget", async (t) => {

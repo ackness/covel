@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createKernel, definePlugin, every, kernel, main, type Game, type Json } from "#kernel";
 import { facts } from "#contracts/facts";
 import { model } from "#contracts/model";
-import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { applyGameplaySelection } from "../cli/gameplay.ts";
+import { describePlugins, findPacks, worldsFolder } from "../cli/packs.ts";
+import { loadPlugins, snapshot } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
+import { grantPermission } from "../cli/trust.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
+import { tempDir } from "./http-harness.ts";
 import { createPluginHarness, official, type Call } from "./plugin-harness.ts";
 
 const values: Json = [
@@ -44,6 +49,69 @@ async function fullHarness(settings: Record<string, Record<string, Json>>, opts:
   const shown = async (...places: string[]) => (await h.viewsOf(h.game, "en", ...places)).map((v) => v.block);
   return { ...h, proposals, turn, panel: () => shown("status", "panel"), focus: () => shown("focus"), ideas: () => shown("ideas") };
 }
+
+test("trusted QuickJS narrators and combat replace world defaults, including across undo and restore", async (t) => {
+  const root = await tempDir(t), games = join(root, "games.db");
+  const install = async (id: string, slot: string | undefined, uses: string[], code: string) => {
+    const folder = join(root, id);
+    await mkdir(folder);
+    await writeFile(join(folder, "plugin.json"), JSON.stringify({ id, slot, uses, title: { en: id }, summary: {} }));
+    await writeFile(join(folder, "index.ts"), `
+      import { z } from "zod";
+      import { definePlugin, kernel, main } from "#kernel";
+      import { combat } from "#contracts/combat";
+      const id = "${id}";
+      export default ${code}`);
+    grantPermission(findPacks({ packs: root }), games, { id, uses, digest: snapshot(folder).digest });
+  };
+  await install("ann.story", "main", ["combat@1"], `
+    definePlugin({ id, uses: { combat }, settings: z.strictObject({ world: z.string(), compactAt: z.string().optional() }) })
+      .provide(main, {
+        takeOver: async () => null,
+        respond: ({ text }, ctx) => ctx.use.combat.start({ enemy: text, hp: 5, attack: 1 }),
+      })`);
+  const duel = `
+    definePlugin({ id, uses: { kernel } })
+      .provide(combat, {
+        start: (_, ctx) => ctx.use.kernel.handoff({ to: id, data: null }),
+        attack: (_, ctx) => ctx.use.kernel.handoff({ data: { reason: "combat", outcome: "won" } }),
+        defend: async () => null, flee: async () => null,
+      })
+      .provide(main, { takeOver: async () => null, respond: async () => null })`;
+  await install("ann.duel", "combat", [kernel.name], duel);
+  await install("ann.legacy", undefined, [kernel.name], duel);
+  await install("ann.wrong", "main", [kernel.name], duel);
+  const packs = findPacks({ packs: root });
+  const { plugins, texts } = await loadPlugins(packs, games);
+  assert.match(packs.plugins.get("ann.wrong")!.problem!, /slot/);
+  const slots = new Map(describePlugins(packs, "en").map((p) => [p.id, p.slot]));
+  assert.deepEqual(["ann.story", "ann.duel", "ann.legacy", "official.character"].map((id) => slots.get(id)), ["main", "combat", "combat", undefined]);
+  const { start } = await loadWorld(join(worldsFolder, "lantern-barrow"), "en");
+  for (const id of ["ann.duel", "ann.legacy"]) {
+    assert.throws(() => applyGameplaySelection(start, packs, { plugins: [...start.plugins, id] }), /one combat/);
+  }
+  const world = start.settings[start.main]!.world!;
+  start.settings[start.main] = { world, openings: [], compactAt: 10000 };
+  const swapped = applyGameplaySelection(start, packs, {
+    plugins: start.plugins.map((id) => id === "official.combat-dnd" ? "ann.duel" : id),
+    without: ["official.character"],
+  });
+  const setup = applyGameplaySelection(swapped, packs, { main: "ann.story" });
+  assert.deepEqual(setup.settings["ann.story"], { world });
+  assert.ok(!setup.plugins.includes(start.main) && !("official.combat-dnd" in setup.settings));
+  let calls = 0;
+  const app = createKernel({ plugins: [storageMemory(), modelDemo(() => calls++), ...plugins], texts });
+  const game = await app.create({ ...setup, id: "duel" });
+  await game.resume();
+  assert.ok((await game.call("main@1/respond", { text: "Wolf" })).ok);
+  assert.equal(game.canChange(), false);
+  const saved = await save(app, game.id);
+  assert.ok((await game.call("combat@1/attack", null)).ok && game.canChange());
+  assert.ok((await game.call(kernel.name + "/undo", null)).ok && !game.canChange());
+  const copy = await restore(app, packs, saved);
+  assert.ok((await copy.call("combat@1/attack", null)).ok && copy.canChange());
+  assert.equal(calls, 0);
+});
 
 test("character creation, bookkeeper retry/dedup, sheet bounds, combat wounds, lore, and proposals orchestrate cleanly", async () => {
   // 1. Character creation order, no-talk-skip, prompt injection escaping, panel, dup-option refusal, and no-first quietness.

@@ -236,6 +236,11 @@ test("CLI /set refinements and /undo, scene/sound hiding, card.media, and /form 
               { kind: "text", name: "note", label: "Note", value: "" },
             ],
           },
+        }, {
+          place: "panel", block: {
+            type: "choices", layout: { kind: "hand" },
+            options: [{ label: "Apply preset", description: "Even", call: "formtest@1/apply", input: { "two words": 2, q: "first", note: "preset" } }],
+          },
         }],
       });
   `);
@@ -259,6 +264,7 @@ test("CLI /set refinements and /undo, scene/sound hiding, card.media, and /form 
       '/form 1 "two words"=3',
       '/form 1 "two words"=8',
       '/form 1 "two words"=4 q=second note="hi there"',
+      "1",
       "/quit",
     ].join("\n") + "\n",
   );
@@ -270,7 +276,9 @@ test("CLI /set refinements and /undo, scene/sound hiding, card.media, and /form 
   assert.match(played.stdout, /\[Archive\] \[web: Sea Chart \(https:\/\/example\.com\/chart\)\]/);
   assert.match(played.stdout, /"two words"\(Even Count\)=0\[0\.\.6 step 2\]/);
   assert.match(played.stdout, /q\(Choice\)=first\{first:First Opt\|second:Second Opt\}/);
-  assert.equal((played.stdout.match(/APPLIED:/g) ?? []).length, 1);
+  assert.match(played.stdout, /^1\. Apply preset - Even$/m);
+  assert.equal((played.stdout.match(/APPLIED:/g) ?? []).length, 2);
+  assert.match(played.stdout, /APPLIED:\{"two words":2,"q":"first","note":"preset"\}/);
   assert.match(played.stdout, /APPLIED:\{"two words":4,"q":"second","note":"hi there"\}/);
   assert.deepEqual(
     [...played.stdout.matchAll(/state=(\w+\/\d+\/\w+)/g)].map((m) => m[1]),

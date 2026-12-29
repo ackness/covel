@@ -89,7 +89,11 @@ const worldThemeSettingValue = z.union([
 ]);
 const worldThemeSettings = z.record(settingKey, worldThemeSettingValue).refine((m) => Object.keys(m).length <= 32, "Too many theme settings");
 const description = named.extend({ summary: localized.default({}) });
-export const pluginManifest = description.extend({ uses: z.array(z.string().regex(/^[a-z][a-z0-9-]*@\d+$/)).default([]), id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/), summary: localized });
+export const pluginManifest = description.extend({
+  id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/), summary: localized,
+  uses: z.array(z.string().regex(/^[a-z][a-z0-9-]*@\d+$/)).default([]),
+  slot: z.enum(["main", "combat"]).optional(),
+});
 const world = description.extend({
   extends: idName.optional(),
   cover: imageName.optional(),
@@ -175,8 +179,15 @@ export function playerSettingsSchema(schema?: z.ZodObject<z.ZodRawShape>): Schem
 }
 
 type Entry = { folder: string; id: string };
-type PluginEntry = Entry & z.infer<typeof pluginManifest> & { external: boolean; problem?: string; texts?: Texts; settings?: z.ZodObject<z.ZodRawShape> };
+export type PluginEntry = Entry & z.infer<typeof pluginManifest> & {
+  external: boolean; problem?: string; provides?: string[]; texts?: Texts; settings?: z.ZodObject<z.ZodRawShape>;
+};
 export type Packs = ReturnType<typeof findPacks>;
+
+/** A combat provider occupies the slot even when its manifest omits it. */
+export function pluginSlot(entry?: PluginEntry) {
+  return entry?.provides?.includes("combat@1") ? "combat" : entry?.slot;
+}
 
 export function describePlugins(packs: Packs, language: string) {
   return [...packs.plugins.values()].filter((p) => !p.problem).map((p) => {
@@ -184,7 +195,7 @@ export function describePlugins(packs: Packs, language: string) {
     const keys = Object.keys(texts.en ?? {}).filter((key) => key.startsWith("settings."));
     const labels = Object.fromEntries(keys.map((key) => [key, translate(texts, language, key)!]));
     const playerSettings = playerSettingsSchema(p.settings);
-    return { ...describe(p, language), labels, ...(playerSettings ? { playerSettings } : {}) };
+    return { ...describe(p, language), labels, slot: pluginSlot(p), ...(playerSettings ? { playerSettings } : {}) };
   });
 }
 

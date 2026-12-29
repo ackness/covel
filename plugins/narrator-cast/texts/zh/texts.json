@@ -1,5 +1,6 @@
 {
   "gone": "以下已不再适用：{list}",
+  "returning": "你离开时错过了 {count} 轮对话。你只知道自己亲历的事和别人告诉你的事。",
   "fallback_rules": "请用 {language} 讲述互动故事。写一段简洁的旁白或对话（姓名：“……”），停在玩家可以行动的地方。",
   "private_secrets": "仅 {name} 自己知晓的秘密（除非 {name} 主动决定透露，否则不要直接说出）：{list}",
   "settings.cast.name": "姓名",

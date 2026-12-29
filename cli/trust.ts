@@ -3,15 +3,17 @@ import { z } from "zod";
 import { fail } from "#kernel";
 import type { ExternalPluginPermission } from "../web/messages.ts";
 import { commitFilePair } from "./host-io.ts";
-import { describe, problem, readPluginManifest, type Packs } from "./packs.ts";
+import { describe, pluginManifest, problem, readPluginManifest, type Packs } from "./packs.ts";
 import { consent, snapshot, trustFile } from "./plugins.ts";
 
 /** Contracts that can spend money, seize the conversation, or read world secrets. */
-export const SENSITIVE_CONTRACTS = new Set(["model@1", "agent@1", "watch@1", "kernel@1", "facts@1", "values@1"]);
+export const SENSITIVE_CONTRACTS = new Set(["model@1", "agent@1", "watch@1", "narration@1", "kernel@1", "facts@1", "values@1"]);
 
 const contractName = z.string().regex(/^[a-z][a-z0-9-]*@\d+$/);
 export const pluginIdSchema = z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/);
-export const grantPermissionSchema = z.object({ id: pluginIdSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), uses: z.array(contractName) });
+export const grantPermissionSchema = z.object({
+  id: pluginIdSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), uses: z.array(contractName), slot: pluginManifest.shape.slot.nullable(),
+});
 export const revokePermissionSchema = z.object({ id: pluginIdSchema });
 
 export function sanitizePathError(message: string, folder: string, gamesPath?: string): string {
@@ -60,13 +62,13 @@ export function inspectPermissions(packs: Packs, gamesPath: string | undefined, 
     const pack = basename(entry.folder);
     try {
       const { manifest, digest, uses } = readStatic(entry.folder, entry.id);
-      const token = consent(digest, uses);
+      const token = consent(digest, uses, manifest.slot);
       const status = !recorded ? "untrusted" : recorded === token ? "trusted" : "changed";
       const loadProblem = entry.problem && !entry.problem.startsWith("not trusted") ? sanitizePathError(entry.problem, entry.folder, gamesPath) : undefined;
       const issue = trustError ?? loadProblem;
       out.push({
         ...describe({ id: entry.id, title: manifest.title, summary: manifest.summary }, language),
-        pack, uses, sensitive: [...new Set(uses.filter((name) => SENSITIVE_CONTRACTS.has(name)))], status, digest,
+        pack, uses, slot: manifest.slot, sensitive: [...new Set(uses.filter((name) => SENSITIVE_CONTRACTS.has(name)))], status, digest,
         ...(issue ? { problem: issue } : {}),
       });
     } catch (error) {
@@ -84,7 +86,7 @@ export function inspectPermissions(packs: Packs, gamesPath: string | undefined, 
 
 const requireTrustGames = (gamesPath: string) => { if (!gamesPath || gamesPath === ":memory:") throw fail("not_allowed", "Trust file is not configured"); };
 
-/** Grants consent to an outside plugin, binding both exact digest and declared contracts against TOCTOU. */
+/** Bind the reviewed code, contracts and slot. The CLI has the original manifest in its pack entry. */
 export function grantPermission(packs: Packs, gamesPath: string, rawInput: z.infer<typeof grantPermissionSchema>): { digest: string; uses: string[] } {
   requireTrustGames(gamesPath);
   const input = grantPermissionSchema.parse(rawInput);
@@ -93,9 +95,10 @@ export function grantPermission(packs: Packs, gamesPath: string, rawInput: z.inf
   if (!entry.external) throw fail("not_allowed", `${input.id} is built in`);
   let fresh: ReturnType<typeof readStatic>;
   try { fresh = readStatic(entry.folder, entry.id); } catch (error) { throw fail("invalid_input", sanitizePathError(problem(error), entry.folder, gamesPath)); }
-  const expectedToken = consent(fresh.digest, fresh.uses);
-  if (fresh.digest !== input.digest || expectedToken !== consent(input.digest, input.uses))
-    throw fail("conflict", "Plugin files or requested contracts changed since inspection");
+  const expectedToken = consent(fresh.digest, fresh.uses, fresh.manifest.slot);
+  const reviewedSlot = input.slot === undefined ? entry.slot : (input.slot ?? undefined);
+  if (expectedToken !== consent(input.digest, input.uses, reviewedSlot))
+    throw fail("conflict", "Plugin files, requested contracts or slot changed since inspection");
   const { path, trusted } = loadTrust(gamesPath);
   writeTrust(path, { ...trusted, [entry.id]: expectedToken });
   return { digest: fresh.digest, uses: fresh.uses };

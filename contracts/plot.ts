@@ -74,5 +74,13 @@ export const plot = defineContract("plot@1", {
       effect: "write",
       callers: ["plugin"],
     },
+    facts: {
+      description: "Read current settled plot facts without side effects, for per-actor witness tracking.",
+      input: z.null(),
+      output: z.record(z.string(), z.string()),
+      effect: "read",
+      callers: ["plugin"],
+      optional: true,
+    },
   },
 });

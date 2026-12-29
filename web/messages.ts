@@ -48,12 +48,14 @@ export type WorldEditorState = {
 export type ProviderType = "openai-compatible" | "openai" | "anthropic" | "google" | "vercel";
 
 export type PermissionStatus = "trusted" | "untrusted" | "changed";
+type PluginSlot = "main" | "combat";
 
 export type ExternalPluginPermission = {
   id: string;
   title: string;
   summary: string;
   pack: string;
+  slot?: PluginSlot;
   uses: string[];
   sensitive: string[];
   status: PermissionStatus;
@@ -252,7 +254,7 @@ export type Start = {
   publicMode?: boolean;
   publicBuild?: { repository: string; commit?: string };
   publicModels?: PublicModelsView;
-  plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: "main" | "combat" })[];
+  plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: PluginSlot })[];
   permissions: ExternalPluginPermission[];
   canEditPermissions: boolean;
   installedPacks: InstalledPackView[];

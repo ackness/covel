@@ -9,7 +9,7 @@ import { models } from "../plugins/models/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { DATA_FILE, WORLD_SLUG, worldAuthor, worldPackSchema, type WorldPackData } from "../plugins/world-author/index.ts";
 import { checkPack } from "./check.ts";
-import { characterPluginConflict, EXCLUSIVE_SLOTS, loadGameplayPacks } from "./gameplay.ts";
+import { loadGameplayPacks, pluginSetConflict } from "./gameplay.ts";
 import { statNoFollow } from "./host-io.ts";
 import { commitEditablePackDir, dirIdentity, listInstalledPacks, pickFreePackSlug, removeInstalledPack, withPackLock, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
 import { readLiveModelSource } from "./models.ts";
@@ -125,12 +125,10 @@ export function removeEditableWorldPack(packsDir: string, slug: string, opts: { 
 
 export function precheckPack(data: WorldPackData, packs: Packs): string[] {
   const { main, plugins } = data.manifest, miss = missing(packs, plugins);
-  const charConflict = characterPluginConflict(plugins);
+  const conflict = pluginSetConflict(plugins, packs);
   const errs = [
     ...(!plugins.includes(main) ? [`Main plugin ${main} must be listed in plugins`] : []),
-    ...(plugins.filter((id) => EXCLUSIVE_SLOTS.main.includes(id)).length > 1 ? ["Choose only one narrator plugin"] : []),
-    ...(plugins.filter((id) => EXCLUSIVE_SLOTS.combat.includes(id)).length > 1 ? ["Choose only one combat plugin"] : []),
-    ...(charConflict ? [charConflict] : []),
+    ...(conflict ? [conflict] : []),
     ...(miss ? [miss] : []),
   ];
   for (const [name, text] of Object.entries(data.files)) if (name.endsWith(".json")) try { JSON.parse(text); } catch { errs.push(`${name}: invalid JSON`); }
@@ -178,6 +176,9 @@ export async function stageAndValidate(packsDir: string, slug: string, data: Wor
       return { problems: problems.length ? problems : ["Invalid world manifest"], cleanup: () => {} };
     }
     const { problems } = await checkPack({ ...packs, worlds: new Map([...packs.worlds, [slug, single.worlds.get(slug)!]]) }, staged, opts.gamesFile);
+    // checkPack has now loaded the selected plugins, including those without a declared slot.
+    const conflict = pluginSetConflict(parsed.manifest.plugins, packs);
+    if (conflict) problems.push(conflict);
     if (problems.length > 0) {
       cleanup();
       return { problems: problems.map((m) => sanitize(m, staged, tmpRoot, root, opts.gamesFile, gamesDir)), cleanup: () => {} };
