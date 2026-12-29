@@ -43,7 +43,7 @@
 | `install <source>` | 从 ZIP、`owner/repo[@ref]` 或受信任目录 URL 安装（支持 `--id`、`--entry`、`--subpath`）。 |
 | `update <slug>` / `remove <slug>` | 更新（支持 `--zip <file>`）或卸载资源包并撤销授权。 |
 | `sources [add\|remove <s>]` | 查看或维护受信任的 GitHub/目录源（`sources.json`）。 |
-| `create <prompt>` | 对话生成纯数据世界包（`--id`、`--gameplay`、`--language`、`--models`）。 |
+| `create [prompt]` | 对话或附带 `--book <file>`（EPUB/TXT/Markdown，最大 20 MiB，`--chapters 1–60`）生成纯数据世界包（`--id`、`--gameplay`、`--language`、`--models`）。详见[资源包文档](../packs.md#对话创作导入书籍与翻译世界包)。 |
 | `revise <id> <request>` | 原子修改已有纯数据世界包。 |
 | `translate <id> <lang>` | 翻译已有纯数据世界包并校验跨语言结构一致。 |
 

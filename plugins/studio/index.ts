@@ -25,8 +25,8 @@ export type StudioPreviewResult = {
 };
 
 export type StudioHost = {
-  guideCatalog(): string;
-  readGuide(topic: string, section?: string): string;
+  guideCatalog(meta: StudioMeta): string;
+  readGuide(meta: StudioMeta, topic: string, section?: string): string;
   inspectSchema(id: string): Promise<Json>;
   listFiles(meta: StudioMeta, patches: readonly StudioPatch[]): StudioFileEntry[];
   readFile(meta: StudioMeta, patches: readonly StudioPatch[], path: string, startLine?: number, endLine?: number): string;
@@ -109,7 +109,7 @@ function systemPrompt(ctx: C, meta: StudioMeta, host: StudioHost): string {
   const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
   return ctx.t("prompt_system", {
     kind: meta.kind, slug: meta.slug, packLanguage: meta.language, language,
-    kindRule: ctx.t(`prompt_kind_${meta.kind}`), guideCatalog: host.guideCatalog(),
+    kindRule: ctx.t(`prompt_kind_${meta.kind}`), guideCatalog: host.guideCatalog(meta),
   });
 }
 
@@ -167,7 +167,7 @@ async function runStudioTool(turn: StudioTurn, call: { name: string; input: Json
       case "read_guide": {
         const args = readGuideArgs.parse(rawInput);
         await noteStep(ctx.t("progress_guide", { topic: args.section ? `${args.topic}#${args.section}` : args.topic }));
-        return host.readGuide(args.topic, args.section);
+        return host.readGuide(meta, args.topic, args.section);
       }
       case "inspect_schema": {
         const args = inspectSchemaArgs.parse(rawInput);

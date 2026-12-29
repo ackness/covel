@@ -51,18 +51,21 @@ node cli/pack.ts sources add github:author/*
 
 不含 `archiveUrl`（`downloadUrl`/`url`）或 `github`（`repo`、`owner/repo[@ref][#subpath]`）的旧版 V1 目录条目会显示为不兼容且不可安装。
 
-## 对话创作、修改与翻译世界包
+## 对话创作、导入书籍与翻译世界包
 
-宿主插件 `official.world-author` 支持无需手写 JSON 直接生成纯数据世界包（仅限私有模式且已配置资源包目录；`--public` 模式下禁用）：
+宿主插件 `official.world-author` 支持通过对话、导入你有权使用的本地书籍（`.epub`、UTF-8 `.txt` 或 `.md`/`.markdown`），或两者结合来直接生成纯数据世界包（仅限私有模式且已配置资源包目录；`--public` 模式下禁用）：
 
 ```sh
 node cli/pack.ts create "云海峡谷上的黄铜天文台" --id cloud-lens --gameplay chronicle --language zh
+node cli/pack.ts create "从第二章以流亡炼金术士身份切入" --book ./island.epub --id island --gameplay chronicle --chapters 24
 node cli/pack.ts revise cloud-lens "在北侧增加一架裂开的青铜望远镜"
 node cli/pack.ts translate cloud-lens en
 node cli/pack.ts check ~/.covel/packs/cloud-lens
 ```
 
 - **纯数据约束**：只生成 `world.json`、`.md` 与 `.json` 数据文件，绝不写入 `.ts` 或 `.js` 代码。
+- **零依赖书籍解析**：在网页**创作新世界**弹窗中附带书籍文件，或通过 `cli/pack.ts create --book <file>` 导入（最大 **20 MiB**，支持 **1–60 章**，默认 `24` 章），全程在本地解析且不修改原文件。未加密的 UTF-8 EPUB 按阅读顺序与目录标签提取；`.txt` 支持中文章回、带编号英文标题及 `Prologue`/`Epilogue`；`.md`/`.markdown` 按代码块外的 `#`/`##` 标题和单行 YAML 前置字段（`title`、`author`、`language`/`lang`、`summary`）分章。语言依次取 `--language`、书籍元数据或中英文推断。
+- **原生复用世界机制**：导入的书籍直接走所选玩法包的现有插件体系（`world.md`、多开场选择 `openings`、`official.lore`、`official.plot`、`official.scene`、`official.relations`、`official.sheet` 等）并经 `checkPack` 校验，无需额外伴生插件。配置在线模型执行 `create` 时，书籍元数据、全部已提取章节的开头摘要（每章最多 320 字）与最多六段抽样正文摘录（每段最多 1,200 字）会发送给该模型；离线演示模式完全在本地完成。在网页端附带书籍后也可点击**在工坊中细化**进入 Pack Studio：原书摘录仅保存在 `base/` 目录之外的只读 `book` 指南中，初始 `world.md` 只写入书名、可选作者、简介与你的指导（绝不会将原书摘录复制进初始草稿或导出到最终世界包）；在工坊对话使用在线模型时，调用 `read_guide({ topic: "book" })` 会按需将对应章节摘录（对于总长不超过 8,000 字符的短书，无参读取会一次返回全部章节摘录）发送给该模型。
 - **原子提交**：每次草稿都会在临时目录通过 `checkPack` 全量校验（含双语结构与引用一致性、开场与一轮演示回合），通过后才落盘替换；失败不会修改现有文件。
 - **受保护目标**：内置 `worlds/` 目录、符号链接、路径穿越与含代码插件包均禁止覆盖。
 

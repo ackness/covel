@@ -527,6 +527,7 @@ export default function HomeView() {
                 world={world}
                 onOpenChange={(nextOpen) => { if (!nextOpen) setAuthorMode(null); }}
                 onDone={handleWorldMutated}
+                onOpenStudio={async (sid) => { await refreshStart(); navigateStudio(sid); }}
               />
             </Suspense>
           </ErrorBoundary>

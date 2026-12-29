@@ -12,10 +12,10 @@ type GuideSource = { id: string; title: string; path: string; kind: "md" | "dir"
 const GUIDE_SOURCES = JSON.parse(readFileSync(join(import.meta.dirname, "studio-guides.json"), "utf8")) as readonly GuideSource[];
 export const STUDIO_GUIDE_PATHS: readonly string[] = GUIDE_SOURCES.map((g) => g.path);
 
-type Section = { heading: string; body: string };
+type GuideSection = { heading: string; body: string };
 
-function parseMarkdownSections(md: string): Section[] {
-  const sections: Section[] = [];
+export function parseMarkdownSections(md: string): GuideSection[] {
+  const sections: GuideSection[] = [];
   let heading = "Overview";
   let buf: string[] = [];
   for (const line of md.split("\n")) {
@@ -32,10 +32,22 @@ function parseMarkdownSections(md: string): Section[] {
   return sections;
 }
 
-function readDirBundle(relPath: string): Section[] {
+export function readMarkdownSections(secs: readonly GuideSection[], topic: string, section?: string): string {
+  if (!section?.trim()) {
+    const joined = secs.map((s) => s.body).join("\n\n");
+    if (joined.length <= 8000) return joined;
+    return `Sections in "${topic}" (pass section to read one):\n${secs.map((s) => `- ${s.heading}`).join("\n")}`;
+  }
+  const needle = section.trim().toLowerCase();
+  const hits = secs.filter((s) => s.heading.toLowerCase().includes(needle));
+  if (hits.length === 0) return `No section matching "${section}" in "${topic}". Available:\n${secs.map((s) => `- ${s.heading}`).join("\n")}`;
+  return hits.map((s) => (/^#/.test(s.body) ? s.body : `## ${s.heading}\n${s.body}`)).join("\n\n").slice(0, 10_000);
+}
+
+function readDirBundle(relPath: string): GuideSection[] {
   const dir = join(REPO_ROOT, relPath);
   if (!existsSync(dir)) return [];
-  const out: Section[] = [];
+  const out: GuideSection[] = [];
   const walk = (sub: string) => {
     const cur = sub ? join(dir, sub) : dir;
     for (const ent of readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -50,8 +62,8 @@ function readDirBundle(relPath: string): Section[] {
   return out;
 }
 
-const sectionCache = new Map<string, Section[]>();
-function loadGuideSections(id: string): Section[] {
+const sectionCache = new Map<string, GuideSection[]>();
+function loadGuideSections(id: string): GuideSection[] {
   const cached = sectionCache.get(id);
   if (cached) return cached;
   const src = GUIDE_SOURCES.find((g) => g.id === id);
@@ -77,15 +89,7 @@ export function listStudioGuides(): { id: string; title: string; sections: strin
 export function readStudioGuide(topic: string, section?: string): string {
   const secs = loadGuideSections(topic.trim());
   if (secs.length === 0) return `Unknown guide topic "${topic}". Available: ${GUIDE_SOURCES.map((g) => g.id).join(", ")}`;
-  if (!section?.trim()) {
-    const joined = secs.map((s) => s.body).join("\n\n");
-    if (joined.length <= 8000) return joined;
-    return `Sections in "${topic}" (pass section to read one):\n${secs.map((s) => `- ${s.heading}`).join("\n")}`;
-  }
-  const needle = section.trim().toLowerCase();
-  const hits = secs.filter((s) => s.heading.toLowerCase().includes(needle));
-  if (hits.length === 0) return `No section matching "${section}" in "${topic}". Available:\n${secs.map((s) => `- ${s.heading}`).join("\n")}`;
-  return hits.map((s) => `## ${s.heading}\n${s.body}`).join("\n\n").slice(0, 10_000);
+  return readMarkdownSections(secs, topic, section);
 }
 
 /** Returns exact Zod JSON Schema for any official plugin settings or pack manifest (world/theme/plugin). */

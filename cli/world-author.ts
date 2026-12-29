@@ -7,7 +7,7 @@ import type { SchemaNode, WorldEditorState } from "../web/messages.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
-import { DATA_FILE, WORLD_SLUG, worldAuthor, worldPackSchema, type WorldPackData } from "../plugins/world-author/index.ts";
+import { DATA_FILE, WORLD_SLUG, worldAuthor, worldPackSchema, type BookSource, type WorldPackData } from "../plugins/world-author/index.ts";
 import { checkPack } from "./check.ts";
 import { loadGameplayPacks, pluginSetConflict } from "./gameplay.ts";
 import { statNoFollow } from "./host-io.ts";
@@ -243,8 +243,10 @@ async function runAuthorCall(opts: AuthorBaseOpts & { mode: "create" | "update";
   } finally { cleanupPending(); }
 }
 
-export async function authorCreateWorld(opts: AuthorBaseOpts & { prompt: string; language?: string; gameplay?: string; slug?: string }) {
-  const language = canonicalLanguage(opts.language ?? "en"), root = assertRealPacksDir(opts.packsDir, true);
+export async function authorCreateWorld(opts: AuthorBaseOpts & { prompt?: string; book?: BookSource; language?: string; gameplay?: string; slug?: string }) {
+  const prompt = opts.prompt?.trim() ?? "";
+  if (!prompt && !opts.book) throw fail("invalid_input", "Provide a world prompt or a source book");
+  const language = canonicalLanguage(opts.language ?? opts.book?.language ?? "en"), root = assertRealPacksDir(opts.packsDir, true);
   if (opts.slug) {
     ensureSlug(opts.slug);
     if (readdirSync(root).some((n) => n.toLowerCase() === opts.slug!.toLowerCase())) throw fail("conflict", `World pack "${opts.slug}" already exists`);
@@ -252,7 +254,10 @@ export async function authorCreateWorld(opts: AuthorBaseOpts & { prompt: string;
   const gp = loadGameplayPacks(findPacks({ packs: root })).find((p) => p.id === (opts.gameplay ?? "story"));
   if (!gp) throw fail("not_found", `Unknown gameplay pack "${opts.gameplay}"`);
   const schemas = await pluginSchemasFor(root, gp.plugins, opts.gamesFile);
-  return runAuthorCall({ ...opts, packsDir: root, mode: "create", explicitSlug: opts.slug, language, method: "create", input: { prompt: opts.prompt, language, main: gp.main, plugins: gp.plugins, ...(opts.slug ? { slug: opts.slug } : {}), schemas } });
+  return runAuthorCall({
+    ...opts, packsDir: root, mode: "create", explicitSlug: opts.slug, language, method: "create",
+    input: { prompt, ...(opts.book ? { book: opts.book } : {}), language, main: gp.main, plugins: gp.plugins, ...(opts.slug ? { slug: opts.slug } : {}), schemas },
+  });
 }
 
 export async function authorReviseWorld(opts: AuthorBaseOpts & { slug: string; request: string; language?: string }) {

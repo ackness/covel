@@ -16,8 +16,10 @@ import { describeModels, discoverModels, discoverModelsSchema, generateImageAsse
 import { describe, describePlugins, hasPlayerMeta, localizeThemeSettings, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingValue } from "../cli/packs.ts";
 import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { createProxyScrubber, describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
+import { MAX_BOOK_BYTES, parseBook } from "../cli/book-import.ts";
 import { createStudioManager, createStudioReqSchema, type StudioManager } from "../cli/studio.ts";
 import { isEditablePluginPack, isEditableThemePack } from "../cli/studio-packs.ts";
+import { bookSourceSchema } from "../plugins/world-author/index.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import {
@@ -34,6 +36,8 @@ import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
 const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
+// CLI templates need input from local files and are never rendered by the browser.
+const webTextKeys = Object.keys(texts.en!).filter((key) => !key.startsWith("cli."));
 const defaultUiDir = join(import.meta.dirname, "../web-ui/dist");
 const iconFile = join(import.meta.dirname, "icon.png");
 const UI_ASSET = /^\/ui\/[\w-]+(?:\.[\w-]+)*\.(?:js|css|woff2?|png|svg)$/;
@@ -78,7 +82,14 @@ const newGame = z.object({
   settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
   gameplay: z.string().trim().min(1).optional(), main: z.string().trim().min(1).optional(), plugins: z.array(z.string().trim().min(1)).min(1).max(64).optional(),
 });
-const authorCreateReq = z.strictObject({ prompt: z.string().trim().min(1).max(8000), language: z.string().trim().min(1).default("en"), gameplay: z.string().trim().min(1).optional(), slug: z.string().trim().min(1).optional() });
+const AUTHOR_BODY_BYTES = 512_000;
+const authorCreateReq = z.strictObject({
+  prompt: z.string().trim().max(8000).default(""),
+  book: bookSourceSchema.optional(),
+  language: z.string().trim().min(1).optional(),
+  gameplay: z.string().trim().min(1).optional(),
+  slug: z.string().trim().min(1).optional(),
+}).refine((v) => v.prompt.length > 0 || v.book !== undefined, "Provide a world prompt or a source book");
 const authorReviseReq = z.strictObject({ slug: z.string().trim().min(1), request: z.string().trim().min(1).max(8000), language: z.string().trim().min(1).default("en") });
 const authorTranslateReq = z.strictObject({ slug: z.string().trim().min(1), targetLanguage: z.string().trim().min(1), sourceLanguage: z.string().trim().min(1).optional() });
 const packInstallSchema = z.discriminatedUnion("kind", [
@@ -432,7 +443,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       : [];
     const defaultSources = [...DEFAULT_TRUSTED_SOURCES];
     return {
-      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}", slot: "{slot}" })!])),
+      texts: Object.fromEntries(webTextKeys.map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}", slot: "{slot}" })!])),
       languages: Object.keys(texts), themes: describeThemes(language), plugins: describePlugins(packs, language),
       gameplayPacks: describeGameplayPacks(packs, texts, language),
       permissions: visitors ? [] : describePermissions(language), canEditPermissions,
@@ -687,9 +698,9 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       if (request.method === "POST" && area === "worlds" && id === "editor" && action && (rest[0] === "check" || rest[0] === "save")) {
         requireFeature(canAuthorWorlds, "World editor is not enabled here");
         const slug = decode(action);
-        if (rest[0] === "check") return sendJson(response, await checkWorldEditorData(packsDir!, slug, await body(request, editorSubmitSchema), gamesPath));
+        if (rest[0] === "check") return sendJson(response, await checkWorldEditorData(packsDir!, slug, await body(request, editorSubmitSchema, AUTHOR_BODY_BYTES, "pack_too_large"), gamesPath));
         const { wrap, tail } = captureReload();
-        const saved = await saveWorldEditorData(packsDir!, slug, await body(request, editorSaveSchema), { gamesFile: gamesPath, commitWrap: wrap });
+        const saved = await saveWorldEditorData(packsDir!, slug, await body(request, editorSaveSchema, AUTHOR_BODY_BYTES, "pack_too_large"), { gamesFile: gamesPath, commitWrap: wrap });
         return sendJson(response, { ok: true, id: saved.id, files: saved.files, version: saved.version, ...tail(), worlds: describeWorlds(language) });
       }
       if (request.method === "POST" && area === "worlds" && id && id !== "editor" && id !== "author" && action === "remove" && rest.length === 0) {
@@ -745,11 +756,21 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           }));
         }
       }
+      if (request.method === "POST" && area === "worlds" && id === "author" && action === "parse-book" && rest.length === 0) {
+        requireFeature(canAuthorWorlds, "World authoring is not enabled here");
+        if (!["application/octet-stream", "application/epub+zip"].includes(mediaType(request))) throw fail("invalid_input", "Send a book file");
+        const name = url.searchParams.get("name")?.trim();
+        if (!name) throw fail("invalid_input", "Missing book filename");
+        const rawChapters = url.searchParams.get("chapters");
+        const maxChapters = rawChapters === null || rawChapters === "" ? undefined : /^\d+$/.test(rawChapters) ? Number(rawChapters) : Number.NaN;
+        const bookBytes = await rawBody(request, MAX_BOOK_BYTES, "pack_too_large");
+        return sendJson(response, { ok: true, book: parseBook(bookBytes, name, { maxChapters }) });
+      }
       if (request.method === "POST" && area === "worlds" && id === "author" && action && ["create", "revise", "translate"].includes(action)) {
         requireFeature(canAuthorWorlds, "World authoring is not enabled here");
         const { wrap, tail } = captureReload();
         const base = { packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap: wrap };
-        const out = action === "create" ? await authorCreateWorld({ ...base, ...(await body(request, authorCreateReq)) })
+        const out = action === "create" ? await authorCreateWorld({ ...base, ...(await body(request, authorCreateReq, AUTHOR_BODY_BYTES, "pack_too_large")) })
           : action === "revise" ? await authorReviseWorld({ ...base, ...(await body(request, authorReviseReq)) })
             : await authorTranslateWorld({ ...base, ...(await body(request, authorTranslateReq)) });
         return sendJson(response, { ok: true, id: out.id, title: out.title, files: out.files, ...tail(), worlds: describeWorlds(language) });
@@ -907,8 +928,8 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       if (request.method === "POST" && area === "studio") {
         const mgr = await getStudio();
         if (id === undefined) {
-          const input = await body(request, createStudioReqSchema);
-          return sendJson(response, await mgr.createSession({ ...input, language: input.language ?? language }), 201);
+          const input = await body(request, createStudioReqSchema, AUTHOR_BODY_BYTES, "pack_too_large");
+          return sendJson(response, await mgr.createSession({ ...input, language: input.language ?? input.book?.language ?? language }), 201);
         }
         const sid = decode(id);
         if (action === "events") {

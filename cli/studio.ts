@@ -9,14 +9,15 @@ import { models } from "../plugins/models/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { studioPlugin, type StudioFileEntry, type StudioMeta, type StudioPreviewResult } from "../plugins/studio/index.ts";
-import { DATA_FILE, MAX_DATA_FILE_BYTES, MAX_DATA_FILES, slugifyWorld, worldManifestSchema, worldPackSchema, type WorldPackData } from "../plugins/world-author/index.ts";
+import { bookSourceSchema, DATA_FILE, MAX_DATA_FILE_BYTES, MAX_DATA_FILES, slugifyWorld, worldManifestSchema, worldPackSchema, type BookSource, type WorldPackData } from "../plugins/world-author/index.ts";
+import { formatBookReference } from "./book-import.ts";
 import { checkPack } from "./check.ts";
 import { loadGameplayPacks } from "./gameplay.ts";
 import { readLiveModelSource } from "./models.ts";
 import { findPacks, localizeThemeSettings, parseJson, themesFolder, worldsFolder, type ThemeSettingValue } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 import { loadWorld } from "./program.ts";
-import { inspectStudioSchema, listStudioGuides, readStudioGuide } from "./studio-guides.ts";
+import { inspectStudioSchema, listStudioGuides, parseMarkdownSections, readMarkdownSections, readStudioGuide } from "./studio-guides.ts";
 import { buildDraftFilesBlock, buildWorldInspectorPanels, type StudioPanelItem } from "./studio-preview.ts";
 import {
   copyPluginSnapshot, copyThemeSnapshot, ensurePluginPackSlug, ensureThemeSlug, isAllowedPluginDraftPath,
@@ -41,6 +42,8 @@ export const createStudioReqSchema = z.strictObject({
   slug: z.string().trim().min(1).optional(),
   gameplay: z.string().trim().min(1).optional(),
   language: z.string().trim().min(1).optional(),
+  book: bookSourceSchema.optional(),
+  prompt: z.string().trim().max(8000).optional(),
 });
 
 export type CreateStudioInput = z.input<typeof createStudioReqSchema>;
@@ -90,15 +93,21 @@ function copyWorldSnapshot(sourceDir: string, destDir: string, rewrite?: { from:
 
 function writeBlankWorldSnapshot(
   destDir: string, slug: string, lang: string, gameplayId: string, studioTexts: Texts,
-  plugins: readonly Plugin[],
+  plugins: readonly Plugin[], seed?: { book?: BookSource; prompt?: string },
 ): void {
   mkdirSync(destDir, { recursive: true, mode: 0o700 });
   const gpList = loadGameplayPacks(findPacks());
   const gp = gpList.find((g) => g.id === gameplayId) ?? gpList.find((g) => g.id === "chronicle") ?? gpList[0]!;
   const worldFile = `world.${lang}.md`;
-  const title = slug.split(/[-_]+/).map((w) => (w ? w[0]!.toUpperCase() + w.slice(1) : "")).join(" ") || "New World";
-  const summary = translate(studioTexts, lang, "blank_summary") ?? "A new world drafted in Pack Studio.";
-  const body = translate(studioTexts, lang, "blank_world_md", { title }) ?? `# ${title}\n\nA new world waiting to be shaped.\n`;
+  const book = seed?.book;
+  const guidance = seed?.prompt?.trim();
+  const title = book?.title ?? (slug.split(/[-_]+/).map((w) => (w ? w[0]!.toUpperCase() + w.slice(1) : "")).join(" ") || "New World");
+  const summary = book?.summary ?? (translate(studioTexts, lang, "blank_summary") ?? "A new world drafted in Pack Studio.");
+  // Keep raw book chapter excerpts in the read-only Studio guide (outside base/), never pre-copying them into exported world files.
+  const baseBody = book
+    ? [`# ${book.title}`, ...(book.author ? [book.author] : []), book.summary].join("\n\n")
+    : (translate(studioTexts, lang, "blank_world_md", { title }) ?? `# ${title}\n\nA new world waiting to be shaped.\n`);
+  const body = guidance ? `${baseBody.trimEnd()}\n\n${guidance}` : baseBody;
   const settings: Record<string, Record<string, Json>> = { [gp.main]: { world: { file: { [lang]: worldFile } } } };
   for (const id of gp.plugins) {
     if (id === gp.main) continue;
@@ -227,6 +236,11 @@ export async function createStudioManager(options: StudioManagerOptions) {
 
   const baseDirOf = (sessionId: string) => join(studioRoot, sessionId, "base");
   const metaPathOf = (sessionId: string) => join(studioRoot, sessionId, "meta.json");
+  const bookPathOf = (sessionId: string) => (SESSION_ID_RE.test(sessionId) ? join(studioRoot, sessionId, "book.md") : "");
+  const readBookSections = (sessionId: string) => {
+    const path = bookPathOf(sessionId);
+    return path && existsSync(path) ? parseMarkdownSections(readFileSync(path, "utf8")) : undefined;
+  };
   const pendingMeta = new Map<string, HostSessionMeta>();
   const readHostMeta = (sessionId: string): HostSessionMeta =>
     pendingMeta.get(sessionId) ?? (parseJson(readFileSync(metaPathOf(sessionId), "utf8"), "meta.json") as HostSessionMeta);
@@ -378,8 +392,26 @@ export async function createStudioManager(options: StudioManagerOptions) {
   };
 
   const hostPlugin = studioPlugin({
-    guideCatalog: () => guideCatalogText,
-    readGuide: (topic, section) => readStudioGuide(topic, section),
+    guideCatalog(meta) {
+      const secs = readBookSections(meta.sessionId);
+      if (!secs?.length) return guideCatalogText;
+      return `${guideCatalogText}\n- book: Attached source book reference (read-only, never exported to the pack; call read_guide with topic "book" for TOC or a chapter number such as "1")`;
+    },
+    readGuide(meta, topic, section) {
+      if (topic.trim() === "book") {
+        const secs = readBookSections(meta.sessionId);
+        if (secs?.length) {
+          const numMatch = section ? /^(\d+)\.?$/.exec(section.trim()) : null;
+          if (numMatch) {
+            const idx = Number(numMatch[1]);
+            const target = idx >= 1 && idx < secs.length ? secs[idx] : undefined;
+            return target ? target.body.slice(0, 10_000) : `No chapter ${numMatch[1]} in "book". Available: 1-${secs.length - 1}`;
+          }
+          return readMarkdownSections(secs, "book", section);
+        }
+      }
+      return readStudioGuide(topic, section);
+    },
     inspectSchema: (id) => inspectStudioSchema(options.packsDir, id),
     listFiles(meta, patches) {
       const { text, binaries } = overlayTextFiles(baseDirOf(meta.sessionId), meta.kind, patches);
@@ -462,7 +494,10 @@ export async function createStudioManager(options: StudioManagerOptions) {
 
   async function createSession(rawInput: CreateStudioInput): Promise<{ id: string; slug: string; kind: StudioKind; title: string }> {
     const input = createStudioReqSchema.parse(rawInput);
-    const lang = canonicalLanguage(input.language ?? "en");
+    if ((input.book || input.prompt) && (input.kind !== "world" || input.mode !== "blank")) {
+      throw fail("invalid_input", "Book or prompt seed is only supported for new world drafts");
+    }
+    const lang = canonicalLanguage(input.language ?? input.book?.language ?? "en");
     const root = assertRealPacksDir(options.packsDir, true);
     const packs = findPacks({ packs: root });
     const existingList = await kernel.list();
@@ -525,44 +560,54 @@ export async function createStudioManager(options: StudioManagerOptions) {
         sourceFolder = src.folder; sourceSlug = src.id;
         targetSlug = resolveNewSlug(ensure, slugify, isWorld ? `${src.id}-custom` : slugifyTheme(`${src.id}-custom`), reserved, label);
       } else {
-        targetSlug = resolveNewSlug(ensure, slugify, isWorld ? "new-world" : "custom-theme", reserved, label);
+        targetSlug = resolveNewSlug(ensure, slugify, isWorld ? (input.book ? slugifyWorld(input.book.title, "book") : "new-world") : "custom-theme", reserved, label);
       }
     }
 
     const sessionId = shortId(`studio-${targetSlug}`, (id) => existingIds.has(id) || existsSync(join(studioRoot, id)));
+    const sessionDir = join(studioRoot, sessionId);
     const baseDir = baseDirOf(sessionId);
     const cloneTexts = input.mode === "clone" ? studioTexts["official.studio"] : undefined;
-    if (input.kind === "world") {
-      if (sourceFolder) {
-        copyWorldSnapshot(sourceFolder, baseDir, input.mode === "clone" && sourceSlug ? { from: sourceSlug, to: targetSlug } : undefined);
-        remixManifestTitle(join(baseDir, "world.json"), cloneTexts);
+    try {
+      if (input.kind === "world") {
+        if (sourceFolder) {
+          copyWorldSnapshot(sourceFolder, baseDir, input.mode === "clone" && sourceSlug ? { from: sourceSlug, to: targetSlug } : undefined);
+          remixManifestTitle(join(baseDir, "world.json"), cloneTexts);
+        } else {
+          writeBlankWorldSnapshot(baseDir, targetSlug, lang, input.gameplay ?? "chronicle", studioTexts["official.studio"] ?? {}, builtinLoaded.plugins, { book: input.book, prompt: input.prompt });
+          if (input.book) writeFileSync(bookPathOf(sessionId), formatBookReference(input.book, input.prompt), { mode: 0o600 });
+        }
+      } else if (input.kind === "theme") {
+        if (sourceFolder) copyThemeSnapshot(sourceFolder, baseDir, cloneTexts);
+        else writeBlankThemeSnapshot(baseDir, targetSlug, lang, studioTexts["official.studio"] ?? {});
       } else {
-        writeBlankWorldSnapshot(baseDir, targetSlug, lang, input.gameplay ?? "chronicle", studioTexts["official.studio"] ?? {}, builtinLoaded.plugins);
+        if (sourceFolder) copyPluginSnapshot(sourceFolder, baseDir);
+        else writeBlankPluginSnapshot(baseDir, targetSlug, lang);
       }
-    } else if (input.kind === "theme") {
-      if (sourceFolder) copyThemeSnapshot(sourceFolder, baseDir, cloneTexts);
-      else writeBlankThemeSnapshot(baseDir, targetSlug, lang, studioTexts["official.studio"] ?? {});
-    } else {
-      if (sourceFolder) copyPluginSnapshot(sourceFolder, baseDir);
-      else writeBlankPluginSnapshot(baseDir, targetSlug, lang);
-    }
 
-    writeHostMeta(sessionId, { targetMode, targetSlug, ...(expectedVersion ? { expectedVersion } : {}), kind: input.kind });
-    const title = readTitleFromManifest(baseDir, input.kind, lang, targetSlug);
-    const game = await kernel.create({
-      id: sessionId,
-      main: "official.studio",
-      plugins: ["official.studio", ...studioSupportPlugins.map((p) => p.id)],
-      language: lang,
-      origin: { studio: true, kind: input.kind, slug: targetSlug, ...(sourceSlug ? { sourceSlug } : {}) },
-      settings: {
-        "official.studio": { kind: input.kind, slug: targetSlug, language: lang, sessionId, ...(sourceSlug ? { sourceSlug } : {}) },
-        ...(studioSupportPlugins.some((p) => p.id === "official.watch") ? { "official.watch": { autoReview: false } } : {}),
-      },
-    });
-    await kernel.rename(sessionId, title);
-    openSessions.set(sessionId, game);
-    return { id: sessionId, slug: targetSlug, kind: input.kind, title };
+      writeHostMeta(sessionId, { targetMode, targetSlug, ...(expectedVersion ? { expectedVersion } : {}), kind: input.kind });
+      const title = readTitleFromManifest(baseDir, input.kind, lang, targetSlug);
+      const game = await kernel.create({
+        id: sessionId,
+        main: "official.studio",
+        plugins: ["official.studio", ...studioSupportPlugins.map((p) => p.id)],
+        language: lang,
+        origin: { studio: true, kind: input.kind, slug: targetSlug, ...(sourceSlug ? { sourceSlug } : {}) },
+        settings: {
+          "official.studio": { kind: input.kind, slug: targetSlug, language: lang, sessionId, ...(sourceSlug ? { sourceSlug } : {}) },
+          ...(studioSupportPlugins.some((p) => p.id === "official.watch") ? { "official.watch": { autoReview: false } } : {}),
+        },
+      });
+      await kernel.rename(sessionId, title);
+      openSessions.set(sessionId, game);
+      return { id: sessionId, slug: targetSlug, kind: input.kind, title };
+    } catch (error) {
+      openSessions.delete(sessionId);
+      pendingMeta.delete(sessionId);
+      try { await kernel.remove(sessionId); } catch {}
+      try { rmSync(sessionDir, { recursive: true, force: true }); } catch {}
+      throw error;
+    }
   }
 
   async function listSessions(): Promise<StudioSummary[]> {

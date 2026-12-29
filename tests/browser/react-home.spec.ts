@@ -439,6 +439,22 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   await confirmDiscard.getByRole("button", { name: "Discard changes" }).click();
   await authorDlg.waitFor({ state: "detached" });
 
+  // WorldAuthor book attachment: parses local Markdown, auto-switches detected language, allows promptless Create, and supports opening in Studio.
+  await page.getByRole("button", { name: "Create world" }).click();
+  await authorDlg.waitFor({ state: "visible" });
+  await authorDlg.locator('input[type="file"]').setInputFiles({
+    name: "lantern-book.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("---\ntitle: Lantern Book\nauthor: Lin\nlang: zh\n---\n# \u7b2c\u4e00\u7ae0 \u96fe\u6e2f\n\u949f\u58f0\u5728\u6d77\u96fe\u4e2d\u54cd\u8d77\u3002\n## \u7b2c\u4e8c\u7ae0 \u706f\u5854\n\u5b88\u5854\u4eba\u70b9\u4eae\u63d0\u706f\u3002"),
+  });
+  await authorDlg.getByText("Lantern Book").waitFor({ state: "visible" });
+  assert.match((await authorDlg.locator("#author-language").textContent()) ?? "", /\(zh\)/);
+  await authorDlg.getByRole("button", { name: "Design in Studio" }).waitFor({ state: "visible" });
+  await authorDlg.locator("#author-slug").fill("lantern-book-world");
+  await authorDlg.getByRole("button", { name: "Apply" }).click();
+  await authorDlg.waitFor({ state: "detached" });
+  await page.locator('[data-slot="home-hero"] h1', { hasText: "Lantern Book" }).waitFor({ state: "visible" });
+
   await app.assertClean();
 });
 
