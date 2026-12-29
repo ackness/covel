@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { copyFile, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createServer, type AddressInfo } from "node:net";
+import type { AddressInfo } from "node:net";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TestContext } from "node:test";
@@ -15,10 +15,13 @@ import type { BrowserSaveRecord } from "../../web/shared/browser-saves.ts";
 import { createPublicVisitors, webDemo } from "../../web/visitors.ts";
 import { mistHarbourFolder } from "../fixtures.ts";
 
-/** Adaptive intra-file concurrency for browser specs (3 on multi-core dev boxes, 2 on 4-core CI runners). */
-export const BROWSER_CONCURRENCY = Math.max(
-  2,
-  Math.min(Number(process.env.COVEL_BROWSER_CONCURRENCY) || 3, Math.ceil(availableParallelism() / 2)),
+// Node already runs spec files in parallel, each with its own Chromium process.
+const cores = availableParallelism();
+const requested = Number(process.env.COVEL_BROWSER_CONCURRENCY);
+const defaultLimit = process.env.CI === "true" ? 2 : cores >= 16 ? 4 : 3;
+export const BROWSER_CONCURRENCY = Math.min(
+  Math.ceil(cores / 2),
+  Number.isSafeInteger(requested) && requested > 0 ? requested : defaultLimit,
 );
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
@@ -77,15 +80,6 @@ export type PageSession = {
 export type AppSession = PageSession & {
   server: DemoServer;
 };
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  probe.listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const { port } = probe.address() as AddressInfo;
-  await new Promise<void>((done, fail) => probe.close((error) => (error ? fail(error) : done())));
-  return port;
-}
 
 async function stopChild(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
@@ -218,68 +212,52 @@ export async function startServer(t?: TestContext, options: ServerOptions = {}):
   if (!options.env || !("COVEL_PASSWORD" in options.env)) delete env.COVEL_PASSWORD;
 
   let child: ChildProcess | undefined;
-  let port = 0;
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    let proc: ChildProcess | undefined;
+  let port: number;
+  try {
+    const spawned = spawn(
+      process.execPath,
+      [
+        resolve(REPO_ROOT, "web/serve.ts"),
+        "--port", "0",
+        "--games", gamesPath,
+        "--models", modelsPath,
+        "--packs", packsDir,
+        ...(options.args ?? []),
+      ],
+      { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    child = spawned;
+    let stdout = "";
     let stderr = "";
-    try {
-      port = await freePort();
-      const expectedUrl = `http://localhost:${port}`;
-      const spawned = spawn(
-        process.execPath,
-        [
-          resolve(REPO_ROOT, "web/serve.ts"),
-          "--port",
-          String(port),
-          "--games",
-          gamesPath,
-          "--models",
-          modelsPath,
-          "--packs",
-          packsDir,
-          ...(options.args ?? []),
-        ],
-        { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
-      );
-      proc = spawned;
-      let stdout = "";
-      await new Promise<void>((done, fail) => {
-        const timer = setTimeout(() => fail(new Error(`Server did not start on ${expectedUrl}\n${stderr}`)), 15_000);
-        timer.unref();
-        spawned.stdout.setEncoding("utf8");
-        spawned.stderr.setEncoding("utf8");
-        spawned.stdout.on("data", (chunk: string) => {
-          stdout += chunk;
-          if (stdout.split(/\r?\n/).includes(expectedUrl)) {
-            clearTimeout(timer);
-            done();
-          }
-        });
-        spawned.stderr.on("data", (chunk: string) => {
-          stderr += chunk;
-        });
-        spawned.once("error", (error) => {
+    port = await new Promise<number>((done, fail) => {
+      const timer = setTimeout(() => fail(new Error(`Server did not print URL\n${stderr}`)), 15_000);
+      timer.unref();
+      spawned.stdout.setEncoding("utf8");
+      spawned.stderr.setEncoding("utf8");
+      spawned.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+        const match = stdout.match(/^http:\/\/localhost:([1-9]\d*)\r?\n/m);
+        if (match) {
           clearTimeout(timer);
-          fail(error);
-        });
-        spawned.once("exit", (code, signal) => {
-          clearTimeout(timer);
-          fail(new Error(`Server exited early (code=${code}, signal=${signal}): ${stderr}`));
-        });
+          done(Number(match[1]));
+        }
       });
-      child = spawned;
-      break;
-    } catch (error) {
-      if (proc) await stopChild(proc);
-      lastError = error;
-      if (!stderr.includes("EADDRINUSE")) break;
-    }
-  }
-
-  if (!child) {
+      spawned.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      spawned.once("error", (error) => {
+        clearTimeout(timer);
+        fail(error);
+      });
+      spawned.once("exit", (code, signal) => {
+        clearTimeout(timer);
+        fail(new Error(`Server exited early (code=${code}, signal=${signal}): ${stderr}`));
+      });
+    });
+  } catch (error) {
+    if (child) await stopChild(child);
     await rm(dir, { recursive: true, force: true });
-    throw lastError;
+    throw error;
   }
 
   const running = child;

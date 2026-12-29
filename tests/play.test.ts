@@ -50,6 +50,14 @@ const texts = (game: Game, language = "en") =>
   game.steps().flatMap((s) => s.shows.map((shown) => game.render(shown, language))).map((b) => (b.type === "text" ? b.text : b.type));
 const runPlay = (args: string[], input = "") => runNodeStdin(["cli/play.ts", "--demo", ...args], input);
 
+async function cliPacks(t: TestContext) {
+  const root = await tempDir(t);
+  const packs = join(root, "packs");
+  const games = join(root, "games.db");
+  const run = (args: string[], input = "") => runPlay(["--games", games, "--packs", packs, "--language", "en", ...args], input);
+  return { root, packs, run };
+}
+
 describe("play", { concurrency: true }, () => {
 test("story-fight-story preserves cache prefix, survives restart/goto/flee, and handles bookkeeper off or down", async (t) => {
   const { create, open, requests } = await setup(t);
@@ -169,19 +177,12 @@ test("CLI --save/--restore strips ANSI, never overwrites, rejects invalid/missin
   assert.equal((await kernel.list()).length, 2);
 });
 
-test("CLI /set, refinements, tightened /undo, scene/sound ignore, card.media, and /form validation & bad select defaults", async (t) => {
-  const root = await tempDir(t);
-  const packs = join(root, "packs");
-  const games = join(root, "games.db");
+test("CLI /set refinements and /undo, scene/sound hiding, card.media, and /form validation", async (t) => {
+  const { root, packs, run } = await cliPacks(t);
   const saveFile = join(root, "combo.json");
-  const tightSave = join(root, "tight.json");
-
-  // World 1: combines /set (enum, locked, Zod refine, min length), scene/sound hiding, card.media printing, and /form quoted keys/validation.
   const comboDir = join(packs, "combo");
   const formDir = join(packs, "formtest");
-  const badDefDir = join(packs, "baddefault");
-  const tightDir = join(packs, "tight");
-  for (const d of [comboDir, formDir, badDefDir, tightDir]) await mkdir(d, { recursive: true });
+  await Promise.all([comboDir, formDir].map((dir) => mkdir(dir, { recursive: true })));
 
   await writeFile(join(comboDir, "plugin.json"), JSON.stringify({ id: "ann.combo", title: { en: "Combo" }, summary: { en: "CLI pack" } }));
   await writeFile(join(comboDir, "world.json"), JSON.stringify({
@@ -244,57 +245,10 @@ test("CLI /set, refinements, tightened /undo, scene/sound ignore, card.media, an
       });
   `);
 
-  await writeFile(join(badDefDir, "plugin.json"), JSON.stringify({ id: "ann.baddef", title: { en: "BadDef" }, summary: { en: "Bad default" } }));
-  await writeFile(join(badDefDir, "world.json"), JSON.stringify({
-    title: { en: "BadDef World" }, main: "official.narrator", plugins: ["official.narrator", "ann.baddef"],
-    settings: { "official.narrator": { world: "A testing room." } },
+  await writeFile(join(root, "trusted.json"), JSON.stringify({
+    "ann.combo": consent(snapshot(comboDir).digest, []),
+    "ann.formtest": consent(snapshot(formDir).digest, []),
   }));
-  await writeFile(join(badDefDir, "index.ts"), `
-    import { defineContract, definePlugin, view } from "#kernel";
-    import { z } from "zod";
-    const c = defineContract("baddef@1", {
-      methods: { apply: { input: z.object({ q: z.string(), note: z.string() }), output: z.null(), effect: "write", callers: ["player"] } },
-    });
-    export default definePlugin({ id: "ann.baddef" })
-      .provide(c, { apply: async (input, ctx) => { await ctx.show({ type: "text", text: "SUBMITTED:" + JSON.stringify(input) }); return null; } })
-      .provide(view, {
-        show: async () => [{
-          place: "focus",
-          block: {
-            type: "form", title: "Pick", submit: "Go", call: "baddef@1/apply",
-            fields: [
-              { kind: "select", name: "q", label: "Choice", value: "absent", options: [{ value: "first", label: "First" }] },
-              { kind: "text", name: "note", label: "Note", value: "" },
-            ],
-          },
-        }],
-      });
-  `);
-
-  await writeFile(join(tightDir, "plugin.json"), JSON.stringify({ id: "ann.tight", title: { en: "Tight" }, summary: { en: "Tightened" } }));
-  await writeFile(join(tightDir, "world.json"), JSON.stringify({
-    title: { en: "Tight World" }, main: "official.narrator", plugins: ["official.narrator", "ann.tight"],
-    settings: { "official.narrator": { world: "A quiet hall." } },
-  }));
-  const writeTight = async (cap: number) => {
-    await writeFile(join(tightDir, "index.ts"), `
-      import { definePlugin, view } from "#kernel";
-      import { z } from "zod";
-      export default definePlugin({
-        id: "ann.tight",
-        settings: z.strictObject({ level: z.int().min(1).max(5).default(2).meta({ player: true }) }).refine((v) => v.level <= ${cap}, "level exceeds ${cap}"),
-      }).provide(view, { show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: "cap=" + ctx.settings.level } }] });
-    `);
-    await writeFile(join(root, "trusted.json"), JSON.stringify({
-      "ann.combo": consent(snapshot(comboDir).digest, []),
-      "ann.formtest": consent(snapshot(formDir).digest, []),
-      "ann.baddef": consent(snapshot(badDefDir).digest, []),
-      "ann.tight": consent(snapshot(tightDir).digest, []),
-    }));
-  };
-  const run = (args: string[], input = "") => runPlay(["--games", games, "--packs", packs, "--language", "en", ...args], input);
-
-  await writeTight(5);
   const played = await run(
     ["--world", "combo", "--game", "g"],
     [
@@ -336,14 +290,71 @@ test("CLI /set, refinements, tightened /undo, scene/sound ignore, card.media, an
   assert.equal(restored.status, 0, restored.stderr);
   assert.match(restored.stdout, /state=tense\/2\/ok/);
   assert.doesNotMatch(restored.stdout, /chime\.ogg|bgm\.ogg/);
+});
 
-  // Codex R2 #17: invalid select default blocks bare Enter, /form 1, and partial overrides until fixed.
+test("CLI blocks an invalid select default until explicitly corrected", async (t) => {
+  const { root, packs, run } = await cliPacks(t);
+  const badDefDir = join(packs, "baddefault");
+  await mkdir(badDefDir, { recursive: true });
+  await writeFile(join(badDefDir, "plugin.json"), JSON.stringify({ id: "ann.baddef", title: { en: "BadDef" }, summary: { en: "Bad default" } }));
+  await writeFile(join(badDefDir, "world.json"), JSON.stringify({
+    title: { en: "BadDef World" }, main: "official.narrator", plugins: ["official.narrator", "ann.baddef"],
+    settings: { "official.narrator": { world: "A testing room." } },
+  }));
+  await writeFile(join(badDefDir, "index.ts"), `
+    import { defineContract, definePlugin, view } from "#kernel";
+    import { z } from "zod";
+    const c = defineContract("baddef@1", {
+      methods: { apply: { input: z.object({ q: z.string(), note: z.string() }), output: z.null(), effect: "write", callers: ["player"] } },
+    });
+    export default definePlugin({ id: "ann.baddef" })
+      .provide(c, { apply: async (input, ctx) => { await ctx.show({ type: "text", text: "SUBMITTED:" + JSON.stringify(input) }); return null; } })
+      .provide(view, {
+        show: async () => [{
+          place: "focus",
+          block: {
+            type: "form", title: "Pick", submit: "Go", call: "baddef@1/apply",
+            fields: [
+              { kind: "select", name: "q", label: "Choice", value: "absent", options: [{ value: "first", label: "First" }] },
+              { kind: "text", name: "note", label: "Note", value: "" },
+            ],
+          },
+        }],
+      });
+  `);
+
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.baddef": consent(snapshot(badDefDir).digest, []) }));
   const defRes = await run(["--world", "baddefault", "--game", "bd"], "\n/form 1\n/form 1 note=hello\nnote=hello\n/form 1 q=first note=ok\n/quit\n");
   assert.equal(defRes.status, 0, defRes.stderr);
   assert.equal((defRes.stdout.match(/SUBMITTED:/g) ?? []).length, 1);
   assert.match(defRes.stdout, /SUBMITTED:\{"q":"first","note":"ok"\}/);
+});
 
-  // Tightened plugin version rejects /undo onto historical level=4 cleanly and keeps game playable.
+test("CLI /undo rejects a historical level above a tightened plugin limit and keeps the game playable", async (t) => {
+  const { root, packs, run } = await cliPacks(t);
+  const tightSave = join(root, "tight.json");
+  const tightDir = join(packs, "tight");
+  await mkdir(tightDir, { recursive: true });
+  await writeFile(join(tightDir, "plugin.json"), JSON.stringify({ id: "ann.tight", title: { en: "Tight" }, summary: { en: "Tightened" } }));
+  await writeFile(join(tightDir, "world.json"), JSON.stringify({
+    title: { en: "Tight World" }, main: "official.narrator", plugins: ["official.narrator", "ann.tight"],
+    settings: { "official.narrator": { world: "A quiet hall." } },
+  }));
+  const writeTight = async (cap: number) => {
+    await writeFile(join(tightDir, "index.ts"), `
+      import { definePlugin, view } from "#kernel";
+      import { z } from "zod";
+      export default definePlugin({
+        id: "ann.tight",
+        settings: z.strictObject({ level: z.int().min(1).max(5).default(2).meta({ player: true }) }).refine((v) => v.level <= ${cap}, "level exceeds ${cap}"),
+      }).provide(view, { show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: "cap=" + ctx.settings.level } }] });
+    `);
+    await writeFile(join(root, "trusted.json"), JSON.stringify({
+      "ann.tight": consent(snapshot(tightDir).digest, []),
+    }));
+  };
+
+  await writeTight(5);
   assert.equal((await run(["--world", "tight", "--game", "tg"], "/set ann.tight level 4\n/set ann.tight level 3\n/quit\n")).status, 0);
   assert.equal((await run(["--game", "tg", "--save", tightSave])).status, 0);
   await writeTight(3);
