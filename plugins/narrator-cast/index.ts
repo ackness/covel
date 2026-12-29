@@ -123,6 +123,7 @@ export default definePlugin({ id: "official.narrator-cast", uses, state, setting
 async function seedOpening(ctx: C, chosen: Opening): Promise<null> {
   for (const keeper of ctx.use.plots) await keeper.settle(null);
   const news = '[event] {"reason":"start"}';
+  const factGroups = await collectFacts(ctx, news, "");
   const { eligible, scoped } = await eligibleCast(ctx);
   const presentIds = scoped ? eligible.map((a) => a.id) : undefined;
   const entry = (kind: "news" | "narrator", text: string) =>
@@ -130,7 +131,7 @@ async function seedOpening(ctx: C, chosen: Opening): Promise<null> {
   await ctx.state.append("log", entry("news", news));
   await ctx.state.append("log", entry("narrator", chosen.text));
   if (eligible.length === 0) {
-    const { text: updates, changes } = factUpdates(ctx, [], await collectFacts(ctx, news, ""));
+    const { text: updates, changes } = factUpdates(ctx, [], factGroups);
     const user: Message = { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news };
     await ctx.state.append("talk", { kind: "narrator", speaker: "", message: systemMessage(ctx) });
     await ctx.state.append("talk", { kind: "narrator", speaker: "", message: user });

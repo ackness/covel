@@ -11,6 +11,7 @@ import { createKernel, definePlugin, view, type Json } from "#kernel";
 import { decision, type DecisionAnswer } from "#contracts/decision";
 import { facts } from "#contracts/facts";
 import { model, type Message } from "#contracts/model";
+import { signals } from "#contracts/watch";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { castFromScene, matchDialogueLine, parseDialogue } from "../web/shared/dialogue.ts";
 import { cleanup, closeHttp } from "./cleanup.ts";
@@ -612,7 +613,11 @@ test("seeded openings work across narrators with zero-LLM start, focus picker, u
       return { model: "test", text: purpose === "actor" ? '"Ack."' : `Reply ${calls.length}.`, toolCalls: [], usage };
     },
   });
-  const k = createKernel({ plugins: [storageMemory(), trackModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const watchEvents: string[] = [];
+  const watchSpy = definePlugin({ id: "test.opening-watch-spy", scope: "host" }).provide(signals, {
+    async changed(ev) { watchEvents.push(`${ev.kind}:${ev.record.id}`); return null; },
+  });
+  const k = createKernel({ plugins: [storageMemory(), trackModel, watchSpy, ...official.plugins], texts: official.texts, random: () => 0.5 });
   const viewsBy = async (g: Awaited<ReturnType<typeof k.create>>, place: string) =>
     (await g.views()).filter((v) => v.place === place).map((v) => g.render(v, "en"));
 
@@ -686,20 +691,25 @@ test("seeded openings work across narrators with zero-LLM start, focus picker, u
   assert.equal(calls.length, 0);
   assert.deepEqual(multi.render(multi.steps().at(-1)!.shows[0]!, "en"), { type: "text", text: "Pier opening." });
 
-  // (c) official.narrator-cast + official.scene: 0 LLM calls on start; present actor sees opening, absent actor entering later does not.
+  // (c) official.narrator-cast + official.scene: 0 LLM calls on start; present actor sees opening, absent actor entering later does not; initial watches settle silently.
   calls.length = 0;
+  watchEvents.length = 0;
   const cast = await k.create({
-    id: "open-cast", main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.scene"],
+    id: "open-cast", main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.scene", "official.watch"],
     settings: {
       "official.narrator-cast": { world: "Dock.", openings: [{ id: "dock", text: "SEEDED_DOCK_OPENING" }], cast: [{ id: "su", name: "Su Yao", voice: "Measured." }, { id: "lin", name: "Captain Lin", voice: "Blunt." }] },
       "official.scene": { places: [{ id: "pier", name: "Pier" }], cast: [{ id: "su", name: "Su Yao" }, { id: "lin", name: "Captain Lin" }], start: { place: "pier", present: ["su"] } },
+      "official.watch": { autoReview: false, initial: [{ id: "lin-sick", target: "lin", state: "Home sick" }] },
     },
   });
   await cast.resume();
   assert.equal(calls.length, 0);
+  assert.deepEqual(watchEvents, []);
   assert.ok((await cast.call("main@1/respond", { text: "Su Yao, listen." })).ok);
   assert.equal(calls.length, 1);
+  assert.deepEqual(watchEvents, []);
   assert.match(calls[0]!.messages.at(-1)!.text, /SEEDED_DOCK_OPENING/);
+  assert.match(calls[0]!.messages.at(-1)!.text, /Home sick/);
   assert.ok((await cast.call("scene@1/move", { place: "pier", present: ["su", "lin"] })).ok);
   calls.length = 0;
   assert.ok((await cast.call("main@1/respond", { text: "Captain Lin, report." })).ok);
