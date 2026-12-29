@@ -552,8 +552,8 @@ test("TTS BGM ducking, illustration Lightbox, ModelsTab Vercel/Decision, GFM Mar
 
   await page.locator('[data-slot="media-view"][data-kind="audio"] audio[src="/worlds/mediastage/calm.wav"][preload="metadata"]').waitFor({ state: "visible" });
   await page.locator('audio[data-slot="media-audio"][src="/assets/asset-pend1"][data-state="ready"]').waitFor({ state: "visible", timeout: 5000 });
-  assert.ok(pendInfoPolls >= 2 && pendAudioFetches >= 1);
   await page.waitForFunction(() => { const a = document.querySelector<HTMLAudioElement>('audio[src="/assets/asset-pend1"]'); return Boolean(a && a.error === null && a.readyState >= 1); });
+  assert.ok(pendInfoPolls >= 2 && pendAudioFetches >= 1);
   await page.locator('[data-slot="media-audio"][data-asset-id="asset-fail1"][data-state="failed"]').waitFor({ state: "visible" });
 
   await page.waitForFunction(() => document.documentElement.dataset.sound === "playing");

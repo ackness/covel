@@ -343,6 +343,7 @@
   "debug_empty": "还没有记录到模型调用",
   "debug_cache": "缓存",
   "debug_unpriced": "未定价",
+  "usage_summary": "用量与缓存",
   "data_settings": "数据管理",
   "data_no_keys_note": "设置导出与备份绝不会包含 API 密钥或访问密码。",
   "data_export": "导出设置",

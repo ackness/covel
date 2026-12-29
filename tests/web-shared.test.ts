@@ -11,6 +11,7 @@ import { defaultTranslateTarget, worldHasLanguage } from "../web/shared/format.t
 import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/shared/reading.ts";
 import { isModelFailure, noticeDetail, restoreStoppedDraft } from "../web/shared/session-notice.ts";
 import { createSoundPlayer, effectiveSoundVolume, getSoundVolume, isSoundEnabled, playExclusiveSpeech, setSoundEnabled, setSoundVolume, stopExclusiveSpeech } from "../web/shared/sound.ts";
+import { streamEventFeed } from "../web/shared/sse.ts";
 import { memStore } from "./plugin-harness.ts";
 
 const flushMicrotasks = async () => {
@@ -539,4 +540,57 @@ test("worldHasLanguage & defaultTranslateTarget handle exact/prefix matches and 
   assert.equal(computeRelationLayout([], [], false).pos.size, 0);
   assert.equal(computeRelationLayout([{ id: "solo" }], [], false).pos.size, 1);
   assert.equal(computeRelationLayout([{ id: "a" }, { id: "b" }, { id: "c" }], [], false).pos.size, 3);
+});
+
+test("streamEventFeed resets silent-stall watchdog on SSE keepalives, disconnects on silent hang, and honors caller abort", async () => {
+  const enc = new TextEncoder();
+
+  // 1. Silent stream triggers onDisconnect cleanly once stallTimeoutMs elapses (never hangs).
+  let stalledDisconnected = 0;
+  const silentFetch = (async () => new Response(new ReadableStream({ start() {} }), { status: 200 })) as typeof fetch;
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onDisconnect: () => { stalledDisconnected += 1; } },
+    new AbortController().signal,
+    { stallTimeoutMs: 40, fetch: silentFetch },
+  );
+  assert.equal(stalledDisconnected, 1);
+
+  // 2. Keepalive `:\n\n` heartbeats reset the watchdog past stallTimeoutMs and allow later data frames to arrive.
+  const events: unknown[] = [];
+  let hbDisconnected = 0;
+  const heartbeatFetch = (async () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          setTimeout(() => controller.enqueue(enc.encode(":\n\n")), 25);
+          setTimeout(() => controller.enqueue(enc.encode(":\n\n")), 50);
+          setTimeout(() => {
+            controller.enqueue(enc.encode('data: {"type":"settling"}\n\n'));
+            controller.close();
+          }, 75);
+        },
+      }),
+      { status: 200 },
+    )) as typeof fetch;
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: (ev) => events.push(ev), onDisconnect: () => { hbDisconnected += 1; } },
+    new AbortController().signal,
+    { stallTimeoutMs: 60, fetch: heartbeatFetch },
+  );
+  assert.deepEqual(events, [{ type: "settling" }]);
+  assert.equal(hbDisconnected, 1);
+
+  // 3. Explicit caller abort exits cleanly without triggering onDisconnect.
+  let abortedDisconnected = 0;
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), 15);
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onDisconnect: () => { abortedDisconnected += 1; } },
+    ac.signal,
+    { stallTimeoutMs: 500, fetch: silentFetch },
+  );
+  assert.equal(abortedDisconnected, 0);
 });

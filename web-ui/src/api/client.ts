@@ -5,6 +5,7 @@ import type {
   InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
   Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, UpdateStatusView, ViewBlock, WorldEditorState,
 } from "../../../web/messages.ts";
+import { STREAM_STALL_MS, streamEventFeed, type StreamError } from "../../../web/shared/sse.ts";
 import {
   applyAppearanceToElement, applyThemeSettingsToElement, enforceSafeModeOnDocument, isSafeMode,
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, pluginSchemasOf,
@@ -84,13 +85,13 @@ export async function postApi<T>(path: string, body: Json | File, signal?: Abort
   }
 }
 
-export type StreamError = { status: number; failure: Failure };
+export { STREAM_STALL_MS, type StreamError };
 
 /**
  * Connects to `POST /games/:id/events` SSE stream cleanly and yields parsed ScreenEvents.
- * Aborts immediately when `signal` fires; invokes `onHttpError` on non-200 status.
+ * Aborts immediately when `signal` fires or when the feed stalls silently; invokes `onHttpError` on non-200 status.
  */
-export async function streamGameEvents(
+export function streamGameEvents(
   encodedGameId: string,
   language: string,
   handlers: {
@@ -100,54 +101,9 @@ export async function streamGameEvents(
   },
   signal: AbortSignal,
   apiPrefix = "/games",
+  stallTimeoutMs = STREAM_STALL_MS,
 ): Promise<void> {
-  let response: Response;
-  try {
-    response = await fetch(withLanguage(`${apiPrefix}/${encodedGameId}/events`, language), {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: "null",
-      signal,
-    });
-  } catch {
-    if (!signal.aborted) handlers.onDisconnect?.();
-    return;
-  }
-  if (signal.aborted) return;
-  if (!response.ok || !response.body) {
-    let failure: Failure = { code: "unavailable", message: `HTTP ${response.status}`, retryable: response.status >= 500 || response.status === 429 };
-    try {
-      const parsed = (await response.json()) as { error?: Failure };
-      if (parsed?.error?.code) failure = parsed.error;
-    } catch {}
-    handlers.onHttpError?.({ status: response.status, failure });
-    return;
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done || signal.aborted) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split("\n\n");
-      buffer = parts.pop() ?? "";
-      for (const frame of parts) {
-        for (const line of frame.split("\n")) {
-          if (!line.startsWith("data: ")) continue;
-          try {
-            handlers.onEvent(JSON.parse(line.slice(6)) as ScreenEvent);
-          } catch {}
-        }
-      }
-    }
-  } catch {
-    // Stream aborted or disconnected.
-  } finally {
-    void reader.cancel().catch(() => {});
-  }
-  if (!signal.aborted) handlers.onDisconnect?.();
+  return streamEventFeed(withLanguage(`${apiPrefix}/${encodedGameId}/events`, language), handlers, signal, { stallTimeoutMs });
 }
 
 /* Browser-persisted plugin defaults & public model session flag helpers. */

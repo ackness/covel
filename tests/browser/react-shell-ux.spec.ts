@@ -56,7 +56,17 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await wizard.getByLabel("Default model").fill("third-model");
   assert.equal(await wizard.getByText("Connected").count(), 0, "editing draft must clear prior Connected status");
 
+  await wizard.getByRole("button", { name: "Ollama", exact: true }).click();
+  await page.route("**/models/discover", (route) =>
+    route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ ok: true, models: ["qwen3:8b", "llama3.2"] }) }),
+  );
+  await wizard.getByRole("button", { name: "Fetch models" }).click();
+  await wizard.getByRole("button", { name: "qwen3:8b", exact: true }).click();
+  assert.equal(await wizard.getByLabel("Default model").inputValue(), "qwen3:8b");
+  await page.unroute("**/models/discover");
+
   await wizard.getByRole("button", { name: "OpenRouter", exact: true }).click();
+  assert.equal(await wizard.getByRole("button", { name: "qwen3:8b", exact: true }).count(), 0, "switching preset clears discovered model pills");
   assert.equal(await wizard.getByLabel("API key").inputValue(), "", "switching preset must clear temp apiKey");
   assert.equal(await wizard.getByLabel("Default model").inputValue(), "openai/gpt-4o-mini");
   await wizard.getByLabel("API address").fill(mock.baseUrl);
@@ -114,6 +124,20 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
 
   await page.goto(`${server.url}/#/${encodeURIComponent(created.id)}`);
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
+
+  // World tab shows optional collapsed-by-default Usage & cache disclosure; only fetches /debug when expanded.
+  let debugGets = 0;
+  const onDebugReq = (req: { url(): string }) => { if (req.url().includes("/debug?game=")) debugGets += 1; };
+  page.on("request", onDebugReq);
+  const side = page.locator('[data-slot="side-panel"]');
+  await side.getByRole("tab", { name: "World" }).click();
+  const usageTrigger = side.getByRole("button", { name: "Usage & cache" });
+  await usageTrigger.waitFor({ state: "visible" });
+  assert.equal(debugGets, 0, "Usage & cache must stay collapsed with zero eager /debug fetches");
+  await usageTrigger.click();
+  await side.getByText(/calls/).waitFor({ state: "visible" });
+  assert.ok(debugGets >= 1);
+  page.off("request", onDebugReq);
 
   // CommandPalette hides Stage/Immersive when !hasScene, mirrors live muted/unmuted labels, and dispatches covel:game-command cleanly.
   await page.evaluate(() => {

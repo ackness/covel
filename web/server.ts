@@ -1107,7 +1107,7 @@ export function follow(game: Game, language: string, response: ServerResponse, p
     } else send(screen());
     refresh();
   });
-  const alive = setInterval(() => response.write(":\n\n"), 25_000);
+  const alive = setInterval(() => response.write(":\n\n"), 15_000);
   response.on("close", () => { hub.listeners.delete(send); leave(); clearInterval(alive); });
   void game.resume().then((result) => {
     if (result && !result.ok) for (const listener of hub.listeners) listener({ type: "failed", error: result.error });

@@ -343,6 +343,7 @@
   "debug_empty": "No model calls recorded yet",
   "debug_cache": "cache",
   "debug_unpriced": "unpriced",
+  "usage_summary": "Usage & cache",
   "data_settings": "Data",
   "data_no_keys_note": "Settings exports and backups never include API keys or passwords.",
   "data_export": "Export settings",
