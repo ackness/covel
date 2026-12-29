@@ -62,9 +62,16 @@ async function startPublicKeyFixture(t: TestContext) {
   return { server, mockUrl: mock.baseUrl, auths: mock.auths, stats: () => visitors.stats(), advanceAndSweep, restart, dropConnections: () => web.closeAllConnections() };
 }
 
-async function waitForIdbText(page: Page, needle: string): Promise<void> {
+async function restartLive(restart: () => Promise<void>, ...pages: Page[]) {
+  const games = pages.map((page) => ({ page, id: page.url().split("#/")[1]! }));
+  await restart();
+  await Promise.all(games.map(({ page, id }) => waitForRestore(page, id)));
+}
+
+async function waitForIdbText(page: Page, needle?: string): Promise<void> {
+  const id = decodeURIComponent(page.url().split("#/")[1]!);
   await waitUntil(async () => (await readIdbSaves(page)).some((row) =>
-    row.id === needle || JSON.stringify(row.save ?? "").includes(needle)), 15_000, "IDB(" + needle + ")");
+    row.id === id && (!needle || JSON.stringify(row.save ?? "").includes(needle))), 15_000, "IDB(" + id + ")");
 }
 
 async function applyVisitorModelApi(page: Page, url: string, apiKey: string): Promise<void> {
@@ -341,9 +348,7 @@ test("model loss across idle eviction, server restart, reconnect, rewrite/edit p
   await applyVisitorModelApi(page, mockUrl, secret);
   await sendAnswer(page, "Before server restart");
   await waitForIdbText(page, "Before server restart");
-  const idBeforeRestart = page.url().split("#/")[1]!;
-  await restart();
-  await waitForRestore(page, idBeforeRestart);
+  await restartLive(restart, page);
   await lostAlert.waitFor({ state: "visible" });
   await page.setViewportSize(VIEWPORTS.phone);
   await assertNoOverflow(page, "phone session_model_lost notice");
@@ -477,24 +482,28 @@ test("model-loss races: concurrent /start during /call 404, undo keeping needsMo
   await assertClean();
 });
 
-test("public server restarts preserve browser-local API key, saves (rename/fork/delete/theme), settings, multi-tab sync, visitor isolation, and fail closed on allowlist change", async (t) => {
-  const { readFileSync } = await import("node:fs");
-  const { server, auths, stats, restart } = await startPublicKeyFixture(t);
-  const secretA = "visitor-a-local-browser-key-999111";
-  const secretB = "visitor-b-local-browser-key-888222";
+async function openVisitor(t: TestContext, server: DemoServer, model: string) {
+  const apiKey = crypto.randomUUID();
+  const app = await openApp(t, { browser, server, allowHttpErrors: true });
+  const { page } = app;
+  assert.equal(await page.locator('[data-slot="saves-list"] [data-game-id]').count(), 0);
+  const dialog = await openGlobalSettings(page, "Models");
+  await dialog.getByRole("textbox", { name: "Model" }).fill(model);
+  await dialog.getByLabel("API key").fill(apiKey);
+  await dialog.getByRole("button", { name: "Save in browser" }).click();
+  await page.locator('[data-slot="toast"]', { hasText: /saved locally in this browser/i }).last().waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  return { ...app, apiKey };
+}
 
-  const a = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
+test("public server restarts preserve saves, titles, themes, settings and the browser model", async (t) => {
+  const { readFileSync } = await import("node:fs");
+  const { server, auths, restart } = await startPublicKeyFixture(t);
+  const a = await openVisitor(t, server, "demo-a");
   const lostAlert = a.page.locator('.composer-dock [data-slot="alert"]', { hasText: /Could not restore your model configuration/i });
 
-  // 1. Visitor A saves API key, preferences, settings backup & export (verify zero key leakage into export/backup).
-  const dlgA = await openGlobalSettings(a.page, "Models");
-  await dlgA.getByRole("textbox", { name: "Model" }).fill("demo-a");
-  await dlgA.getByLabel("API key").fill(secretA);
-  await dlgA.getByRole("button", { name: "Save in browser" }).click();
-  await a.page.locator('[data-slot="toast"]', { hasText: /saved locally in this browser/i }).last().waitFor({ state: "visible" });
-  await dlgA.getByRole("button", { name: "Close" }).click();
-  await dlgA.waitFor({ state: "hidden" });
-
+  // A saved model key must stay out of preference exports and backups.
   await a.page.evaluate(() => {
     localStorage.setItem("theme", "lantern-chronicle");
     localStorage.setItem("mode", "light");
@@ -507,13 +516,12 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   const dataDlg = await openGlobalSettings(a.page, "Data");
   const [exportDl] = await Promise.all([a.page.waitForEvent("download"), dataDlg.getByRole("button", { name: "Export" }).click()]);
   const exportedJson = readFileSync((await exportDl.path())!, "utf8");
-  assert.equal(exportedJson.includes(secretA), false, "Settings export must never contain browser-local API key");
+  assert.equal(exportedJson.includes(a.apiKey), false, "Settings export must never contain browser-local API key");
   await dataDlg.getByRole("button", { name: "Back up now" }).click();
   await a.page.locator('[data-slot="toast"]', { hasText: "Local backup updated" }).waitFor({ state: "visible" });
-  assert.equal((await a.page.evaluate(() => localStorage.getItem("settingsBackup") ?? "")).includes(secretA), false, "Settings backup must never contain API key");
+  assert.equal((await a.page.evaluate(() => localStorage.getItem("settingsBackup") ?? "")).includes(a.apiKey), false, "Settings backup must never contain API key");
   await dataDlg.getByRole("button", { name: "Close" }).click();
 
-  // 2. Visitor A creates Game 1 (rename + game-scoped theme), forks Game 2, creates & deletes Game 3.
   await startDemoGame(a.page, { world: "Mistport: Quiet Fog", intro: "I am Rowan" });
   await sendAnswer(a.page, "Survey the misty pier");
   await a.page.locator(".story").getByText("Mock prose from demo-a.").first().waitFor({ state: "visible" });
@@ -521,7 +529,7 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   const game1Id = decodeURIComponent(a.page.url().split("#/")[1]!);
   await a.page.evaluate((gid) => { localStorage.setItem(`appearanceGame:${gid}`, JSON.stringify({ theme: "ink-mist" })); }, game1Id);
 
-  // Rename Game 1 via Game Settings (SavesPanel), download its .json (must never leak secretA), fork Game 2, and create+delete Game 3.
+  // Rename and export the original, fork it, then create and delete a game in another world.
   await a.page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
   const adjSheet = a.page.getByRole("dialog", { name: "Adjust this game" });
   await adjSheet.waitFor({ state: "visible" });
@@ -530,7 +538,7 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   await adjSheet.locator('form button[type="submit"]', { hasText: "Save" }).click();
   await adjSheet.getByText("Harbor Mystery").waitFor({ state: "visible" });
   const [saveDl] = await Promise.all([a.page.waitForEvent("download"), adjSheet.getByRole("link", { name: "Download" }).click()]);
-  assert.equal(readFileSync((await saveDl.path())!, "utf8").includes(secretA), false, "Downloaded save must never contain API key");
+  assert.equal(readFileSync((await saveDl.path())!, "utf8").includes(a.apiKey), false, "Downloaded save must never contain API key");
   await adjSheet.getByRole("button", { name: "Close" }).click();
   await adjSheet.waitFor({ state: "detached" });
 
@@ -539,13 +547,10 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   await a.page.locator('.game header [data-slot="dropdown-menu-trigger"]').last().click();
   await a.page.locator('[data-slot="fork-save-item"]').click();
   await a.page.locator('[data-slot="toast"]', { hasText: /Forked/i }).last().waitFor({ state: "visible" });
-  await a.page.waitForFunction(
-    (prev: string) => location.hash.startsWith("#/") && decodeURIComponent(location.hash.slice(2)) !== prev && document.documentElement.dataset.state === "idle",
-    game1Id,
-  );
+  await waitForRestore(a.page, encodeURIComponent(game1Id));
   const game2Id = decodeURIComponent(a.page.url().split("#/")[1]!);
   assert.notEqual(game2Id, game1Id);
-  await waitForIdbText(a.page, game2Id);
+  await waitForIdbText(a.page);
 
   await a.page.goto(server.url, { waitUntil: "domcontentloaded" });
   await a.page.locator('[data-slot="world-selector"] button', { hasText: "Haruka Academy" }).click();
@@ -557,48 +562,30 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   await a.page.locator('[data-slot="confirm-dialog"]').getByRole("button", { name: "Delete" }).click();
   await a.page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
 
-  // Visitor B (separate browser context): isolated saves & own browser-local API key.
-  const b = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
-  assert.equal(await b.page.locator('[data-slot="saves-list"] [data-game-id]').count(), 0);
-  const dlgB = await openGlobalSettings(b.page, "Models");
-  await dlgB.getByRole("textbox", { name: "Model" }).fill("demo-b");
-  await dlgB.getByLabel("API key").fill(secretB);
-  await dlgB.getByRole("button", { name: "Save in browser" }).click();
-  await b.page.locator('[data-slot="toast"]', { hasText: /saved locally in this browser/i }).last().waitFor({ state: "visible" });
-  await dlgB.getByRole("button", { name: "Close" }).click();
-  await startDemoGame(b.page, { world: "Mistport: Quiet Fog", intro: "I am Visitor B" });
-  await sendAnswer(b.page, "Visitor B turn 1");
-  await b.page.locator(".story").getByText("Mock prose from demo-b.").first().waitFor({ state: "visible" });
-  await waitForIdbText(b.page, "Visitor B turn 1");
-
-  // Reopen Game 1 for Visitor A so it is live when Restart #1 happens.
+  // Keep the original open through a restart.
   await a.page.locator('[data-slot="world-selector"] button', { hasText: "Mistport: Quiet Fog" }).click();
   await a.page.locator(`[data-slot="save-row"][data-game-id="${game1Id}"]`).getByRole("button", { name: "Continue" }).click();
   await a.page.waitForFunction(() => document.documentElement.dataset.theme === "ink-mist" && document.documentElement.dataset.state === "idle");
 
-  // 3. RESTART #1 (mid-game): Game 1, title, game-scoped theme, AND API key auto-restore silently with 0 demo fallback!
-  const beforeR1Auths = auths.filter((h) => h === `Bearer ${secretA}`).length;
-  const idBeforeR1 = a.page.url().split("#/")[1]!;
-  await restart();
-  await waitForRestore(a.page, idBeforeR1);
+  const beforeR1Auths = auths.filter((h) => h === `Bearer ${a.apiKey}`).length;
+  await restartLive(restart, a.page);
   assert.equal(await lostAlert.count(), 0, "Browser-saved API key must auto-restore with zero model_lost warning");
   assert.equal(await a.page.evaluate(() => document.documentElement.dataset.theme), "ink-mist", "Game-scoped theme must migrate to remapped ID");
   assert.equal((await a.page.locator(".game header h1").textContent())?.trim(), "Mistport: Quiet Fog");
   await sendAnswer(a.page, "After restart 1");
-  await a.page.waitForFunction(() => document.documentElement.dataset.state === "idle" && [...document.querySelectorAll(".story .said-text")].some((n) => n.textContent === "After restart 1"));
   assert.match((await a.page.locator(".story .prose").last().textContent()) ?? "", /Mock prose from demo-a\./);
-  assert.ok(auths.filter((h) => h === `Bearer ${secretA}`).length > beforeR1Auths, "Turn after restart must use Visitor A's real API key");
+  assert.ok(auths.filter((h) => h === `Bearer ${a.apiKey}`).length > beforeR1Auths, "Turn after restart must use Visitor A's real API key");
   await waitForIdbText(a.page, "After restart 1");
 
-  // 4. Reload Home after Restart #1: verify preferences, active model test with blank key, surviving saves, & deleted tombstone.
+  // Home retains the fork and preferences, and the deleted game stays gone.
   await a.page.goto(server.url, { waitUntil: "domcontentloaded" });
   await a.page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   assert.equal(await a.page.locator('[data-slot="no-model-banner"]').isVisible(), false);
-  assert.equal(await a.page.evaluate(() => ({
+  assert.deepEqual(await a.page.evaluate(() => ({
     theme: document.documentElement.dataset.theme,
     mode: document.documentElement.dataset.mode,
     width: document.documentElement.dataset.width,
-  })).then((v) => JSON.stringify(v)), JSON.stringify({ theme: "lantern-chronicle", mode: "light", width: "wide" }));
+  })), { theme: "lantern-chronicle", mode: "light", width: "wide" });
   await a.page.locator('[data-slot="saves-list"] [data-slot="fork-lineage"]').waitFor({ state: "visible" });
   assert.equal(await a.page.locator('[data-slot="saves-list"] [data-game-id]').count(), 2, "Game 1 + forked Game 2 survive restart");
   await a.page.locator('[data-slot="world-selector"] button', { hasText: "Haruka Academy" }).click();
@@ -610,33 +597,52 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   await checkModelDlg.getByText("Connected", { exact: true }).waitFor({ state: "visible" });
   await checkModelDlg.getByRole("button", { name: "Close" }).click();
 
-  // 5. RESTART #2 while sitting on Home -> immediately click Begin without reloading -> Turn 0 uses real model!
-  const beforeR2Auths = auths.filter((h) => h === `Bearer ${secretA}`).length;
+  // A changed allowlist must not hide a renamed save.
+  await restart([]);
+  await a.page.reload({ waitUntil: "domcontentloaded" });
+  await a.page.locator('[data-slot="world-selector"] button', { hasText: "Mistport: Quiet Fog" }).click();
+  await a.page.locator('[data-slot="saves-list"]').getByText("Harbor Mystery").first().waitFor({ state: "visible" });
+  await a.assertClean();
+});
+
+test("public restarts isolate visitors, sync tabs and fail closed on model allowlist changes", async (t) => {
+  const { server, auths, stats, restart } = await startPublicKeyFixture(t);
+  const a = await openVisitor(t, server, "demo-a");
+  await startDemoGame(a.page, { world: "Mistport: Quiet Fog" });
+  await waitForIdbText(a.page, "Mock prose from demo-a.");
+  const b = await openVisitor(t, server, "demo-b");
+  await startDemoGame(b.page, { world: "Mistport: Quiet Fog", intro: "I am Visitor B" });
+  await sendAnswer(b.page, "Visitor B turn 1");
+  await b.page.locator(".story").getByText("Mock prose from demo-b.").first().waitFor({ state: "visible" });
+  await waitForIdbText(b.page, "Visitor B turn 1");
+
+  // Both visitors have live games when the first server exits.
+  await restartLive(restart, a.page, b.page);
+  await a.page.goto(server.url, { waitUntil: "domcontentloaded" });
+  await a.page.locator('[data-slot="world-selector"] button', { hasText: "Haruka Academy" }).click();
+
+  // Restart on Home. Begin must use the saved model without a reload.
+  const beforeR2Auths = auths.filter((h) => h === `Bearer ${a.apiKey}`).length;
+  const beforeB = b.page.url().split("#/")[1]!;
   await restart();
   await a.page.getByRole("button", { name: "Begin" }).click();
   await a.page.waitForFunction(() => location.hash.startsWith("#/haruka-academy-") && document.documentElement.dataset.state === "idle");
   assert.match((await a.page.locator(".story .prose").last().textContent()) ?? "", /Mock prose from demo-a\./);
-  assert.ok(auths.filter((h) => h === `Bearer ${secretA}`).length > beforeR2Auths);
+  assert.ok(auths.filter((h) => h === `Bearer ${a.apiKey}`).length > beforeR2Auths);
   await waitForIdbText(a.page, "Mock prose from demo-a.");
+  await waitForRestore(b.page, beforeB);
 
-  // 6. RESTART #3 with two concurrent tabs in Visitor A's context + live Visitor B tab -> 2 sessions total (never 3).
+  // Restart with two tabs for A and one for B. Only two sessions should exist.
   const tabA2 = await a.context.newPage();
   await tabA2.goto(a.page.url(), { waitUntil: "domcontentloaded" });
   await tabA2.waitForFunction(() => document.documentElement.dataset.state === "idle");
-  const idBeforeR3 = a.page.url().split("#/")[1]!;
-  const bIdBeforeR3 = b.page.url().split("#/")[1]!;
-  await restart();
-  await Promise.all([
-    waitForRestore(a.page, idBeforeR3),
-    waitForRestore(tabA2, idBeforeR3),
-    waitForRestore(b.page, bIdBeforeR3),
-  ]);
+  await restartLive(restart, a.page, tabA2, b.page);
   assert.equal(tabA2.url(), a.page.url(), "Both concurrent tabs must converge on the same remapped save ID");
   assert.equal(stats().visitors, 2, "Visitor A's 2 concurrent tabs share 1 session + Visitor B has 1 isolated session (never 3)");
   await tabA2.close();
 
-  // 7. Visitor B recovers after all 3 restarts with ONLY Visitor B's save and Visitor B's API key!
-  const beforeBAuths = auths.filter((h) => h === `Bearer ${secretB}`).length;
+  // B keeps just their own game and model through all three restarts.
+  const beforeBAuths = auths.filter((h) => h === `Bearer ${b.apiKey}`).length;
   await b.page.goto(server.url, { waitUntil: "domcontentloaded" });
   await b.page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   assert.equal(await b.page.locator('[data-slot="no-model-banner"]').isVisible(), false);
@@ -644,19 +650,16 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   await b.page.getByRole("button", { name: "Continue latest" }).click();
   await b.page.waitForFunction(() => document.documentElement.dataset.state === "idle");
   await sendAnswer(b.page, "Visitor B turn 2 after restarts");
-  await b.page.waitForFunction(() => document.documentElement.dataset.state === "idle" && [...document.querySelectorAll(".story .said-text")].some((n) => n.textContent === "Visitor B turn 2 after restarts"));
   assert.match((await b.page.locator(".story .prose").last().textContent()) ?? "", /Mock prose from demo-b\./);
-  assert.ok(auths.filter((h) => h === `Bearer ${secretB}`).length > beforeBAuths, "Visitor B must use Visitor B's own key");
+  assert.ok(auths.filter((h) => h === `Bearer ${b.apiKey}`).length > beforeBAuths, "Visitor B must use Visitor B's own key");
 
-  // 8. Fail-closed when allowlist excludes stored URL or is emptied -> Home Clear key recovers & multi-tab clear syncs cleanly (even without Web Locks).
+  // An empty allowlist blocks the stored model but still lets the visitor clear it.
   await restart([]);
   await a.page.goto(server.url, { waitUntil: "domcontentloaded" });
   const aBanner = a.page.locator('[data-slot="no-model-banner"]');
   await aBanner.getByText(/Could not restore your model configuration/i).waitFor({ state: "visible" });
   assert.equal(await aBanner.getByRole("button", { name: "Set up models" }).count(), 0, "empty allowlist hides Set up models");
   await aBanner.getByRole("button", { name: "Clear key" }).waitFor({ state: "visible" });
-  await a.page.locator('[data-slot="world-selector"] button', { hasText: "Mistport: Quiet Fog" }).click();
-  await a.page.locator('[data-slot="saves-list"]').getByText("Harbor Mystery").first().waitFor({ state: "visible" });
   // Clicking New game while modelLost is already displayed proceeds cleanly into demo-only mode without looping.
   await a.page.locator('[data-slot="world-selector"] button', { hasText: "Haruka Academy" }).click();
   await a.page.getByRole("button", { name: "New game" }).click();
@@ -679,28 +682,25 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   await tabClear.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   assert.equal(await tabClear.locator('[data-slot="no-model-banner"]').isVisible(), false);
 
-  // Delayed cross-tab rehydrate vs Clear (Web Locks disabled on both tabs) + failed removeItem broadcast suppressing auto-restore on Tab B.
+  // A delayed restore must not undo Clear on another tab, even without Web Locks.
   await restart();
-  let releaseDelayedRehydrate!: () => void;
-  let rehydrateHit!: () => void;
-  const rehydrateSeen = new Promise<void>((r) => { rehydrateHit = r; });
-  const rehydrateGate = new Promise<void>((r) => { releaseDelayedRehydrate = r; });
+  const rehydrateSeen = Promise.withResolvers<void>(), rehydrateGate = Promise.withResolvers<void>();
   await tabClear.addInitScript(() => { Object.defineProperty(navigator, "locks", { value: undefined, configurable: true }); });
   await tabClear.route("**/models", async (route) => {
     if (route.request().method() === "POST" && !(route.request().postData() ?? "").includes('"clear":true')) {
-      rehydrateHit();
-      await rehydrateGate;
+      rehydrateSeen.resolve();
+      await rehydrateGate.promise;
     }
     await route.continue();
   });
   const tabReload = tabClear.reload({ waitUntil: "domcontentloaded" });
-  await rehydrateSeen;
+  await rehydrateSeen.promise;
   await a.page.evaluate(() => { Object.defineProperty(navigator, "locks", { value: undefined, configurable: true }); });
   const clearDlg = await openGlobalSettings(a.page, "Models");
   await clearDlg.getByRole("button", { name: "Clear key" }).click();
   await a.page.locator('[data-slot="toast"]', { hasText: /Browser model key cleared/i }).last().waitFor({ state: "visible" });
   await clearDlg.getByRole("button", { name: "Close" }).click();
-  releaseDelayedRehydrate();
+  rehydrateGate.resolve();
   await tabReload;
   await tabClear.unroute("**/models");
   await tabClear.locator('[data-slot="no-model-banner"]').waitFor({ state: "visible" });
