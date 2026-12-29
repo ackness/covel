@@ -243,10 +243,8 @@ export class GameSession {
 
   private stopStream(): void {
     this.streamGen += 1;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = undefined;
-    }
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
     this.streamAc?.abort();
     this.streamAc = null;
   }
@@ -270,10 +268,6 @@ export class GameSession {
   }
 
   private syncDocumentState(): void {
-    if (this.ac.signal.aborted) {
-      delete document.documentElement.dataset.state;
-      return;
-    }
     const busy = this.busy();
     const hasError = this.snap.notice?.kind === "error" || this.snap.notice?.kind === "offline";
     const composerHidden = !this.snap.editing && this.snap.views?.focus.some((v) => v.block.type !== "sound");
@@ -289,11 +283,11 @@ export class GameSession {
     }
   }
 
-  private clearPreviewNow(): void {
+  private interruptTurn(patch: Partial<GameSessionSnapshot>): void {
+    this.cancelRewrite(false);
+    this.stopAuto();
     this.resetPreview();
-    if (this.snap.preview !== "" || this.snap.reasoning !== "") {
-      this.emit({ preview: "", reasoning: "" });
-    }
+    this.emit({ working: false, generatingAlts: false, pendingSaid: null, preview: "", reasoning: "", ...patch });
   }
 
   private schedulePreviewFlush(): void {
@@ -517,10 +511,8 @@ export class GameSession {
       else this.cancelRewrite();
     }
     this.autoGen += 1;
-    if (this.autoTimer) {
-      clearTimeout(this.autoTimer);
-      this.autoTimer = undefined;
-    }
+    clearTimeout(this.autoTimer);
+    this.autoTimer = undefined;
     const pending = abort && this.busy() ? this.stopRequest() : Promise.resolve();
     if (this.snap.autoLeft) this.emit({ autoLeft: 0 });
     return pending;
@@ -569,7 +561,7 @@ export class GameSession {
   private selectDraft(views: ViewsEvent, advancing: boolean) {
     const { draft, editing, steps } = this.snap;
     const tip = views.branches.find((b) => b.active)?.seq;
-    const moved = tip !== undefined && (!this.snap.views || views.seen !== this.snap.seen || tip !== this.drafts.tip);
+    const moved = tip !== undefined && (!this.snap.views || views.seen !== this.snap.seen);
     if (moved) this.drafts.select(tip, steps, advancing, views.seen);
     if (editing && !this.pendingRewrite && !steps.some((step) => matchesEdit(editing, step))) {
       if (draft && draft !== editing.said) {
@@ -591,7 +583,8 @@ export class GameSession {
     const editing: EditState | null =
       step && step.parent !== null ? { seq: step.seq, parent: step.parent, said: step.said, request: step.request } : null;
     const saved = editing && this.drafts.edits.get(editing.seq);
-    const draft = saved && step && matchesEdit(saved, step) ? saved.text : editing?.said ?? this.drafts.text;
+    const revision = editing?.request ? this.drafts.takeRewrite(editing.request) : undefined;
+    const draft = saved && step && matchesEdit(saved, step) ? saved.text : revision ?? editing?.said ?? this.drafts.text;
     if (editing) this.drafts.edits.delete(editing.seq);
     this.emit({ editing, draft, notice: this.withoutDraftError() });
   };
@@ -623,10 +616,9 @@ export class GameSession {
     // Either the HTTP reply or the stream can arrive first. Both must finish before sending.
     if (rewrite) this.pendingRewrite = { ...rewrite, request };
     const failed = (failure: Failure) => {
-      this.cancelRewrite();
       const draft = text && !this.snap.editing ? this.drafts.text : this.snap.draft;
       const notice = this.snap.disconnected ? this.snap.notice : this.callError({ failure, call, rewrite }, draft, this.snap.seen);
-      this.emit({ sending: false, working: false, pendingSaid: null, draft, notice });
+      this.interruptTurn({ sending: false, draft, notice });
     };
     const draft = text && !this.snap.editing ? this.drafts.submit(this.snap.draft, text, request, at) : this.snap.draft;
     this.emit({
@@ -702,8 +694,6 @@ export class GameSession {
     }
 
     if (!mine.arrived) {
-      this.stopAuto(false);
-      this.clearPreviewNow();
       failed(result.error);
     } else {
       this.emit({ sending: false });
@@ -763,12 +753,14 @@ export class GameSession {
     const rw = this.pendingRewrite;
     if (!rw || !canAct(this.snap)) return;
     this.pendingRewrite = undefined;
-    const { editing, seen } = this.snap;
-    if (editing) this.emit({ editing: null, draft: this.drafts.text });
-    if (!rw.text) return;
+    const { editing, seen, steps } = this.snap;
     const head = this.screenHead;
-    if (rw.stopped || head?.request !== rw.request || head.parent !== rw.parent || head.seq !== seen) {
-      const onRoute = this.snap.steps.some((step) => step.request === rw.request && step.parent === rw.parent);
+    const submit = rw.text && !rw.stopped && head?.request === rw.request && head.parent === rw.parent && head.seq === seen;
+    if (submit) this.drafts.beginRewrite(seen, editing?.request);
+    if (editing || submit) this.emit({ editing: null, draft: this.drafts.text });
+    if (!rw.text) return;
+    if (!submit) {
+      const onRoute = steps.some((step) => step.request === rw.request && step.parent === rw.parent);
       const extra = !onRoute || (this.snap.draft && this.snap.draft !== rw.text) ? rw.text : undefined;
       if (editing && extra) this.drafts.edits.set(editing.seq, { ...editing, text: extra });
       this.cancelRewrite();
@@ -820,9 +812,7 @@ export class GameSession {
   }
 
   private markStepArrived(step: ShownStep): void {
-    if (this.lastCall && !this.lastCall.arrived && step.request === this.lastCall.request) {
-      this.lastCall.arrived = true;
-    }
+    if (this.lastCall && step.request === this.lastCall.request) this.lastCall.arrived = true;
   }
 
   private computeTrends(blocks: readonly ViewBlock[]): Map<string, "up" | "down"> {
@@ -866,22 +856,16 @@ export class GameSession {
         const info = this.host.getInfo();
         if (info?.publicMode && this.host.isRemoving()) return;
         moveActionDrafts(this.host.gameId);
-        this.cancelRewrite(false);
-        this.stopAuto(false);
-        this.clearPreviewNow();
         const wasOpen = this.snap.steps.length > 0 || this.snap.views !== null;
-        this.emit({ removed: true, removedWasOpen: wasOpen, working: false, sending: false, generatingAlts: false, pendingSaid: null, notice: null });
+        this.interruptTurn({ removed: true, removedWasOpen: wasOpen, sending: false, notice: null });
         return;
       }
       case "idle": {
-        this.cancelRewrite(false);
-        this.stopAuto(false);
-        this.clearPreviewNow();
         this.liveStepPending = false;
         const lost = this.hadPublicModel() && !readStoredPublicModel();
         if (lost) void this.host.refreshStart();
-        this.emit({
-          idlePaused: true, disconnected: false, working: false, generatingAlts: false, pendingSaid: null,
+        this.interruptTurn({
+          idlePaused: true, disconnected: false,
           needsModelConfirm: lost || this.snap.needsModelConfirm,
           notice: lost ? { kind: "model_lost", withContinue: true } : { kind: "idle" },
         });
@@ -947,16 +931,8 @@ export class GameSession {
         return;
       }
       case "failed": {
-        this.cancelRewrite(false);
-        this.stopAuto(false);
-        this.clearPreviewNow();
         this.liveStepPending = false;
-        this.emit({
-          working: false,
-          generatingAlts: false,
-          pendingSaid: null,
-          notice: { kind: "error", failure: event.error, retry: this.reconnect, fromResume: true },
-        });
+        this.interruptTurn({ notice: { kind: "error", failure: event.error, retry: this.reconnect, fromResume: true } });
         return;
       }
       case "views": {

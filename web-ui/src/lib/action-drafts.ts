@@ -2,7 +2,7 @@ import type { ShownStep } from "../../../web/messages.ts";
 import { restoreStoppedDraft } from "../../../web/shared/session-notice.ts";
 
 // Keep the next input separate from the unconfirmed submission, even while showing both.
-type Draft = { text: string; requests: string[]; pending?: string; joined?: boolean; seen?: number; change?: string };
+type Draft = { text: string; requests: string[]; pending?: string; joined?: boolean; seen?: number; change?: string; rewriteOf?: string };
 export type PendingEdit = { seq: number; parent: number; said?: string; request?: string; text: string };
 const key = (id: string) => "covel:drafts:" + id;
 
@@ -24,6 +24,7 @@ export class ActionDrafts {
           (entry.pending === undefined || typeof entry.pending === "string") &&
           (entry.joined === undefined || typeof entry.joined === "boolean") &&
           (entry.seen === undefined || Number.isInteger(entry.seen)) &&
+          (entry.rewriteOf === undefined || typeof entry.rewriteOf === "string") &&
           (entry.change === undefined || typeof entry.change === "string")) this.entries.set(seq, entry);
       }
     } catch { /* Storage is optional. */ }
@@ -36,10 +37,25 @@ export class ActionDrafts {
     this.id = id;
   }
 
-  get text() {
-    const { text = "", pending, joined } = this.current ?? {};
+  get text() { return this.textOf(this.current); }
+
+  private textOf(entry?: Draft) {
+    const { text = "", pending, joined } = entry ?? {};
     if (pending && joined) return pending + "\n" + text;
     return pending ? restoreStoppedDraft(text, pending) : text;
+  }
+
+  // Keep the rewind's submission separate from both ordinary branch drafts.
+  beginRewrite(seen: number, rewriteOf?: string) {
+    this.tip = seen;
+    this.entries.set(seen, { text: "", requests: [], rewriteOf });
+  }
+
+  takeRewrite(request: string) {
+    for (const [seq, entry] of this.entries) if (entry.rewriteOf === request) {
+      this.set(undefined, seq);
+      return this.textOf(entry);
+    }
   }
 
   edit(text: string, sending?: string) {
@@ -57,14 +73,14 @@ export class ActionDrafts {
     const text = pending === draft ? "" : draft;
     const requests = this.current?.requests ?? [];
     if (requests.at(-1) !== request) requests.push(request);
-    this.set({ text, requests, pending, seen });
+    this.set({ text, requests, pending, seen, rewriteOf: this.current?.rewriteOf });
     return text;
   }
 
   confirm(request: string, advanced = true) {
     const entry = this.current;
     if (entry?.requests.at(-1) !== request) return;
-    this.set(advanced ? { ...entry, pending: undefined } : { text: entry.text, requests: [] });
+    this.set(advanced ? { ...entry, pending: undefined, rewriteOf: undefined } : { text: entry.text, requests: [] });
   }
 
   // Keep the link to a possible late commit, but retry a stopped action with a fresh request.
@@ -78,11 +94,11 @@ export class ActionDrafts {
     this.set({ ...entry, change: request, seen });
   }
 
-  private set(entry: Draft) {
-    if (this.tip === undefined) return;
+  private set(entry: Draft | undefined, seq = this.tip) {
+    if (seq === undefined) return;
     // A blank composer can still receive new text before the stream catches up.
-    if (entry.text || entry.requests.length || entry.change) this.entries.set(this.tip, entry);
-    else this.entries.delete(this.tip);
+    if (entry && (entry.text || entry.requests.length || entry.change)) this.entries.set(seq, entry);
+    else this.entries.delete(seq);
     if (!this.id) return;
     try {
       if (this.entries.size) sessionStorage.setItem(key(this.id), JSON.stringify([...this.entries]));
@@ -93,16 +109,18 @@ export class ActionDrafts {
   // An older attempt can succeed after a newer one was submitted from the same head.
   select(tip: number, steps: readonly Pick<ShownStep, "seq" | "request">[], advancing: boolean, seen = tip) {
     const previous = this.tip;
-    this.tip = tip;
+    // A reload during a rewrite can find an unconfirmed submission at the rewind step.
+    this.tip = this.entries.has(seen) ? seen : tip;
     // Returning here via undo invalidates the old request even though the branch tip is unchanged.
     if (this.current?.seen !== undefined && this.current.seen !== seen) this.set({ text: this.text, requests: [] });
     for (const [seq, entry] of this.entries) {
-      if (seq === tip) continue;
+      if (seq === this.tip) continue;
       const arrived = steps.findLast((s) => s.request && entry.requests.includes(s.request))?.request;
       const changed = entry.change && steps.some((s) => s.request === entry.change);
       if (!arrived && !changed && !(advancing && previous === seq && steps.some((s) => s.seq === seq))) continue;
       this.entries.delete(seq);
       delete entry.change;
+      delete entry.rewriteOf;
       if (arrived) {
         entry.requests = entry.requests.slice(entry.requests.indexOf(arrived) + 1);
         if (!entry.requests.length) delete entry.pending;

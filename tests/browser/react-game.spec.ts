@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
-import type { Browser, Page } from "playwright";
+import type { Browser, Page, Route } from "playwright";
 import { createKernel, definePlugin, main } from "#kernel";
 import { findPacks } from "../../cli/packs.ts";
 import { storageMemory } from "../../plugins/storage-memory/index.ts";
@@ -751,6 +751,47 @@ for (const stop of [false, true]) test(`queued rewrite stays locked until views 
   assert.equal(await input.inputValue(), stop ? "Revised" : "");
   await reloadGame(page);
   assert.deepEqual(await said.allTextContents(), stop ? [] : ["Revised"]);
+  await assertClean();
+});
+
+for (const mode of ["direct", "reload", "switch"]) test(`rewriting leaves the parent draft intact (${mode})`, async (t) => {
+  const { page, input, said, assertClean } = await delayedEvents(t);
+  const parentDraft = mode === "direct" ? "Knock first" : "Check the window";
+  await sendAnswer(page, "Open the door");
+  await undo(page);
+  await input.fill(parentDraft);
+  await switchBranch(page);
+  await page.locator(".story .said-edit").last().click();
+  await input.fill("Knock first");
+  const replay = Promise.withResolvers<Route>();
+  await page.route("**/games/*/call", (r) => r.request().postDataJSON().name === "main@1/respond"
+    ? replay.resolve(r) : r.continue(), { times: 2 });
+  await input.press("Enter");
+  const route = await replay.promise;
+  if (mode === "direct") {
+    await input.fill("Next");
+    await page.evaluate(() => window.dispatchEvent(new Event("repeat-views")));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await input.inputValue(), "Next");
+    await route.continue();
+  } else {
+    await route.fulfill({ json: { ok: false, error: { code: "unavailable", message: "offline", retryable: true } } });
+    await waitForState(page, "failed");
+    await reloadGame(page);
+    assert.equal(await input.inputValue(), "Knock first");
+    if (mode === "switch") {
+      await switchBranch(page);
+      await page.locator(".story .said-edit").last().click();
+      assert.equal(await input.inputValue(), "Knock first");
+    }
+    await input.press("Enter");
+  }
+  await said.filter({ hasText: "Knock first" }).waitFor();
+  await waitForState(page, "idle");
+  assert.equal(await input.inputValue(), mode === "direct" ? "Next" : "");
+  await reloadGame(page);
+  await undo(page);
+  assert.equal(await input.inputValue(), parentDraft);
   await assertClean();
 });
 
