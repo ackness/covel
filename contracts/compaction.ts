@@ -74,7 +74,7 @@ export function buildCompactedMessages(
   return [talk[0]!, ...summaries, ...talk.slice(1 + covering.at(-1)!.until * 2)];
 }
 
-export type ExcerptBounds = Map<string, { accepted: number; high: number; restart?: number }>;
+export type ExcerptBounds = Map<string, { accepted: number; high: number; shorter?: number; exhausted: boolean }>;
 export type SummaryModelParams = Pick<Ctx, "signal" | "language" | "t"> & {
   compactAt: number;
   retry?: { state: RetryState; stream: string; turn: number; bounds: ExcerptBounds; paired: boolean; manual?: boolean; resume?: "deferred" | number };
@@ -89,7 +89,7 @@ export type CompactParams = SummaryModelParams & {
 
 /** Freeze a prefix of whole turns or visible beats. Keep the two newest entries verbatim. */
 async function runSummaryModel(
-  params: SummaryModelParams, chars: number, from: number, count: number, entry: (i: number) => string | undefined,
+  params: SummaryModelParams, chars: number, from: number, count: number, entry: (i: number) => { text: string; chars: number } | undefined,
 ): Promise<EpisodeSummary | undefined> {
   const { retry, compactAt, t } = params;
   if (chars < compactAt) return;
@@ -104,9 +104,9 @@ async function runSummaryModel(
   const ends: number[] = [];
   let excerpt = "";
   for (let i = 0; i < maxTake; i++) {
-    const line = entry(i);
-    if (line === undefined) break;
-    const part = excerpt && line ? `\n\n${line}` : line;
+    const item = entry(i);
+    if (!item) break;
+    const part = excerpt && item.text ? `\n\n${item.text}` : item.text;
     if (excerpt.length + part.length > MAX_COMPACT_EXCERPT_CHARS) break;
     excerpt += part;
     ends.push(excerpt.length);
@@ -117,10 +117,10 @@ async function runSummaryModel(
   const first = ends.findIndex(Boolean) + 1;
   const saved = retry?.bounds.get(retry.stream);
   const pending = saved && saved.high >= first && (saved.accepted < saved.high || (retry?.paired && saved.accepted === saved.high));
-  const accepted = pending ? saved.accepted : 0;
+  let { accepted = 0, shorter } = pending ? saved : {};
   // Two summaries must fit together. A retry may need the other stream's last success again.
   const low = Math.max(first, retry?.paired && !resume ? accepted : accepted + 1);
-  let high = pending ? saved.high : saved?.restart ?? ends.length;
+  let high = pending ? saved.high : saved?.shorter ?? ends.length;
   let target = pending ? Math.ceil((low + high) / 2) : high;
   let priorLength = Infinity;
   for (let remaining = typeof resume === "number" ? resume : 3; remaining && low <= high; remaining--) {
@@ -145,7 +145,8 @@ async function runSummaryModel(
       if (params.signal.aborted) throw error;
       if (!isContextLimit(error)) break;
       high = ends.indexOf(ends[take - 1]!); // Hidden beats can share the same visible endpoint.
-      retry?.bounds.set(retry.stream, { accepted, high });
+      retry?.bounds.set(retry.stream, { accepted, high, shorter, exhausted: high < first });
+      if (retry?.manual && remaining > 1 && high < low && shorter) retry.resume = remaining - 1;
       target = Math.ceil((low + high) / 2);
       if (!accepted && take > 1) {
         // Halve in whole turns, counting a short opening by its actual length.
@@ -157,16 +158,16 @@ async function runSummaryModel(
       continue;
     }
     if (!text) break;
-    // At the ceiling, a shorter excerpt can help if the summary outweighs its last entry.
+    // Compare with the raw turn the story would regain, excluding summary-only labels.
     const covered = ends.lastIndexOf(ends[take - 1]!) + 1;
     const previous = ends.indexOf(ends[take - 1]!);
-    const restart = previous >= first && text.length > ends[take - 1]! - ends[previous - 1]! ? previous : ends.length;
-    retry?.bounds.set(retry.stream, { accepted: covered, high, restart: covered >= high ? restart : undefined });
-    if (retry && remaining > 1 && covered < high) retry.resume = remaining - 1;
+    if (previous !== accepted) shorter = previous >= first && text.length > entry(previous)!.chars ? previous : undefined;
+    retry?.bounds.set(retry.stream, { accepted: covered, high, shorter, exhausted: covered >= high });
+    if (retry && remaining > 1 && (covered < high || (retry.manual && shorter))) retry.resume = remaining - 1;
     if (retry && prior) await retry.state.del("compactRetry", retry.stream);
     return { depth: 1, from, until: from + take, text };
   }
-  if (retry && typeof resume !== "number") {
+  if (retry && !retry.resume && typeof resume !== "number") {
     const skip = prior ? Math.min(4, prior.skip * 2) : 1;
     await retry.state.put("compactRetry", retry.stream, { next: retry.turn + skip + 1, skip, limit: chars + compactAt });
   }
@@ -184,7 +185,7 @@ export async function maybeCompactTalk(params: CompactParams): Promise<EpisodeSu
     if (input.role !== "user" || reply.role !== "assistant") return;
     const user = visibleInput(input.text);
     const action = user ? `${labels?.user ?? "Player"}: ${user}\n\n` : "";
-    return `${action}${labels?.assistant ?? "Story"}: ${reply.text}`;
+    return { text: `${action}${labels?.assistant ?? "Story"}: ${reply.text}`, chars: input.text.length + reply.text.length };
   });
 }
 
@@ -193,7 +194,7 @@ export async function compactBacklog(params: SummaryModelParams & { entries: rea
   const { entries, t } = params;
   const joined = entries.join("\n\n");
   if (entries.length < 4) return joined;
-  const summary = await runSummaryModel(params, joined.length, 0, entries.length, (i) => visibleInput(entries[i]!));
+  const summary = await runSummaryModel(params, joined.length, 0, entries.length, (i) => ({ text: visibleInput(entries[i]!), chars: entries[i]!.length + 2 }));
   if (!summary) return joined;
   const reduced = `${t("summary_prefix", { summary: summary.text })}\n\n${entries.slice(summary.until).join("\n\n")}`;
   return reduced.length < joined.length ? reduced : joined;

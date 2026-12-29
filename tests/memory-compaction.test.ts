@@ -296,9 +296,14 @@ test("the same request resumes between the last useful and rejected excerpts", a
 });
 
 test("manual retry can use known summary limits after an opaque story error or a verbose summary", async () => {
-  for (const [summaryLimit, storyLimit, length, expected, options] of [
+  for (const [summaryLimit, storyLimit, length, expected, options, next = ["compact", "narrate"]] of [
     [9200, 15_000, 1200, ["compact", "compact", "narrate"], { storyError: "offline" }],
     [20_000, 8500, 220, ["compact", "narrate"], { summarize: (size: number) => size > 2250 ? "x".repeat(900) : "A shorter episode." }],
+    [20_000, 8364, 220, ["compact", "narrate"], { summarize: (size: number) => size > 2250 ? "x".repeat(245) : "A" }],
+    // Four fits but produces too much text. Rejections at six and five must keep the shorter candidates.
+    [1500, 9600, 220, ["compact", "compact", "narrate", "compact"],
+      { summarize: (size: number) => size > 1000 ? "x".repeat(650) : "A shorter episode." },
+      ["compact", "narrate", "compact", "compact", "narrate"]],
   ] as const) {
     const h = await afterSummaryOutage(summaryLimit, storyLimit, 11, {
       compactAt: 3000, opening: "x".repeat(length), passage: (n) => n === 11 ? 6000 : length, ...options,
@@ -307,10 +312,10 @@ test("manual retry can use known summary limits after an opaque story error or a
     h.asked.length = 0;
     assert.equal((await send()).ok, false);
     assert.deepEqual(h.asked.map((q) => q.purpose), expected);
-    const before = promptChars(h.asked.at(-1)!.messages);
+    const before = promptChars(h.asked.findLast((q) => q.purpose === "narrate")!.messages);
     h.asked.length = 0;
     assert.ok((await send()).ok);
-    assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", "narrate"]);
+    assert.deepEqual(h.asked.map((q) => q.purpose), next);
     assert.ok(promptChars(h.asked.at(-1)!.messages) < before);
   }
 });
@@ -338,17 +343,23 @@ test("a wide excerpt search makes progress across several retries of one request
 test("an actor can combine a previously accepted history length with a newly fitting backlog", async () => {
   const main = "official.narrator-cast";
   const cast = [{ id: "ada", name: "Ada", voice: "Dry" }, { id: "bob", name: "Bob", voice: "Warm" }];
-  let turn = 0, summaryLimit = 2700;
+  let turn = 0, summaryLimit = 2700, storyLimit = 8000;
   const h = await createPluginHarness({ [main]: { compactAt: 1000, cast, maxSpeakers: 1 } }, {
     main, plugins: [main],
     onModel: async ({ purpose, messages }) => {
       const summary = purpose === "compact";
       if (turn < 18 && summary) throw fail("unavailable", "offline");
-      if (turn >= 18 && promptChars(messages) > (summary ? summaryLimit : 8000)) throw fail("unavailable", "context length exceeded");
+      if (turn >= 18 && promptChars(messages) > (summary ? summaryLimit : storyLimit)) throw fail("unavailable", "context length exceeded");
       return { text: summary ? "A shorter episode." : "x".repeat(turn >= 12 && turn < 18 ? 400 : 500) };
     },
   });
-  for (turn = 1; turn <= 17; turn++) await h.turn(turn < 12 ? "Ada" : "Bob" + "b".repeat(386));
+  for (turn = 1; turn < 12; turn++) await h.turn("Ada");
+  const oversized = await h.roundTrip("oversized");
+  for (; turn <= 17; turn++) {
+    await h.turn("Bob" + "b".repeat(386));
+    const text = "Bob" + "b".repeat(turn === 12 ? 6500 : 386);
+    assert.ok((await oversized.call("main@1/respond", { text })).ok);
+  }
   const restored = await h.roundTrip();
   const send = (game = h.game) => game.call("main@1/respond", { text: "Ada" }, "return");
   assert.equal((await send()).ok, false);
@@ -359,13 +370,17 @@ test("an actor can combine a previously accepted history length with a newly fit
   assert.match(messages[1]!.text, /A shorter episode/);
   assert.match(messages.at(-1)!.text, /A shorter episode/);
 
-  summaryLimit = 1800;
-  assert.equal((await send(restored)).ok, false);
-  assert.equal((await send(restored)).ok, false);
-  summaryLimit = 6000;
-  h.asked.length = 0;
-  assert.ok((await send(restored)).ok, "exhausted limits must not outlive a provider recovery");
-  assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", "compact", "actor"]);
+  for (const game of [restored, oversized]) {
+    storyLimit = game === oversized ? 14_000 : 8000;
+    summaryLimit = 1800;
+    assert.equal((await send(game)).ok, false);
+    assert.equal((await send(game)).ok, false);
+    summaryLimit = 6000;
+    h.asked.length = 0;
+    assert.ok((await send(game)).ok, "exhausted limits must not outlive a provider recovery");
+    const calls = game === oversized ? ["compact", "compact", "compact", "actor"] : ["compact", "compact", "actor"];
+    assert.deepEqual(h.asked.map((q) => q.purpose), calls);
+  }
 });
 
 test("a summary of a tiny opening must not enlarge the first story prompt", async () => {

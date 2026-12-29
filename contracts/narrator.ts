@@ -58,7 +58,7 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
   const historyId = actor ? `actor:${actor.id}` : "narrator";
   const backlogId = `backlog:${actor?.id}`;
   const prior = bounds.get(historyId), priorBacklog = actor && bounds.get(backlogId);
-  const paired = !!(prior && priorBacklog && !(prior.restart && priorBacklog.restart));
+  const paired = !!(prior && priorBacklog && !(prior.exhausted && priorBacklog.exhausted));
   const params = (stream: string): SummaryModelParams => ({
     compactAt, signal: ctx.signal, language: ctx.language, t: ctx.t,
     retry: { state: ctx.state, stream, turn, bounds, paired, manual: ctx.step.retry },
@@ -147,6 +147,7 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
   const stylePrefix = `${spec.id}/`;
 
   async function learn(ctx: StandardNarratorCtx<G>, news: string, before: string) {
+    for (const keeper of ctx.use.plots) await keeper.settle(null);
     const prevTold = await ctx.state.get("told");
     const facts = await collectFacts(ctx, news, before);
     return (reset: boolean) => {
@@ -182,7 +183,6 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
 
   async function seed(ctx: StandardNarratorCtx<G>, chosen: Opening) {
     await ctx.state.append("talk", systemOf(ctx));
-    for (const keeper of ctx.use.plots) await keeper.settle(null);
     const news = '[event] {"reason":"start"}';
     const { text, changes } = (await learn(ctx, news, ""))(false);
     await record(ctx, userMessage(news, text), chosen.text, changes);
@@ -199,7 +199,6 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
       talk.push(system);
       await ctx.state.append("talk", system);
     }
-    for (const keeper of ctx.use.plots) await keeper.settle(null);
     const { text, user, changes, compacted } = await generatePassage(ctx, {
       talk, stored: await ctx.state.get("summary"), compactAt: (ctx.settings as BaseSettings).compactAt,
       turn: Math.floor(talk.length / 2), news: promptNews, labels: spec.compactLabels, facts: await learn(ctx, hookNews, before),
