@@ -152,7 +152,14 @@ test("public mode isolates visitors, prevents cookie fixation, strips outside pl
   const { id: gameB } = (await resB.json()) as { id: string };
   assert.equal(visitors.stats().visitors, 2);
 
-  assert.equal((await post(`/games/${gameA}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "a1" }, { cookie: cookieA })).status, 200);
+  const choose = (option: string) => post(`/games/${gameA}/call`, { name: "character@1/choose", input: { option }, request: option }, { cookie: cookieA });
+  assert.equal((await (await choose("apprentice")).json()).ok, true);
+  const chosen = await choose("climbing");
+  assert.equal(chosen.status, 200);
+  const result = await chosen.json();
+  assert.equal(result.ok, true);
+  assert.equal((await post(`/games/${gameA}/stop`, "climbing", { cookie: cookieA })).status, 200);
+  assert.deepEqual(await (await choose("climbing")).json(), result);
   assert.deepEqual(((await (await req("/start", { headers: { cookie: cookieA } })).json()) as Start).games.map((g) => g.id), [gameA]);
   assert.deepEqual(((await (await req("/start", { headers: { cookie: cookieB } })).json()) as Start).games.map((g) => g.id), [gameB]);
 

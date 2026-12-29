@@ -68,7 +68,8 @@
 
 `web/serve.ts` 提供精简核心协议与管理接口（完整约定见 `dev/spec.md` §4）：
 
-- **对局与流**：`POST /games/:id/call`（携带 `name`、`input`、`request`、`seen`，旧屏幕点击返回 `expired`）、`POST /games/:id/stop`，以及 `POST /games/:id/events?language=...`（采用 POST 承载 SSE，避免免费隧道缓冲 GET 响应）。
+- **对局与流**　向 `POST /games/:id/call` 发送 `name`、`input`、`request` 和 `seen`。旧屏幕上的操作返回 `expired`。成功响应包含最新的 `seen`。如果序号增加，等到收到该步骤或更新步骤的 `views` 再操作。通过 `POST /games/:id/events?language=...` 接收 SSE 事件（部分免费隧道会缓冲 GET 响应）。
+- **停止**　向 `POST /games/:id/stop` 发送 JSON `null` 可停止当前步骤。恢复存档期间，发送重放请求的 ID（1–128 个字符的 JSON 字符串）还可以拦住迟到的请求。每个运行中的对局只记住最近一次停止的 ID。已经提交的步骤会保留。
 - **发现与存档**：`GET /start`、`POST /games`、`GET /games/:id/save`、`POST /games/:id/rename`、`POST /games/:id/fork`、`POST /games/:id/remove`、`POST /restore`。
 - **静态资源与媒体**：`/worlds/:id/:file`、`/themes/:id/:file`、`/assets`、`/assets/:id`、`/assets/upload`、`POST /speech`、`POST /transcribe`、`POST /image`。
 - **私有管理接口**：`/models`、`/models/test`、`/models/discover`、`/network`、`/packs`、`/permissions`、`/debug`、`GET/POST /update`、`/worlds/author/*`、`/worlds/editor/*`、`/studio/*`，以及免鉴权的 `GET /healthz`。

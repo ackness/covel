@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, extname, join } from "node:path";
 import { z } from "zod";
-import { canonicalLanguage, fail, isNavigationCall, isNavigationStep, pick, resolveParents, resolveStep, toFailure, translate, type Failure, type Game, type Json, type Kernel, type Step } from "#kernel";
+import { canonicalLanguage, fail, isNavigationCall, isNavigationStep, pick, resolveParents, resolveStep, toFailure, translate, type Failure, type Game, type GameEvent, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSetConflict, pluginSlot, shouldAutoEnablePersona } from "../cli/gameplay.ts";
 import { readBodyBuffer, safeDecode } from "../cli/host-io.ts";
 import {
@@ -96,34 +96,42 @@ const updateActionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("channel"), source: z.enum(["github", "custom"]), customUrl: z.string().max(512).optional() }),
 ]);
 
-type ReasoningHub = { listeners: Set<(text: string) => void>; pending: string; byStep: Map<number, string> };
-const reasoningHubs = new WeakMap<Game, ReasoningHub>();
-function hubOf(game: Game): ReasoningHub {
-  let hub = reasoningHubs.get(game);
-  if (!hub) {
-    hub = { listeners: new Set(), pending: "", byStep: new Map() };
-    reasoningHubs.set(game, hub);
-    game.subscribe((event) => {
-      if (event.type === "event" && event.kind === "reasoning" && typeof event.data === "string") {
-        const left = 16_384 - hub!.pending.length;
-        if (left > 0) hub!.pending += event.data.slice(0, left);
-        for (const listener of hub!.listeners) listener(event.data);
-      } else if (event.type === "event" && event.plugin === "kernel" && event.kind === "step_aborted") {
-        hub!.pending = "";
-      } else if (event.type === "step") {
-        if (hub!.pending.trim() && event.shows.some((s) => s.block.type === "text" && typeof s.block.text === "string")) {
-          hub!.byStep.set(event.seq, hub!.pending);
-          if (hub!.byStep.size > 50) hub!.byStep.delete(hub!.byStep.keys().next().value!);
-        }
-        hub!.pending = "";
-      } else if (event.type === "failed" || event.type === "reloaded") hub!.pending = "";
-    });
-  }
+type StreamHub = { previews: Set<() => void>; pending: string; byStep: Map<number, string> };
+const streamHubs = new WeakMap<Game, StreamHub>();
+const reasoningOf = (event: GameEvent) =>
+  event.type === "event" && event.kind === "reasoning" && typeof event.data === "string" ? event.data : undefined;
+function hubOf(game: Game): StreamHub {
+  const cached = streamHubs.get(game);
+  if (cached) return cached;
+  const hub: StreamHub = { previews: new Set(), pending: "", byStep: new Map() };
+  streamHubs.set(game, hub);
+  game.subscribe((event) => {
+    const text = reasoningOf(event);
+    if (text !== undefined) {
+      const left = 16_384 - hub.pending.length;
+      if (left > 0) hub.pending += text.slice(0, left);
+    } else if (event.type === "step") {
+      if (hub.pending.trim() && event.shows.some((s) => s.block.type === "text" && typeof s.block.text === "string")) {
+        hub.byStep.set(event.seq, hub.pending);
+        if (hub.byStep.size > 50) hub.byStep.delete(hub.byStep.keys().next().value!);
+      }
+      hub.pending = "";
+    } else if (event.type === "failed" || event.type === "reloaded" ||
+      (event.type === "event" && event.plugin === "kernel" && event.kind === "step_aborted")) hub.pending = "";
+  });
   return hub;
 }
 const forkGameReq = z.strictObject({ step: z.int().min(0).optional(), mode: z.enum(["line", "all"]).optional() }).nullable().transform((v) => v ?? {});
 const debugClearSchema = z.strictObject({ game: z.string().trim().min(1).max(120).optional() });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
+
+// A successful call can commit zero, one or several steps before the stream catches up.
+async function callPlayer(game: Game, ...args: Parameters<Game["call"]>) {
+  const result = await game.call(...args);
+  // A preview without a committed step still needs a final view on every connected page.
+  for (const refresh of streamHubs.get(game)?.previews ?? []) refresh();
+  return result.ok ? { ...result, seen: game.steps().at(-1)!.seq } : result;
+}
 
 /** Filters browser defaults for game creation, refusing any non-player field for installed plugins. */
 function playerDefaultsFor(given: Record<string, Record<string, Json>>, activePlugins: ReadonlySet<string>, packs: Packs): Record<string, Record<string, Json>> {
@@ -277,6 +285,7 @@ export function createWeb(options: WebOptions) {
   const { password, modelsPath, gamesPath, packsDir, reload, packFetch } = options;
   let kernel = options.kernel, packs = visitors ? visitors.packs : options.packs;
   const readers = new Map<ServerResponse, { id: string; game: Game }>(), openGames = new Map<string, Game>(), mediaJobs = new Map<AbortController, Promise<unknown>>();
+  const stopped = new WeakMap<Game, string>();
   const canEditPermissions = !visitors && Boolean(gamesPath && gamesPath !== ":memory:" && reload);
   const canInstallPacks = !visitors && Boolean(canEditPermissions && packsDir);
 const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
@@ -889,11 +898,15 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             }
           }
           if (!visitors) { await trustQueue; if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again"); }
-          return sendJson(response, await game.call(method, payload, requestId, targetSeen));
+          // shortcut: remember the last stopped replay per game, track IDs separately if replays run in parallel.
+          if (stopped.get(game) === requestId && !game.allSteps().some((s) => s.call.request === requestId)) throw fail("cancelled", "The player stopped it");
+          return sendJson(response, await callPlayer(game, method, payload, requestId, targetSeen));
         }
         if (action === "stop") {
-          await body(request, z.null());
-          (visitors ? await (session = visitors.require(request)).kernel.open(name) : (await openGame(name)).game).stop();
+          const requestId = await body(request, z.string().min(1).max(128).nullable());
+          const game = visitors ? await (session = visitors.require(request)).kernel.open(name) : (await openGame(name)).game;
+          if (requestId) stopped.set(game, requestId);
+          game.stop();
           return sendJson(response, null);
         }
       }
@@ -916,7 +929,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         if (action === "call") {
           const { name: method, input, request: requestId, seen } = await body(request, playerCall);
           const game = await mgr.openSession(sid);
-          return sendJson(response, await game.call(method, input as Json, requestId, seen));
+          return sendJson(response, await callPlayer(game, method, input as Json, requestId, seen));
         }
         if (action === "stop") {
           await body(request, z.null());
@@ -1028,54 +1041,35 @@ export function follow(game: Game, language: string, response: ServerResponse, p
     try {
       while (!response.writableEnded) {
         pending = false;
-        const beforeSeq = game.steps().at(-1)!.seq;
+        const seq = game.steps().at(-1)!.seq;
         const views = await game.views();
         if (response.writableEnded) return;
-        const seq = game.steps().at(-1)!.seq;
-        if (seq !== beforeSeq) {
-          pending = true;
-          continue;
-        }
+        if (game.steps().at(-1)!.seq !== seq) continue;
+        hub.pending = ""; // Queued views end a preview even when no step claimed its reasoning.
         const at = (place: string) => views.filter((v) => v.place === place).map((v) => ({ plugin: v.plugin, block: game.render(v, language) }));
         const active = game.plugins().filter((p) => p.on), on = active.map((p) => p.id), settings = activePlayerSettings(game, on, packs);
         const main = game.canChange() ? initial(game, "main") : null;
         const sole = (contract: string) => { const hits = active.filter((p) => p.provides.includes(contract)); return hits.length === 1 ? hits[0]!.id : undefined; };
-        const canPropose = Boolean(sole("propose@1"));
-        const canSearchHistory = Boolean(sole("history@1"));
         let relationsPlugin = isStudio ? undefined : sole("relations@1");
-        const extensions = installed(game).extensions;
-        const undo = game.canUndo();
-        const branches = branchesOf(game.allSteps());
         let status = at("status"), panel = at("panel");
-        const focus = at("focus"), ideas = at("ideas"), scene = at("scene");
         let previewError: Failure | undefined;
         if (isStudio) {
           const preview = await game.call("studio@1/preview", null, undefined, seq);
           if (response.writableEnded) return;
-          if (!preview.ok) {
-            if (preview.error.code === "expired" || game.steps().at(-1)!.seq !== seq) {
-              pending = true;
-              continue;
-            }
-            previewError = preview.error;
-          } else if (game.steps().at(-1)!.seq !== seq) {
-            pending = true;
-            continue;
-          } else if (preview.value && typeof preview.value === "object") {
+          if (game.steps().at(-1)!.seq !== seq || (!preview.ok && preview.error.code === "expired")) continue;
+          if (!preview.ok) previewError = preview.error;
+          else if (preview.value && typeof preview.value === "object") {
             const p = preview.value as { status?: typeof status; panel?: typeof panel; relationsPlugin?: string };
             if (Array.isArray(p.status)) status = [...status, ...p.status];
             if (Array.isArray(p.panel)) panel = [...panel, ...p.panel];
             if (typeof p.relationsPlugin === "string") relationsPlugin = p.relationsPlugin;
           }
         }
-        if (game.steps().at(-1)!.seq !== seq) {
-          pending = true;
-          continue;
-        }
         send({
-          type: "views", main, canPropose, canSearchHistory, ...(relationsPlugin ? { relationsPlugin } : {}),
-          on, extensions, ...(settings ? { settings } : {}),
-          status, panel, focus, ideas, scene, undo, branches, seen: seq,
+          type: "views", main, canPropose: Boolean(sole("propose@1")), canSearchHistory: Boolean(sole("history@1")),
+          ...(relationsPlugin ? { relationsPlugin } : {}), on, extensions: installed(game).extensions,
+          ...(settings ? { settings } : {}), status, panel, focus: at("focus"), ideas: at("ideas"), scene: at("scene"),
+          undo: game.canUndo(), branches: branchesOf(game.allSteps()), seen: seq,
         });
         if (previewError) send({ type: "failed", error: previewError });
         if (!pending) return;
@@ -1084,18 +1078,23 @@ export function follow(game: Game, language: string, response: ServerResponse, p
       asked = false;
     }
   };
-  const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
+  const refresh = () => {
+    hub.previews.delete(refresh);
+    void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
+  };
   const first = screen();
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
   send(first);
-  const onReasoning = (text: string) => send({ type: "reasoning", text });
-  hub.listeners.add(onReasoning);
   const leave = game.subscribe((event) => {
+    const text = reasoningOf(event);
+    if (event.type === "preview" || text !== undefined) {
+      hub.previews.add(refresh);
+      return send(event.type === "preview" ? event : { type: "reasoning", text: text! });
+    }
     if (event.type === "event") {
       if (event.plugin === "kernel" && event.kind === "step_aborted") refresh();
       return;
     }
-    if (event.type === "preview") return send(event);
     if (event.type === "failed") send(event);
     else if (event.type === "step" && event.parent === event.seq - 1) {
       const linear = !isNavigationCall(game.step(event.parent)?.call.name ?? "");
@@ -1104,7 +1103,7 @@ export function follow(game: Game, language: string, response: ServerResponse, p
     refresh();
   });
   const alive = setInterval(() => response.write(":\n\n"), 25_000);
-  response.on("close", () => { hub.listeners.delete(onReasoning); leave(); clearInterval(alive); });
+  response.on("close", () => { hub.previews.delete(refresh); leave(); clearInterval(alive); });
   void game.resume().then((result) => { if (result && !result.ok) send({ type: "failed", error: result.error }); });
   refresh();
 }
