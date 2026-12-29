@@ -53,10 +53,11 @@ async function startPublicKeyFixture(t: TestContext) {
     buildCommit = nextCommit;
     const nextVisitors = await createPublicVisitors({ allowedModels: nextAllowed, allowLoopback: true, idleTtlMs: 30 * 60_000, now: () => clock, random: () => 0.5, publicBuild: { commit: buildCommit } });
     const nextWeb = createWeb({ public: nextVisitors });
-    await new Promise<void>((res, rej) => { web.close((err) => (err ? rej(err) : res())); web.closeAllConnections(); });
+    // Rebind as soon as the listener closes, while the old server drains its streams.
+    const closed = new Promise<void>((res, rej) => web.close((err) => (err ? rej(err) : res())));
     visitors = nextVisitors;
     web = nextWeb.listen(port, "127.0.0.1");
-    await once(web, "listening");
+    await Promise.all([closed, once(web, "listening")]);
   };
   return { server, mockUrl: mock.baseUrl, auths: mock.auths, stats: () => visitors.stats(), advanceAndSweep, restart, dropConnections: () => web.closeAllConnections() };
 }
@@ -713,9 +714,7 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   await a.page.locator('[data-slot="public-notice-commit"]', { hasText: "9999999" }).waitFor({ state: "visible" });
   assert.equal(await a.page.evaluate(() => localStorage.getItem("covel:publicModel")), null);
 
-  for (const s of [a, b]) {
-    for (let i = s.errors.length - 1; i >= 0; i--) if (RESTART_NET_ERROR.test(s.errors[i]!)) s.errors.splice(i, 1);
-    await s.assertClean();
-  }
+  await a.assertClean();
+  await b.assertClean();
 });
 });
