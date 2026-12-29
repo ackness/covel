@@ -11,6 +11,7 @@ import {
   resolveEffectiveAppearance, resolveThemeSelection, sanitizePluginDefaults,
 } from "@/lib/headless.ts";
 import { applyTrialOverlay, type ThemeTrialDraft } from "@/lib/theme-rescue.ts";
+import type { ActionDrafts, PendingEdit } from "@/lib/action-drafts.ts";
 
 export type Screen = Extract<ScreenEvent, { type: "screen" }>;
 export type ViewsEvent = Extract<ScreenEvent, { type: "views" }>;
@@ -22,8 +23,9 @@ export type {
 };
 
 export type WorldInfo = Start["worlds"][number];
-export type PendingEdit = { seq: number; parent: number; said?: string; request?: string; text: string };
-export type OpenHandoff = { error?: Failure; rewrite?: { text: string; request: string; parent: number }; edit?: PendingEdit; modelLost?: boolean };
+export type Rewrite = { parent: number; text?: string };
+export type CallFailure = { failure: Failure; call?: { name: string; input: Json; request: string; seen: number }; rewrite?: Rewrite };
+export type OpenHandoff = { error?: CallFailure; rewrite?: Rewrite & { request: string; stopped?: boolean }; edit?: PendingEdit; modelLost?: boolean; drafts?: ActionDrafts };
 export type ApiFailure = Extract<Result, { ok: false }>;
 
 const JSON_HEADERS = { "content-type": "application/json" } as const;

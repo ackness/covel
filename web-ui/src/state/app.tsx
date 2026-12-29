@@ -5,6 +5,7 @@ import {
   type OpenHandoff, type ShownStep, type Start, type UpdateActionPayload, type UpdateStatusView, type ViewsEvent, type WorldInfo,
 } from "@/api/client.ts";
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
+import { moveActionDrafts } from "@/lib/action-drafts.ts";
 import {
   DEFAULT_THEME_ID, applyThemeSettingsToElement, enforceSafeModeOnDocument, initialWorld, isSafeMode, isSafeModeUrl,
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance,
@@ -95,7 +96,7 @@ function useAppValue() {
   const [notesOpen, setNotesOpen] = useState(false);
 
   const loadSeq = useRef(0);
-  const handoffRef = useRef<OpenHandoff | undefined>(undefined);
+  const handoffRef = useRef<{ targetId: string; handoff: OpenHandoff } | undefined>(undefined);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const themeTrialRef = useRef<ThemeTrialState | null>(null);
   themeTrialRef.current = themeTrial;
@@ -178,6 +179,8 @@ function useAppValue() {
     }, ac.signal);
     subscribeBrowserSaves((msg) => {
       if (msg.type === "deleted" || msg.type === "renamed" || msg.type === "remapped") {
+        if (msg.type === "deleted") for (const id of msg.ids) moveActionDrafts(id);
+        if (msg.type === "remapped") moveActionDrafts(msg.oldId, msg.newId);
         setInfo((prev) => {
           if (!prev) return prev;
           const games =
@@ -554,13 +557,14 @@ function useAppValue() {
 
   const navigateHome = useCallback(() => {
     setGameSettingsRequested(false);
+    handoffRef.current = undefined;
     pushRootRoute("");
     void loadStart(language);
   }, [language, loadStart, pushRootRoute]);
 
   const navigateGame = useCallback((targetId: string, handoff?: OpenHandoff) => {
     setGameSettingsRequested(false);
-    handoffRef.current = handoff;
+    handoffRef.current = handoff && { targetId, handoff };
     pushRootRoute(`#/${encodeURIComponent(targetId)}`);
   }, [pushRootRoute]);
 
@@ -573,8 +577,8 @@ function useAppValue() {
   const consumeHandoff = useCallback(() => {
     const next = handoffRef.current;
     handoffRef.current = undefined;
-    return next;
-  }, []);
+    return next?.targetId === gameId && !isStudio ? next?.handoff : undefined;
+  }, [gameId, isStudio]);
 
   const clearModelLost = useCallback(() => setModelLost(false), []);
 

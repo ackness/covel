@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import { stripTypeScriptTypes } from "node:module";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { createWeb } from "../../web/server.ts";
@@ -13,16 +13,22 @@ import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
   assertNoOverflow,
+  assertParkedEdit,
   createAndOpenGame,
   finishSetupChoices,
   launchBrowser,
   openApp,
   openGameSettings,
+  prepareBagEdit,
+  readIdbSaves,
+  reloadGame,
   sendAnswer,
   startDemoGame,
   startServer,
+  switchBranch,
   undo,
   waitForState,
+  waitForRestore,
   waitUntil,
   type DemoServer,
 } from "./harness.ts";
@@ -30,7 +36,6 @@ import {
 const BROWSER_SAVES_JS = stripTypeScriptTypes(readFileSync(resolve(import.meta.dirname, "../../web/shared/browser-saves.ts"), "utf8"));
 const APPEARANCE_JS = stripTypeScriptTypes(readFileSync(resolve(import.meta.dirname, "../../web/shared/appearance.ts"), "utf8"));
 
-const defer = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
 
 async function mountSavesMod(context: BrowserContext): Promise<void> {
   await context.route("**/__test/browser-saves.js", (r) => r.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: BROWSER_SAVES_JS }));
@@ -41,21 +46,6 @@ describe("browser-saves", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
-
-type SaveRow = { id: string; title?: string; stepCount: number; rev: number; aliases?: string[]; deleted?: boolean; save?: unknown };
-
-async function readIdbSaves(page: Page, includeDeleted = false): Promise<SaveRow[]> {
-  return page.evaluate((allFlag: boolean) => new Promise((resolve, reject) => {
-    const req = indexedDB.open("covel-browser-saves", 1);
-    req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains("saves")) req.result.createObjectStore("saves", { keyPath: "id" }); };
-    req.onsuccess = () => {
-      const all = req.result.transaction("saves", "readonly").objectStore("saves").getAll();
-      all.onsuccess = () => { req.result.close(); resolve((all.result as SaveRow[]).filter((r) => allFlag || !r.deleted).map((r) => ({ id: r.id, title: r.title, stepCount: r.stepCount, rev: r.rev, aliases: r.aliases, deleted: r.deleted }))); };
-      all.onerror = () => reject(all.error);
-    };
-    req.onerror = () => reject(req.error);
-  }), includeDeleted);
-}
 
 async function clearIdbSaves(page: Page): Promise<void> {
   await page.evaluate(() => new Promise<void>((resolve, reject) => {
@@ -70,24 +60,16 @@ async function clearIdbSaves(page: Page): Promise<void> {
   }));
 }
 
-async function waitForIdb(page: Page, minSteps: number, matchId?: string, needle?: string): Promise<void> {
-  await waitUntil(
-    () =>
-      page.evaluate(async ({ target, id, text }: { target: number; id?: string; text?: string }) => {
-        const db = await new Promise<IDBDatabase>((res, rej) => {
-          const r = indexedDB.open("covel-browser-saves", 1);
-          r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves", { keyPath: "id" }); };
-          r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-        });
-        try {
-          const list = await new Promise<SaveRow[]>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(q.result as SaveRow[]); q.onerror = () => rej(q.error); });
-          const active = list.filter((r) => !r.deleted);
-          return active.length === 1 && (!id || active[0]!.id === id) && active[0]!.stepCount >= target && (!text || JSON.stringify(active[0]!.save ?? "").includes(text));
-        } finally { db.close(); }
-      }, { target: minSteps, id: matchId, text: needle }),
-    15_000,
-    `IDB(${matchId ?? "any"},>=${minSteps},${needle ?? "*"})`,
-  );
+async function waitForIdb(page: Page, minSteps: number, matchId?: string, needle?: string) {
+  let count = 0;
+  await waitUntil(async () => {
+    const rows = await readIdbSaves(page);
+    const row = rows[0];
+    if (rows.length !== 1 || !row || (matchId && row.id !== matchId)) return false;
+    count = row.stepCount;
+    return count >= minSteps && (!needle || JSON.stringify(row.save).includes(needle));
+  }, 15_000, `IDB(${matchId ?? "any"},>=${minSteps},${needle ?? "*"})`);
+  return count;
 }
 
 const serverGames = (page: Page) => page.evaluate(async () => ((await (await fetch("/start")).json()) as { games: { id: string; title?: string }[] }).games);
@@ -106,15 +88,12 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
 
   await startDemoGame(page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const firstId = page.url().split("#/")[1]!;
-  await waitForIdb(page, 2);
-  const startSteps = (await readIdbSaves(page))[0]!.stepCount;
+  const startSteps = await waitForIdb(page, 2);
 
   await sendAnswer(page, "Look at the harbor fog");
-  await waitForIdb(page, startSteps + 1);
-  const beforeUndoSteps = (await readIdbSaves(page))[0]!.stepCount;
+  const beforeUndoSteps = await waitForIdb(page, startSteps + 1);
   await undo(page);
-  await waitForIdb(page, beforeUndoSteps + 1);
-  const afterUndoSteps = (await readIdbSaves(page))[0]!.stepCount;
+  const afterUndoSteps = await waitForIdb(page, beforeUndoSteps + 1);
 
   const drawer = await openGameSettings(page);
   await drawer.getByRole("button", { name: "Rename" }).click();
@@ -241,6 +220,201 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   await mid.page.unroute("**/games/*/call");
 });
 
+async function openPublicSave(t: TestContext, world = "haruka-academy") {
+  // Each restore sequence consumes the public server's per-IP request budget.
+  const app = await openApp(t, { browser, serverOptions: { args: ["--public"] }, allowHttpErrors: true });
+  const id = await createAndOpenGame(app.page, world);
+  await finishSetupChoices(app.page);
+  return { ...app, id, input: app.page.locator("[data-slot=composer-input]") };
+}
+
+for (const phase of ["restore", "replay"]) test(`stopping an action during public ${phase}`, async (t) => {
+  const { page, context, assertClean, id, input } = await openPublicSave(t);
+  await waitForIdb(page, 2, id);
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const delivered = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  page.on("request", (req) => {
+    if (/\/(call|stop)$/.test(req.url())) calls.push(new URL(req.url()).pathname);
+  });
+  await page.route(phase === "restore" ? "**/restore" : "**/games/*/call", async (r) => {
+    if (r.request().url().endsWith("/" + id + "/call")) return r.continue();
+    held.resolve();
+    await release.promise;
+    if (phase === "restore") return r.continue();
+    // The proxy already buffered the replay. Deliver it even if the browser aborted its fetch.
+    const response = await r.fetch();
+    await r.fulfill({ response });
+    delivered.resolve();
+  });
+  await context.clearCookies();
+  await input.fill("Stopped action");
+  await input.press("Enter");
+  await held.promise;
+  await input.fill("Next draft");
+  try {
+    const stopped = phase === "replay" && page.waitForResponse("**/games/*/stop");
+    await page.locator(".composer-form .stop").click();
+    if (stopped) assert.equal((await stopped).status(), 200);
+  } finally { release.resolve(); }
+  if (phase === "replay") await delivered.promise;
+  await waitForRestore(page, id);
+  const current = page.url().split("#/")[1]!;
+  const expected = ["/games/" + id + "/call"];
+  if (phase === "replay") expected.push("/games/" + current + "/call", "/games/" + current + "/stop");
+  assert.deepEqual(calls, expected);
+  await reloadGame(page);
+  assert.equal(await page.locator(".story .said-text").count(), 0);
+  assert.equal(await input.inputValue(), "Stopped action\nNext draft");
+  await sendAnswer(page, "Stopped action");
+  assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["Stopped action"]);
+  await assertClean();
+});
+
+test("public replay of a bag action preserves the history edit and the ordinary draft", async (t) => {
+  const { page, context, assertClean, id, input } = await openPublicSave(t, "lantern-barrow");
+  const aside = await prepareBagEdit(page);
+  await waitForIdb(page, 3, id, "Inspect the barrow");
+  await context.clearCookies();
+  await aside.getByRole("button", { name: /^Unequip / }).first().click();
+  await waitForRestore(page, id);
+  assert.equal(await input.inputValue(), "Edited action");
+  await input.press("Escape");
+  assert.equal(await input.inputValue(), "Next action");
+  await reloadGame(page);
+  assert.equal(await input.inputValue(), "Next action");
+  await assertClean();
+});
+
+for (const cause of ["stop", "503"]) test(`public restore keeps the interrupted rewrite target across ${cause}`, async (t) => {
+  const { page, context, assertClean, id, input } = await openPublicSave(t);
+  await sendAnswer(page, "Original");
+  const steps = await waitForIdb(page, 3, id, "Original");
+  await undo(page);
+  await input.fill("Parent draft");
+  await switchBranch(page);
+  await waitForIdb(page, steps + 2, id);
+  await page.locator(".story .said-edit").last().click();
+  await input.fill("Unsent revision");
+  await context.clearCookies();
+  const next = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/games/*/events*", async (route) => {
+    next.resolve();
+    if (cause === "503") return route.fulfill({ status: 503, body: "" });
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  await input.press("Enter");
+  await next.promise;
+  assert.notEqual(page.url().split("#/")[1], id);
+  if (cause === "stop") {
+    try { await page.locator(".composer-form .stop").click(); } finally { release.resolve(); }
+  } else {
+    const retry = page.getByRole("button", { name: "Try again" });
+    await retry.waitFor();
+    assert.equal(await page.locator("[data-slot=composer-send]").isDisabled(), true);
+    assert.equal(await page.locator(".editing-rewind").isDisabled(), true);
+    await input.press("Enter");
+    await retry.click();
+  }
+  await waitForState(page, ["idle", "failed"]);
+  assert.equal(await page.locator(".story .said-text").count(), 0);
+  await assertParkedEdit(page, "Unsent revision", "Parent draft");
+  await assertClean();
+});
+
+test("public restore keeps an ordinary draft through a replayed settings change", async (t) => {
+  const { page, context, assertClean, id, input } = await openPublicSave(t);
+  await sendAnswer(page, "First turn");
+  const steps = await waitForIdb(page, 3, id, "First turn");
+  const draft = "Before adjusting.\n\nStill here.";
+  const oldUrl = page.url();
+  await input.fill(draft);
+  const sheet = await openGameSettings(page);
+  await context.clearCookies();
+  await sheet.locator('[id^="game-plugin-"]').first().click();
+  await waitForRestore(page, id);
+  await waitForIdb(page, steps + 1, page.url().split("#/")[1]);
+  assert.equal(await input.inputValue(), draft);
+  await reloadGame(page);
+  assert.equal(await input.inputValue(), draft);
+  assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["First turn"]);
+  const currentUrl = page.url();
+  await input.fill("Draft on the restored save");
+  await page.goto(oldUrl);
+  await page.waitForFunction((url) => location.href === url && document.documentElement.dataset.state === "idle", currentUrl);
+  assert.equal(await input.inputValue(), "Draft on the restored save");
+  await assertClean();
+});
+
+test("public restore selects the target branch draft and lets a failed replay retry exactly once", async (t) => {
+  const { page, context, assertClean, id, input } = await openPublicSave(t);
+  await sendAnswer(page, "First route");
+  await input.fill("First draft");
+  await undo(page);
+  await sendAnswer(page, "Second route");
+  const steps = await waitForIdb(page, 3, id, "Second route");
+  const pattern = "**/games/*/call";
+  const offline = { ok: false, error: { code: "unavailable", retryable: true, message: "offline" } };
+  const retry = page.locator('[data-slot="alert"]').getByRole("button", { name: "Try again" });
+  const retryAfterRestore = async (send: () => Promise<void>, draft: string) => {
+    await context.clearCookies();
+    const calls: unknown[] = [];
+    await page.route(pattern, (route) => {
+      calls.push(route.request().postDataJSON());
+      return calls.length === 2 ? route.fulfill({ json: offline }) : route.continue();
+    });
+    await send();
+    await retry.waitFor();
+    assert.equal(await input.inputValue(), draft);
+    await retry.click();
+    await waitForState(page, "idle");
+    assert.deepEqual(calls, Array(3).fill(calls[0]), "retry must match the failed operation, payload, request and head");
+    await page.unroute(pattern);
+  };
+  // Retrying navigation must never submit the unsent action on the source branch.
+  await page.route(pattern, (route) => route.fulfill({ json: offline }), { times: 1 });
+  await input.fill("Second draft");
+  await input.press("Enter");
+  await retry.waitFor();
+  await retryAfterRestore(() => page.locator(".reply-versions").last().getByRole("button", { name: "Previous version" }).click(), "Second draft");
+  await page.locator(".story .said-text", { hasText: "First route" }).waitFor();
+  assert.equal(await input.inputValue(), "First draft");
+  const restored = page.url().split("#/")[1]!;
+  assert.notEqual(restored, id);
+  await waitForIdb(page, steps + 1, restored);
+  const history = ["First route"];
+  const retryDraft = async (text: string) => {
+    await retryAfterRestore(() => input.press("Enter"), text);
+    const said = page.locator(".story .said-text");
+    await said.filter({ hasText: text }).waitFor();
+    history.push(text);
+    assert.deepEqual(await said.allTextContents(), history);
+    assert.equal(await input.inputValue(), "");
+    await waitForIdb(page, steps + history.length, undefined, text);
+  };
+  await retryDraft("First draft");
+  // The old storage entry is stale. A failed replay must still offer the actual in-memory text.
+  await input.fill("Outdated");
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("covel:drafts:")) throw new DOMException("Full", "QuotaExceededError");
+      set.call(this, key, value);
+    };
+  });
+  await input.fill("Current draft");
+  await retryDraft("Current draft");
+  await page.evaluate(() => {
+    Object.defineProperty(window, "sessionStorage", { get() { throw new DOMException("Blocked", "SecurityError"); } });
+  });
+  await input.fill("Memory only");
+  await retryDraft("Memory only");
+  await assertClean();
+});
+
 test("multi-tab concurrency: Web Locks restore, Home delete broadcast, remapped-before-404 exact request+draft, Home/drawer sync, save-conflict Retry, clear-title race, >8 aliases", async (t) => {
   const server = await startServer(t, { args: ["--public"] });
   const { page: tabA, context, assertClean } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
@@ -255,8 +429,7 @@ test("multi-tab concurrency: Web Locks restore, Home delete broadcast, remapped-
   await tabB.goto(`${server.url}/#/${encodeURIComponent(gameId)}`, { waitUntil: "domcontentloaded" });
   await waitForState(tabB, "idle");
   await sendAnswer(tabB, "Tab B newer turn");
-  await waitForIdb(tabB, snapshotOld.steps.length + 1, undefined, "Tab B newer turn");
-  const newerSteps = (await readIdbSaves(tabB))[0]!.stepCount;
+  const newerSteps = await waitForIdb(tabB, snapshotOld.steps.length + 1, undefined, "Tab B newer turn");
 
   // Stale write & divergent fork conflict guard.
   await tabA.route(`**/games/${gameId}/save`, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(snapshotOld) }));
@@ -288,11 +461,7 @@ test("multi-tab concurrency: Web Locks restore, Home delete broadcast, remapped-
   await conflictAlert.getByRole("button", { name: "Try again" }).click();
   await waitForState(tabB, "idle");
   await conflictAlert.waitFor({ state: "visible" });
-  assert.equal(await tabB.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open("covel-browser-saves", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-    const t = await new Promise<string>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(((q.result as { save: { steps: { time: string }[] } }[])[0]!).save.steps[0]!.time); q.onerror = () => rej(q.error); });
-    db.close(); return t;
-  }), divergedMarker);
+  assert.equal((await readIdbSaves(tabB, true))[0]!.save.steps[0]!.time, divergedMarker);
   await Promise.all([
     tabA.waitForResponse((r) => r.url().endsWith("/save")),
     tabB.waitForResponse((r) => r.url().endsWith("/save")),
@@ -340,8 +509,8 @@ test("multi-tab concurrency: Web Locks restore, Home delete broadcast, remapped-
   await raceTabB.goto(server.url, { waitUntil: "domcontentloaded" });
   await raceApp.context.clearCookies();
 
-  const paused404 = defer(); const hit404 = defer();
-  const startGate = defer(); const startSeen = defer();
+  const paused404 = Promise.withResolvers<void>(), hit404 = Promise.withResolvers<void>();
+  const startGate = Promise.withResolvers<void>(), startSeen = Promise.withResolvers<void>();
   let oldRequestId = ""; const replayedRequests: string[] = []; let interceptStartOnce = true;
   await raceApp.page.route("**/games/*/call", async (route) => {
     const payload = JSON.parse(route.request().postData() ?? "{}") as { request?: string };
@@ -447,7 +616,7 @@ test("Hardening: no-Web-Locks IDB lease & rev/rename/delete races, quota live/of
   assert.equal(await nlB.evaluate(async (id) => (await fetch(`/games/${encodeURIComponent(id)}/save`)).status, resA.id!), 200);
 
   await nlCtx.clearCookies();
-  const revGate = defer(); const waitRev = defer();
+  const revGate = Promise.withResolvers<void>(), waitRev = Promise.withResolvers<void>();
   await nlA.route("**/restore", async (r) => { waitRev.resolve(); await revGate.promise; return r.continue(); });
   const pRev = nlA.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), resA.id!);
   await waitRev.promise;
@@ -457,7 +626,7 @@ test("Hardening: no-Web-Locks IDB lease & rev/rename/delete races, quota live/of
   await nlA.unroute("**/restore");
   assert.deepEqual(await serverGames(nlB), []);
 
-  const renGate = defer(); const waitRen = defer();
+  const renGate = Promise.withResolvers<void>(), waitRen = Promise.withResolvers<void>();
   await nlA.route(`**/games/${resA.id!}/rename`, async (r) => { waitRen.resolve(); await renGate.promise; return r.continue(); });
   const pStaleRen = nlA.evaluate(async (oldId) => {
     const mod = await import("/__test/browser-saves.js" as string);
@@ -474,7 +643,7 @@ test("Hardening: no-Web-Locks IDB lease & rev/rename/delete races, quota live/of
   assert.equal((await serverGames(nlB)).find((g) => g.id === migY.id)?.title, "Retried On Y");
 
   await nlCtx.clearCookies();
-  const delGate = defer(); const waitDel = defer();
+  const delGate = Promise.withResolvers<void>(), waitDel = Promise.withResolvers<void>();
   await nlA.route(`**/games/${migY.id}/remove`, async (r) => { waitDel.resolve(); await delGate.promise; return r.continue(); });
   const pStaleDel = removeViaMod(nlA, migY.id);
   await waitDel.promise;
@@ -561,7 +730,8 @@ test("Hardening: no-Web-Locks IDB lease & rev/rename/delete races, quota live/of
   const retryApp = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
   await startDemoGame(retryApp.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await waitForIdb(retryApp.page, 2);
-  const oldSaveGate = defer(); let oldSaveHeld = false; let stepNSaveCount = 0;
+  const oldSaveGate = Promise.withResolvers<void>();
+  let oldSaveHeld = false, stepNSaveCount = 0;
   await retryApp.page.route("**/games/*/save", async (route) => {
     if (!oldSaveHeld) { oldSaveHeld = true; const resp = await route.fetch(); await oldSaveGate.promise; return route.fulfill({ response: resp }); }
     stepNSaveCount++;
