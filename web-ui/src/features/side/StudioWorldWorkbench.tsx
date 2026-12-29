@@ -283,8 +283,9 @@ export function StudioWorldWorkbench({
   const effectiveSettings = useMemo(() => effectiveOf(specs, visual.settings), [specs, visual.settings]);
   const normSaved = useMemo(() => cleanSettings(savedThemeObj?.settings, visual.savedSettings), [savedThemeObj?.settings, visual.savedSettings]);
   const normDraft = useMemo(() => cleanSettings(specs, effectiveSettings), [specs, effectiveSettings]);
-  const visualDirty = visual.theme !== visual.savedTheme || JSON.stringify(normDraft) !== JSON.stringify(normSaved);
-  const visualStale = visualDirty && visual.baseSeen !== null && seen !== visual.baseSeen;
+  const visualReady = visual.baseSeen !== null && visual.savedSeen !== null;
+  const visualDirty = visualReady && (visual.theme !== visual.savedTheme || JSON.stringify(normDraft) !== JSON.stringify(normSaved));
+  const visualStale = visualDirty && seen !== visual.baseSeen;
   visualDirtyRef.current = visualDirty;
 
   const fileLoaded = file.loadedPath === file.selectedPath && Boolean(file.selectedPath);
@@ -347,7 +348,7 @@ export function StudioWorldWorkbench({
   const handleReloadVisual = useCallback(async () => {
     const cur = visualRef.current;
     setVisualNotice(null);
-    if (cur.savedSeen === seen && !statusError) {
+    if (cur.savedSeen !== null && cur.savedSeen === seen && !statusError) {
       syncVisualControls(cur.savedTheme, cur.savedSettings, { baseSeen: cur.savedSeen });
       return;
     }
@@ -371,11 +372,11 @@ export function StudioWorldWorkbench({
   }, [encodedId, language, visual.mode, visual.theme, seen, safeMode, effectiveSettings]);
 
   const handleApplyVisual = useCallback(async () => {
-    if (busy || applyingVisual || !visualDirty || visualStale) return;
+    const baseSeen = visual.baseSeen;
+    if (busy || !visualReady || baseSeen === null || applyingVisual || !visualDirty || visualStale) return;
     setApplyingVisual(true);
     setVisualNotice(null);
     try {
-      const baseSeen = visual.baseSeen ?? seen;
       const readRes = await callDirect("studio@1/readFile", { path: "world.json" });
       if (!mountedRef.current) return;
       if (!readRes.ok || !readRes.value || typeof readRes.value !== "object") {
@@ -395,7 +396,7 @@ export function StudioWorldWorkbench({
     } finally {
       if (mountedRef.current) setApplyingVisual(false);
     }
-  }, [applyingVisual, busy, callDirect, effectiveSettings, seen, specs, syncVisualControls, t, visual.baseSeen, visual.theme, visualDirty, visualStale]);
+  }, [applyingVisual, busy, callDirect, effectiveSettings, seen, specs, syncVisualControls, t, visual.baseSeen, visual.theme, visualDirty, visualReady, visualStale]);
 
   const loadDraftFile = useCallback((path: string, force = false) => {
     if (!path) return;
@@ -495,7 +496,7 @@ export function StudioWorldWorkbench({
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-0 flex-1 space-y-1">
               <Label htmlFor={`studio-world-theme-${encodedId}`} className="text-[11px] text-muted-foreground">{t("studio_visual_theme")}</Label>
-              <SelectField id={`studio-world-theme-${encodedId}`} aria-label={t("studio_visual_theme")} value={visual.theme} onValueChange={(nextId) => { setVisualNotice(null); syncVisualControls(nextId, nextId === visual.savedTheme ? visual.savedSettings : {}); }} disabled={busy || applyingVisual || reloadingVisual || themeOptions.length === 0} options={themeOptions} />
+              <SelectField id={`studio-world-theme-${encodedId}`} aria-label={t("studio_visual_theme")} value={visual.theme} onValueChange={(nextId) => { setVisualNotice(null); syncVisualControls(nextId, nextId === visual.savedTheme ? visual.savedSettings : {}); }} disabled={busy || !visualReady || applyingVisual || reloadingVisual || themeOptions.length === 0} options={themeOptions} />
             </div>
             {modes.length > 1 ? (
               <SegmentedControl size="sm" aria-label={t("studio_theme_preview")} value={visual.mode} options={[{ value: "dark", label: t("dark_mode") }, { value: "light", label: t("light_mode") }]} onValueChange={(next) => setVisual((cur) => ({ ...cur, mode: next as "dark" | "light" }))} />
@@ -516,7 +517,7 @@ export function StudioWorldWorkbench({
 
           {schemaBundle && !safeMode ? (
             <div className="rounded-sm border border-border/70 bg-secondary/25 px-2.5 py-1.5">
-              <SchemaForm compact formRef={schemaFormRef} disabled={busy || applyingVisual || reloadingVisual} key={`${encodedId}:${visual.theme}:${Object.keys(specs ?? {}).join(",")}`} schema={schemaBundle.schema} values={effectiveSettings} labels={schemaBundle.labels} onChange={(next) => { setVisualNotice(null); setVisual((cur) => ({ ...cur, settings: next })); }} />
+              <SchemaForm compact formRef={schemaFormRef} disabled={busy || !visualReady || applyingVisual || reloadingVisual} key={`${encodedId}:${visual.theme}:${Object.keys(specs ?? {}).join(",")}`} schema={schemaBundle.schema} values={effectiveSettings} labels={schemaBundle.labels} onChange={(next) => { setVisualNotice(null); setVisual((cur) => ({ ...cur, settings: next })); }} />
             </div>
           ) : null}
 
@@ -524,11 +525,11 @@ export function StudioWorldWorkbench({
           {visualNotice ? <Alert variant={visualNotice.kind}>{visualNotice.text}</Alert> : null}
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button type="button" variant="primary" size="xs" disabled={busy || applyingVisual || reloadingVisual || !visualDirty || visualStale} loading={applyingVisual} onClick={() => void handleApplyVisual()}>
+            <Button type="button" variant="primary" size="xs" disabled={busy || !visualReady || applyingVisual || reloadingVisual || !visualDirty || visualStale} loading={applyingVisual} onClick={() => void handleApplyVisual()}>
               <Check aria-hidden="true" />{t("studio_visual_apply")}
             </Button>
             {visualDirty ? (
-              <Button type="button" variant="ghost" size="xs" disabled={applyingVisual || reloadingVisual} loading={reloadingVisual} onClick={() => { if (visualStale) { void handleReloadVisual(); return; } syncVisualControls(visual.savedTheme, visual.savedSettings, { baseSeen: visual.savedSeen }); setVisualNotice(null); }}>
+              <Button type="button" variant="ghost" size="xs" disabled={!visualReady || applyingVisual || reloadingVisual} loading={reloadingVisual} onClick={() => { if (visualStale) { void handleReloadVisual(); return; } syncVisualControls(visual.savedTheme, visual.savedSettings, { baseSeen: visual.savedSeen }); setVisualNotice(null); }}>
                 <RotateCcw aria-hidden="true" />{t("reset_defaults")}
               </Button>
             ) : null}

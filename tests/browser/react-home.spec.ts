@@ -558,7 +558,31 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   assert.equal(await fileArea.isDisabled(), false);
   await page.unroute(`**/studio/${encodeURIComponent(studioId)}/call*`);
 
+  // Reload with delayed initial studio@1/status: Visual controls stay disabled until baseline snapshot arrives.
+  let holdInitialStatus = true, releaseInitialStatus!: () => void;
+  const initialStatusGate = new Promise<void>((r) => { releaseInitialStatus = r; });
+  let initialStatusSeen!: () => void;
+  const initialStatusReady = new Promise<void>((r) => { initialStatusSeen = r; });
+  await page.route(`**/studio/${encodeURIComponent(studioId)}/call*`, async (route) => {
+    const body = route.request().postDataJSON() as { name?: string } | null;
+    if (holdInitialStatus && body?.name === "studio@1/status") {
+      holdInitialStatus = false;
+      initialStatusSeen();
+      await initialStatusGate;
+    }
+    await route.continue();
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await workbench.waitFor({ state: "visible" });
+  await initialStatusReady;
+  assert.equal(await visualPanel.getByRole("combobox").first().isDisabled(), true, "Visual theme select must stay disabled before first status snapshot");
+  assert.equal(await visualPanel.getByRole("button", { name: "Apply to draft" }).isDisabled(), true);
+  releaseInitialStatus();
+  await page.waitForFunction(() => !(document.querySelector('[data-slot="studio-visual-panel"] [role="combobox"]') as HTMLButtonElement | null)?.disabled);
+  await page.unroute(`**/studio/${encodeURIComponent(studioId)}/call*`);
+
   // Save to library -> Start playing banner appears, hides on subsequent edit, and reappears cleanly after re-saving.
+  await workbench.getByRole("tab", { name: "Files" }).click();
   await selectRadixOption(page, fileEditor.getByRole("combobox"), /^world\.en\.md/);
   await waitFileText("Remote concurrent edit.");
   await fileArea.fill(editedWorldMd);
