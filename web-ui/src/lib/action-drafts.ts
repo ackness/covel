@@ -51,11 +51,8 @@ export class ActionDrafts {
     this.entries.set(seen, { text: "", requests: [], rewriteOf });
   }
 
-  takeRewrite(request: string) {
-    for (const [seq, entry] of this.entries) if (entry.rewriteOf === request) {
-      this.set(undefined, seq);
-      return this.textOf(entry);
-    }
+  rewriteText(request: string) {
+    for (const entry of this.entries.values()) if (entry.rewriteOf === request) return this.textOf(entry);
   }
 
   edit(text: string, sending?: string) {
@@ -71,9 +68,13 @@ export class ActionDrafts {
   submit(draft: string, action: string, request: string, seen: number) {
     const pending = draft.trim() === action ? draft : action;
     const text = pending === draft ? "" : draft;
-    const requests = this.current?.requests ?? [];
+    const { requests = [], rewriteOf } = this.current ?? {};
     if (requests.at(-1) !== request) requests.push(request);
-    this.set({ text, requests, pending, seen, rewriteOf: this.current?.rewriteOf });
+    // Replace the previous attempt in the same storage write as the new submission.
+    if (rewriteOf) {
+      for (const [seq, entry] of this.entries) if (entry.rewriteOf === rewriteOf && seq !== this.tip) this.entries.delete(seq);
+    }
+    this.set({ text, requests, pending, seen, rewriteOf });
     return text;
   }
 
@@ -94,11 +95,11 @@ export class ActionDrafts {
     this.set({ ...entry, change: request, seen });
   }
 
-  private set(entry: Draft | undefined, seq = this.tip) {
-    if (seq === undefined) return;
+  private set(entry: Draft) {
+    if (this.tip === undefined) return;
     // A blank composer can still receive new text before the stream catches up.
-    if (entry && (entry.text || entry.requests.length || entry.change)) this.entries.set(seq, entry);
-    else this.entries.delete(seq);
+    if (entry.text || entry.requests.length || entry.change) this.entries.set(this.tip, entry);
+    else this.entries.delete(this.tip);
     if (!this.id) return;
     try {
       if (this.entries.size) sessionStorage.setItem(key(this.id), JSON.stringify([...this.entries]));

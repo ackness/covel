@@ -583,7 +583,7 @@ export class GameSession {
     const editing: EditState | null =
       step && step.parent !== null ? { seq: step.seq, parent: step.parent, said: step.said, request: step.request } : null;
     const saved = editing && this.drafts.edits.get(editing.seq);
-    const revision = editing?.request ? this.drafts.takeRewrite(editing.request) : undefined;
+    const revision = editing?.request ? this.drafts.rewriteText(editing.request) : undefined;
     const draft = saved && step && matchesEdit(saved, step) ? saved.text : revision ?? editing?.said ?? this.drafts.text;
     if (editing) this.drafts.edits.delete(editing.seq);
     this.emit({ editing, draft, notice: this.withoutDraftError() });

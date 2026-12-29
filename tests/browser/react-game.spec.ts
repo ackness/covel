@@ -757,11 +757,12 @@ for (const stop of [false, true]) test(`queued rewrite stays locked until views 
 for (const mode of ["direct", "reload", "switch"]) test(`rewriting leaves the parent draft intact (${mode})`, async (t) => {
   const { page, input, said, assertClean } = await delayedEvents(t);
   const parentDraft = mode === "direct" ? "Knock first" : "Check the window";
+  const edit = page.locator(".story .said-edit").last();
   await sendAnswer(page, "Open the door");
   await undo(page);
   await input.fill(parentDraft);
   await switchBranch(page);
-  await page.locator(".story .said-edit").last().click();
+  await edit.click();
   await input.fill("Knock first");
   const replay = Promise.withResolvers<Route>();
   await page.route("**/games/*/call", (r) => r.request().postDataJSON().name === "main@1/respond"
@@ -781,7 +782,10 @@ for (const mode of ["direct", "reload", "switch"]) test(`rewriting leaves the pa
     assert.equal(await input.inputValue(), "Knock first");
     if (mode === "switch") {
       await switchBranch(page);
-      await page.locator(".story .said-edit").last().click();
+      await edit.click();
+      assert.equal(await input.inputValue(), "Knock first");
+      await reloadGame(page);
+      await edit.click();
       assert.equal(await input.inputValue(), "Knock first");
     }
     await input.press("Enter");
@@ -792,6 +796,11 @@ for (const mode of ["direct", "reload", "switch"]) test(`rewriting leaves the pa
   await reloadGame(page);
   await undo(page);
   assert.equal(await input.inputValue(), parentDraft);
+  if (mode === "switch") {
+    await switchBranch(page, "Open the door");
+    await edit.click();
+    assert.equal(await input.inputValue(), "Open the door");
+  }
   await assertClean();
 });
 
