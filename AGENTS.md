@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Covel: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 35 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), pack installer, and world editor; external plugins run in QuickJS after consent (see `docs/authors.md`). **Read `progress/state.md` and `progress/README.md` in the main checkout before starting** (first path of `git worktree list`; local only—skip `progress/archive/`).
+Covel: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 35 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), Pack Studio, pack installer, world editor, and docs site (`site/`); external plugins run in QuickJS after consent (see `docs/plugins.md`).
 
 ## Principles that matter most
 
@@ -22,10 +22,10 @@ Node 26 runs server and CLI TypeScript directly; `web-ui/` builds via Vite (`web
 
 ```sh
 pnpm install --frozen-lockfile && pnpm --dir web-ui install --frozen-lockfile && pnpm --dir web-ui run build
-pnpm check                      # types, borders, theme/test hygiene, size alarms, quiet unit tests
-pnpm test:browser && pnpm --dir site run check   # Playwright desktop/phone/locale suite (quiet dot) + docs site check
+pnpm check && pnpm run check:ui && pnpm exec tsc -p site && pnpm run check:site   # types, borders, theme/test hygiene, site & quiet unit tests
+pnpm test:browser   # Playwright desktop/phone/locale suite (quiet dot)
 node --test --test-timeout=60000 tests/play.test.ts   # targeted test during dev (add --test-name-pattern=... or use pnpm test:verbose)
-node web/serve.ts --port 3300 --games <games.db> --models <models.json> --debug <record.jsonl>   # play on a web page (add --public for isolated visitors); cli/play.ts takes --game and --language instead of --port
+node web/serve.ts --port 3300 --games <games.db> --models <models.json> --debug <record.jsonl>   # web UI (add --public for isolated visitors); cli/play.ts takes --game and --language
 node scripts/playtest.ts playtests/letter.json --language zh-CN --models <models.json> --out <folder outside the repo>   # speed, tokens, cache, memory
 ```
 
@@ -48,43 +48,43 @@ Four things must always hold: saves are not damaged, secrets do not leak, keys d
 
 | Task | Read |
 | --- | --- |
-| Where does a feature belong; how far are we; how is it accepted | `dev/design.md` sections 1, 2 and 10 |
-| Kernel, saves, undo; writing a plugin, contract or translation | design section 3, `dev/spec.md` section 3; spec sections 1, 2 |
-| Models, prompts, cost; worlds, extensions, packs, changing a running game | design sections 4, 5; 6 |
-| Web page, `web-ui/`, bots, panels; sandbox | spec section 4, `web-ui/DESIGN_SYSTEM.md`; spec 5, design 7 |
-| Parallel workflow, audits, defensive discipline; future ideas | `dev/practices.md`, `.claude/skills/`; `dev/later.md`, design 9 |
+| Where a feature belongs; milestones & acceptance | `dev/design.md` sections 1, 2, 10 |
+| Kernel, saves, undo; writing worlds, plugins, packs, contracts | `dev/spec.md`, `docs/authors.md`, `docs/plugins.md`, `docs/packs.md`, `docs/reference/plugins.md` |
+| Models, prompts, cost; worlds, extensions, changing a running game | `dev/design.md` sections 4, 5, 6 |
+| Web page, `web-ui/`, `site/`, themes, bots, sandbox | `dev/spec.md` 4–5, `web-ui/DESIGN_SYSTEM.md`, `docs/themes.md` |
+| Pre-code anti-bloat, CSS/test rules, workflow, audits; future ideas | `dev/practices.md`, `.claude/skills/`; `dev/later.md`, `dev/design.md` 9 |
 
-On GitHub (`ackness/covel`) this version is the branch `next`; V1 lives on `main`, is still updated and is never merged with it until the owner decides to switch. The V2 experiment is on `feat/core-next`. They are references only: copy no large blocks and import nothing across repositories.
+Default branch on GitHub (`ackness/covel`) is `main` (Covel 0.1+); PRs target `main` and must pass `check.yml` (`All checks pass`). Copy no large blocks and import nothing across repositories.
 
 ## Rules of this repository
 
-- **Keep what works and its plain style**: the page with its three columns and one input box, starting, undo, saves, the command line. New things are added beside them and stay invisible where a world does not use them; ask the owner before reworking any of it.
-- **Small steps & purposeful tests**: one commit does one thing (~200 changed code lines), passes `pnpm check`, and adds focused assertions to the matching **existing** domain test at the lowest effective tier (L1 memory -> L2 protocol -> L3 browser, see `dev/practices.md`); test line/file counts are advisory alarms—justify real growth cleanly instead of padding or line-golfing. After every branch the game can be played. V1 shows what players liked, not how to build it.
+- **Keep what works and its plain style**: the three-column page and one input box, starting, undo, saves, CLI. New things sit beside them and stay invisible where unused; ask the owner before reworking any of it.
+- **Reuse before writing (code, CSS, templates)**: before coding, check existing helpers, UI Kit (`web-ui/DESIGN_SYSTEM.md`), shared stylesheets (`site/style.css`, Tailwind `@layer` tokens), and test harnesses (`tests/{plugin,http}-harness.ts`, `tests/browser/harness.ts`). Deduplicate repeated templates/selectors/builders up front; keep page CSS resets low-specificity (`:where(...)`/`@layer`), preserve **all** responsive breakpoints and dark/light adaptations, and verify refactored layouts in real Chromium across desktop/tablet/mobile. Never trade clarity for fewer lines—avoid cryptic one-liners, dense chains, or extra indirection layers.
+- **Flat control flow & lean hot paths**: keep nesting shallow (use early returns, `switch`, or flat in-file helpers), ban comma-expression side effects (`if (x) (a(), b())`) and chained ternaries; in loops/comparators, precompute normalized keys, use `Set`/`Map` over repeated `.find()`/`.includes()`, avoid hot `.slice()` allocations, and hoist `Intl.*` formatters (see `dev/practices.md` §1).
+- **Contract & lifecycle discipline up front**: reject inputs whose optional contract is absent (`fail("invalid_input", ...)`), pick the first non-empty provider in `every(...)` lists (`find(Boolean)`), filter `signals@1` listeners by transition `kind` (emitting lifecycle transitions in order), check live config before fallback capability probes, and degrade missing/rate-limited external assets to actionable links.
+- **Small steps & right-tier tests**: one commit does one thing (~200 changed code lines), passes `pnpm check`, and checks each invariant **once at the lowest tier** (`dev/practices.md` §5): pure logic, `web/shared/*`, `web-ui/src/lib/*`, and `site/*.js` (`node:vm`) in L1 unit tests; reserve L3 Playwright for real-browser/SSE/layout checks, sharing servers and reusable helpers instead of per-case setups. Fold fixes into matching **existing** domain test files; test size alarms are advisory—justify growth cleanly instead of padding.
 - Change one plugin at a time, or only the kernel. Changing the three concepts, `kernel@1` or `main@1` needs the owner's consent.
-- Every delivery says what was added, what was removed, which checks ran and what was not checked. Docs, code, comments and commits are in English, and English is the default for prompts. Prompts, plugins and worlds may all be translated; translations are data in `texts/`, `worlds/` and `playtests/`.
-- Commit locally on your task branch; the integrator reviews and merges into local `main`. Ask the owner every time before a push, tag, release or remote repository. Local `main` is pushed to `next`; after every push, update its draft pull request from `progress/pr.md` (done, missing, checks, gaps), keep `[skip preview]` in its title and leave it a draft.
+- Every delivery says what was added, what was removed, which checks ran and what was not checked. Docs, code, comments and commits are in English; translations live in `texts/`, `docs/zh/`, `worlds/` and `playtests/`.
+- Commit locally on a task branch from `main` (Conventional Commits). Ask the owner every time before pushing, opening/merging PRs, tagging, or releasing.
 
 ## Where things are written
 
 | Place | For whom | What | How long |
 | --- | --- | --- | --- |
-| `README.md`, `docs/` | players, plugin and world authors | installing, playing, writing plugins; only for features that work | permanent |
-| `AGENTS.md` | every agent | conclusions needed often | permanent |
+| `README.md`, `docs/`, `site/` | players, world & plugin authors | installing, playing, authoring, homepage/docs (sync `docs/zh/`) | permanent |
+| `AGENTS.md` | every agent | lasting conclusions needed before coding | permanent |
 | `dev/` | agents and the owner | design, spec, practices, later: only what holds now | permanent |
-| commit messages | whoever looks into the history | why, what it replaces, playtest results (Conventional Commits) | permanent |
-| `progress/` in the main checkout, ignored by Git | the owner and every agent | `state.md` (<=60L snapshot), `README.md`, recent `log.md`, `findings.md`, `pr.md`, `archive/` | kept compact, never pushed |
-| a temporary folder outside the repo | the agents on that task | `brief.md`, `report.md`, temporary scripts, configs, saves, logs, drafts | deleted after the merge |
+| commit messages | history readers | why, what it replaces, playtest results (Conventional Commits) | permanent |
+| `$TMPDIR` outside the repo (or optional ignored `progress/`) | task agents | briefs, reports, temp DBs/scripts/logs | deleted after merge |
 
-- **Nothing temporary goes into the repository or a worktree**, not even ignored; only `progress/` is an exception. Use absolute paths, because worktrees do not contain it. Move useful conclusions to `dev/` or the commit message, turn scripts used again into tests, then delete the rest. Documents for people do not describe the development process or internal rules.
+- **Nothing temporary goes into the repository or a worktree**, not even ignored (except optional local `progress/`). Move useful conclusions to `dev/` or commits, turn reusable scripts into tests, delete the rest. Documents for people do not describe internal process rules.
 
 ## Several agents at once
 
-- The main checkout stays on `main`; one **integrator** merges there and nobody writes code in it. Review depth scales with risk (`dev/practices.md` §2): 1 verifier pass (with Lean/Bloat check) for routine work; at most 2 rounds + focused cross-model audit for four-promise, kernel, or milestone changes. Only broken promises, an unplayable game, or a failing check stop a merge; still there after two rounds means a different approach.
-- One task = one branch = one worktree = one writer, in a separate worktree (see `git worktree list`). No `git stash`; use separate ports and save folders.
-- Split work by plugin folder without overlap; one person at a time changes the kernel. Merge a contract change first, on its own, and continue after everybody has updated.
-- Only the integrator changes this file, `dev/`, root configuration and the lockfile; others make suggestions in their report.
-- Merge one at a time: update to the newest `main`, pass all checks, merge, then delete the branch and worktree.
+- Keep the main checkout clean on `main`; isolate parallel writers in one worktree/branch/port per task (no `git stash`), splitting by disjoint folders and landing shared contracts/harnesses first.
+- Review depth scales with risk (`dev/practices.md` §2): 1 verifier pass (with Lean/Bloat check) for routine work; at most 2 rounds + focused cross-model audit for four-promise, kernel, or milestone changes.
+- Only the integrator updates this file, `dev/`, root config, and lockfiles during parallel runs; merge verified branches one at a time, then delete temporary branches and worktrees.
 
 ## Updating this file
 
-- Only lasting conclusions that most tasks need: when the owner decides something, a step is finished, or the same mistake happens twice. Edit the existing line, delete what is outdated, stay within 90 lines. The principles need the owner's consent; the integrator changes the rest and mentions it in the delivery.
+- Only lasting conclusions most tasks need: owner decisions, finished milestones, or repeated mistakes. Edit in place, delete outdated lines, stay within 90 lines. The principles need the owner's consent.
