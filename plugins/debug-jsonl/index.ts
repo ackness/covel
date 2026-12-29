@@ -100,7 +100,7 @@ function summarize(raw: unknown): StoredCall | null {
   const purpose = hook ?? safePurpose(rawIn?.purpose ?? (isDecision ? "decision" : undefined));
   const modelVal = isModel ? val?.model : (typeof call.plugin === "string" ? call.plugin : "");
   const detail = isModel ? extractDetail(purpose, rawIn, val) : (typeof call.plugin === "string" ? { output: `${call.name} (${call.plugin})` } : undefined);
-  const unreported = ok && (!usage || usage.reported === false || (typeof usage.input !== "number" && typeof usage.output !== "number"));
+  const unreported = ok && (!usage || usage.reported === false || typeof usage.input !== "number" || typeof usage.output !== "number");
   return buildSummary(call.id, call.time, call.game, call.step, purpose, modelVal, ok, err?.code, usage?.input, usage?.cached, usage?.output, call.ms, call.plugin, isModel ? val?.model : undefined, detail, unreported);
 }
 
@@ -170,7 +170,8 @@ export function createDebugStore(options: { path?: string; tracePath?: string; r
         const { priceModel, detail, unreported, ...pub } = r;
         if (!pub.ok) failed++;
         else if (!unreported) reportedCalls++;
-        input += pub.input; cached += pub.cached; output += pub.output; ms += pub.ms;
+        if (!unreported) { input += pub.input; cached += pub.cached; output += pub.output; }
+        ms += pub.ms;
         const priceTarget = priceModel ?? (pub.model && pub.model !== "[model]" ? pub.model : "");
         const cost = pub.ok && !unreported && priceTarget && costOf ? costOf(priceTarget, { input: pub.input, cached: pub.cached, output: pub.output }) : undefined;
         if (cost !== undefined) (costSum += cost, priced++);

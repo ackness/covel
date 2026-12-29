@@ -23,6 +23,22 @@ const IDLE_TIMEOUT = 90_000, MAX_STREAM_TIMEOUT = 30 * 60_000, TIMEOUT = 180_000
 const SUGGEST_TIMEOUT = 8_000;
 const CONCISE_PURPOSES = new Set(["judge", "suggest"]);
 
+const hasNum = (r: Record<string, unknown>, keys: readonly string[]) =>
+  keys.some((k) => typeof r[k] === "number" && Number.isFinite(r[k]));
+function isUsageReported(usage: { inputTokens?: number; outputTokens?: number; raw?: unknown }): boolean {
+  if (typeof usage.inputTokens !== "number" || typeof usage.outputTokens !== "number") return false;
+  const raw = usage.raw;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const r = raw as Record<string, unknown>;
+    if (Array.isArray(r.iterations) && r.iterations.length > 0) return true;
+    return (
+      hasNum(r, ["prompt_tokens", "input_tokens", "promptTokenCount", "total_input_tokens", "inputTokens"]) &&
+      hasNum(r, ["completion_tokens", "output_tokens", "candidatesTokenCount", "thoughtsTokenCount", "total_output_tokens", "total_thought_tokens", "outputTokens"])
+    );
+  }
+  return true;
+}
+
 // Validation errors can quote player text after the diagnostic.
 function contextLimit(value: unknown): boolean {
   if (typeof value !== "string") return false;
@@ -196,13 +212,13 @@ export function models(
           if (failure) throw failure;
           const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
           if (reason === "length" || reason === "content-filter" || reason === "error") throw fail("unavailable", `stopped in the middle: ${reason}`);
+          const reported = isUsageReported(usage);
           return {
             model: name, text: clean(text), ...(reasoning.trim() ? { reasoning } : {}),
             toolCalls: toolCalls.map((call) => ({ name: names.get(call.toolName) ?? call.toolName, input: apiKey || scrub ? scrubJson(call.input as Json, clean) : (call.input as Json) })),
-            usage: {
-              input: usage.inputTokens ?? 0, cached: usage.inputTokenDetails.cacheReadTokens ?? 0, output: usage.outputTokens ?? 0,
-              ...(usage.inputTokens == null && usage.outputTokens == null ? { reported: false } : {}),
-            },
+            usage: reported
+              ? { input: usage.inputTokens ?? 0, cached: usage.inputTokenDetails.cacheReadTokens ?? 0, output: usage.outputTokens ?? 0 }
+              : { input: 0, cached: 0, output: 0, reported: false },
           };
         };
         try {
@@ -237,12 +253,12 @@ export function models(
             model: decisionModel, state: input.state, questions: input.questions, maxRetries: 0, abortSignal,
             ...(maxOutputTokens !== undefined && { maxOutputTokens }), ...(reasoningEffort && reasoningEffort !== "provider-default" && { reasoning: reasoningEffort }),
           });
+          const reported = isUsageReported(res.usage);
           return {
             model: name, answers: res.answers as DecisionOutput["answers"],
-            usage: {
-              input: res.usage.inputTokens ?? 0, cached: 0, output: res.usage.outputTokens ?? 0,
-              ...(res.usage.inputTokens == null && res.usage.outputTokens == null ? { reported: false } : {}),
-            },
+            usage: reported
+              ? { input: res.usage.inputTokens ?? 0, cached: 0, output: res.usage.outputTokens ?? 0 }
+              : { input: 0, cached: 0, output: 0, reported: false },
           };
         } catch (error) {
           const code = findCovelError(error)?.code ?? toFailure(error).code;

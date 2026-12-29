@@ -18,10 +18,10 @@ const PRESETS = PROVIDER_PRESETS.filter((p) => p.onboarding);
 
 type StepId = "lang" | "model" | "theme";
 
-function resolveOnboardingModel(providerName: string, rawModel: string, discoveredModels: readonly string[] = []): { model: string; fullRef: string } {
+function resolveOnboardingModel(providerName: string, rawModel: string, keepExact = false): { model: string; fullRef: string } {
   const trimmed = rawModel.trim();
   const prefix = `${providerName}/`;
-  const model = !discoveredModels.includes(trimmed) && trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
+  const model = !keepExact && trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
   return { model, fullRef: model ? `${prefix}${model}` : "" };
 }
 
@@ -37,10 +37,11 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [busy, setBusy] = useState<"idle" | "test" | "save">("idle");
   const [status, setStatus] = useState<{ ok: boolean; text: string; key: string } | null>(null);
   const [discovered, setDiscovered] = useState<{ status: "idle" | "loading" | "ok" | "error"; models: string[]; truncated?: boolean; error?: string }>({ status: "idle", models: [] });
+  const [pickedModel, setPickedModel] = useState<string | null>(null);
   const testReqRef = useRef(0);
   const discoverReqRef = useRef(0);
   const draftKey = JSON.stringify([draft.name, draft.type, draft.url.trim(), draft.apiKey, draft.model.trim()]);
-  const resolved = resolveOnboardingModel(draft.name, draft.model, discovered.models);
+  const resolved = resolveOnboardingModel(draft.name, draft.model, pickedModel !== null && pickedModel === draft.model.trim());
   const canDiscover = Boolean(draft.name.trim() && draft.type !== "vercel" && (draft.type !== "openai-compatible" || draft.url.trim()));
 
   useEffect(() => {
@@ -48,6 +49,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
     discoverReqRef.current += 1;
     setStatus(null);
     setDiscovered({ status: "idle", models: [] });
+    setPickedModel(null);
     setBusy("idle");
     setDraft((d) => (d.apiKey ? { ...d, apiKey: "" } : d));
     if (open) setStepIndex(0);
@@ -80,6 +82,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
     discoverReqRef.current += 1;
     setStatus(null);
     setDiscovered({ status: "idle", models: [] });
+    setPickedModel(null);
     setDraft((d) => (d.apiKey ? { ...d, apiKey: "" } : d));
     try { localStorage.setItem("onboardingDone", "1"); } catch {}
     onOpenChange(false);
@@ -106,7 +109,9 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
     if ("ok" in res && res.ok) {
       setDiscovered({ status: "ok", models: res.models, truncated: Boolean(res.truncated) });
       if (!draft.model.trim() && res.models[0]) {
-        setDraft((d) => (d.model.trim() ? d : { ...d, model: res.models[0]! }));
+        const first = res.models[0]!;
+        setPickedModel(first);
+        setDraft((d) => (d.model.trim() ? d : { ...d, model: first }));
       }
     } else {
       const msg = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message || t(res.error.code)) : t("unavailable");
@@ -184,7 +189,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
               <p className="text-sm text-muted-foreground">{t("onboarding_model_desc")}</p>
               <div className="flex flex-wrap gap-1.5">
                 {PRESETS.map((p) => (
-                  <Button key={p.name} size="xs" variant={draft.name === p.name ? "primary" : "outline"} disabled={busy === "save"} onClick={() => updateDraft(() => ({ name: p.name, type: p.type, url: p.url, apiKey: "", model: p.model }))}>
+                  <Button key={p.name} size="xs" variant={draft.name === p.name ? "primary" : "outline"} disabled={busy === "save"} onClick={() => { setPickedModel(null); updateDraft(() => ({ name: p.name, type: p.type, url: p.url, apiKey: "", model: p.model })); }}>
                     {p.label}
                   </Button>
                 ))}
@@ -196,7 +201,11 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
                   list={discovered.models.length > 0 ? "covel-onboarding-models" : undefined}
                   disabled={busy === "save"}
                   value={draft.model}
-                  onChange={(e) => updateDraft((d) => ({ ...d, model: e.target.value }), false)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPickedModel(discovered.models.includes(next.trim()) ? next.trim() : null);
+                    updateDraft((d) => ({ ...d, model: next }), false);
+                  }}
                   placeholder={t("public_model_placeholder")}
                   aria-label={t("role_default")}
                 />
@@ -220,7 +229,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
                           size="xs"
                           variant={resolved.model === id ? "primary" : "outline"}
                           disabled={busy === "save"}
-                          onClick={() => updateDraft((d) => ({ ...d, model: id }), false)}
+                          onClick={() => { setPickedModel(id); updateDraft((d) => ({ ...d, model: id }), false); }}
                         >
                           {id}
                         </Button>

@@ -79,9 +79,11 @@ function SessionUsageCard({ encodedId, seen, onOpenSettings }: { encodedId: stri
   useEffect(() => {
     const sync = () => setDevEnabled(isDeveloperModeEnabled());
     window.addEventListener("covel:dev-mode", sync);
+    window.addEventListener("covel:settings", sync);
     window.addEventListener("storage", sync);
     return () => {
       window.removeEventListener("covel:dev-mode", sync);
+      window.removeEventListener("covel:settings", sync);
       window.removeEventListener("storage", sync);
     };
   }, []);
@@ -201,7 +203,6 @@ export function SidePanel({
   const [graphState, setGraphState] = useState<GraphState>({ key: "", status: "idle", data: null });
   const [graphRetry, setGraphRetry] = useState(0);
 
-  const [isDesktop, setIsDesktop] = useState<boolean>(() => window.matchMedia("(min-width: 64rem)").matches);
   const [userWidth, setUserWidth] = useState<number | null>(readStoredPanelWidth);
   const [measuredWidth, setMeasuredWidth] = useState<number>(() => readStoredPanelWidth() ?? DEFAULT_PANEL_WIDTH);
   const [dragging, setDragging] = useState(false);
@@ -352,10 +353,8 @@ export function SidePanel({
   /* Keep bounds, floating panel & mobile Sheet synchronized across viewport resizes. */
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 64rem)");
-    setIsDesktop(mq.matches);
     if (!mq.matches) setPoppedTab(null);
     const onMqChange = (e: MediaQueryListEvent) => {
-      setIsDesktop(e.matches);
       if (e.matches) {
         onMobileOpenChange(false);
       } else {
@@ -543,7 +542,7 @@ export function SidePanel({
 
   return (
     <>
-      {isDesktop && desktopOpen && hasSideContent ? (
+      {desktopOpen && hasSideContent ? (
         <aside
           ref={asideRef}
           aria-label={t("panel")}

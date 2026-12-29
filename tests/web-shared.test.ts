@@ -642,4 +642,41 @@ test("streamEventFeed resets silent-stall watchdog on SSE keepalives, disconnect
     { stallTimeoutMs: 25, fetch: lateFetch },
   );
   assert.deepEqual([lateDisc, lateCancelled], [1, true]);
+
+  // 7. Slowly streaming non-200 JSON stays alive while chunks arrive; oversized (>64KB) error bodies deterministically fall back to HTTP status regardless of chunking.
+  const slowJson = (async () =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          setTimeout(() => c.enqueue(enc.encode('{"error":{"code":"unavailable",')), 25);
+          setTimeout(() => c.enqueue(enc.encode('"message":"Slow","retryable":true}}')), 50);
+          setTimeout(() => c.close(), 60);
+        },
+      }),
+      { status: 503 },
+    )) as typeof fetch;
+  const slowErrs: unknown[] = [];
+  await streamEventFeed("http://localhost/games/g1/events", { onEvent: () => {}, onHttpError: (e) => slowErrs.push(e) }, new AbortController().signal, { stallTimeoutMs: 40, fetch: slowJson });
+  assert.deepEqual(slowErrs, [{ status: 503, failure: { code: "unavailable", message: "Slow", retryable: true } }]);
+
+  const bigJson = JSON.stringify({ error: { code: "unavailable", message: "x".repeat(70_000), retryable: true } });
+  const bigErrs: unknown[] = [];
+  for (const chunked of [false, true]) {
+    const bigFetch = (async () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            if (!chunked) c.enqueue(enc.encode(bigJson));
+            else for (let i = 0; i < bigJson.length; i += 10_000) c.enqueue(enc.encode(bigJson.slice(i, i + 10_000)));
+            c.close();
+          },
+        }),
+        { status: 503 },
+      )) as typeof fetch;
+    await streamEventFeed("http://localhost/games/g1/events", { onEvent: () => {}, onHttpError: (e) => bigErrs.push(e) }, new AbortController().signal, { stallTimeoutMs: 500, fetch: bigFetch });
+  }
+  assert.deepEqual(bigErrs, [
+    { status: 503, failure: { code: "unavailable", message: "HTTP 503", retryable: true } },
+    { status: 503, failure: { code: "unavailable", message: "HTTP 503", retryable: true } },
+  ]);
 });

@@ -77,9 +77,12 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   );
   await wizard.getByRole("button", { name: "Fetch models" }).click();
   await wizard.getByRole("button", { name: "openrouter/auto", exact: true }).click();
+  // Editing API key clears the discovered pills, yet the picked upstream model ID ("openrouter/auto") must remain intact.
+  await wizard.getByLabel("API key").fill("sk-mock-key-2");
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.getByText("Connected").waitFor({ state: "visible" });
-  assert.equal(testPayloads.at(-1)?.["model"], "openrouter/auto", "discovered same-prefix model must retain upstream provider prefix");
+  assert.equal(testPayloads.at(-1)?.["model"], "openrouter/auto", "picked same-prefix model must retain upstream ID after API key edit");
+  await wizard.getByRole("button", { name: "Fetch models" }).click();
   await wizard.getByRole("button", { name: "openai/gpt-4o-mini", exact: true }).click();
   await page.unroute("**/models/discover");
   await wizard.getByRole("button", { name: "Test connection" }).click();
@@ -148,6 +151,24 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await usageTrigger.click();
   await side.getByText(/calls/).waitFor({ state: "visible" });
   assert.ok(debugGets >= 1);
+  // Developer mode syncs live via covel:settings (covering import/restore), and desktop panel width survives desktop -> phone -> desktop resize.
+  await side.getByRole("button", { name: "Developer mode", exact: true }).waitFor({ state: "visible" });
+  await page.evaluate(() => {
+    localStorage.setItem("developerMode", "1");
+    window.dispatchEvent(new Event("covel:settings"));
+  });
+  await side.getByRole("button", { name: "Developer", exact: true }).waitFor({ state: "visible" });
+  await page.evaluate(() => localStorage.setItem("panelWidth", "240"));
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
+  const getSideWidth = () => side.evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  assert.equal(await getSideWidth(), 240);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await side.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await side.waitFor({ state: "visible" });
+  assert.equal(await getSideWidth(), 240, "desktop side panel must preserve custom width across breakpoint remount");
+  await page.evaluate(() => { localStorage.removeItem("developerMode"); localStorage.removeItem("panelWidth"); });
   page.off("request", onDebugReq);
 
   // CommandPalette hides Stage/Immersive when !hasScene, mirrors live muted/unmuted labels, and dispatches covel:game-command cleanly.

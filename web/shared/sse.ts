@@ -65,19 +65,21 @@ export async function streamEventFeed(
       const onErrAbort = () => { void errReader.cancel().catch(() => {}); };
       streamSignal.addEventListener("abort", onErrAbort, { once: true });
       const errDecoder = new TextDecoder();
-      let raw = "";
+      let raw = "", rawBytes = 0, oversized = false;
       armStall();
       try {
         for (;;) {
           const { value, done } = await errReader.read();
           if (done || streamSignal.aborted) break;
           if (value && value.byteLength > 0) {
+            armStall();
+            rawBytes += value.byteLength;
+            if (rawBytes > 65_536) { oversized = true; break; }
             raw += errDecoder.decode(value, { stream: true });
-            if (raw.length > 65_536) break;
           }
         }
         raw += errDecoder.decode();
-        if (!streamSignal.aborted && raw) {
+        if (!streamSignal.aborted && !oversized && raw) {
           const parsed = JSON.parse(raw) as { error?: Failure };
           if (parsed?.error?.code) failure = parsed.error;
         }
