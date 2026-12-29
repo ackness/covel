@@ -196,7 +196,7 @@ test("create --book integrates book sources with WorldAuthor, native openings, g
   assert.ok("narrator-openings.en.json" in readWorldPackData(packsDir, llmWorld.id).files);
 
   // 3. Pack Studio attaches book as a read-only `book` guide outside base/ so raw book text never ships in saved packs.
-  const book24 = parseBook(Buffer.from(Array.from({ length: 24 }, (_, i) => `# Chapter ${i + 1}\nUnique body ${i + 1} ${"x".repeat(400)}`).join("\n\n")), "long24.md");
+  const book24 = parseBook(Buffer.from(Array.from({ length: 24 }, (_, i) => `# Chapter ${i + 1}\n${i === 0 ? "### At the harbor\n" : ""}Unique body ${i + 1} ${"x".repeat(400)}`).join("\n\n")), "long24.md");
   const guideResults: string[] = [];
   let studioTurn = 0;
   const studioModel = definePlugin({ id: "test.studio-book", scope: "host" }).provide(model, {

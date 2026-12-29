@@ -568,7 +568,6 @@ export async function createStudioManager(options: StudioManagerOptions) {
     const sessionDir = join(studioRoot, sessionId);
     const baseDir = baseDirOf(sessionId);
     const cloneTexts = input.mode === "clone" ? studioTexts["official.studio"] : undefined;
-    let createdInKernel = false;
     try {
       if (input.kind === "world") {
         if (sourceFolder) {
@@ -599,14 +598,13 @@ export async function createStudioManager(options: StudioManagerOptions) {
           ...(studioSupportPlugins.some((p) => p.id === "official.watch") ? { "official.watch": { autoReview: false } } : {}),
         },
       });
-      createdInKernel = true;
       await kernel.rename(sessionId, title);
       openSessions.set(sessionId, game);
       return { id: sessionId, slug: targetSlug, kind: input.kind, title };
     } catch (error) {
       openSessions.delete(sessionId);
       pendingMeta.delete(sessionId);
-      if (createdInKernel) try { await kernel.remove(sessionId); } catch {}
+      try { await kernel.remove(sessionId); } catch {}
       try { rmSync(sessionDir, { recursive: true, force: true }); } catch {}
       throw error;
     }
