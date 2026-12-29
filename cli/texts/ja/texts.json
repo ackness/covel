@@ -343,6 +343,7 @@
   "debug_empty": "モデルの呼び出し記録はまだありません。",
   "debug_cache": "キャッシュ",
   "debug_unpriced": "価格未設定",
+  "usage_summary": "使用量とキャッシュ",
   "data_settings": "データ",
   "data_no_keys_note": "設定の書き出しやバックアップには API キーやパスワードは一切含まれません。",
   "data_export": "設定を書き出す",

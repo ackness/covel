@@ -543,7 +543,8 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           }
           const secretList = [...secrets];
           const scrub = (text: string) => { const s = secretList.reduce((acc, k) => scrubKey(acc, k), text); return proxyScrub ? proxyScrub(s) : s; };
-          return sendJson(response, debugStore.report({ game: url.searchParams.get("game")?.trim() || undefined, costOf: cfg ? (m, u) => estimateCost(cfg, m, u) : undefined, includeDetail: true, scrub }));
+          const summaryOnly = url.searchParams.get("summary") === "1";
+          return sendJson(response, debugStore.report({ game: url.searchParams.get("game")?.trim() || undefined, costOf: cfg ? (m, u) => estimateCost(cfg, m, u) : undefined, includeDetail: !summaryOnly, summaryOnly, scrub }));
         }
         if (area === "games" && id && action === "save") {
           const name = decode(id), active = visitors ? (session = visitors.require(request)).kernel : kernel!;
@@ -1107,7 +1108,7 @@ export function follow(game: Game, language: string, response: ServerResponse, p
     } else send(screen());
     refresh();
   });
-  const alive = setInterval(() => response.write(":\n\n"), 25_000);
+  const alive = setInterval(() => response.write(":\n\n"), 15_000);
   response.on("close", () => { hub.listeners.delete(send); leave(); clearInterval(alive); });
   void game.resume().then((result) => {
     if (result && !result.ok) for (const listener of hub.listeners) listener({ type: "failed", error: result.error });

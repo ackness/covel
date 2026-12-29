@@ -189,6 +189,7 @@ export function GeneralTab({
                 aria-label={t("developer_mode")}
                 onCheckedChange={(checked) => {
                   localStorage.setItem("developerMode", checked ? "1" : "0");
+                  window.dispatchEvent(new Event("covel:dev-mode"));
                   onDeveloperChange(checked);
                   notifySaved();
                 }}

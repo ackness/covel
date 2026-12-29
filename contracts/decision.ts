@@ -34,7 +34,7 @@ export const decision = defineContract("decision@1", {
       output: z.object({
         model: z.string(),
         answers: z.record(z.string(), decisionAnswerSchema),
-        usage: z.object({ input: z.number(), cached: z.number(), output: z.number() }),
+        usage: z.object({ input: z.number(), cached: z.number(), output: z.number(), reported: z.boolean().optional() }),
       }),
       effect: "write",
     },

@@ -1,8 +1,9 @@
 import type { Json } from "#kernel";
-import { ExternalLink, Minimize2, RotateCcw } from "lucide-react";
+import { ChevronDown, ExternalLink, Minimize2, RefreshCw, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ViewBlock, WorldInfo } from "@/api/client.ts";
+import type { DebugReportView, ViewBlock, WorldInfo } from "@/api/client.ts";
 import { Button, IconButton } from "@/components/ui/button.tsx";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs.tsx";
@@ -62,6 +63,116 @@ type GraphState = {
   data: RelationsGraphData | null;
 };
 
+function isDeveloperModeEnabled(): boolean {
+  try { return localStorage.getItem("developerMode") === "1"; } catch { return false; }
+}
+
+function SessionUsageCard({ encodedId, seen, onOpenSettings }: { encodedId: string; seen: number; onOpenSettings: (tab: string) => void }) {
+  const { t } = useApp();
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [report, setReport] = useState<DebugReportView | null>(null);
+  const [error, setError] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [devEnabled, setDevEnabled] = useState(isDeveloperModeEnabled);
+
+  useEffect(() => {
+    const sync = () => setDevEnabled(isDeveloperModeEnabled());
+    window.addEventListener("covel:dev-mode", sync);
+    window.addEventListener("covel:settings", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("covel:dev-mode", sync);
+      window.removeEventListener("covel:settings", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const ac = new AbortController();
+    setLoading(true);
+    setError(false);
+    void fetch(`/debug?game=${encodedId}&summary=1`, { signal: ac.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        return (await res.json()) as DebugReportView;
+      })
+      .then((data) => {
+        if (!ac.signal.aborted) setReport(data);
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) setError(true);
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setLoading(false);
+      });
+    return () => ac.abort();
+  }, [open, encodedId, seen, reloadTick]);
+
+  const fmtCost = (cost?: number) => (cost === undefined ? t("debug_unpriced") : `$${cost < 0.01 ? cost.toFixed(5) : cost.toFixed(4)}`);
+  const totals = report?.totals;
+  const okCalls = totals ? Math.max(0, totals.calls - totals.failed) : 0;
+  const reportedCalls = totals?.reportedCalls ?? okCalls;
+  const pricedCalls = totals?.pricedCalls ?? 0;
+  const costLabel = !totals
+    ? ""
+    : totals.cost === undefined
+      ? t("debug_unpriced")
+      : pricedCalls < okCalls
+        ? `~${fmtCost(totals.cost)} (${pricedCalls}/${okCalls})`
+        : fmtCost(totals.cost);
+
+  return (
+    <section
+      data-slot="side-card"
+      className="card min-w-0 rounded-md border border-transparent bg-card p-3 shadow-[var(--card-shadow)]"
+    >
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger asChild>
+          <Button variant="ghost" size="xs" className="w-full justify-between px-1 text-xs font-medium text-foreground">
+            <span>{t("usage_summary")}</span>
+            <ChevronDown className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden="true" />
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="space-y-2 pt-2 text-xs text-muted-foreground">
+          {error ? (
+            <p className="text-destructive">{t("unavailable")}</p>
+          ) : !totals ? (
+            <p>{t("loading")}</p>
+          ) : totals.calls === 0 ? (
+            <p>{t("debug_empty")}</p>
+          ) : (
+            <div className="covel-tabular space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-foreground">
+                <span>{t("debug_calls_count", { count: totals.calls })}</span>
+                <span className="font-mono">{costLabel}</span>
+              </div>
+              {reportedCalls > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {`${t("debug_input", { count: totals.input })} / ${t("debug_output", { count: totals.output })}${reportedCalls < okCalls ? ` (${reportedCalls}/${okCalls})` : ""}`}
+                  </span>
+                  {totals.input > 0 ? <span>{`${t("debug_cache")} ${totals.cacheShare}%`}</span> : null}
+                </div>
+              ) : null}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
+            <Button type="button" variant="ghost" size="xs" disabled={loading} onClick={() => setReloadTick((n) => n + 1)}>
+              <RefreshCw className={cn(loading && "animate-spin")} aria-hidden="true" />
+              {t("debug_refresh")}
+            </Button>
+            <Button type="button" variant="secondary" size="xs" onClick={() => onOpenSettings(devEnabled ? "developer" : "general")}>
+              {t(devEnabled ? "developer" : "developer_mode")}
+            </Button>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    </section>
+  );
+}
+
 /**
  * Collapsible, drag-resizable desktop right rail (`>= 64rem`) paired with a mobile Radix Sheet (`< 64rem`),
  * unread tab indicators, session-bridged Relations Graph loading, and detachable FloatingPanel pop-out.
@@ -83,7 +194,7 @@ export function SidePanel({
   onChoose,
   callDirect,
 }: SidePanelProps) {
-  const { info, t } = useApp();
+  const { info, openSettings, t } = useApp();
 
   const asideRef = useRef<HTMLElement | null>(null);
   const [selectedTab, setSelectedTab] = useState("");
@@ -237,7 +348,7 @@ export function SidePanel({
     else el.style.removeProperty("--user-panel-width");
     const rect = el.getBoundingClientRect().width;
     if (rect > 0) setMeasuredWidth(Math.round(rect));
-  }, [userWidth, desktopOpen, hasSideContent]);
+  }, [userWidth, maxWidth, desktopOpen, hasSideContent]);
 
   /* Keep bounds, floating panel & mobile Sheet synchronized across viewport resizes. */
   useEffect(() => {
@@ -252,7 +363,6 @@ export function SidePanel({
     };
     const onResize = () => {
       setMaxWidth(maxAllowedWidth());
-      setUserWidth((prev) => (prev === null ? null : clampPanelWidth(prev)));
       if (!mq.matches) setPoppedTab(null);
       const rect = asideRef.current?.getBoundingClientRect().width;
       if (rect && rect > 0) setMeasuredWidth(Math.round(rect));
@@ -299,18 +409,23 @@ export function SidePanel({
   const renderTab = (id: string) => {
     if (id === "__world__" && world) {
       return (
-        <section
-          data-slot="side-card"
-          className="card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-transparent bg-card p-3.5 shadow-[var(--card-shadow)]"
-        >
-          {world.cover ? (
-            <div className="overflow-hidden rounded-sm border border-border/60">
-              <img src={`/worlds/${world.cover}`} alt="" className="world-tab-cover aspect-[16/10] w-full object-cover" />
-            </div>
+        <div className="space-y-3">
+          <section
+            data-slot="side-card"
+            className="card min-w-0 space-y-2.5 overflow-hidden rounded-md border border-transparent bg-card p-3.5 shadow-[var(--card-shadow)]"
+          >
+            {world.cover ? (
+              <div className="overflow-hidden rounded-sm border border-border/60">
+                <img src={`/worlds/${world.cover}`} alt="" className="world-tab-cover aspect-[16/10] w-full object-cover" />
+              </div>
+            ) : null}
+            <h2 className="break-words text-sm font-semibold text-foreground">{world.title}</h2>
+            {world.summary ? <p className="break-words text-xs leading-relaxed text-muted-foreground">{world.summary}</p> : null}
+          </section>
+          {info?.canDebug && !info.publicMode && !studioKind ? (
+            <SessionUsageCard encodedId={encodedId} seen={seen} onOpenSettings={openSettings} />
           ) : null}
-          <h2 className="break-words text-sm font-semibold text-foreground">{world.title}</h2>
-          {world.summary ? <p className="break-words text-xs leading-relaxed text-muted-foreground">{world.summary}</p> : null}
-        </section>
+        </div>
       );
     }
     const isRelationsTab = Boolean(relationsPlugin && id === relationsPlugin);

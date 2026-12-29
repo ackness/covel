@@ -11,6 +11,7 @@ import { defaultTranslateTarget, worldHasLanguage } from "../web/shared/format.t
 import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/shared/reading.ts";
 import { isModelFailure, noticeDetail, restoreStoppedDraft } from "../web/shared/session-notice.ts";
 import { createSoundPlayer, effectiveSoundVolume, getSoundVolume, isSoundEnabled, playExclusiveSpeech, setSoundEnabled, setSoundVolume, stopExclusiveSpeech } from "../web/shared/sound.ts";
+import { streamEventFeed } from "../web/shared/sse.ts";
 import { memStore } from "./plugin-harness.ts";
 
 const flushMicrotasks = async () => {
@@ -539,4 +540,143 @@ test("worldHasLanguage & defaultTranslateTarget handle exact/prefix matches and 
   assert.equal(computeRelationLayout([], [], false).pos.size, 0);
   assert.equal(computeRelationLayout([{ id: "solo" }], [], false).pos.size, 1);
   assert.equal(computeRelationLayout([{ id: "a" }, { id: "b" }, { id: "c" }], [], false).pos.size, 3);
+});
+
+test("streamEventFeed resets silent-stall watchdog on SSE keepalives, disconnects on silent hang, and honors caller abort", async () => {
+  const enc = new TextEncoder();
+
+  // 1. Silent stream triggers onDisconnect cleanly once stallTimeoutMs elapses (never hangs).
+  let stalledDisconnected = 0;
+  const silentFetch = (async () => new Response(new ReadableStream({ start() {} }), { status: 200 })) as typeof fetch;
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onDisconnect: () => { stalledDisconnected += 1; } },
+    new AbortController().signal,
+    { stallTimeoutMs: 40, fetch: silentFetch },
+  );
+  assert.equal(stalledDisconnected, 1);
+
+  // 2. Keepalive `:\n\n` heartbeats reset the watchdog past stallTimeoutMs and allow later data frames to arrive.
+  const events: unknown[] = [];
+  let hbDisconnected = 0;
+  const heartbeatFetch = (async () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          setTimeout(() => controller.enqueue(enc.encode(":\n\n")), 25);
+          setTimeout(() => controller.enqueue(enc.encode(":\n\n")), 50);
+          setTimeout(() => {
+            controller.enqueue(enc.encode('data: {"type":"settling"}\n\n'));
+            controller.close();
+          }, 75);
+        },
+      }),
+      { status: 200 },
+    )) as typeof fetch;
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: (ev) => events.push(ev), onDisconnect: () => { hbDisconnected += 1; } },
+    new AbortController().signal,
+    { stallTimeoutMs: 60, fetch: heartbeatFetch },
+  );
+  assert.deepEqual(events, [{ type: "settling" }]);
+  assert.equal(hbDisconnected, 1);
+
+  // 3. Explicit caller abort exits cleanly without triggering onDisconnect.
+  let abortedDisconnected = 0;
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), 15);
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onDisconnect: () => { abortedDisconnected += 1; } },
+    ac.signal,
+    { stallTimeoutMs: 500, fetch: silentFetch },
+  );
+  assert.equal(abortedDisconnected, 0);
+
+  // 4. Hanging non-200 error body stalls into onDisconnect (never hangs) and caller abort stays silent (no onHttpError).
+  const hanging503 = (async () =>
+    new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode('{"error":')); } }), { status: 503 })) as typeof fetch;
+  let errStallDisconnects = 0, errStallHttp = 0;
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onDisconnect: () => { errStallDisconnects += 1; }, onHttpError: () => { errStallHttp += 1; } },
+    new AbortController().signal,
+    { stallTimeoutMs: 40, fetch: hanging503 },
+  );
+  assert.deepEqual([errStallDisconnects, errStallHttp], [1, 0]);
+
+  let errAbortDisconnects = 0, errAbortHttp = 0;
+  const errAc = new AbortController();
+  setTimeout(() => errAc.abort(), 15);
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onDisconnect: () => { errAbortDisconnects += 1; }, onHttpError: () => { errAbortHttp += 1; } },
+    errAc.signal,
+    { stallTimeoutMs: 500, fetch: hanging503 },
+  );
+  assert.deepEqual([errAbortDisconnects, errAbortHttp], [0, 0]);
+
+  // 5. Normal non-200 JSON error still reports onHttpError cleanly.
+  const json503 = (async () =>
+    new Response(JSON.stringify({ error: { code: "unavailable", message: "Busy", retryable: true } }), { status: 503 })) as typeof fetch;
+  const httpErrors: unknown[] = [];
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onHttpError: (e) => httpErrors.push(e) },
+    new AbortController().signal,
+    { stallTimeoutMs: 500, fetch: json503 },
+  );
+  assert.deepEqual(httpErrors, [{ status: 503, failure: { code: "unavailable", message: "Busy", retryable: true } }]);
+
+  // 6. Late response arriving after stall timeout cancels body and disconnects instead of hanging.
+  let lateDisc = 0, lateCancelled = false;
+  const lateFetch = (async () => {
+    await new Promise((r) => setTimeout(r, 60));
+    return new Response(new ReadableStream({ start() {}, cancel() { lateCancelled = true; } }), { status: 200 });
+  }) as typeof fetch;
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: () => {}, onDisconnect: () => { lateDisc += 1; } },
+    new AbortController().signal,
+    { stallTimeoutMs: 25, fetch: lateFetch },
+  );
+  assert.deepEqual([lateDisc, lateCancelled], [1, true]);
+
+  // 7. Slowly streaming non-200 JSON stays alive while chunks arrive; oversized (>64KB) error bodies deterministically fall back to HTTP status regardless of chunking.
+  const slowJson = (async () =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          setTimeout(() => c.enqueue(enc.encode('{"error":{"code":"unavailable",')), 25);
+          setTimeout(() => c.enqueue(enc.encode('"message":"Slow","retryable":true}}')), 50);
+          setTimeout(() => c.close(), 60);
+        },
+      }),
+      { status: 503 },
+    )) as typeof fetch;
+  const slowErrs: unknown[] = [];
+  await streamEventFeed("http://localhost/games/g1/events", { onEvent: () => {}, onHttpError: (e) => slowErrs.push(e) }, new AbortController().signal, { stallTimeoutMs: 40, fetch: slowJson });
+  assert.deepEqual(slowErrs, [{ status: 503, failure: { code: "unavailable", message: "Slow", retryable: true } }]);
+
+  const bigJson = JSON.stringify({ error: { code: "unavailable", message: "x".repeat(70_000), retryable: true } });
+  const bigErrs: unknown[] = [];
+  for (const chunked of [false, true]) {
+    const bigFetch = (async () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            if (!chunked) c.enqueue(enc.encode(bigJson));
+            else for (let i = 0; i < bigJson.length; i += 10_000) c.enqueue(enc.encode(bigJson.slice(i, i + 10_000)));
+            c.close();
+          },
+        }),
+        { status: 503 },
+      )) as typeof fetch;
+    await streamEventFeed("http://localhost/games/g1/events", { onEvent: () => {}, onHttpError: (e) => bigErrs.push(e) }, new AbortController().signal, { stallTimeoutMs: 500, fetch: bigFetch });
+  }
+  assert.deepEqual(bigErrs, [
+    { status: 503, failure: { code: "unavailable", message: "HTTP 503", retryable: true } },
+    { status: 503, failure: { code: "unavailable", message: "HTTP 503", retryable: true } },
+  ]);
 });

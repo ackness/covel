@@ -262,6 +262,7 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
     padding: 0.5rem;
     & > div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
     & > div > svg { display: none; }
+    & [data-slot="choice-node"] { max-width: 100%; }
   }
   [data-slot="choice-node"][aria-current] {
     border-radius: var(--radius);

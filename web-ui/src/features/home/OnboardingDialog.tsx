@@ -1,4 +1,4 @@
-import { Check, Moon, PlugZap, Sun } from "lucide-react";
+import { Check, Moon, PlugZap, RefreshCw, Sun } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { postApi } from "@/api/client.ts";
 import { SecretInput } from "@/components/SecretInput.tsx";
@@ -18,10 +18,10 @@ const PRESETS = PROVIDER_PRESETS.filter((p) => p.onboarding);
 
 type StepId = "lang" | "model" | "theme";
 
-function resolveOnboardingModel(providerName: string, rawModel: string): { model: string; fullRef: string } {
+function resolveOnboardingModel(providerName: string, rawModel: string, keepExact = false): { model: string; fullRef: string } {
   const trimmed = rawModel.trim();
   const prefix = `${providerName}/`;
-  const model = trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
+  const model = !keepExact && trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
   return { model, fullRef: model ? `${prefix}${model}` : "" };
 }
 
@@ -36,16 +36,26 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [draft, setDraft] = useState(() => ({ name: PRESETS[0]!.name, type: PRESETS[0]!.type, url: PRESETS[0]!.url, apiKey: "", model: PRESETS[0]!.model }));
   const [busy, setBusy] = useState<"idle" | "test" | "save">("idle");
   const [status, setStatus] = useState<{ ok: boolean; text: string; key: string } | null>(null);
+  const [discovered, setDiscovered] = useState<{ status: "idle" | "loading" | "ok" | "error"; models: string[]; truncated?: boolean; error?: string }>({ status: "idle", models: [] });
+  const [pickedModel, setPickedModel] = useState<string | null>(null);
   const testReqRef = useRef(0);
+  const discoverReqRef = useRef(0);
   const draftKey = JSON.stringify([draft.name, draft.type, draft.url.trim(), draft.apiKey, draft.model.trim()]);
-  const resolved = resolveOnboardingModel(draft.name, draft.model);
+  const resolved = resolveOnboardingModel(draft.name, draft.model, pickedModel !== null && pickedModel === draft.model.trim());
+  const canDiscover = Boolean(draft.name.trim() && draft.type !== "vercel" && (draft.type !== "openai-compatible" || draft.url.trim()));
 
   useEffect(() => {
     testReqRef.current += 1;
+    discoverReqRef.current += 1;
     setStatus(null);
+    setDiscovered({ status: "idle", models: [] });
     setBusy("idle");
     setDraft((d) => (d.apiKey ? { ...d, apiKey: "" } : d));
     if (open) setStepIndex(0);
+    return () => {
+      testReqRef.current += 1;
+      discoverReqRef.current += 1;
+    };
   }, [open]);
   if (!info) return null;
 
@@ -54,17 +64,23 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
   const isLast = idx === steps.length - 1;
   const builtin = info.themes.filter((item) => isBuiltinTheme(item.id));
   const themeChoices = builtin.length > 0 ? builtin : info.themes.slice(0, 5);
-  const updateDraft = (fn: (d: typeof draft) => typeof draft) => {
+  const updateDraft = (fn: (d: typeof draft) => typeof draft, clearDiscovered = true) => {
     if (busy === "save") return;
     testReqRef.current += 1;
     if (busy === "test") setBusy("idle");
     setStatus(null);
+    if (clearDiscovered) {
+      discoverReqRef.current += 1;
+      setDiscovered({ status: "idle", models: [] });
+    }
     setDraft(fn);
   };
   const visibleStatus = status && status.key === draftKey ? status : null;
   const finish = () => {
     testReqRef.current += 1;
+    discoverReqRef.current += 1;
     setStatus(null);
+    setDiscovered({ status: "idle", models: [] });
     setDraft((d) => (d.apiKey ? { ...d, apiKey: "" } : d));
     try { localStorage.setItem("onboardingDone", "1"); } catch {}
     onOpenChange(false);
@@ -76,6 +92,30 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
     ...(draft.url.trim() ? { url: draft.url.trim() } : {}),
     ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
   });
+
+  const handleDiscover = async () => {
+    if (!canDiscover || busy === "save") return;
+    const reqId = ++discoverReqRef.current;
+    setDiscovered({ status: "loading", models: [] });
+    const res = await postApi<{ ok: true; models: string[]; truncated?: true } | { ok: false; error: string }>("/models/discover", {
+      provider: draft.name,
+      type: draft.type,
+      url: draft.url.trim(),
+      ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
+    });
+    if (reqId !== discoverReqRef.current) return;
+    if ("ok" in res && res.ok) {
+      setDiscovered({ status: "ok", models: res.models, truncated: Boolean(res.truncated) });
+      if (!draft.model.trim() && res.models[0]) {
+        const first = res.models[0]!;
+        setPickedModel(first);
+        setDraft((d) => (d.model.trim() ? d : { ...d, model: first }));
+      }
+    } else {
+      const msg = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message || t(res.error.code)) : t("unavailable");
+      setDiscovered({ status: "error", models: [], error: msg });
+    }
+  };
 
   const handleTest = async () => {
     if (!resolved.model || busy !== "idle") return;
@@ -94,6 +134,8 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
   const handleSaveModel = async () => {
     if (!resolved.fullRef || busy !== "idle") return;
     const reqId = ++testReqRef.current;
+    discoverReqRef.current += 1;
+    setDiscovered((d) => (d.status === "loading" ? { status: "idle", models: [] } : d));
     const reqKey = draftKey;
     setBusy("save");
     setStatus(null);
@@ -145,7 +187,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
               <p className="text-sm text-muted-foreground">{t("onboarding_model_desc")}</p>
               <div className="flex flex-wrap gap-1.5">
                 {PRESETS.map((p) => (
-                  <Button key={p.name} size="xs" variant={draft.name === p.name ? "primary" : "outline"} disabled={busy === "save"} onClick={() => updateDraft(() => ({ name: p.name, type: p.type, url: p.url, apiKey: "", model: p.model }))}>
+                  <Button key={p.name} size="xs" variant={draft.name === p.name ? "primary" : "outline"} disabled={busy === "save"} onClick={() => { setPickedModel(null); updateDraft(() => ({ name: p.name, type: p.type, url: p.url, apiKey: "", model: p.model })); }}>
                     {p.label}
                   </Button>
                 ))}
@@ -153,10 +195,54 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
               <div className="space-y-2">
                 <Input disabled={busy === "save"} value={draft.url} onChange={(e) => updateDraft((d) => ({ ...d, url: e.target.value }))} placeholder={t("provider_url_default")} aria-label={t("provider_url")} />
                 <SecretInput disabled={busy === "save"} value={draft.apiKey} onChange={(e) => updateDraft((d) => ({ ...d, apiKey: e.target.value }))} placeholder={t("public_key_placeholder")} aria-label={t("api_key")} showLabel={t("show_secret")} hideLabel={t("hide_secret")} />
-                <Input disabled={busy === "save"} value={draft.model} onChange={(e) => updateDraft((d) => ({ ...d, model: e.target.value }))} placeholder={t("public_model_placeholder")} aria-label={t("role_default")} />
+                <Input
+                  list={discovered.models.length > 0 ? "covel-onboarding-models" : undefined}
+                  disabled={busy === "save"}
+                  value={draft.model}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPickedModel(discovered.models.includes(next.trim()) ? next.trim() : null);
+                    updateDraft((d) => ({ ...d, model: next }), false);
+                  }}
+                  placeholder={t("public_model_placeholder")}
+                  aria-label={t("role_default")}
+                />
+                {discovered.models.length > 0 ? (
+                  <datalist id="covel-onboarding-models">
+                    {discovered.models.map((id) => <option key={id} value={id} />)}
+                  </datalist>
+                ) : null}
               </div>
+              {discovered.status === "ok" ? (
+                <div className="space-y-1.5">
+                  <p className="covel-tabular text-xs text-muted-foreground">
+                    {t("models_found", { count: discovered.truncated ? `${discovered.models.length}+` : discovered.models.length })}
+                  </p>
+                  {discovered.models.length > 0 ? (
+                    <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+                      {discovered.models.slice(0, 12).map((id) => (
+                        <Button
+                          key={id}
+                          type="button"
+                          size="xs"
+                          variant={resolved.model === id ? "primary" : "outline"}
+                          disabled={busy === "save"}
+                          onClick={() => { setPickedModel(id); updateDraft((d) => ({ ...d, model: id }), false); }}
+                        >
+                          {id}
+                        </Button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {discovered.status === "error" && discovered.error ? <p className="text-xs text-destructive">{discovered.error}</p> : null}
               {visibleStatus ? <Alert variant={visibleStatus.ok ? "success" : "destructive"}>{visibleStatus.text}</Alert> : null}
               <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="outline" size="sm" loading={discovered.status === "loading"} disabled={!canDiscover || busy === "save"} onClick={() => void handleDiscover()}>
+                  <RefreshCw aria-hidden="true" />
+                  {t("fetch_models")}
+                </Button>
                 <Button variant="secondary" size="sm" loading={busy === "test"} disabled={busy !== "idle" || !resolved.model} onClick={() => void handleTest()}>
                   <PlugZap aria-hidden="true" />
                   {busy === "test" ? t("testing") : t("test_connection")}

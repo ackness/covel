@@ -214,6 +214,42 @@ test("in-memory debug store leaves undo/restart unaffected and web /debug enforc
   assert.ok(Math.abs((webRep.totals.cost ?? 0) - 0.003075) < 1e-9);
   assert.equal(JSON.stringify(webRep).includes(fakeKey) || JSON.stringify(webRep).includes(dir), false);
 
+  // Unreported usage is tracked separately from real zeros, excluded from pricing and token totals, and ?summary=1 omits per-call payloads.
+  prog.debug.record({
+    time: new Date().toISOString(), game: "g-priced", step: 2, id: 2, parent: null, plugin: "official.models", name: "model@1/text",
+    input: { purpose: "narrate", messages: [{ role: "user", text: "second" }] },
+    result: { ok: true, value: { model: "main/story", text: "ok", toolCalls: [], usage: { input: 999, cached: 100, output: 111, reported: false } } }, ms: 50,
+  });
+  const sumRep = (await priv.get("/debug?game=g-priced&summary=1", auth)).body;
+  assert.deepEqual([sumRep.calls.length, sumRep.totals.calls, sumRep.totals.reportedCalls, sumRep.totals.pricedCalls, sumRep.totals.input, sumRep.totals.output], [0, 2, 1, 1, 1000, 100]);
+  assert.ok(Math.abs((sumRep.totals.cost ?? 0) - 0.003075) < 1e-9);
+
+  // Real AI SDK openai-compatible usage matrix: empty {} and partial usage stay unreported while real 0/0 counts as reported across persistence.
+  const usagePath = join(dir, "usage-sdk.json");
+  const uStore = createDebugStore({ path: usagePath });
+  const usages: Record<string, unknown>[] = [{}, { prompt_tokens: 10 }, { prompt_tokens: 0, completion_tokens: 0 }];
+  let uIdx = 0;
+  const uCfg = { providers: { p: { type: "openai-compatible" as const, url: "http://127.0.0.1:1/v1" } }, text: { default: "p/m" }, prices: { "p/m": { input: 1, output: 2 } } };
+  const uModels = models(uCfg, {
+    fetch: async () => {
+      const u = usages[uIdx++]!;
+      const body = [
+        `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: "ok" }, finish_reason: null }] })}\n\n`,
+        `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: u })}\n\n`,
+        "data: [DONE]\n\n",
+      ].join("");
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const uCaller = definePlugin({ id: "test.u-sdk", uses: { model } }).provide(main, {
+    takeOver: async () => null, async respond(_, ctx) { await ctx.use.model.text({ purpose: "narrate", messages: [{ role: "user", text: "hi" }] }); return null; },
+  });
+  const uGame = await createKernel({ plugins: [storageMemory(), debugPlugin(uStore), uModels, uCaller] }).create({ id: "u-sdk", main: "test.u-sdk", plugins: ["test.u-sdk"] });
+  for (let i = 0; i < 3; i++) assert.equal((await uGame.call("main@1/respond", { text: String(i) })).ok, true);
+  for (const rep of [uStore, createDebugStore({ path: usagePath })].map((s) => s.report({ game: "u-sdk", costOf: (m, u) => estimateCost(uCfg, m, u) }))) {
+    assert.deepEqual([rep.totals.calls, rep.totals.reportedCalls, rep.totals.pricedCalls, rep.totals.input, rep.totals.output, rep.totals.cost], [3, 1, 1, 0, 0, 0]);
+  }
+
   assert.equal((await priv.post("/debug/retention", { days: 0, maxRecords: 50 }, auth)).status, 400);
   assert.deepEqual((await priv.post("/debug/retention", { days: 30, maxRecords: 200 }, auth)).body.retention, { days: 30, maxRecords: 200 });
   writeFileSync(modelsPath, "{not valid json");
