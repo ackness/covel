@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ShownStep } from "../web/messages.ts";
 import { computeRelationLayout, countGraphCrossings } from "../web-ui/src/features/side/relations-layout.ts";
-import { ActionDrafts } from "../web-ui/src/lib/action-drafts.ts";
+import { ActionDrafts, moveActionDrafts } from "../web-ui/src/lib/action-drafts.ts";
 import { decideSaveWrite, type BrowserSaveRecord, type SavedFile, type SavedStep } from "../web/shared/browser-saves.ts";
 import { matchDialogueLine, parseSpeechLine, stageAutoDelayMs } from "../web/shared/dialogue.ts";
 import { formatStoryMarkdown, markdownFilename } from "../web/shared/export-markdown.ts";
@@ -361,6 +361,105 @@ test("ActionDrafts removes only the confirmed submission from a restored compose
   assert.equal(raw.submit("independent", "another", "second", 2), "independent");
   raw.confirm("second");
   assert.equal(raw.text, "independent");
+});
+
+test("ActionDrafts isolates branches/rewrites, persists & remaps across sessionStorage, and degrades cleanly on storage errors", (t) => {
+  const backing = new Map<string, string>();
+  let failSet = false, failAccess = false;
+  const storage = {
+    getItem: (k: string) => backing.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (failSet) throw new DOMException("Full", "QuotaExceededError");
+      backing.set(k, v);
+    },
+    removeItem: (k: string) => { backing.delete(k); },
+  };
+  const prevDesc = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    get() {
+      if (failAccess) throw new DOMException("Blocked", "SecurityError");
+      return storage;
+    },
+  });
+  t.after(() => {
+    if (prevDesc) Object.defineProperty(globalThis, "sessionStorage", prevDesc);
+    else delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  });
+
+  // 1. Per-branch persistence, reload, undo seen-invalidation, and remap/moveActionDrafts.
+  const d = new ActionDrafts("g1");
+  d.select(1, [], false);
+  d.edit("parent draft");
+  d.select(2, [{ seq: 2, request: "r-a" }], true);
+  d.edit("alpha draft");
+  d.select(3, [{ seq: 3, request: "r-b" }], false);
+  d.edit("beta draft");
+  const reloaded = new ActionDrafts("g1");
+  reloaded.select(2, [{ seq: 2, request: "r-a" }], false);
+  assert.equal(reloaded.text, "alpha draft");
+  reloaded.select(1, [], false);
+  assert.equal(reloaded.text, "parent draft");
+  reloaded.remap("g2");
+  assert.equal(backing.has("covel:drafts:g1"), false);
+  const remapped = new ActionDrafts("g2");
+  remapped.select(3, [{ seq: 3, request: "r-b" }], false);
+  assert.equal(remapped.text, "beta draft");
+  moveActionDrafts("g2", "g2");
+  assert.equal(backing.has("covel:drafts:g2"), true);
+
+  // 2. Rewrite isolation: beginRewrite keeps parent draft untouched, replaces stale attempt for same rewriteOf, and survives reload.
+  remapped.beginRewrite(1, "orig-req");
+  remapped.submit("Knock first", "Knock first", "rw-1", 1);
+  assert.equal(remapped.rewriteText("orig-req"), "Knock first");
+  const rwReload = new ActionDrafts("g2");
+  rwReload.select(1, [], false, 1);
+  assert.equal(rwReload.text, "Knock first");
+  rwReload.beginRewrite(4, "orig-req");
+  rwReload.submit("Knock twice", "Knock twice", "rw-2", 4);
+  assert.equal(rwReload.rewriteText("orig-req"), "Knock twice");
+  rwReload.select(5, [{ seq: 5, request: "rw-2" }], false);
+  assert.equal(rwReload.text, "");
+
+  // 3. Temporary clear retains unseen commit link; undo returning to same tip with different seen invalidates old request.
+  const u = new ActionDrafts("g3");
+  u.select(1, [], false, 1);
+  u.submit("Walk", "Walk", "req-1", 1);
+  u.edit(""); // temporary clear after submission still keeps unseen request link
+  assert.deepEqual(u.current?.requests, ["req-1"]);
+  u.edit("Next", "req-1");
+  assert.equal(u.text, "Next");
+  u.select(2, [{ seq: 2, request: "req-1" }], false, 2);
+  assert.equal(u.text, "Next");
+  u.select(1, [], false, 1);
+  u.submit("First try", "First try", "req-a", 1);
+  u.select(1, [], false, 3); // returned to tip 1 via undo (seen changed 1 -> 3)
+  assert.deepEqual(u.current?.requests, []);
+  assert.equal(u.text, "First try");
+
+  // 4. Out-of-order arrival: older request in queue arrives after a newer request was queued.
+  const oo = new ActionDrafts();
+  oo.select(1, [], false);
+  oo.submit("One", "One", "r1", 1);
+  oo.edit("Two", "r1");
+  oo.submit("Two", "Two", "r2", 1);
+  oo.select(2, [{ seq: 2, request: "r1" }], false);
+  assert.equal(oo.text, "Two");
+  assert.deepEqual(oo.current?.requests, ["r2"]);
+
+  // 5. QuotaExceededError and SecurityError degrade gracefully to in-memory drafts.
+  failSet = true;
+  const q = new ActionDrafts("g-quota");
+  q.select(1, [], false);
+  q.edit("In memory on quota");
+  assert.equal(q.text, "In memory on quota");
+  failSet = false;
+  failAccess = true;
+  const blocked = new ActionDrafts("g-blocked");
+  blocked.select(1, [], false);
+  blocked.edit("In memory when blocked");
+  assert.equal(blocked.text, "In memory when blocked");
+  moveActionDrafts("g-blocked", "g-next");
 });
 
 test("session-notice helpers preserve drafts on stop, classify model failures, and surface scrubbed details", () => {

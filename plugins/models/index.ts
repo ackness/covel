@@ -135,7 +135,7 @@ export function models(
   return definePlugin({ id: "official.models", scope: "host" })
     .provide(model, {
       async supportsParallelText(_, ctx) {
-        return !fallback?.text || await fallback.supportsParallelText?.(null, ctx) === true;
+        return Boolean(readSource(source).config) || await fallback?.supportsParallelText?.(null, ctx) === true;
       },
       async text(input, ctx) {
         const { config, keys = {}, fetch: sourceFetch, scrub, scrubTerms, signal: sourceSignal } = readSource(source);

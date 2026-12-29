@@ -45,7 +45,7 @@ export default definePlugin({
 ```
 
 - Every method is `(input, ctx) => Promise<Output>` with JSON on both sides. Failures use `fail(code, message, { retryable })`.
-- `ctx`: `use`, `state`, `show`, `preview`, `language`, `t`, `id`, `settings`, `signal`, `random`.
+- `ctx`: `use`, `state` (`get`, `len`, `slice`, `entry`, `set`, `append`, `put`, `del`), `caller`, `step` (`{ seq, depth, retry? }`), `show`, `preview`, `emit`, `language`, `t`, `id`, `settings`, `signal`, `random`.
 - Built-in host plugins (`scope: "host"`, 9 total) live outside worlds and are wired by the program: `official.storage-sqlite`, `official.storage-postgres`, `official.storage-memory`, `official.models` (`model@1`, `decision@1`), `official.model-demo` (offline demo fallback), `official.media-models` (`speech@1`, `transcribe@1`, `image@1`), `official.assets` (`assets@1`), `official.world-author`, and `official.debug-jsonl` (`debug@1`).
 - Settings are stored as the world gave them; at creation the kernel refuses settings for absent or undeclared plugins, and hands each plugin its parsed settings (or `{}`). Fields marked `.meta({ player: true })` may be updated during play through `kernel@1/change` (`set: { plugin: { field: value } }`); everything else in settings stays fixed.
 - `every(contract)` gives the providers in the order in which the game lists its plugins. Calls inside a step may run in parallel, but a plugin that reads, calls and then writes the same state must do it one after the other.

@@ -206,9 +206,8 @@ const sceneCard = (title: string, image: string | undefined, text: string | unde
 /** Tracks the current scene, time-of-day backdrop, mood and characters present for stage-capable clients. */
 export default definePlugin({ id: "official.scene", uses, state, settings })
   .provide(signals, {
-    async changed({ record }, ctx) {
-      if (!record.absentFrom) return null;
-      // An absence added to a running game may expire before the next narrated scene.
+    async changed({ kind, record }, ctx) {
+      if ((kind !== "published" && kind !== "updated") || !record.absentFrom) return null;
       const before = await readStored(ctx);
       if (!before.place || !record.absentFrom.includes(before.place) || !before.present.includes(record.target)) return null;
       return commitState(ctx, before, withCast(before, before.present.filter(id => id !== record.target)));

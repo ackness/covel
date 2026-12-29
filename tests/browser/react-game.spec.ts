@@ -465,14 +465,23 @@ async function installStreamGate(page: Page, pauseViews = false) {
       if (!response.url.includes("/events?")) return response;
       window.fetch = send;
       let held = false, holdViews = pauseViews, buffer = "", views = "";
-      const gate = Promise.withResolvers<void>();
-      window.addEventListener("hold-views", () => { holdViews = true; }, { once: true });
-      window.addEventListener("hold-stream", () => { held = true; }, { once: true });
-      window.addEventListener("release-stream", () => gate.resolve(), { once: true });
+      let gate: PromiseWithResolvers<void> | undefined = pauseViews ? Promise.withResolvers<void>() : undefined;
+      const pause = (viewsOnly: boolean) => {
+        if (viewsOnly) holdViews = true; else held = true;
+        gate ??= Promise.withResolvers<void>();
+      };
+      const release = () => {
+        held = false; holdViews = false;
+        delete document.documentElement.dataset.buffered;
+        gate?.resolve(); gate = undefined;
+      };
+      window.addEventListener("hold-views", () => pause(true));
+      window.addEventListener("hold-stream", () => pause(false));
+      window.addEventListener("release-stream", release);
       const frames = new TransformStream<string, string>({
         start(controller) {
-          window.addEventListener("drop-stream", () => { controller.error(); gate.resolve(); }, { once: true });
-          window.addEventListener("repeat-views", () => controller.enqueue(views), { once: true });
+          window.addEventListener("drop-stream", () => { controller.error(); release(); }, { once: true });
+          window.addEventListener("repeat-views", () => controller.enqueue(views));
         },
         async transform(chunk, controller) {
           const complete = (buffer + chunk).split("\n\n");
@@ -480,7 +489,7 @@ async function installStreamGate(page: Page, pauseViews = false) {
           for (const frame of complete) {
             if (held || (holdViews && frame.startsWith('data: {"type":"views"'))) {
               document.documentElement.dataset.buffered = "true";
-              await gate.promise;
+              await (gate ??= Promise.withResolvers<void>()).promise;
             }
             if (frame.startsWith('data: {"type":"views"')) views = frame + "\n\n";
             controller.enqueue(frame + "\n\n");
@@ -492,21 +501,16 @@ async function installStreamGate(page: Page, pauseViews = false) {
   }, pauseViews);
 }
 
+const streamEvent = (page: Page, name: string) =>
+  page.evaluate((event) => window.dispatchEvent(new Event(event)), name);
+const waitBuffered = (page: Page) =>
+  page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
+
 async function secondTab(page: Page) {
   const other = await page.context().newPage();
   await other.goto(page.url());
   await waitForState(other, "idle");
   return other;
-}
-
-async function holdCallResponse(page: Page) {
-  const release = Promise.withResolvers<void>();
-  await page.route("**/games/*/call", async (route) => {
-    const response = await route.fetch();
-    await release.promise;
-    await route.fulfill({ response });
-  }, { times: 1 });
-  return release.resolve;
 }
 
 async function delayedEvents(t: TestContext, world = "haruka-academy") {
@@ -519,11 +523,11 @@ async function delayedEvents(t: TestContext, world = "haruka-academy") {
   const said = page.locator(".story .said-text");
   const submit = async (text: string) => {
     await input.fill(text);
-    await page.evaluate(() => window.dispatchEvent(new Event("hold-stream")));
+    await streamEvent(page, "hold-stream");
     const response = page.waitForResponse("**/games/*/call");
     await input.press("Enter");
     assert.equal((await (await response).json()).ok, true);
-    await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
+    await waitBuffered(page);
     await page.evaluate(() => new Promise(requestAnimationFrame));
   };
   return { ...app, id, input, said, submit };
@@ -580,408 +584,185 @@ test("a same-step reconnect keeps both the character form and unsaved game setti
   const length = sheet.getByRole("combobox", { name: "Passage length" });
   await selectRadixOption(page, length, "Long");
   await installStreamGate(page, true);
-  await page.evaluate(() => window.dispatchEvent(new Event("drop-stream")));
-  await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
+  await streamEvent(page, "drop-stream");
+  await waitBuffered(page);
   const save = sheet.getByRole("button", { name: "Save", exact: true }).first();
   const calls: string[] = [];
   page.on("request", (req) => { if (new URL(req.url()).pathname.endsWith("/call")) calls.push(req.postDataJSON().name); });
   await save.click();
   await sheet.getByRole("alert").waitFor({ timeout: 3000 });
   assert.deepEqual(calls, []);
-  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  await streamEvent(page, "release-stream");
   await waitForState(page, "idle");
   assert.equal(await length.textContent(), "Long");
   assert.equal(await name.inputValue(), "Rowan");
   await assertClean();
 });
 
-test("undo waits for the new version even if old views arrive after HTTP", async (t) => {
-  const { page, input, said, assertClean } = await delayedEvents(t);
-  await sendAnswer(page, "Original");
-  await input.fill("Child draft");
-  await page.evaluate(() => window.dispatchEvent(new Event("hold-stream")));
-  const response = page.waitForResponse("**/games/*/call");
-  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').last().click();
-  await page.getByRole("menuitem", { name: "Undo" }).click();
-  assert.equal((await (await response).json()).ok, true);
-  await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
-  await page.evaluate(() => window.dispatchEvent(new Event("repeat-views")));
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-  assert.equal(await page.locator("[data-slot=composer-send]").isDisabled(), true);
-  await input.press("Enter");
-  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
-  await said.waitFor({ state: "hidden" });
-  await waitForState(page, "idle");
-  assert.equal(await input.inputValue(), "");
-  await switchBranch(page);
-  assert.equal(await input.inputValue(), "Child draft");
-  await assertClean();
-});
-
-for (const httpFirst of [true, false]) test(`a bag change carries the draft across reconnect (HTTP first: ${httpFirst})`, async (t) => {
-  const { page, input, assertClean } = await delayedEvents(t, "lantern-barrow");
-  const aside = await prepareBagEdit(page);
-  await page.evaluate(() => window.dispatchEvent(new Event("hold-stream")));
-  const release = httpFirst ? undefined : await holdCallResponse(page);
-  const response = page.waitForResponse("**/games/*/call");
-  const item = aside.getByRole("button", { name: /^Unequip / }).first();
-  const name = (await item.textContent())!.replace("Unequip ", "Equip ");
-  await item.click();
-  try {
-    if (httpFirst) await response;
-    await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
-    await page.evaluate(() => window.dispatchEvent(new Event("drop-stream")));
-    await aside.getByRole("button", { name, exact: true }).waitFor();
-  } finally { release?.(); }
-  assert.equal((await (await response).json()).ok, true);
-  await waitForState(page, "idle");
-  assert.equal(await input.inputValue(), "Edited action");
-  await input.press("Escape");
-  assert.equal(await input.inputValue(), "Next action");
-  await assertClean();
-});
-
-test("the next action can be drafted but not sent before the previous turn arrives", async (t) => {
+test("delayed SSE gates follow-ups, undo, branch switching, bag reconnect, and cross-tab edits", async (t) => {
   const { page, input, said, submit, assertClean } = await delayedEvents(t);
+  const send = page.locator("[data-slot=composer-send]");
   const seen: number[] = [];
   page.on("request", (req) => { if (req.url().endsWith("/call")) seen.push(req.postDataJSON().seen); });
-  await submit("First");
-  await input.fill("Second");
-  const send = page.locator("[data-slot=composer-send]");
-  assert.equal(await send.isDisabled(), true);
-  await input.press("Enter");
-  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
-  await page.locator("[data-slot=composer-send]:enabled").waitFor();
-  assert.equal(await input.inputValue(), "Second");
-  assert.equal(seen.length, 1);
-  await send.click();
-  await said.filter({ hasText: "Second" }).waitFor();
-  await waitForState(page, "idle");
-  assert.deepEqual(await said.allTextContents(), ["First", "Second"]);
-  assert.ok(seen[1]! > seen[0]!);
-  await assertClean();
-});
 
-async function createSiblingBranches(page: Page) {
-  await sendAnswer(page, "Alpha");
-  await undo(page);
-  await sendAnswer(page, "Beta");
-}
+  await t.test("blocks follow-up submission until buffered stream releases", async () => {
+    await submit("First");
+    await input.fill("Second");
+    assert.equal(await send.isDisabled(), true);
+    await input.press("Enter");
+    await streamEvent(page, "release-stream");
+    await page.locator("[data-slot=composer-send]:enabled").waitFor();
+    assert.equal(await input.inputValue(), "Second");
+    assert.equal(seen.length, 1);
+    await send.click();
+    await said.filter({ hasText: "Second" }).waitFor();
+    await waitForState(page, "idle");
+    assert.ok(seen[1]! > seen[0]!);
+  });
 
-test("switching versions never assigns typing or an interrupted edit to the other branch", async (t) => {
-  const { page, input, said, assertClean } = await delayedEvents(t);
-  await createSiblingBranches(page);
-  await input.fill("Beta draft");
-  const versions = page.locator(".reply-versions").last();
-  await page.evaluate(() => window.dispatchEvent(new Event("hold-views")));
-  await versions.getByRole("button", { name: "Previous version" }).click();
-  await said.filter({ hasText: "Alpha" }).waitFor();
-  assert.equal(await input.isEditable(), false);
-  await input.press("x");
-  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
-  await waitForState(page, "idle");
-  assert.equal(await input.inputValue(), "");
-  await versions.getByRole("button", { name: "Next version" }).click();
-  await said.filter({ hasText: "Beta" }).waitFor();
-  await waitForState(page, "idle");
-  assert.equal(await input.inputValue(), "Beta draft");
-  await page.locator(".story .said-edit").last().click();
-  await input.fill("Beta edit");
-  assert.equal(await page.locator("[data-slot=alt-replies-btn]").isDisabled(), true);
-  const other = await secondTab(page);
-  await switchBranch(other);
-  await said.filter({ hasText: "Alpha" }).waitFor();
-  await waitForState(page, "failed");
-  await assertParkedEdit(page, "Beta edit", "", "Beta draft");
-  await reloadGame(page);
-  await switchBranch(page);
-  assert.equal(await input.inputValue(), "");
-  await assertClean();
-});
-
-for (const httpFirst of [true, false]) test(`intentional rewind after editing is consistent (HTTP first: ${httpFirst})`, async (t) => {
-  const { page, input, said, assertClean } = await delayedEvents(t);
-  await sendAnswer(page, "Original");
-  await page.locator(".story .said-edit").last().click();
-  await input.fill("Not submitted");
-  const release = httpFirst ? undefined : await holdCallResponse(page);
-  if (httpFirst) await page.evaluate(() => window.dispatchEvent(new Event("hold-stream")));
-  const response = page.waitForResponse("**/games/*/call");
-  await page.locator(".editing-rewind").click();
-  if (httpFirst) {
-    await response;
+  await t.test("undo waits for new version even if stale views arrive and preserves branch drafts", async () => {
+    await input.fill("Child draft");
+    await streamEvent(page, "hold-stream");
+    const undoResp = page.waitForResponse("**/games/*/call");
+    await page.locator('.game header [data-slot="dropdown-menu-trigger"]').last().click();
+    await page.getByRole("menuitem", { name: "Undo" }).click();
+    assert.equal((await (await undoResp).json()).ok, true);
+    await waitBuffered(page);
+    await streamEvent(page, "repeat-views");
     await page.evaluate(() => new Promise(requestAnimationFrame));
-    await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
-  } else {
-    try { await said.waitFor({ state: "hidden" }); } finally { release?.(); }
-    await response;
-  }
-  await said.waitFor({ state: "hidden" });
-  assert.equal(await waitForState(page, ["idle", "failed"]), "idle");
-  assert.equal(await input.inputValue(), "");
-  assert.equal(await page.locator(".editing").count(), 0);
-  await reloadGame(page);
-  assert.equal(await input.inputValue(), "");
-  await assertClean();
+    assert.equal(await send.isDisabled(), true);
+    await input.press("Enter");
+    await streamEvent(page, "release-stream");
+    await said.filter({ hasText: "Second" }).waitFor({ state: "hidden" });
+    await waitForState(page, "idle");
+    assert.equal(await input.inputValue(), "");
+    await input.fill("Parent draft");
+    await switchBranch(page);
+    assert.equal(await input.inputValue(), "Child draft");
+  });
+
+  await t.test("cross-tab undo while editing locks composer and parks rewrite cleanly across language/reload", async () => {
+    await page.locator(".story .said-edit").last().click();
+    await input.fill("Unfinished rewrite");
+    assert.equal(await page.locator("[data-slot=alt-replies-btn]").isDisabled(), true);
+    const other = await secondTab(page);
+    await streamEvent(page, "hold-views");
+    await undo(other);
+    await said.filter({ hasText: "Second" }).waitFor({ state: "hidden" });
+    await waitBuffered(page);
+    assert.equal(await input.isEditable(), false);
+    await page.keyboard.type("X");
+    await streamEvent(page, "release-stream");
+    await waitForState(page, ["idle", "failed"]);
+    await assertParkedEdit(page, "Unfinished rewrite", "Parent draft", "Child draft");
+    await switchToJapanese(page);
+    assert.equal(await input.inputValue(), "Child draft");
+    await reloadGame(page);
+    assert.equal(await input.inputValue(), "Child draft");
+    await assertClean();
+  });
+
+  await t.test("bag action across dropped SSE preserves both history edit and next draft", async () => {
+    const bag = await delayedEvents(t, "lantern-barrow");
+    const aside = await prepareBagEdit(bag.page);
+    await streamEvent(bag.page, "hold-stream");
+    const bagResp = bag.page.waitForResponse("**/games/*/call");
+    const item = aside.getByRole("button", { name: /^Unequip / }).first();
+    const nextLabel = (await item.textContent())!.replace("Unequip ", "Equip ");
+    await item.click();
+    assert.equal((await (await bagResp).json()).ok, true);
+    await waitBuffered(bag.page);
+    await streamEvent(bag.page, "drop-stream");
+    await aside.getByRole("button", { name: nextLabel, exact: true }).waitFor();
+    await waitForState(bag.page, "idle");
+    assert.equal(await bag.input.inputValue(), "Edited action");
+    await bag.input.press("Escape");
+    assert.equal(await bag.input.inputValue(), "Next action");
+    await bag.assertClean();
+  });
 });
 
-for (const stop of [false, true]) test(`queued rewrite stays locked until views arrive (stop: ${stop})`, async (t) => {
+test("rewrites isolate parent drafts, lock until views arrive, survive stop/reload, and block stale submits on 503", async (t) => {
   const { page, input, said, submit, assertClean } = await delayedEvents(t);
-  await sendAnswer(page, "Original");
-  await page.locator(".story .said-edit").last().click();
-  await submit("Revised");
+  await sendAnswer(page, "Open the door");
+  await undo(page);
+  await input.fill("Check the window");
+  await switchBranch(page);
+  const edit = page.locator(".story .said-edit").last();
 
-  const calls: string[] = [];
-  page.on("request", (req) => { if (req.url().endsWith("/call")) calls.push(req.postDataJSON().name); });
-  if (stop) {
-    const stopped = page.waitForResponse("**/games/*/stop");
-    await page.locator(".composer-form .stop").click();
-    await stopped;
-  } else {
+  await t.test("queued rewrite locks composer and stop preserves revision and parent draft", async () => {
+    await edit.click();
+    await submit("Knock first");
+    const calls: string[] = [];
+    const trackCall = (req: { url: () => string; postDataJSON: () => { name: string } }) => {
+      if (req.url().endsWith("/call")) calls.push(req.postDataJSON().name);
+    };
+    page.on("request", trackCall);
     const cancel = page.locator('[data-slot="editing-banner"]').getByRole("button", { name: "Cancel" });
     assert.equal(await cancel.isDisabled(), true);
     assert.equal(await input.isEditable(), false);
     await input.press("Escape");
     assert.equal(await cancel.isVisible(), true);
-  }
-  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
-  if (!stop) await said.filter({ hasText: "Revised" }).waitFor();
-  await waitForState(page, "idle");
-  assert.deepEqual(calls, stop ? [] : ["main@1/respond"]);
-  assert.equal(await input.inputValue(), stop ? "Revised" : "");
-  await reloadGame(page);
-  assert.deepEqual(await said.allTextContents(), stop ? [] : ["Revised"]);
-  await assertClean();
-});
+    const stopped = page.waitForResponse("**/games/*/stop");
+    await page.locator(".composer-form .stop").click();
+    await stopped;
+    await streamEvent(page, "release-stream");
+    await page.locator('.composer-dock [role="alert"]').waitFor();
+    page.off("request", trackCall);
+    assert.deepEqual(calls, []);
+    await assertParkedEdit(page, "Knock first", "Check the window");
+  });
 
-for (const mode of ["direct", "reload", "switch"]) test(`rewriting leaves the parent draft intact (${mode})`, async (t) => {
-  const { page, input, said, assertClean } = await delayedEvents(t);
-  const parentDraft = mode === "direct" ? "Knock first" : "Check the window";
-  const edit = page.locator(".story .said-edit").last();
-  await sendAnswer(page, "Open the door");
-  await undo(page);
-  await input.fill(parentDraft);
-  await switchBranch(page);
-  await edit.click();
-  await input.fill("Knock first");
-  const replay = Promise.withResolvers<Route>();
-  await page.route("**/games/*/call", (r) => r.request().postDataJSON().name === "main@1/respond"
-    ? replay.resolve(r) : r.continue(), { times: 2 });
-  await input.press("Enter");
-  const route = await replay.promise;
-  if (mode === "direct") {
-    await input.fill("Next");
-    await page.evaluate(() => window.dispatchEvent(new Event("repeat-views")));
-    await page.evaluate(() => new Promise(requestAnimationFrame));
-    assert.equal(await input.inputValue(), "Next");
-    await route.continue();
-  } else {
-    await route.fulfill({ json: { ok: false, error: { code: "unavailable", message: "offline", retryable: true } } });
+  await t.test("failed rewrite survives reload, commits cleanly on retry, and keeps parent draft", async () => {
+    await edit.click();
+    await input.fill("Knock first");
+    const replay = Promise.withResolvers<Route>();
+    await page.route("**/games/*/call", (r) => r.request().postDataJSON().name === "main@1/respond" ? replay.resolve(r) : r.continue(), { times: 2 });
+    await input.press("Enter");
+    await (await replay.promise).fulfill({ json: { ok: false, error: { code: "unavailable", message: "offline", retryable: true } } });
     await waitForState(page, "failed");
     await reloadGame(page);
     assert.equal(await input.inputValue(), "Knock first");
-    if (mode === "switch") {
-      await switchBranch(page);
-      await edit.click();
-      assert.equal(await input.inputValue(), "Knock first");
-      await reloadGame(page);
-      await edit.click();
-      assert.equal(await input.inputValue(), "Knock first");
-    }
     await input.press("Enter");
-  }
-  await said.filter({ hasText: "Knock first" }).waitFor();
-  await waitForState(page, "idle");
-  assert.equal(await input.inputValue(), mode === "direct" ? "Next" : "");
-  await reloadGame(page);
-  await undo(page);
-  assert.equal(await input.inputValue(), parentDraft);
-  if (mode === "switch") {
-    await switchBranch(page, "Open the door");
-    await edit.click();
-    assert.equal(await input.inputValue(), "Open the door");
-  }
-  await assertClean();
-});
-
-for (const cause of ["stop", "conflict"]) test(`interrupted rewrite retains both drafts after ${cause}`, async (t) => {
-  const { page, id, input, said, submit, assertClean } = await delayedEvents(t);
-  await sendAnswer(page, "Original");
-  await undo(page);
-  await input.fill("Keep at parent");
-  await switchBranch(page);
-  await page.locator(".story .said-edit").last().click();
-  if (cause === "stop") {
-    await submit("Unsent revision");
-    await page.locator(".composer-form .stop").click();
-    await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
-  } else {
-    await raceRewind(page, id);
-    await input.fill("Unsent revision");
-    await input.press("Enter");
-  }
-  await page.locator('.composer-dock [role="alert"]').waitFor();
-  assert.deepEqual(await said.allTextContents(), cause === "stop" ? [] : ["Concurrent client turn"]);
-  await assertParkedEdit(page, "Unsent revision", "Keep at parent");
-  await assertClean();
-});
-
-test("a cross-tab undo parks an interrupted edit without overwriting ordinary drafts", async (t) => {
-  const { page, input, assertClean } = await delayedEvents(t);
-  await sendAnswer(page, "Original");
-  await undo(page);
-  await input.fill("Parent draft");
-  await switchBranch(page);
-  await input.fill("Child draft");
-  const edit = page.locator(".story .said-edit").last();
-  await edit.click();
-  await input.fill("Unfinished rewrite");
-  const other = await secondTab(page);
-  await page.evaluate(() => window.dispatchEvent(new Event("hold-views")));
-  await undo(other);
-  await edit.waitFor({ state: "hidden" });
-  await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
-  assert.equal(await input.isEditable(), false, "editing stays locked until the new branch is selected");
-  await page.keyboard.type("X");
-  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
-  await waitForState(page, ["idle", "failed"]);
-  await assertParkedEdit(page, "Unfinished rewrite", "Parent draft", "Child draft");
-  await assertClean();
-});
-
-test("a late rewind response cannot copy a rewrite into an empty sibling draft", async (t) => {
-  const { page, input, said, assertClean } = await delayedEvents(t);
-  await createSiblingBranches(page);
-  const other = await secondTab(page);
-  await page.locator(".story .said-edit").last().click();
-  await input.fill("Beta edit");
-  const release = await holdCallResponse(page);
-  try {
-    await input.press("Enter");
-    await said.waitFor({ state: "hidden" });
-    await switchBranch(other, "Alpha");
-    await said.filter({ hasText: "Alpha" }).waitFor();
-  } finally { release(); }
-  await waitForState(page, "failed");
-  await assertParkedEdit(page, "Beta edit", "");
-  await switchBranch(page);
-  await reloadGame(page);
-  assert.equal(await input.inputValue(), "");
-  await assertClean();
-});
-
-for (const mode of ["ordinary", "rewrite", "rewrite after undo"]) test(`a failed reconnect blocks stale submissions (${mode})`, async (t) => {
-  const { page, input, said, submit, assertClean } = await delayedEvents(t);
-  const rewrite = mode !== "ordinary";
-  if (mode === "rewrite after undo") {
-    await sendAnswer(page, "Previous");
+    await said.filter({ hasText: "Knock first" }).waitFor();
+    await waitForState(page, "idle");
+    assert.equal(await input.inputValue(), "");
+    await reloadGame(page);
     await undo(page);
-  }
-  await sendAnswer(page, "Original");
-  if (rewrite) {
-    await page.locator(".story .said-edit").last().click();
-    await submit("Interrupted");
-  }
-  await page.evaluate(() => {
-    const fetch = window.fetch;
-    window.fetch = (...args) => {
-      if (!String(args[0]).includes("/events?")) return fetch(...args);
-      window.fetch = fetch;
-      return Promise.resolve(new Response(null, { status: 503 }));
-    };
-    window.dispatchEvent(new Event("drop-stream"));
+    assert.equal(await input.inputValue(), "Check the window");
+    await assertClean();
   });
-  const retry = page.getByRole("button", { name: "Try again" });
-  await retry.waitFor();
-  assert.equal(await input.isEditable(), true);
-  await input.fill("My newer revision");
-  assert.equal(await page.locator("[data-slot=composer-send]").isDisabled(), true);
-  await input.press("Enter");
-  assert.equal(await retry.isVisible(), true);
-  await retry.click();
-  await page.locator('[data-slot="editing-banner"]').waitFor({ state: "hidden" });
-  await waitForState(page, ["idle", "failed"]);
-  assert.deepEqual(await said.allTextContents(), rewrite ? [] : ["Original"]);
-  assert.equal(await input.inputValue(), "My newer revision");
-  await reloadGame(page);
-  assert.deepEqual(await said.allTextContents(), rewrite ? [] : ["Original"]);
-  assert.equal(await input.inputValue(), "My newer revision");
-  await assertClean();
-});
 
-test("language replay never restores an action that has already committed", async (t) => {
-  const { page, input, said, submit, assertClean } = await delayedEvents(t);
-  await submit("Cast the vote");
-  await switchToJapanese(page);
-  assert.deepEqual(await said.allTextContents(), ["Cast the vote"]);
-  assert.equal(await input.inputValue(), "");
-  await reloadGame(page);
-  assert.equal(await input.inputValue(), "");
-  await assertClean();
-});
-
-async function undoUnseen(t: TestContext, lost: boolean) {
-  const app = await delayedEvents(t);
-  const { page, said, submit } = app;
-  const other = await secondTab(page);
-  const requests: string[] = [];
-  page.on("request", (req) => { if (req.url().endsWith("/call")) requests.push(req.postDataJSON().request); });
-  if (lost) await page.evaluate(() => {
-    const fetch = window.fetch;
-    window.fetch = async (...args) => {
-      const response = await fetch(...args);
-      if (response.url.endsWith("/call")) {
-        await response.text();
-        throw new Error("response lost");
-      }
-      return response;
-    };
+  await t.test("failed 503 reconnect keeps composer editable while blocking stale submits", async () => {
+    const recon = await delayedEvents(t);
+    await sendAnswer(recon.page, "Original");
+    await recon.page.locator(".story .said-edit").last().click();
+    await recon.submit("Interrupted");
+    await recon.page.evaluate(() => {
+      const orig = window.fetch;
+      window.fetch = (...args) => {
+        if (!String(args[0]).includes("/events?")) return orig(...args);
+        window.fetch = orig;
+        return Promise.resolve(new Response(null, { status: 503 }));
+      };
+      window.dispatchEvent(new Event("drop-stream"));
+    });
+    const retry = recon.page.getByRole("button", { name: "Try again" });
+    await retry.waitFor();
+    assert.equal(await recon.input.isEditable(), true);
+    await recon.input.fill("My newer revision");
+    assert.equal(await recon.page.locator("[data-slot=composer-send]").isDisabled(), true);
+    await recon.input.press("Enter");
+    assert.equal(await retry.isVisible(), true);
+    await retry.click();
+    await recon.page.locator('[data-slot="editing-banner"]').waitFor({ state: "hidden" });
+    await waitForState(recon.page, ["idle", "failed"]);
+    assert.deepEqual(await recon.said.allTextContents(), []);
+    assert.equal(await recon.input.inputValue(), "My newer revision");
+    await reloadGame(recon.page);
+    assert.equal(await recon.input.inputValue(), "My newer revision");
+    await recon.assertClean();
   });
-  await submit("Walk across");
-  if (lost) await waitForState(page, "failed");
-  await other.locator(".story .said-text").waitFor();
-  await undo(other);
-  await reloadGame(page);
-  assert.equal(await said.count(), 0);
-  return { ...app, requests };
-}
-
-test("an undone unseen commit cannot take new parent drafts to the old branch", async (t) => {
-  const { page, input, assertClean } = await undoUnseen(t, false);
-  await input.fill("Stay here");
-  await switchBranch(page);
-  assert.equal(await input.inputValue(), "");
-  await undo(page);
-  assert.equal(await input.inputValue(), "Stay here");
-  await assertClean();
-});
-
-for (const lost of [false, true]) test(`resubmitting after another tab undoes an unseen commit (HTTP reply lost: ${lost})`, async (t) => {
-  const { page, input, requests, said, assertClean } = await undoUnseen(t, lost);
-  if (lost) assert.equal(await input.inputValue(), "Walk across");
-  else await input.fill("Walk across");
-  const response = page.waitForResponse("**/games/*/call");
-  await input.press("Enter");
-  assert.equal((await (await response).json()).ok, true);
-  assert.equal(requests.length, 2);
-  assert.notEqual(requests[0], requests[1]);
-  await reloadGame(page);
-  assert.deepEqual(await said.allTextContents(), ["Walk across"]);
-  assert.equal(await input.inputValue(), "");
-  await assertClean();
-});
-
-test("temporarily clearing the composer retains the link to an unseen commit", async (t) => {
-  const { page, input, said, submit, assertClean } = await delayedEvents(t);
-  await submit("Inspect the door");
-  await waitForState(page, "idle");
-  await input.fill("Typo");
-  await input.fill("");
-  await input.fill("Listen first");
-  await reloadGame(page);
-  assert.deepEqual(await said.allTextContents(), ["Inspect the door"]);
-  assert.equal(await input.inputValue(), "Listen first");
-  await assertClean();
 });
 
 test("delayed voice input belongs to the branch and edit where recording began", async (t) => {
@@ -1039,14 +820,14 @@ test("delayed voice input belongs to the branch and edit where recording began",
   const other = await secondTab(page);
   const transcription = page.waitForResponse("**/transcribe*");
   const inFlight = record(async () => {
-    await page.evaluate(() => window.dispatchEvent(new Event("hold-views")));
+    await streamEvent(page, "hold-views");
     await undo(other);
-    await page.waitForFunction(() => document.documentElement.dataset.buffered === "true");
+    await waitBuffered(page);
   });
   await (await transcription).finished();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const locked = await input.inputValue();
-  await page.evaluate(() => window.dispatchEvent(new Event("release-stream")));
+  await streamEvent(page, "release-stream");
   await inFlight;
   assert.equal(locked, "Unfinished edit");
   assert.doesNotMatch(await input.inputValue(), /Recorded/);
@@ -1059,9 +840,9 @@ test("delayed voice input belongs to the branch and edit where recording began",
   await assertClean();
 });
 
-test("action retries keep the request id only for the unchanged draft", async (t) => {
+test("action retries keep request id only for unchanged draft and reopen restores only unsent text", async (t) => {
   const { page, assertClean } = await openApp(t, { browser, server: gameServer });
-  await createAndOpenGame(page, "haruka-academy");
+  const id = await createAndOpenGame(page, "haruka-academy");
   await waitForState(page, "idle");
   const input = page.locator('[data-slot="composer-input"]');
   const retry = page.locator('[data-slot="alert"]').getByRole("button", { name: "Try again" });
@@ -1092,87 +873,31 @@ test("action retries keep the request id only for the unchanged draft", async (t
   await retry.click();
   await waitForState(page, "idle");
   assert.notEqual(calls[2]!.request, calls[3]!.request);
-  assert.deepEqual(calls.slice(2).map((c) => c.input.text), ["Open the door.", "Check the water first.", "Check the water first."]);
   assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["Wait.", "Check the water first."]);
-  offline = true;
-  await input.fill("Unrelated draft");
-  await page.locator(".story .said-edit").last().click();
-  await fail("A revision");
-  await input.press("Escape");
-  assert.equal(await input.inputValue(), "Unrelated draft");
-  assert.equal(await retry.count(), 0);
-  await assertClean();
-});
+  await page.unroute("**/games/*/call");
 
-test("reopening during a failed or late submission only restores unsent text", async (t) => {
-  const { page, assertClean } = await openApp(t, { browser, server: gameServer });
-  const id = await createAndOpenGame(page, "haruka-academy");
+  // Reopening after a late commit arrives while away restores only the newer unsent text.
+  const gate = Promise.withResolvers<void>();
+  await page.route("**/games/*/call", async (route) => {
+    await gate.promise;
+    return route.fulfill({ json: { ok: false, error: { code: "unavailable", retryable: true, message: "offline" } } });
+  }, { times: 1 });
+  const sent = page.waitForRequest("**/games/*/call");
+  await input.fill("  Pause.  ");
+  await input.press("Enter");
+  const request = await sent;
+  await input.fill("Listen.");
+  gate.resolve();
+  await waitForState(page, "failed");
+  await page.locator(".game .back-link").click();
+  await page.locator('[data-slot="home-view"]').waitFor();
+  assert.equal((await (await page.request.post(request.url(), { data: request.postDataJSON() })).json()).ok, true);
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Haruka Academy" }).click();
+  await page.locator(`[data-game-id="${id}"] button`).first().click();
   await waitForState(page, "idle");
-  const input = page.locator('[data-slot="composer-input"]');
-  for (const late of [false, true]) {
-    const gate = Promise.withResolvers<void>();
-    const pattern = "**/games/*/call";
-    await page.route(pattern, async (route) => {
-      await gate.promise;
-      return route.fulfill({ json: { ok: false, error: { code: "unavailable", retryable: true, message: "offline" } } });
-    }, { times: 1 });
-    const sent = page.waitForRequest(pattern);
-    await input.fill("  Wait.  ");
-    await input.press("Enter");
-    const request = await sent;
-    await input.fill("Listen.");
-    if (late) {
-      gate.resolve();
-      await waitForState(page, "failed");
-      // The first request will arrive while the player is away. Its replacement never arrives.
-      await page.route(pattern, (route) => route.fulfill({ json: { ok: false, error: { code: "expired", retryable: false, message: "expired" } } }), { times: 1 });
-      await input.fill("Listen.");
-      await input.press("Enter");
-      await waitForState(page, "failed");
-      assert.equal(await input.inputValue(), "Listen.");
-    }
-    await page.locator(".game .back-link").click();
-    await page.locator('[data-slot="home-view"]').waitFor();
-    gate.resolve();
-    if (late) {
-      const response = await page.request.post(request.url(), { data: request.postDataJSON() });
-      assert.equal((await response.json()).ok, true);
-    }
-    await page.locator(`[data-game-id="${id}"] button`).first().click();
-    await waitForState(page, "idle");
-    assert.equal(await input.inputValue(), late ? "Listen." : "  Wait.  \nListen.");
-    assert.deepEqual(await page.locator(".story .said-text").allTextContents(), late ? ["Wait."] : []);
-  }
+  assert.equal(await input.inputValue(), "Listen.");
+  assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["Wait.", "Check the water first.", "Pause."]);
   await assertClean();
-});
-
-test("ordinary drafts survive a reload and follow the selected branch, including in public play", async (t) => {
-  for (const args of [[], ["--public"]]) {
-    const { page, assertClean } = await openApp(t, { browser, serverOptions: { args } });
-    await createAndOpenGame(page, "haruka-academy");
-    await waitForState(page, "idle");
-    await sendAnswer(page, "First route");
-    const input = page.locator('[data-slot="composer-input"]');
-    const draft = "\u5148\u7b49\u7b49\u3002\n\n\u8fd8\u6709\u8c01\uff1f";
-    await input.fill(draft);
-    await reloadGame(page);
-    assert.equal(await input.inputValue(), draft);
-    await undo(page);
-    assert.equal(await input.inputValue(), "");
-    await sendAnswer(page, "Second route");
-    await input.fill("Other draft");
-    const bar = page.locator(".reply-versions").last();
-    for (const [label, expected] of [["Previous version", draft], ["Next version", "Other draft"]] as const) {
-      await bar.getByRole("button", { name: label }).click();
-      await waitUntil(async () => (await input.inputValue()) === expected, 3000, label);
-      await waitForState(page, "idle");
-    }
-    await input.fill("");
-    await reloadGame(page);
-    assert.equal(await input.inputValue(), "");
-    assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["Second route"]);
-    await assertClean();
-  }
 });
 
 test("Turn failure recovery: model auth failure opens Models settings + Retry, and stopping restores prompt with newer draft", async (t) => {

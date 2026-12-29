@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Game, Json } from "#kernel";
+import { z } from "zod";
+import { defineContract, definePlugin, every, type Game, type Json } from "#kernel";
 import type { SceneState } from "#contracts/scene";
+import { signals, watchSignalSchema } from "#contracts/watch";
 import { createPluginHarness, type Call } from "./plugin-harness.ts";
 
 const sceneSettings: Record<string, Json> = {
@@ -95,16 +97,55 @@ test("a character can enter after a time skip ends leave in the same passage", a
   assert.deepEqual((await currentScene(h.game)).present.map(p => p.id), ["mio"]);
 });
 
-test("a mid-game absence followed directly by a long rest cannot silently restore the old cast", async () => {
-  const h = await createPluginHarness({
-    "official.scene": sceneSettings,
-    "official.sheet": { values: [{ id: "hp", name: "HP", start: 5, min: 0, max: 10, health: true, rule: "Health" }] },
-  }, { plugins: ["official.narrator", "official.scene", "official.sheet", "official.time", "official.watch", "official.combat-dnd"] });
-  const absence = { id: "leave", target: "mio", state: "At home", absentFrom: ["classroom"], expiresAt: { elapsed: 1 } };
-  assert.ok((await h.game.call("kernel@1/change", { add: { "official.watch": { initial: [absence] } } })).ok);
-  assert.deepEqual((await currentScene(h.game)).present, []);
-  assert.ok((await h.game.call("encounter@1/rest", { kind: "long" })).ok);
-  assert.deepEqual((await currentScene(h.game)).present, []);
+test("a mid-game absence followed by rests cannot silently restore the old cast (including upgraded saves)", async () => {
+  for (const [elapsed, rests, upgraded] of [[1, ["long"], false], [2, ["short", "long"], false], [1, ["long"], true]] as const) {
+    const h = await createPluginHarness({
+      "official.scene": sceneSettings,
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 5, min: 0, max: 10, health: true, rule: "Health" }] },
+      "official.combat-dnd": { shortRestParts: 1 },
+    }, { plugins: ["official.narrator", "official.scene", "official.sheet", "official.time", "official.watch", "official.combat-dnd"] });
+    let target = h.game;
+    if (upgraded) {
+      // Simulate a pre-upgrade save with zero official.watch state changes (seededCount=0, no extra flag).
+      const saved = structuredClone(await h.kernel.save("g"));
+      for (const step of saved) step.changes = step.changes.filter((c) => c.plugin !== "official.watch");
+      target = await h.makeKernel().restore("upgraded", saved);
+    }
+    const absence = { id: "leave", target: "mio", state: "At home", absentFrom: ["classroom"], expiresAt: { elapsed } };
+    assert.ok((await target.call("kernel@1/change", { add: { "official.watch": { initial: [absence] } } })).ok);
+    assert.deepEqual((await currentScene(target)).present, []);
+    for (const kind of rests) assert.ok((await target.call("encounter@1/rest", { kind })).ok);
+    assert.deepEqual((await currentScene(target)).present, []);
+    const list = await target.call("watch@1/list", {});
+    assert.ok(list.ok);
+    assert.deepEqual(list.value, []);
+  }
+});
+
+test("signals@1/changed only removes a present cast member on published or updated absences", async () => {
+  const emit = defineContract("test-signal-emit@1", {
+    scope: "host",
+    methods: { send: { input: watchSignalSchema, output: z.null(), effect: "write", callers: ["player"] } },
+  });
+  const emitter = definePlugin({ id: "test.signal-emitter", scope: "host", uses: { listeners: every(signals) } }).provide(emit, {
+    async send(ev, ctx) { for (const l of ctx.use.listeners) await l.changed(ev); return null; },
+  });
+  const h = await createPluginHarness({ "official.scene": sceneSettings }, {
+    plugins: ["official.narrator", "official.scene"], extraPlugins: [emitter],
+  });
+  const record = { id: "leave", target: "mio", state: "Away", absentFrom: ["classroom"], since: 1 };
+  const present = async () => (await currentScene(h.game)).present.map(p => p.id);
+  assert.deepEqual(await present(), ["mio"]);
+  for (const kind of ["expired", "cleared", "completed"] as const) {
+    assert.ok((await h.game.call("test-signal-emit@1/send", { kind, record })).ok);
+    assert.deepEqual(await present(), ["mio"], `${kind} must not evict a present cast member`);
+  }
+  assert.ok((await h.game.call("test-signal-emit@1/send", { kind: "published", record })).ok);
+  assert.deepEqual(await present(), []);
+  assert.ok((await h.game.call("scene@1/move", { place: "classroom", present: ["mio"] })).ok);
+  assert.deepEqual(await present(), ["mio"]);
+  assert.ok((await h.game.call("test-signal-emit@1/send", { kind: "updated", record })).ok);
+  assert.deepEqual(await present(), []);
 });
 
 test("scene tracks time-of-day backdrops, view@1 card order, bilingual parts, custom rules, and no-clock fallback", async () => {

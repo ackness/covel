@@ -407,9 +407,10 @@ export async function buildSite(options: BuildOptions = {}): Promise<BuildResult
       const navSections: string[] = [];
       if (home) navSections.push(`<ul>${linkItem(home, ui.home)}</ul>`);
       const groupedSlugs = new Set<string>();
+      const docBySlug = new Map(docEntries.map((entry) => [entry.target.slug, entry]));
       for (const group of NAV_GROUPS) {
         const items = group.slugs
-          .map((slug) => docEntries.find((entry) => entry.target.slug === slug))
+          .map((slug) => docBySlug.get(slug))
           .filter((entry): entry is { target: SourcePage; fallbackEn: boolean } => entry !== undefined);
         if (items.length === 0) continue;
         for (const item of items) groupedSlugs.add(item.target.slug);
@@ -471,10 +472,9 @@ export async function buildSite(options: BuildOptions = {}): Promise<BuildResult
     const hasShowcaseAssets = existsSync(join(repoRoot, "docs/images/home.en.jpg"));
     if (hasShowcaseAssets) {
       const version = readSiteVersion(repoRoot);
-      const hasDemoGif = existsSync(join(repoRoot, "docs/images/demo.gif"));
       for (const locale of ["en", "zh"] as const) {
         const outPath = locale === "zh" ? "zh/index.html" : "index.html";
-        const html = renderHomePage({ base, locale, version, worlds, hasDemoGif });
+        const html = renderHomePage({ base, locale, version, worlds });
         const targetFile = join(outDir, outPath);
         await mkdir(dirname(targetFile), { recursive: true });
         await writeFile(targetFile, html, "utf8");

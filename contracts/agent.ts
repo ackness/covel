@@ -104,6 +104,17 @@ export const isStartNews = (news: string): boolean => news === "[event] null" ||
 export const clipText = (text: string, max: number): string =>
   text.length <= max ? text : max <= 3 ? text.slice(0, max) : `${text.slice(0, max - 3)}...`;
 
+/** Splits a turn passage into separated narrative context and optional untrusted player input. */
+export function passageEvidence(passage: { before: string; news: string; story: string }): { context: string; input?: string } {
+  const input = passage.news.startsWith("[player]") ? passage.news.slice("[player]".length).trim() : undefined;
+  const context = [
+    passage.before ? `[before]\n${passage.before}` : "",
+    !input && passage.news ? passage.news : "",
+    passage.story ? `[narrator]\n${passage.story}` : "",
+  ].filter(Boolean).join("\n\n");
+  return { context, ...(input ? { input } : {}) };
+}
+
 /** Filters out structurally identical tool calls while preserving first-seen order. */
 export function dedupeActions<T extends { name: string; input: unknown }>(calls: readonly T[], seen = new Set<string>()): T[] {
   const out: T[] = [];

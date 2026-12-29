@@ -211,7 +211,7 @@ async function main(): Promise<void> {
   const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 2 ** 28, stdio: ["ignore", "pipe", "ignore"] });
   for (const path of git("ls-files", "-z").split("\0")) if (path && existsSync(path) && secret.test(read(path))) problems.push(`${path} contains a private path or a key`);
   let unpushed: string[] = [];
-  try { unpushed = git("rev-list", "origin/next..HEAD").split("\n").filter(Boolean); } catch {}
+  try { unpushed = git("rev-list", "origin/main..HEAD").split("\n").filter(Boolean); } catch {}
   for (const commit of unpushed) if (secret.test(git("show", "--format=%B", commit).replace(/^-.*$/gm, ""))) problems.push(`commit ${commit.slice(0, 7)} contains a private path or a key; rewrite it before pushing`);
 
   for (const problem of problems) console.error(problem);

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, view, type Ctx, type Json } from "#kernel";
 import { activity, requireUnlocked } from "#contracts/activity";
 import { after } from "#contracts/after";
-import { agent, clipText, isStartNews, MAX_CONTEXT, MAX_INPUT, MAX_QUESTION } from "#contracts/agent";
+import { agent, clipText, isStartNews, MAX_CONTEXT, MAX_INPUT, MAX_QUESTION, passageEvidence } from "#contracts/agent";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
@@ -173,7 +173,10 @@ async function settle(ctx: C, first?: Entry): Promise<null> {
     const missed = point.dyn ? [] : cancels.filter((other) => !k.preset[other]);
     if (stage) await ctx.show({ type: "text", text: { key: "entered", values: { stage } } });
     if (goal) await ctx.show({ type: "text", text: { key: "reached", values: { goal } } });
-    for (const other of await goals(ctx, k)) if (!other.dyn && missed.includes(other.id)) await showLost(ctx, other);
+    if (missed.length > 0) {
+      const missedSet = new Set(missed);
+      for (const other of await goals(ctx, k)) if (!other.dyn && missedSet.has(other.id)) await showLost(ctx, other);
+    }
     // Mark done before granting rewards so any sheet change listener cannot re-enter this point.
     await mark(ctx, point, "done", Object.fromEntries(missed.map((other) => [other, "missed" as const])));
     if (rewards.length > 0) await grantRewards(ctx, rewards);
@@ -195,11 +198,10 @@ async function verifyOpenPoints(ctx: C, passage: { before: string; news: string;
   if (!evaluator) return;
   const candidates = (await open(ctx)).filter((p) => Boolean(p.when));
   if (candidates.length === 0) return;
-  const rawInput = passage.news.startsWith("[player]") ? passage.news.slice("[player]".length).trim() : undefined;
-  const playerInput = rawInput ? clipText(rawInput, MAX_INPUT) : undefined;
-  const rawContext = [passage.before ? `[before]\n${passage.before}` : "", !rawInput && passage.news ? passage.news : "", passage.story ? `[narrator]\n${passage.story}` : ""].filter(Boolean).join("\n\n");
+  const { context: rawContext, input: rawInput } = passageEvidence(passage);
   if (!rawContext) return;
   const context = clipText(rawContext, MAX_CONTEXT);
+  const playerInput = rawInput ? clipText(rawInput, MAX_INPUT) : undefined;
   const [vals, hiddenLists, carried, curScene, activeWatches] = await Promise.all([
     readValues(ctx.use.providers),
     Promise.all(ctx.use.sheet.map((s) => s.hidden(null))),
@@ -251,6 +253,7 @@ async function verifyOpenPoints(ctx: C, passage: { before: string; news: string;
         if (v.choice !== "done" && v.choice !== "lost") continue;
         const target = byQid.get(v.id);
         if (!target) continue;
+        // Re-read open points because earlier verdicts may settle or cancel prerequisites.
         const live = (await open(ctx)).find((p) => p.id === target.id && p.dyn === target.dyn);
         if (!live) continue;
         if (v.choice === "done") await settle(ctx, live);

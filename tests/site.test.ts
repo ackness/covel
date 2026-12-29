@@ -7,7 +7,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { buildSite } from "../site/build.ts";
+import { RELEASES_URL, renderHomePage } from "../site/home.ts";
 import { createPreviewServer } from "../site/serve.ts";
 import { cleanup } from "./cleanup.ts";
 
@@ -240,4 +242,130 @@ test("buildSite protects non-site/fake-marker/source directories and preview ser
   const font = await fetch(`${base}/font.woff2`);
   assert.equal(font.status, 200);
   assert.equal(font.headers.get("content-type"), "font/woff2");
+});
+
+test("site/home.js resolves all 5 real release artifacts (excluding portable from win-installer) and preserves clickable fallback links", async () => {
+  type FakeEl = {
+    tagName: string; className: string; href: string; rel: string; target: string; textContent: string;
+    dataset: Record<string, string>; attrs: Record<string, string>; children: FakeEl[];
+    getAttribute(name: string): string | null; setAttribute(name: string, value: string): void;
+    querySelector(selector: string): FakeEl | null; replaceChildren(...nodes: FakeEl[]): void;
+  };
+  const makeEl = (tag: string): FakeEl => {
+    const el: FakeEl = {
+      tagName: tag.toUpperCase(), className: "", href: "", rel: "", target: "", textContent: "",
+      dataset: {}, attrs: {}, children: [],
+      getAttribute: (name) => (name === "href" ? (el.href || el.attrs.href || null) : (el.attrs[name] ?? null)),
+      setAttribute: (name, value) => { el.attrs[name] = value; if (name === "href") el.href = value; },
+      querySelector: (sel) => (sel === "a[href]" ? (el.children.find((c) => c.tagName === "A" && Boolean(c.getAttribute("href"))) ?? null) : null),
+      replaceChildren: (...nodes) => { el.children = nodes; },
+    };
+    return el;
+  };
+
+  const homeHtml = renderHomePage({ base: "/", locale: "en", version: "0.1.0-rc1", worlds: [] });
+  const dlJson = /<script type="application\/json" id="downloads-data">([\s\S]*?)<\/script>/.exec(homeHtml)?.[1];
+  assert.ok(dlJson);
+  const cfg = JSON.parse(dlJson) as { downloadAction: string; notPublished: string; pre01Notice: string; errorStatus: string };
+  const slotKeys = ["mac-installer", "mac-archive", "win-installer", "win-archive", "win-portable"] as const;
+  for (const key of slotKeys) assert.match(homeHtml, new RegExp(`data-dl-slot="${key}"[^>]*>\\s*<a class="dl-action"[^>]*href="${RELEASES_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+  assert.doesNotMatch(readFileSync(join(REPO_ROOT, "site/home.css"), "utf8"), /\.dl-pending\b/);
+
+  const homeJs = readFileSync(join(REPO_ROOT, "site/home.js"), "utf8");
+  const runDownloads = async (fetchImpl: () => Promise<{ ok: boolean; status?: number; json: () => Promise<unknown> }>) => {
+    const statusEl = makeEl("p"), dataEl = makeEl("script");
+    dataEl.textContent = dlJson;
+    const slots = new Map<string, FakeEl>(slotKeys.map((key) => {
+      const slot = makeEl("div"), link = makeEl("a");
+      slot.setAttribute("data-dl-slot", key);
+      Object.assign(link, { className: "dl-action", href: RELEASES_URL, target: "_blank", rel: "noopener noreferrer", textContent: cfg.notPublished });
+      if (key === "mac-installer" || key === "win-installer") link.dataset.primary = "true";
+      slot.replaceChildren(link);
+      return [key, slot] as const;
+    }));
+    let finish!: () => void;
+    const done = new Promise<void>((r) => { finish = r; });
+    const doc = {
+      documentElement: { dataset: { page: "home" } },
+      getElementById: (id: string) => (id === "downloads-data" ? dataEl : null),
+      querySelector: (sel: string) => (sel === "[data-dl-status]" ? statusEl : slots.get(/^\[data-dl-slot="([^"]+)"\]$/.exec(sel)?.[1] ?? "") ?? null),
+      querySelectorAll: (sel: string) => (sel === "[data-dl-slot]" ? [...slots.values()] : []),
+      createElement: makeEl,
+    };
+    runInNewContext(homeJs, {
+      document: doc,
+      window: { matchMedia: () => ({ matches: true }), addEventListener: () => {}, setTimeout: () => 1, clearTimeout: () => { finish(); } },
+      fetch: fetchImpl, AbortController, URL,
+    });
+    await done;
+    return { statusText: statusEl.textContent, slots };
+  };
+  const assertReleaseLinks = (slots: Map<string, FakeEl>, keys: readonly string[]) => {
+    for (const key of keys) {
+      const child = slots.get(key)!.children[0]!;
+      assert.equal(child.tagName, "A", `${key} keeps clickable <a>`);
+      assert.equal(child.href, RELEASES_URL);
+    }
+  };
+
+  // 1. All 5 real release artifacts with portable listed BEFORE installer (matching GitHub's lexicographic order).
+  const dlBase = "https://github.com/ackness/covel/releases/download/v0.1.0-rc1";
+  const allAssets = [
+    "Covel-electron-0.1.0-rc1-mac-arm64.dmg",
+    "Covel-electron-0.1.0-rc1-mac-arm64.zip",
+    "Covel-electron-0.1.0-rc1-win-x64-portable.exe",
+    "Covel-electron-0.1.0-rc1-win-x64.exe",
+    "Covel-electron-0.1.0-rc1-win-x64.zip",
+  ].map((name) => ({ name, browser_download_url: `${dlBase}/${name}` }));
+  const full = await runDownloads(async () => ({
+    ok: true, json: async () => [{ tag_name: "v0.1.0-rc1", draft: false, published_at: "2026-12-28T10:00:00Z", assets: allAssets }],
+  }));
+  assert.match(full.statusText, /v0\.1\.0-rc1.*2026-12-28/);
+  const expected: Record<(typeof slotKeys)[number], string> = {
+    "mac-installer": `${dlBase}/Covel-electron-0.1.0-rc1-mac-arm64.dmg`,
+    "mac-archive": `${dlBase}/Covel-electron-0.1.0-rc1-mac-arm64.zip`,
+    "win-installer": `${dlBase}/Covel-electron-0.1.0-rc1-win-x64.exe`,
+    "win-archive": `${dlBase}/Covel-electron-0.1.0-rc1-win-x64.zip`,
+    "win-portable": `${dlBase}/Covel-electron-0.1.0-rc1-win-x64-portable.exe`,
+  };
+  for (const key of slotKeys) {
+    const child = full.slots.get(key)!.children[0]!;
+    assert.deepEqual([child.tagName, child.href, child.textContent, child.dataset.primary], [
+      "A", expected[key], cfg.downloadAction, key === "mac-installer" || key === "win-installer" ? "true" : undefined,
+    ]);
+  }
+  const setupRes = await runDownloads(async () => ({
+    ok: true, json: async () => [{
+      tag_name: "v0.1.0", draft: false, published_at: "2026-12-29T00:00:00Z",
+      assets: [
+        { name: "Covel-Setup-0.1.0-portable.exe", browser_download_url: `${dlBase}/Covel-Setup-0.1.0-portable.exe` },
+        { name: "Covel-Setup-0.1.0.exe", browser_download_url: `${dlBase}/Covel-Setup-0.1.0.exe` },
+      ],
+    }],
+  }));
+  assert.equal(setupRes.slots.get("win-installer")!.children[0]!.href, `${dlBase}/Covel-Setup-0.1.0.exe`);
+  assert.equal(setupRes.slots.get("win-portable")!.children[0]!.href, `${dlBase}/Covel-Setup-0.1.0-portable.exe`);
+
+  // 2. Missing assets, pre-0.1 release, and API errors keep clickable <a> links (no dead <span>).
+  const partial = await runDownloads(async () => ({
+    ok: true, json: async () => [{ tag_name: "v0.1.0-rc1", draft: false, published_at: "2026-12-28T10:00:00Z", assets: [allAssets[0]!, allAssets[2]!] }],
+  }));
+  assert.equal(partial.slots.get("mac-installer")!.children[0]!.href, expected["mac-installer"]);
+  assert.equal(partial.slots.get("win-portable")!.children[0]!.href, expected["win-portable"]);
+  assertReleaseLinks(partial.slots, ["mac-archive", "win-installer", "win-archive"]);
+
+  const pre01 = await runDownloads(async () => ({
+    ok: true, json: async () => [{ tag_name: "v0.0.59", draft: false, published_at: "2026-10-01T00:00:00Z", assets: allAssets }],
+  }));
+  assert.equal(pre01.statusText, cfg.pre01Notice);
+  assertReleaseLinks(pre01.slots, slotKeys);
+
+  for (const failFetch of [
+    async () => ({ ok: false, status: 403, json: async () => ({ message: "rate limit" }) }),
+    async () => { throw new Error("network down"); },
+  ]) {
+    const errRes = await runDownloads(failFetch);
+    assert.equal(errRes.statusText, cfg.errorStatus);
+    assertReleaseLinks(errRes.slots, slotKeys);
+  }
 });

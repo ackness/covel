@@ -130,54 +130,10 @@ const MODE_PLUGINS: Record<Visual, readonly string[]> = {
   survival: ["narrator", "bookkeeper", "checks", "sheet", "plot", "time", "agent", "watch", "actors"],
 };
 
-type HomeText = {
-  metaTitle: string;
-  metaDesc: string;
-  skip: string;
-  nav: { features: string; plugins: string; create: string; worlds: string; downloads: string; docs: string; switchLang: string; toLight: string; toDark: string; menu: string };
-  hero: {
-    badge: string; tagline: string; lead: string; trial: string; download: string; github: string; note: string;
-    previewLabel: string; rackLabel: string; pause: string; play: string; modesLabel: string;
-    modes: { visual: Visual; tab: string; word: string; title: string; pack: string; body: string }[];
-  };
-  pillars: {
-    eyebrow: string; title: string; lead: string;
-    leftTitle: string; leftBody: string; coreLabel: string; modules: string[]; leftNote: string;
-    leftPoints: { t: string; b: string }[];
-    rightTitle: string; rightBody: string; folderTitle: string; files: { path: string; label: string }[];
-    rightPoints: { t: string; b: string }[];
-    links: { label: string; slug: string }[];
-  };
-  workbench: {
-    eyebrow: string; title: string; lead: string; topline: string; note: string;
-    tabs: { id: string; label: string }[];
-    dice: { kicker: string; title: string; body: string; foot: string; skill: string; rule: string; roll: string; again: string; critOk: string; ok: string; partial: string; fail: string; msgOk: string; msgPartial: string; msgFail: string };
-    quest: { kicker: string; title: string; body: string; foot: string; steps: string[]; done: string; open: string; secretTitle: string; secretBody: string };
-    graph: { kicker: string; title: string; body: string; foot: string; nodes: { id: string; label: string; kind: "person" | "faction"; x: number; y: number; note: string }[] };
-    codex: { kicker: string; title: string; body: string; foot: string; filters: { id: string; label: string }[]; items: { cat: string; tag: string; title: string; body: string }[] };
-  };
-  creation: {
-    eyebrow: string; title: string; lead: string;
-    studioTitle: string; studioBody: string; studioLabel: string; promptLabel: string; prompt: string;
-    steps: string[]; cliHint: string; studioLink: string;
-    codeTitle: string; codeBody: string; skillCmd: string;
-    cards: { tag: string; title: string; body: string; href: string }[];
-    codeLink: string;
-    docs: { slug: string; title: string; desc: string }[];
-  };
-  worlds: { eyebrow: string; title: string; lead: string; langLead: string; langSub: string };
-  downloads: {
-    eyebrow: string; title: string; lead: string; tryBrowser: string; allReleases: string;
-    macTitle: string; macSub: string; macDmg: string; macDmgDesc: string; macZip: string; macZipDesc: string; macHelpTitle: string; macHelpBody: string;
-    winTitle: string; winSub: string; winSetup: string; winSetupDesc: string; winZip: string; winZipDesc: string; winPort: string; winPortDesc: string; winHelpTitle: string; winHelpBody: string;
-    recommended: string; checking: string;
-    cfg: { downloadAction: string; notPublished: string; latestPrefix: string; pre01Notice: string; fallbackStatus: string; errorStatus: string };
-  };
-  footer: { license: string; docs: string; releases: string; source: string; plugins: string; worlds: string };
-};
+type ModeEntry = { visual: Visual; tab: string; word: string; title: string; pack: string; body: string };
+type GraphNode = { id: string; label: string; kind: "person" | "faction"; x: number; y: number; note: string };
 
-const TEXT: Record<Locale, HomeText> = {
-  en: {
+const EN_TEXT = {
     metaTitle: "Covel · Everything is pluggable, every world is yours",
     metaDesc: "Open-source AI RPG studio and modular storytelling engine. Compose gameplay with plugins, ship settings as pure-data world packs, and style with dual-mode CSS themes.",
     skip: "Skip to content",
@@ -200,7 +156,7 @@ const TEXT: Record<Locale, HomeText> = {
         { visual: "tabletop", tab: "Tabletop RPG", word: "tabletop campaign.", title: "Tabletop · Lantern Barrow", pack: "official.checks + combat-dnd + character", body: "Raise a lantern at the bronze tomb doors. Build your character with point buy, roll pre-settled dice checks, and survive tactical encounters." },
         { visual: "story", tab: "Interactive fiction", word: "interactive fiction.", title: "Read · Mistport", pack: "official.narrator + lore + relations + journal", body: "A letter changes hands. A promise comes due. Branch the step tree freely, compare alternate replies, and keep secrets safe until revealed." },
         { visual: "survival", tab: "Survival sandbox", word: "survival sandbox.", title: "Clocks · Last Train", pack: "official.checks + watch + time + plot", body: "The last train stalls beneath the river while water rises. Balance exposure clocks, ongoing conditions, and fragile alliances before time runs out." },
-      ],
+      ] as ModeEntry[],
     },
     pillars: {
       eyebrow: "Foundations",
@@ -286,7 +242,7 @@ const TEXT: Record<Locale, HomeText> = {
           { id: "guild", label: "Tide Guild", kind: "faction", x: 255, y: 65, note: "Tide Guild — Dockside merchants · Blood feud with Salt Fangs." },
           { id: "fangs", label: "Salt Fangs", kind: "faction", x: 255, y: 165, note: "Salt Fangs — Rival smugglers · Hostile toward Tide Guild." },
           { id: "lin", label: "Capt. Lin", kind: "person", x: 400, y: 115, note: "Captain Lin — Independent skipper · Friendly with Su Yao." },
-        ],
+        ] as GraphNode[],
       },
       codex: {
         kicker: "04 · official.lore",
@@ -370,8 +326,11 @@ const TEXT: Record<Locale, HomeText> = {
         errorStatus: "Could not reach GitHub Releases. Open the releases page directly.",
       },
     },
-    footer: { license: "Covel · MIT License", docs: "Docs", releases: "Releases", source: "GitHub", plugins: "covel-plugins", worlds: "covel-worlds" },
-  },
+  footer: { license: "Covel · MIT License", docs: "Docs", releases: "Releases", source: "GitHub", plugins: "covel-plugins", worlds: "covel-worlds" },
+};
+
+const TEXT: Record<Locale, typeof EN_TEXT> = {
+  en: EN_TEXT,
   zh: {
     metaTitle: "Covel · 一切皆可插拔，每个世界都属于你",
     metaDesc: "开源 AI RPG 工作室与模块化叙事引擎。用插件自由组装玩法，用纯数据世界包承载设定，用明暗双色纯 CSS 主题定制界面。",
@@ -574,14 +533,19 @@ export function renderHomePage(options: {
   locale: Locale;
   version: string;
   worlds: WorldCardData[];
-  hasDemoGif: boolean;
 }): string {
   const { base, locale, version, worlds } = options;
   const c = TEXT[locale];
+  const pick = (en: string, zh: string) => (locale === "zh" ? zh : en);
   const langAttr = locale === "zh" ? "zh-CN" : "en";
   const docsBase = locale === "zh" ? `${base}docs/` : `${base}docs/en/`;
   const switchHref = locale === "zh" ? base : `${base}zh/`;
   const initialMode = c.hero.modes[0]!;
+  const navItems = [
+    ["#features", c.nav.features], ["#plugins", c.nav.plugins], ["#create", c.nav.create],
+    ["#worlds", c.nav.worlds], ["#downloads", c.nav.downloads],
+  ] as const;
+  const navLinksHtml = navItems.map(([href, label]) => `<a href="${href}">${escapeHtml(label)}</a>`).join("");
 
   const rackHtml = RACK_PLUGINS.map(
     (id) => `<li class="rack-chip" data-plugin="${id}" data-lit="${MODE_PLUGINS.stage.includes(id)}">${id}</li>`,
@@ -592,14 +556,14 @@ export function renderHomePage(options: {
       <div class="pv-stage">
         <img class="pv-backdrop pv-day" src="${escapeHtml(`${base}worlds/haruka-academy/library-day.webp`)}" alt="" loading="eager" />
         <img class="pv-backdrop pv-night" src="${escapeHtml(`${base}worlds/haruka-academy/library-night.webp`)}" alt="" loading="eager" />
-        <span class="pv-loc">${locale === "zh" ? "遥风学园 · 图书馆" : "Haruka Academy · Library"}</span>
+        <span class="pv-loc">${pick("Haruka Academy · Library", "遥风学园 · 图书馆")}</span>
         <img class="pv-char" src="${escapeHtml(`${base}worlds/haruka-academy/kamishiro-mio.webp`)}" alt="" loading="eager" />
         <div class="pv-dialog">
-          <span class="pv-speaker">${locale === "zh" ? "神代澪" : "Mio Kamishiro"}</span>
-          <p class="pv-dialogue">${locale === "zh" ? "「并部审查的通知就在我桌上。你要是愿意留到晚自习，我把七年前那册创刊号拿给你看。」" : "“The merger notice is on my desk. If you stay past dusk, I’ll show you the founding issue from seven years ago.”"}</p>
+          <span class="pv-speaker">${pick("Mio Kamishiro", "神代澪")}</span>
+          <p class="pv-dialogue">${pick("“The merger notice is on my desk. If you stay past dusk, I’ll show you the founding issue from seven years ago.”", "「并部审查的通知就在我桌上。你要是愿意留到晚自习，我把七年前那册创刊号拿给你看。」")}</p>
           <ul class="pv-choices">
-            <li><span>01</span>${locale === "zh" ? "留下翻阅创刊号" : "Stay and read the founding issue"}</li>
-            <li><span>02</span>${locale === "zh" ? "先去打听流言墙的消息" : "Check the campus rumor wall first"}</li>
+            <li><span>01</span>${pick("Stay and read the founding issue", "留下翻阅创刊号")}</li>
+            <li><span>02</span>${pick("Check the campus rumor wall first", "先去打听流言墙的消息")}</li>
           </ul>
         </div>
       </div>
@@ -610,32 +574,32 @@ export function renderHomePage(options: {
           <img class="pv-adv-art" src="${escapeHtml(`${base}worlds/lantern-barrow/bronze-tomb-doors.webp`)}" alt="" loading="lazy" />
           <div class="pv-adv-body">
             <p class="preview-label">official.narrator · official.checks</p>
-            <h3>${locale === "zh" ? "青铜墓门前" : "Before the bronze doors"}</h3>
-            <p class="prose-sample">${locale === "zh" ? "山巅古灯熄灭第三夜，石阶尽头的青铜门缝里飘出若有若无的挽歌。你举起油灯，摸向门环上冰冷的铭文。" : "Three nights after the hilltop watch-lamp failed, faint singing drifts through the bronze seam. You raise your oil lantern to the frosted inscription."}</p>
+            <h3>${pick("Before the bronze doors", "青铜墓门前")}</h3>
+            <p class="prose-sample">${pick("Three nights after the hilltop watch-lamp failed, faint singing drifts through the bronze seam. You raise your oil lantern to the frosted inscription.", "山巅古灯熄灭第三夜，石阶尽头的青铜门缝里飘出若有若无的挽歌。你举起油灯，摸向门环上冰冷的铭文。")}</p>
             <div class="pv-roll">
               <div>
-                <strong>${locale === "zh" ? "寻路检定 · 困难（DC 15）" : "Wayfinding check · hard (DC 15)"}</strong>
-                <small>${locale === "zh" ? "1d20 (14) + 机敏 (2) = 16" : "1d20 (14) + Wits (2) = 16"}</small>
+                <strong>${pick("Wayfinding check · hard (DC 15)", "寻路检定 · 困难（DC 15）")}</strong>
+                <small>${pick("1d20 (14) + Wits (2) = 16", "1d20 (14) + 机敏 (2) = 16")}</small>
               </div>
-              <span class="pv-roll-badge">${locale === "zh" ? "成功" : "PASS"}</span>
+              <span class="pv-roll-badge">${pick("PASS", "成功")}</span>
             </div>
           </div>
         </div>
         <div class="pv-side">
           <div class="pv-card">
             <p class="preview-label">official.plot</p>
-            <h4>${locale === "zh" ? "主线 · 寻找守灯人" : "Main line · Find Keeper Ysolde"}</h4>
+            <h4>${pick("Main line · Find Keeper Ysolde", "主线 · 寻找守灯人")}</h4>
             <div class="pv-bar"><span style="width:38%"></span></div>
             <ul class="pv-kv">
-              <li><span>${locale === "zh" ? "生命" : "Health"}</span><strong>18 / 20</strong></li>
-              <li><span>${locale === "zh" ? "油灯" : "Lantern"}</span><strong>×1</strong></li>
-              <li><span>${locale === "zh" ? "危机" : "Exposure"}</span><strong>1 / 4</strong></li>
+              <li><span>${pick("Health", "生命")}</span><strong>18 / 20</strong></li>
+              <li><span>${pick("Lantern", "油灯")}</span><strong>×1</strong></li>
+              <li><span>${pick("Exposure", "危机")}</span><strong>1 / 4</strong></li>
             </ul>
           </div>
           <div class="pv-card">
             <p class="preview-label">official.combat-dnd</p>
-            <h4>${locale === "zh" ? "战术遭遇就绪" : "Tactical combat ready"}</h4>
-            <p class="prose-sample" style="font-size:0.78rem;color:var(--muted)">${locale === "zh" ? "AC 13 · 生命骰 2×1d8 · 士气与交涉判定自动启用。" : "AC 13 · Hit Dice 2×1d8 · Morale and parley checks active."}</p>
+            <h4>${pick("Tactical combat ready", "战术遭遇就绪")}</h4>
+            <p class="prose-sample" style="font-size:0.78rem;color:var(--muted)">${pick("AC 13 · Hit Dice 2×1d8 · Morale and parley checks active.", "AC 13 · 生命骰 2×1d8 · 士气与交涉判定自动启用。")}</p>
           </div>
         </div>
       </div>
@@ -644,17 +608,17 @@ export function renderHomePage(options: {
       <div class="pv-story">
         <div class="pv-story-art">
           <img src="${escapeHtml(`${base}worlds/mistport/tide-clocktower.webp`)}" alt="" loading="lazy" />
-          <span class="pv-story-tag">${locale === "zh" ? "雾港：雾静之时" : "Mistport: Quiet Fog"}</span>
+          <span class="pv-story-tag">${pick("Mistport: Quiet Fog", "雾港：雾静之时")}</span>
         </div>
         <div class="pv-story-body">
-          <p class="preview-label">official.time · ${locale === "zh" ? "第 1 天 · 傍晚" : "Day 1 · Evening"}</p>
-          <h3>${locale === "zh" ? "半封信" : "Half a letter"}</h3>
-          <p class="prose-sample">${locale === "zh" ? "暮色里苏遥把半张浸过盐水的信纸推到你手边。潮钟敲过三声，港务档案室的窗户还亮着灯。" : "At dusk on the pier, Su Yao slides half a salt-stained letter across the railing. The tide bell strikes three; one archive window stays lit."}</p>
-          <blockquote>${locale === "zh" ? "「退潮之后我下去暗流遗迹。天亮前没回来，就把第四册锁起来。」" : "“At ebb tide I go down to the Undertow. If I am not back before dawn, lock Book Four.”"}</blockquote>
-          <p class="pv-player-line">${locale === "zh" ? "> 问她这半封信是谁送来的。" : "> Ask who left the torn half at the pier."}</p>
+          <p class="preview-label">official.time · ${pick("Day 1 · Evening", "第 1 天 · 傍晚")}</p>
+          <h3>${pick("Half a letter", "半封信")}</h3>
+          <p class="prose-sample">${pick("At dusk on the pier, Su Yao slides half a salt-stained letter across the railing. The tide bell strikes three; one archive window stays lit.", "暮色里苏遥把半张浸过盐水的信纸推到你手边。潮钟敲过三声，港务档案室的窗户还亮着灯。")}</p>
+          <blockquote>${pick("“At ebb tide I go down to the Undertow. If I am not back before dawn, lock Book Four.”", "「退潮之后我下去暗流遗迹。天亮前没回来，就把第四册锁起来。」")}</blockquote>
+          <p class="pv-player-line">${pick("> Ask who left the torn half at the pier.", "> 问她这半封信是谁送来的。")}</p>
           <ul class="pv-sugg">
-            <li>${locale === "zh" ? "查看档案室" : "Visit the guild archive"}</li>
-            <li>${locale === "zh" ? "核对潮汐时刻" : "Check the tide clock"}</li>
+            <li>${pick("Visit the guild archive", "查看档案室")}</li>
+            <li>${pick("Check the tide clock", "核对潮汐时刻")}</li>
           </ul>
         </div>
       </div>
@@ -667,27 +631,50 @@ export function renderHomePage(options: {
           </div>
           <div class="pv-surv-body">
             <p class="preview-label">official.watch · official.checks</p>
-            <h3>${locale === "zh" ? "四号线 · 河底隧道" : "Line 4 · River Tunnel"}</h3>
-            <p class="prose-sample">${locale === "zh" ? "应急灯暗了一瞬，隧道门外传来拍打金属的闷响。车厢里的乘客同时看向你手里的对讲机。" : "Emergency lamps dip once. Something strikes the cross-passage door outside while every passenger turns toward your radio."}</p>
+            <h3>${pick("Line 4 · River Tunnel", "四号线 · 河底隧道")}</h3>
+            <p class="prose-sample">${pick("Emergency lamps dip once. Something strikes the cross-passage door outside while every passenger turns toward your radio.", "应急灯暗了一瞬，隧道门外传来拍打金属的闷响。车厢里的乘客同时看向你手里的对讲机。")}</p>
           </div>
         </div>
         <div class="pv-side">
           <div class="pv-card">
-            <p class="preview-label">${locale === "zh" ? "危机时钟" : "Crisis clocks"}</p>
+            <p class="preview-label">${pick("Crisis clocks", "危机时钟")}</p>
             <div class="pv-clock-grid">
-              <div><div class="pv-clock-row"><strong>${locale === "zh" ? "隧道积水" : "Flooding"}</strong><span>2 / 4</span></div><div class="pv-bar"><span style="width:50%"></span></div></div>
-              <div><div class="pv-clock-row"><strong>${locale === "zh" ? "共享电量" : "Battery"}</strong><span>3 / 6</span></div><div class="pv-bar"><span style="width:50%"></span></div></div>
-              <div><div class="pv-clock-row"><strong>${locale === "zh" ? "乘客恐慌" : "Panic"}</strong><span>1 / 4</span></div><div class="pv-bar"><span style="width:25%"></span></div></div>
+              <div><div class="pv-clock-row"><strong>${pick("Flooding", "隧道积水")}</strong><span>2 / 4</span></div><div class="pv-bar"><span style="width:50%"></span></div></div>
+              <div><div class="pv-clock-row"><strong>${pick("Battery", "共享电量")}</strong><span>3 / 6</span></div><div class="pv-bar"><span style="width:50%"></span></div></div>
+              <div><div class="pv-clock-row"><strong>${pick("Panic", "乘客恐慌")}</strong><span>1 / 4</span></div><div class="pv-bar"><span style="width:25%"></span></div></div>
             </div>
           </div>
           <div class="pv-card">
             <p class="preview-label">watch@1</p>
-            <p style="font-size:0.78rem;color:var(--muted);margin-top:0.35rem">${locale === "zh" ? "「涉水寒意」激活中：抗寒与涉水检定难度 +1 档。" : "“Soaked & cold” active: stamina checks escalate by 1 step."}</p>
+            <p style="font-size:0.78rem;color:var(--muted);margin-top:0.35rem">${pick("“Soaked & cold” active: stamina checks escalate by 1 step.", "「涉水寒意」激活中：抗寒与涉水检定难度 +1 档。")}</p>
           </div>
         </div>
       </div>
-    </article>
-  `;
+    </article>`;
+
+  const wbPanel = (id: string, meta: { kicker: string; title: string; body: string; foot: string }, demo: string, hidden = true) => `
+    <div class="workbench-panel" role="tabpanel" id="wb-panel-${id}" aria-labelledby="wb-tab-${id}"${hidden ? " hidden" : ""}>
+      <div class="workbench-intro">
+        <span class="wb-num">${escapeHtml(meta.kicker)}</span>
+        <h3>${escapeHtml(meta.title)}</h3>
+        <p>${escapeHtml(meta.body)}</p>
+        <p class="wb-foot">${escapeHtml(meta.foot)}</p>
+      </div>
+      <div class="workbench-demo">${demo}</div>
+    </div>`;
+
+  const dlRow = (title: string, desc: string, slot: string, primary = false) => `
+    <div class="dl-file">
+      <div class="dl-file-desc">
+        <div class="dl-file-title">
+          <h4>${escapeHtml(title)}</h4>${primary ? `<span class="dl-rec">${escapeHtml(c.downloads.recommended)}</span>` : ""}
+        </div>
+        <p>${escapeHtml(desc)}</p>
+      </div>
+      <div class="dl-file-act" data-dl-slot="${slot}">
+        <a class="dl-action"${primary ? ' data-primary="true"' : ""} href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.downloads.cfg.notPublished)}</a>
+      </div>
+    </div>`;
 
   const worldsHtml = worlds
     .map(
@@ -706,6 +693,7 @@ export function renderHomePage(options: {
     .join("");
 
   const dlData = JSON.stringify(c.downloads.cfg).replaceAll("<", "\\u003c");
+  const { dice, quest, graph, codex } = c.workbench;
 
   return `<!doctype html>
 <html lang="${langAttr}" data-mode="dark" data-page="home">
@@ -715,6 +703,7 @@ export function renderHomePage(options: {
     <title>${escapeHtml(c.metaTitle)}</title>
     <meta name="description" content="${escapeHtml(c.metaDesc)}" />
     <link rel="icon" href="${escapeHtml(base)}icon.png" />
+    <link rel="stylesheet" href="${escapeHtml(base)}style.css" />
     <link rel="stylesheet" href="${escapeHtml(base)}home.css" />
     <script src="${escapeHtml(base)}theme.js"></script>
     <script defer src="${escapeHtml(base)}home.js"></script>
@@ -727,13 +716,7 @@ export function renderHomePage(options: {
           <img src="${escapeHtml(base)}icon.png" alt="" width="28" height="28" />
           <span>Covel</span>
         </a>
-        <nav class="header-nav" aria-label="Main">
-          <a href="#features">${escapeHtml(c.nav.features)}</a>
-          <a href="#plugins">${escapeHtml(c.nav.plugins)}</a>
-          <a href="#create">${escapeHtml(c.nav.create)}</a>
-          <a href="#worlds">${escapeHtml(c.nav.worlds)}</a>
-          <a href="#downloads">${escapeHtml(c.nav.downloads)}</a>
-        </nav>
+        <nav class="header-nav" aria-label="Main">${navLinksHtml}</nav>
         <div class="header-actions">
           <a class="pill-btn" href="${escapeHtml(switchHref)}">${escapeHtml(c.nav.switchLang)}</a>
           <button type="button" class="pill-btn mode-toggle" data-light="${escapeHtml(c.nav.toLight)}" data-dark="${escapeHtml(c.nav.toDark)}">${escapeHtml(c.nav.toLight)}</button>
@@ -741,14 +724,7 @@ export function renderHomePage(options: {
           <button type="button" class="pill-btn icon-btn menu-toggle" aria-expanded="false" aria-controls="home-mobile-nav" aria-label="${escapeHtml(c.nav.menu)}">≡</button>
         </div>
       </div>
-      <nav id="home-mobile-nav" class="mobile-drawer" aria-label="Mobile">
-        <a href="#features">${escapeHtml(c.nav.features)}</a>
-        <a href="#plugins">${escapeHtml(c.nav.plugins)}</a>
-        <a href="#create">${escapeHtml(c.nav.create)}</a>
-        <a href="#worlds">${escapeHtml(c.nav.worlds)}</a>
-        <a href="#downloads">${escapeHtml(c.nav.downloads)}</a>
-        <a href="${escapeHtml(docsBase)}">${escapeHtml(c.nav.docs)}</a>
-      </nav>
+      <nav id="home-mobile-nav" class="mobile-drawer" aria-label="Mobile">${navLinksHtml}<a href="${escapeHtml(docsBase)}">${escapeHtml(c.nav.docs)}</a></nav>
     </header>
 
     <main id="main">
@@ -763,23 +739,9 @@ export function renderHomePage(options: {
             <p class="hero-tagline">${escapeHtml(c.hero.tagline)}</p>
             <h1 class="hero-title">
               <span class="lead-line">${escapeHtml(c.hero.lead)}</span>
-              <span class="hero-word-stack">
-                ${c.hero.modes
-                  .map(
-                    (m, i) =>
-                      `<span class="mode-word" data-visual="${m.visual}" data-active="${i === 0}">${escapeHtml(m.word)}</span>`,
-                  )
-                  .join("")}
-              </span>
+              <span class="hero-word-stack">${c.hero.modes.map((m, i) => `<span class="mode-word" data-visual="${m.visual}" data-active="${i === 0}">${escapeHtml(m.word)}</span>`).join("")}</span>
             </h1>
-            <div class="hero-desc-stack">
-              ${c.hero.modes
-                .map(
-                  (m, i) =>
-                    `<p class="hero-desc" data-visual="${m.visual}" data-active="${i === 0}">${escapeHtml(m.body)}</p>`,
-                )
-                .join("")}
-            </div>
+            <div class="hero-desc-stack">${c.hero.modes.map((m, i) => `<p class="hero-desc" data-visual="${m.visual}" data-active="${i === 0}">${escapeHtml(m.body)}</p>`).join("")}</div>
             <div class="hero-actions">
               <a class="btn-primary" href="${DEMO_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.hero.trial)}</a>
               <a class="btn-secondary" href="#downloads">${escapeHtml(c.hero.download)}</a>
@@ -851,9 +813,7 @@ export function renderHomePage(options: {
               <dl class="pillar-points">${c.pillars.rightPoints.map((p) => `<div><dt>${escapeHtml(p.t)}</dt><dd>${escapeHtml(p.b)}</dd></div>`).join("")}</dl>
             </article>
           </div>
-          <ul class="pillar-links">
-            ${c.pillars.links.map((l) => `<li><a href="${escapeHtml(`${docsBase}${l.slug}.html`)}">${escapeHtml(l.label)} ↗</a></li>`).join("")}
-          </ul>
+          <ul class="pillar-links">${c.pillars.links.map((lk) => `<li><a href="${escapeHtml(`${docsBase}${lk.slug}.html`)}">${escapeHtml(lk.label)} ↗</a></li>`).join("")}</ul>
         </div>
       </section>
 
@@ -870,89 +830,27 @@ export function renderHomePage(options: {
               <span>${escapeHtml(c.workbench.note)}</span>
             </div>
             <div class="workbench-tabs" role="tablist">
-              ${c.workbench.tabs
-                .map(
-                  (t, i) => `<button type="button" role="tab" id="wb-tab-${t.id}" aria-controls="wb-panel-${t.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${escapeHtml(t.label)}</button>`,
-                )
-                .join("")}
+              ${c.workbench.tabs.map((t, i) => `<button type="button" role="tab" id="wb-tab-${t.id}" aria-controls="wb-panel-${t.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${escapeHtml(t.label)}</button>`).join("")}
             </div>
-            <div class="workbench-panel" role="tabpanel" id="wb-panel-dice" aria-labelledby="wb-tab-dice">
-              <div class="workbench-intro">
-                <span class="wb-num">${escapeHtml(c.workbench.dice.kicker)}</span>
-                <h3>${escapeHtml(c.workbench.dice.title)}</h3>
-                <p>${escapeHtml(c.workbench.dice.body)}</p>
-                <p class="wb-foot">${escapeHtml(c.workbench.dice.foot)}</p>
-              </div>
-              <div class="workbench-demo">
-                <div class="wb-heading"><span class="workbench-kicker">${escapeHtml(c.workbench.dice.skill)}</span><span class="wb-badge">D20 + 4</span></div>
-                <div class="wb-die-stage"><span class="wb-die" data-wb-die>?</span><span class="wb-eq">+ 4 <span data-wb-total>= —</span></span></div>
-                <div class="wb-receipt" role="status" aria-live="polite"><strong data-wb-outcome>${escapeHtml(c.workbench.dice.roll)}</strong><p data-wb-detail>${escapeHtml(c.workbench.dice.rule)}</p></div>
-                <button type="button" class="wb-btn" data-wb-roll data-again="${escapeHtml(c.workbench.dice.again)}" data-crit-ok="${escapeHtml(c.workbench.dice.critOk)}" data-ok="${escapeHtml(c.workbench.dice.ok)}" data-partial="${escapeHtml(c.workbench.dice.partial)}" data-fail="${escapeHtml(c.workbench.dice.fail)}" data-msg-ok="${escapeHtml(c.workbench.dice.msgOk)}" data-msg-partial="${escapeHtml(c.workbench.dice.msgPartial)}" data-msg-fail="${escapeHtml(c.workbench.dice.msgFail)}">${escapeHtml(c.workbench.dice.roll)}</button>
-              </div>
-            </div>
-            <div class="workbench-panel" role="tabpanel" id="wb-panel-quest" aria-labelledby="wb-tab-quest" hidden>
-              <div class="workbench-intro">
-                <span class="wb-num">${escapeHtml(c.workbench.quest.kicker)}</span>
-                <h3>${escapeHtml(c.workbench.quest.title)}</h3>
-                <p>${escapeHtml(c.workbench.quest.body)}</p>
-                <p class="wb-foot">${escapeHtml(c.workbench.quest.foot)}</p>
-              </div>
-              <div class="workbench-demo">
-                <div class="wb-quest-list">
-                  ${c.workbench.quest.steps
-                    .map(
-                      (step) => `<button type="button" class="wb-quest-step" data-done="false" data-label-done="${escapeHtml(c.workbench.quest.done)}" data-label-open="${escapeHtml(c.workbench.quest.open)}"><span>${escapeHtml(step)}</span><span class="status">${escapeHtml(c.workbench.quest.open)}</span></button>`,
-                    )
-                    .join("")}
-                </div>
-                <div class="wb-secret" data-wb-secret hidden><strong>${escapeHtml(c.workbench.quest.secretTitle)}</strong><p>${escapeHtml(c.workbench.quest.secretBody)}</p></div>
-              </div>
-            </div>
-            <div class="workbench-panel" role="tabpanel" id="wb-panel-graph" aria-labelledby="wb-tab-graph" hidden>
-              <div class="workbench-intro">
-                <span class="wb-num">${escapeHtml(c.workbench.graph.kicker)}</span>
-                <h3>${escapeHtml(c.workbench.graph.title)}</h3>
-                <p>${escapeHtml(c.workbench.graph.body)}</p>
-                <p class="wb-foot">${escapeHtml(c.workbench.graph.foot)}</p>
-              </div>
-              <div class="workbench-demo">
-                <svg class="wb-graph" viewBox="0 0 500 220" role="img" aria-label="Relations graph preview">
-                  <line x1="105" y1="110" x2="255" y2="65" data-sides="su,guild" />
-                  <line x1="105" y1="110" x2="255" y2="165" data-sides="su,fangs" />
-                  <line x1="255" y1="65" x2="255" y2="165" data-sides="guild,fangs" />
-                  <line x1="255" y1="65" x2="400" y2="115" data-sides="guild,lin" />
-                  <line x1="105" y1="110" x2="400" y2="115" data-sides="su,lin" />
-                  ${c.workbench.graph.nodes
-                    .map((n) =>
-                      n.kind === "person"
-                        ? `<g class="node" data-id="${n.id}" data-note="${escapeHtml(n.note)}" tabindex="0" role="button"><circle cx="${n.x}" cy="${n.y}" r="32" /><text x="${n.x}" y="${n.y}">${escapeHtml(n.label)}</text></g>`
-                        : `<g class="node" data-id="${n.id}" data-note="${escapeHtml(n.note)}" tabindex="0" role="button"><rect x="${n.x - 42}" y="${n.y - 20}" width="84" height="40" rx="8" /><text x="${n.x}" y="${n.y}">${escapeHtml(n.label)}</text></g>`,
-                    )
-                    .join("")}
-                </svg>
-                <p class="wb-receipt" data-wb-graph-note>${escapeHtml(c.workbench.graph.nodes[0]!.note)}</p>
-              </div>
-            </div>
-            <div class="workbench-panel" role="tabpanel" id="wb-panel-codex" aria-labelledby="wb-tab-codex" hidden>
-              <div class="workbench-intro">
-                <span class="wb-num">${escapeHtml(c.workbench.codex.kicker)}</span>
-                <h3>${escapeHtml(c.workbench.codex.title)}</h3>
-                <p>${escapeHtml(c.workbench.codex.body)}</p>
-                <p class="wb-foot">${escapeHtml(c.workbench.codex.foot)}</p>
-              </div>
-              <div class="workbench-demo">
-                <div class="wb-filter-row">
-                  ${c.workbench.codex.filters
-                    .map((f, i) => `<button type="button" class="wb-chip" data-codex-filter="${f.id}" aria-pressed="${i === 0}">${escapeHtml(f.label)}</button>`)
-                    .join("")}
-                </div>
-                <div class="wb-codex-grid">
-                  ${c.workbench.codex.items
-                    .map((item) => `<article class="wb-codex-card" data-cat="${item.cat}"><small>${escapeHtml(item.tag)}</small><h5>${escapeHtml(item.title)}</h5><p>${escapeHtml(item.body)}</p></article>`)
-                    .join("")}
-                </div>
-              </div>
-            </div>
+            ${wbPanel("dice", dice, `
+              <div class="wb-heading"><span class="workbench-kicker">${escapeHtml(dice.skill)}</span><span class="wb-badge">D20 + 4</span></div>
+              <div class="wb-die-stage"><span class="wb-die" data-wb-die>?</span><span class="wb-eq">+ 4 <span data-wb-total>= —</span></span></div>
+              <div class="wb-receipt" role="status" aria-live="polite"><strong data-wb-outcome>${escapeHtml(dice.roll)}</strong><p data-wb-detail>${escapeHtml(dice.rule)}</p></div>
+              <button type="button" class="wb-btn" data-wb-roll data-again="${escapeHtml(dice.again)}" data-crit-ok="${escapeHtml(dice.critOk)}" data-ok="${escapeHtml(dice.ok)}" data-partial="${escapeHtml(dice.partial)}" data-fail="${escapeHtml(dice.fail)}" data-msg-ok="${escapeHtml(dice.msgOk)}" data-msg-partial="${escapeHtml(dice.msgPartial)}" data-msg-fail="${escapeHtml(dice.msgFail)}">${escapeHtml(dice.roll)}</button>`, false)}
+            ${wbPanel("quest", quest, `
+              <div class="wb-quest-list">${quest.steps.map((step) => `<button type="button" class="wb-quest-step" data-done="false" data-label-done="${escapeHtml(quest.done)}" data-label-open="${escapeHtml(quest.open)}"><span>${escapeHtml(step)}</span><span class="status">${escapeHtml(quest.open)}</span></button>`).join("")}</div>
+              <div class="wb-secret" data-wb-secret hidden><strong>${escapeHtml(quest.secretTitle)}</strong><p>${escapeHtml(quest.secretBody)}</p></div>`)}
+            ${wbPanel("graph", graph, `
+              <svg class="wb-graph" viewBox="0 0 500 220" role="img" aria-label="Relations graph preview">
+                <line x1="105" y1="110" x2="255" y2="65" data-sides="su,guild" /><line x1="105" y1="110" x2="255" y2="165" data-sides="su,fangs" />
+                <line x1="255" y1="65" x2="255" y2="165" data-sides="guild,fangs" /><line x1="255" y1="65" x2="400" y2="115" data-sides="guild,lin" />
+                <line x1="105" y1="110" x2="400" y2="115" data-sides="su,lin" />
+                ${graph.nodes.map((n) => `<g class="node" data-id="${n.id}" data-note="${escapeHtml(n.note)}" tabindex="0" role="button">${n.kind === "person" ? `<circle cx="${n.x}" cy="${n.y}" r="32" />` : `<rect x="${n.x - 42}" y="${n.y - 20}" width="84" height="40" rx="8" />`}<text x="${n.x}" y="${n.y}">${escapeHtml(n.label)}</text></g>`).join("")}
+              </svg>
+              <p class="wb-receipt" data-wb-graph-note>${escapeHtml(graph.nodes[0]!.note)}</p>`)}
+            ${wbPanel("codex", codex, `
+              <div class="wb-filter-row">${codex.filters.map((f, i) => `<button type="button" class="wb-chip" data-codex-filter="${f.id}" aria-pressed="${i === 0}">${escapeHtml(f.label)}</button>`).join("")}</div>
+              <div class="wb-codex-grid">${codex.items.map((item) => `<article class="wb-codex-card" data-cat="${item.cat}"><small>${escapeHtml(item.tag)}</small><h5>${escapeHtml(item.title)}</h5><p>${escapeHtml(item.body)}</p></article>`).join("")}</div>`)}
           </div>
         </div>
       </section>
@@ -983,26 +881,12 @@ export function renderHomePage(options: {
               <p class="eyebrow">QuickJS · Pure CSS</p>
               <h3>${escapeHtml(c.creation.codeTitle)}</h3>
               <p>${escapeHtml(c.creation.codeBody)}</p>
-              <div class="create-box">
-                <code class="create-code">${escapeHtml(c.creation.skillCmd)}</code>
-              </div>
-              <div class="create-mini-grid">
-                ${c.creation.cards
-                  .map(
-                    (card) => `<a class="create-mini-link" href="${escapeHtml(`${docsBase}${card.href}`)}"><code>${escapeHtml(card.tag)}</code><h4>${escapeHtml(card.title)}</h4><p>${escapeHtml(card.body)}</p></a>`,
-                  )
-                  .join("")}
-              </div>
+              <div class="create-box"><code class="create-code">${escapeHtml(c.creation.skillCmd)}</code></div>
+              <div class="create-mini-grid">${c.creation.cards.map((card) => `<a class="create-mini-link" href="${escapeHtml(`${docsBase}${card.href}`)}"><code>${escapeHtml(card.tag)}</code><h4>${escapeHtml(card.title)}</h4><p>${escapeHtml(card.body)}</p></a>`).join("")}</div>
               <a class="create-link" href="${escapeHtml(`${docsBase}themes.html`)}">${escapeHtml(c.creation.codeLink)} ↗</a>
             </article>
           </div>
-          <div class="docs-strip">
-            ${c.creation.docs
-              .map(
-                (d) => `<a href="${escapeHtml(`${docsBase}${d.slug}.html`)}"><strong>${escapeHtml(d.title)} ↗</strong><span>${escapeHtml(d.desc)}</span></a>`,
-              )
-              .join("")}
-          </div>
+          <div class="docs-strip">${c.creation.docs.map((d) => `<a href="${escapeHtml(`${docsBase}${d.slug}.html`)}"><strong>${escapeHtml(d.title)} ↗</strong><span>${escapeHtml(d.desc)}</span></a>`).join("")}</div>
         </div>
       </section>
 
@@ -1035,37 +919,16 @@ export function renderHomePage(options: {
           </div>
           <div class="dl-catalog">
             <article class="dl-platform">
-              <div class="dl-plat-head">
-                <span class="dl-plat-icon" aria-hidden="true">Mac</span>
-                <div><h3>${escapeHtml(c.downloads.macTitle)}</h3><p>${escapeHtml(c.downloads.macSub)}</p></div>
-              </div>
-              <div class="dl-file">
-                <div class="dl-file-desc"><div class="dl-file-title"><h4>${escapeHtml(c.downloads.macDmg)}</h4><span class="dl-rec">${escapeHtml(c.downloads.recommended)}</span></div><p>${escapeHtml(c.downloads.macDmgDesc)}</p></div>
-                <div class="dl-file-act" data-dl-slot="mac-installer"><a class="dl-action" data-primary="true" href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.downloads.cfg.notPublished)}</a></div>
-              </div>
-              <div class="dl-file">
-                <div class="dl-file-desc"><div class="dl-file-title"><h4>${escapeHtml(c.downloads.macZip)}</h4></div><p>${escapeHtml(c.downloads.macZipDesc)}</p></div>
-                <div class="dl-file-act" data-dl-slot="mac-archive"><a class="dl-action" href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.downloads.cfg.notPublished)}</a></div>
-              </div>
+              <div class="dl-plat-head"><span class="dl-plat-icon" aria-hidden="true">Mac</span><div><h3>${escapeHtml(c.downloads.macTitle)}</h3><p>${escapeHtml(c.downloads.macSub)}</p></div></div>
+              ${dlRow(c.downloads.macDmg, c.downloads.macDmgDesc, "mac-installer", true)}
+              ${dlRow(c.downloads.macZip, c.downloads.macZipDesc, "mac-archive")}
               <details class="dl-help"><summary>${escapeHtml(c.downloads.macHelpTitle)}</summary><p>${escapeHtml(c.downloads.macHelpBody)}</p><code>xattr -dr com.apple.quarantine /Applications/Covel.app</code></details>
             </article>
             <article class="dl-platform">
-              <div class="dl-plat-head">
-                <span class="dl-plat-icon" aria-hidden="true">Win</span>
-                <div><h3>${escapeHtml(c.downloads.winTitle)}</h3><p>${escapeHtml(c.downloads.winSub)}</p></div>
-              </div>
-              <div class="dl-file">
-                <div class="dl-file-desc"><div class="dl-file-title"><h4>${escapeHtml(c.downloads.winSetup)}</h4><span class="dl-rec">${escapeHtml(c.downloads.recommended)}</span></div><p>${escapeHtml(c.downloads.winSetupDesc)}</p></div>
-                <div class="dl-file-act" data-dl-slot="win-installer"><a class="dl-action" data-primary="true" href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.downloads.cfg.notPublished)}</a></div>
-              </div>
-              <div class="dl-file">
-                <div class="dl-file-desc"><div class="dl-file-title"><h4>${escapeHtml(c.downloads.winZip)}</h4></div><p>${escapeHtml(c.downloads.winZipDesc)}</p></div>
-                <div class="dl-file-act" data-dl-slot="win-archive"><a class="dl-action" href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.downloads.cfg.notPublished)}</a></div>
-              </div>
-              <div class="dl-file">
-                <div class="dl-file-desc"><div class="dl-file-title"><h4>${escapeHtml(c.downloads.winPort)}</h4></div><p>${escapeHtml(c.downloads.winPortDesc)}</p></div>
-                <div class="dl-file-act" data-dl-slot="win-portable"><a class="dl-action" href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.downloads.cfg.notPublished)}</a></div>
-              </div>
+              <div class="dl-plat-head"><span class="dl-plat-icon" aria-hidden="true">Win</span><div><h3>${escapeHtml(c.downloads.winTitle)}</h3><p>${escapeHtml(c.downloads.winSub)}</p></div></div>
+              ${dlRow(c.downloads.winSetup, c.downloads.winSetupDesc, "win-installer", true)}
+              ${dlRow(c.downloads.winZip, c.downloads.winZipDesc, "win-archive")}
+              ${dlRow(c.downloads.winPort, c.downloads.winPortDesc, "win-portable")}
               <details class="dl-help"><summary>${escapeHtml(c.downloads.winHelpTitle)}</summary><p>${escapeHtml(c.downloads.winHelpBody)}</p></details>
             </article>
           </div>

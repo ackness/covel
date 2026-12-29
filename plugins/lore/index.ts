@@ -55,7 +55,8 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 /** More at once would drown what the player just said; the rest comes when it is mentioned again. */
 const AT_ONCE = 4;
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const norm = (s: string) => s.trim().toLowerCase();
+const same = (a: string, b: string) => norm(a) === norm(b);
 const entryCategory = (e: { category?: LoreCategory; person?: boolean }): LoreCategory | undefined => e.category ?? (e.person ? "person" : undefined);
 const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
 const mergeKeys = (base: readonly string[], extra: readonly string[]) =>
@@ -110,16 +111,12 @@ async function collect(ctx: C) {
     }
   }
   const all = [...byKey.values()];
-  const visibleMerged = all.filter((e) => e.visible);
-  const toView = ({ id, name, category, about, keys, image }: Merged): LoreEntryView => ({ id, name, category, about, keys, ...(image ? { image } : {}) });
-  const visible: LoreEntryView[] = visibleMerged.map(toView);
-  const counts: Record<LoreCategory, number> = { person: 0, place: 0, item: 0, legend: 0 };
-  for (const e of visible) counts[e.category] += 1;
-  return { all, visible, visibleMerged, toView, counts };
+  const visible = all.filter((e) => e.visible);
+  return { all, visible };
 }
 
-const matchesQuery = (e: Merged, query: string) =>
-  !query.trim() || [e.name, e.about, ...e.keys, ...e.tags, ...(e.rarity ? [e.rarity] : [])].some((f) => f.toLowerCase().includes(query.trim().toLowerCase()));
+const matchesQuery = (e: Merged, needle: string): boolean =>
+  !needle || [e.name, e.about, ...e.keys, ...e.tags, ...(e.rarity ? [e.rarity] : [])].some((f) => f.toLowerCase().includes(needle));
 
 /** Introduces lore as it comes up and keeps a player-safe almanac of discovered people, places, items and legends. */
 export default definePlugin({ id: "official.lore", uses, state, settings })
@@ -140,8 +137,14 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
         if (presetFits && dynFits) throw fail("conflict", `Almanac entry "${id}" is ambiguous in ${category}`);
         if (!presetFits && !dynFits)
           throw fail("conflict", `Almanac entry "${id}" belongs to ${presetCat ?? dynEntry?.category ?? "another category"}, not ${category}`);
-        if (presetFits) ((author = presetAuthor), (existing = presetEntry), (isDynamic = false));
-        else ((existing = dynEntry), (isDynamic = true));
+        if (presetFits) {
+          author = presetAuthor;
+          existing = presetEntry;
+          isDynamic = false;
+        } else {
+          existing = dynEntry;
+          isDynamic = true;
+        }
       } else {
         const hiddenIds = new Set(ctx.settings.entries.filter((e) => e.hidden).map((e) => e.id));
         const matches = all.filter(
@@ -168,66 +171,62 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
       return { id: targetId, created: !alreadyVisible };
     },
     async search({ category, query }, ctx) {
-      const { visibleMerged, toView, counts } = await collect(ctx);
-      return {
-        total: visibleMerged.length,
-        counts,
-        entries: visibleMerged.filter((e) => (!category || e.category === category) && (!query || matchesQuery(e, query))).map(toView),
-      };
+      const { visible } = await collect(ctx);
+      const counts: Record<LoreCategory, number> = { person: 0, place: 0, item: 0, legend: 0 };
+      for (const e of visible) counts[e.category] += 1;
+      const needle = query ? norm(query) : "";
+      const entries = visible
+        .filter((e) => (!category || e.category === category) && (!needle || matchesQuery(e, needle)))
+        .map(({ id, name, category: cat, about, keys, image }): LoreEntryView => ({ id, name, category: cat, about, keys, ...(image ? { image } : {}) }));
+      return { total: visible.length, counts, entries };
     },
     async profiles({ ids }, ctx) {
-      const wanted = ids?.map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const wantedSet = new Set(ids?.map(norm).filter(Boolean));
       const unlocked = new Set((await ctx.state.get("found")).filter((r) => !r.dynamic).map((r) => r.id));
       return ctx.settings.entries
         .filter((e) => entryCategory(e) === "person" && (!e.hidden || unlocked.has(e.id)))
-        .filter((e) => !wanted?.length || [e.id, e.name, ...e.keys].some((k) => wanted.includes(k.trim().toLowerCase())))
+        .filter((e) => wantedSet.size === 0 || [e.id, e.name, ...e.keys].some((k) => wantedSet.has(norm(k))))
         .map((e) => ({
-          id: e.id,
-          name: e.name,
-          keys: [...e.keys],
-          text: e.text,
-          ...(e.voice ? { voice: e.voice } : {}),
-          rules: [...e.rules],
-          secrets: [...e.secrets],
+          id: e.id, name: e.name, keys: [...e.keys], text: e.text,
+          ...(e.voice ? { voice: e.voice } : {}), rules: [...e.rules], secrets: [...e.secrets],
         }));
     },
   })
   .provide(facts, {
     async tell({ news, before }, ctx) {
       const { entries } = ctx.settings;
-      const met = await ctx.state.get("told");
+      const metSet = new Set(await ctx.state.get("told"));
       const unlocked = new Set((await ctx.state.get("found")).filter((r) => !r.dynamic).map((r) => r.id));
       const present = new Set<string>();
       for (const s of ctx.use.scenes) {
         for (const p of (await s.current(null)).present) {
           for (const k of [p.id, p.name, ...p.aliases]) {
-            const norm = k.trim().toLowerCase();
-            if (norm) present.add(norm);
+            const key = norm(k);
+            if (key) present.add(key);
           }
         }
       }
       const inScene = (e: z.output<typeof entrySchema>) =>
-        present.size > 0 && entryCategory(e) === "person" && [e.id, e.name, ...e.keys].some((k) => present.has(k.trim().toLowerCase()));
+        present.size > 0 && entryCategory(e) === "person" && [e.id, e.name, ...e.keys].some((k) => present.has(norm(k)));
       const rawPassage = `${before}\n${news}`, lowerPassage = rawPassage.toLowerCase();
       const hasWord = (w: string, cs: boolean) => { const s = w.trim(); return Boolean(s) && (cs ? rawPassage.includes(s) : lowerPassage.includes(s.toLowerCase())); };
       const triggers = (e: z.output<typeof entrySchema>) =>
         [e.name, ...e.keys].some((w) => hasWord(w, e.caseSensitive)) &&
         (e.secondaryKeys.length === 0 || e.secondaryKeys.some((w) => hasWord(w, e.caseSensitive)));
-      const byOrder = (a: { e: z.output<typeof entrySchema>; idx: number }, b: { e: z.output<typeof entrySchema>; idx: number }) =>
-        Number(inScene(b.e)) - Number(inScene(a.e)) || b.e.priority - a.e.priority || a.idx - b.idx;
-      const newlyMet = entries
-        .map((e, idx) => ({ e, idx }))
-        .filter(({ e }) => !e.hidden && !met.includes(e.id) && (triggers(e) || inScene(e)))
+      const indexed = entries.map((e, idx) => ({ e, idx, onStage: inScene(e) }));
+      const byOrder = (a: (typeof indexed)[number], b: (typeof indexed)[number]) =>
+        Number(b.onStage) - Number(a.onStage) || b.e.priority - a.e.priority || a.idx - b.idx;
+      const newlyMet = indexed
+        .filter(({ e, onStage }) => !e.hidden && !metSet.has(e.id) && (triggers(e) || onStage))
         .sort(byOrder)
         .slice(0, AT_ONCE)
         .map(({ e }) => e);
       for (const { id } of newlyMet) {
-        met.push(id);
+        metSet.add(id);
         await ctx.state.append("told", id);
       }
-      const out: [string, string][] = entries
-        .map((e, idx) => ({ e, idx }))
-        .filter(({ e: { id, always, hidden } }) => (!hidden && (always || met.includes(id))) || unlocked.has(id))
+      const out: [string, string][] = indexed
+        .filter(({ e: { id, always, hidden } }) => (!hidden && (always || metSet.has(id))) || unlocked.has(id))
         .sort(byOrder)
         .map(({ e }) => [`lore/${e.id}`, formatFact(e)]);
       for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/dyn/${e.id}`, `${e.name}: ${e.about}`]);
@@ -246,7 +245,7 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
   })
   .provide(view, {
     async show(_, ctx) {
-      const { visibleMerged: visible } = await collect(ctx);
+      const { visible } = await collect(ctx);
       if (visible.length === 0) return [];
       const rowOf = (e: Merged) => {
         const meta = [...(e.rarity ? [`[${e.rarity}]`] : []), ...e.tags.map((t) => `#${t}`)].join(" ");
