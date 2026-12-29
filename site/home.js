@@ -23,6 +23,26 @@
     window.addEventListener("scroll", syncNav, { passive: true });
   }
 
+  const wireTabs = (tabs, onSelect) => {
+    tabs.forEach((tab, i) => {
+      tab.addEventListener("click", () => onSelect(i));
+      tab.addEventListener("keydown", (ev) => {
+        let next;
+        switch (ev.key) {
+          case "ArrowRight": next = i + 1; break;
+          case "ArrowLeft": next = i - 1; break;
+          case "Home": next = 0; break;
+          case "End": next = tabs.length - 1; break;
+          default: return;
+        }
+        ev.preventDefault();
+        const idx = (next + tabs.length) % tabs.length;
+        onSelect(idx);
+        tabs[idx].focus();
+      });
+    });
+  };
+
   // 2. Hero mode showcase tabs + plugin rack highlighting + optional autoplay
   const hero = document.getElementById("top");
   const modeTabs = [...document.querySelectorAll("[data-mode-tab]")];
@@ -51,9 +71,7 @@
         t.setAttribute("aria-selected", String(i === activeIdx));
         t.tabIndex = i === activeIdx ? 0 : -1;
       });
-      for (const w of modeWords) w.dataset.active = String(w.dataset.visual === visual);
-      for (const d of modeDescs) d.dataset.active = String(d.dataset.visual === visual);
-      for (const s of modeScenes) s.dataset.active = String(s.dataset.visual === visual);
+      for (const el of [...modeWords, ...modeDescs, ...modeScenes]) el.dataset.active = String(el.dataset.visual === visual);
       for (const chip of rackChips) chip.dataset.lit = String(lit.has(chip.dataset.plugin));
       if (frameIndex) frameIndex.textContent = `${String(activeIdx + 1).padStart(2, "0")} / ${String(modeTabs.length).padStart(2, "0")}`;
       if (frameTitle && tab.dataset.title) frameTitle.textContent = tab.dataset.title;
@@ -66,7 +84,6 @@
       if (paused || hovered || reduced()) return;
       timer = window.setInterval(() => applyMode(activeIdx + 1), 6500);
     };
-
     const syncPauseBtn = () => {
       if (!pauseBtn) return;
       pauseBtn.setAttribute("aria-pressed", String(paused));
@@ -74,26 +91,13 @@
       pauseBtn.textContent = paused ? "▶" : "❚❚";
     };
 
-    modeTabs.forEach((tab, i) => {
-      tab.addEventListener("click", () => { paused = true; stopTimer(); syncPauseBtn(); applyMode(i); });
-      tab.addEventListener("keydown", (ev) => {
-        const next = ev.key === "ArrowRight" ? i + 1 : ev.key === "ArrowLeft" ? i - 1 : ev.key === "Home" ? 0 : ev.key === "End" ? modeTabs.length - 1 : undefined;
-        if (next === undefined) return;
-        ev.preventDefault();
-        paused = true; stopTimer(); syncPauseBtn();
-        applyMode(next);
-        modeTabs[(next + modeTabs.length) % modeTabs.length].focus();
-      });
-    });
-
+    wireTabs(modeTabs, (i) => { paused = true; stopTimer(); syncPauseBtn(); applyMode(i); });
     const showcaseWrap = document.querySelector(".showcase-frame");
     if (showcaseWrap) {
       showcaseWrap.addEventListener("mouseenter", () => { hovered = true; stopTimer(); });
       showcaseWrap.addEventListener("mouseleave", () => { hovered = false; startTimer(); });
     }
-    if (pauseBtn) {
-      pauseBtn.addEventListener("click", () => { paused = !paused; syncPauseBtn(); startTimer(); });
-    }
+    if (pauseBtn) pauseBtn.addEventListener("click", () => { paused = !paused; syncPauseBtn(); startTimer(); });
     applyMode(0);
     syncPauseBtn();
     startTimer();
@@ -102,25 +106,10 @@
   // 3. Interactive Plugin Workbench tabs
   const wbTabs = [...document.querySelectorAll(".workbench-tabs [role='tab']")];
   const wbPanels = [...document.querySelectorAll(".workbench-panel[role='tabpanel']")];
-  wbTabs.forEach((tab, idx) => {
-    const activate = () => {
-      const target = tab.getAttribute("aria-controls");
-      wbTabs.forEach((t) => {
-        const on = t === tab;
-        t.setAttribute("aria-selected", String(on));
-        t.tabIndex = on ? 0 : -1;
-      });
-      for (const p of wbPanels) p.hidden = p.id !== target;
-    };
-    tab.addEventListener("click", activate);
-    tab.addEventListener("keydown", (ev) => {
-      const next = ev.key === "ArrowRight" ? idx + 1 : ev.key === "ArrowLeft" ? idx - 1 : undefined;
-      if (next === undefined) return;
-      ev.preventDefault();
-      const el = wbTabs[(next + wbTabs.length) % wbTabs.length];
-      el.focus();
-      el.click();
-    });
+  wireTabs(wbTabs, (idx) => {
+    const target = wbTabs[idx].getAttribute("aria-controls");
+    wbTabs.forEach((t, i) => { t.setAttribute("aria-selected", String(i === idx)); t.tabIndex = i === idx ? 0 : -1; });
+    for (const p of wbPanels) p.hidden = p.id !== target;
   });
 
   // 3a. Dice check demo
@@ -134,22 +123,24 @@
       const roll = 1 + Math.floor(Math.random() * 20);
       const total = roll + 4;
       const target = 16;
+      const d = rollBtn.dataset;
+      let label = d.fail || "Failure";
+      let msg = d.msgFail || "";
+      if (roll === 20) {
+        label = d.critOk || "Critical success";
+        msg = d.msgOk || "";
+      } else if (total >= target) {
+        label = d.ok || "Success";
+        msg = d.msgOk || "";
+      } else if (total >= target - 3) {
+        label = d.partial || "Success with a cost";
+        msg = d.msgPartial || "";
+      }
       dieNum.textContent = String(roll);
       dieTotal.textContent = `= ${total}`;
-      if (roll === 20) {
-        dieOutcome.textContent = rollBtn.dataset.critOk || "Critical success";
-        dieDetail.textContent = `${roll} + 4 = ${total} / DC ${target} — ${rollBtn.dataset.msgOk || ""}`;
-      } else if (total >= target) {
-        dieOutcome.textContent = rollBtn.dataset.ok || "Success";
-        dieDetail.textContent = `${roll} + 4 = ${total} / DC ${target} — ${rollBtn.dataset.msgOk || ""}`;
-      } else if (total >= target - 3) {
-        dieOutcome.textContent = rollBtn.dataset.partial || "Success with a cost";
-        dieDetail.textContent = `${roll} + 4 = ${total} / DC ${target} — ${rollBtn.dataset.msgPartial || ""}`;
-      } else {
-        dieOutcome.textContent = rollBtn.dataset.fail || "Failure";
-        dieDetail.textContent = `${roll} + 4 = ${total} / DC ${target} — ${rollBtn.dataset.msgFail || ""}`;
-      }
-      rollBtn.textContent = rollBtn.dataset.again || rollBtn.textContent;
+      dieOutcome.textContent = label;
+      dieDetail.textContent = `${roll} + 4 = ${total} / DC ${target} — ${msg}`;
+      rollBtn.textContent = d.again || rollBtn.textContent;
     });
   }
 
@@ -233,18 +224,30 @@
   const specs = [
     { key: "mac-installer", re: /darwin.*\.dmg$|mac.*\.dmg$|arm64.*\.dmg$/i },
     { key: "mac-archive", re: /darwin.*\.zip$|mac.*\.zip$|arm64.*\.zip$/i },
-    { key: "win-installer", re: /(?:setup|installer).*\.exe$|win.*x64.*\.exe$/i },
+    { key: "win-installer", re: /(?:setup|installer|win.*x64).*\.exe$/i, exclude: /portable/i },
     { key: "win-archive", re: /win.*\.zip$/i },
     { key: "win-portable", re: /portable.*\.exe$/i },
   ];
 
-  const applyPending = (msg) => {
+  const RELEASES_URL = "https://github.com/ackness/covel/releases";
+  const ensureReleaseLink = (slot, primary) => {
+    const existing = slot.querySelector("a[href]");
+    if (existing && isHttpsUrl(existing.getAttribute("href"))) return;
+    const link = document.createElement("a");
+    link.className = "dl-action";
+    link.href = RELEASES_URL;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    if (primary) link.dataset.primary = "true";
+    link.textContent = cfg.notPublished || "View releases";
+    slot.replaceChildren(link);
+  };
+
+  const applyFallback = (msg) => {
     if (dlStatus) dlStatus.textContent = msg;
     for (const el of document.querySelectorAll("[data-dl-slot]")) {
-      const badge = document.createElement("span");
-      badge.className = "dl-pending";
-      badge.textContent = cfg.notPublished || "See releases";
-      el.replaceChildren(badge);
+      const key = el.getAttribute("data-dl-slot");
+      ensureReleaseLink(el, key === "mac-installer" || key === "win-installer");
     }
   };
 
@@ -262,7 +265,7 @@
       const valid = releases.filter((r) => r && !r.draft && Array.isArray(r.assets));
       const release = valid.find((r) => is01OrNewer(r.tag_name) && r.assets.length > 0);
       if (!release) {
-        applyPending(cfg.pre01Notice || cfg.fallbackStatus || "");
+        applyFallback(cfg.pre01Notice || cfg.fallbackStatus || "");
         return;
       }
       const safeAssets = release.assets.filter((a) => a && typeof a.name === "string" && isHttpsUrl(a.browser_download_url));
@@ -274,24 +277,22 @@
       for (const spec of specs) {
         const slot = document.querySelector(`[data-dl-slot="${spec.key}"]`);
         if (!slot) continue;
-        const hit = safeAssets.find((a) => spec.re.test(a.name));
+        const primary = spec.key === "mac-installer" || spec.key === "win-installer";
+        const hit = safeAssets.find((a) => spec.re.test(a.name) && (!spec.exclude || !spec.exclude.test(a.name)));
         if (hit) {
           const link = document.createElement("a");
           link.className = "dl-action";
           link.href = hit.browser_download_url;
           link.rel = "noopener noreferrer";
-          if (spec.key === "mac-installer" || spec.key === "win-installer") link.dataset.primary = "true";
+          if (primary) link.dataset.primary = "true";
           link.textContent = cfg.downloadAction || "Download";
           slot.replaceChildren(link);
         } else {
-          const pending = document.createElement("span");
-          pending.className = "dl-pending";
-          pending.textContent = cfg.notPublished || "Unavailable";
-          slot.replaceChildren(pending);
+          ensureReleaseLink(slot, primary);
         }
       }
     } catch {
-      applyPending(cfg.errorStatus || "");
+      applyFallback(cfg.errorStatus || "");
     } finally {
       window.clearTimeout(timer);
     }
