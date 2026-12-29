@@ -206,6 +206,31 @@ test("guest isolation, schemas, globals, handoffs, bridge, errors, and resource 
   }
 });
 
+test("QuickJS receives immutable host identities for calls, handoffs and views", async () => {
+  const { game } = await loadGame(`
+    function identity(ctx) {
+      for (const key of ["actor", "viewer"]) {
+        if (Reflect.set(ctx, key, "fake") || Reflect.defineProperty(ctx, key, { value: "fake" })) throw Error("mutable identity");
+      }
+      return { type: "text", text: [ctx.actor, ctx.viewer].join(":") };
+    }
+    export default definePlugin({ id: "test.first", uses: { kernel } })
+      .provide(main, {
+        async respond(_, ctx) {
+          await ctx.show(identity(ctx));
+          return ctx.use.kernel.handoff({ data: null, actor: "fake" }, { actor: "fake" });
+        },
+        async takeOver(_, ctx) { await ctx.show(identity(ctx)); return null; },
+      })
+      .provide(view, { show: async (input, ctx) => input === null ? [{ place: "panel", block: identity(ctx) }] : [] });
+  `);
+  assert.deepEqual(game.steps().at(-1)!.shows[0]!.block, { type: "text", text: ":" });
+  assert.ok((await game.call("main@1/respond", { text: "go", actor: "fake" }, "r1", undefined, "seat-a")).ok);
+  for (const step of game.steps().slice(-2)) assert.deepEqual(step.shows[0]!.block, { type: "text", text: "seat-a:" });
+  assert.deepEqual((await game.views("seat-b"))[0]!.block, { type: "text", text: ":seat-b" });
+  assert.deepEqual((await game.views())[0]!.block, { type: "text", text: ":local" });
+});
+
 test("sandboxed continuation commits before narration, survives Stop, and rejects locked or nested requests", async (t) => {
   const root = await tempDir(cleanup(t), "covel-narration-");
   const folder = join(root, "crossing"), games = join(root, "games.db"), id = "test.crossing";

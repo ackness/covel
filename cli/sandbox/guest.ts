@@ -5,7 +5,7 @@ declare function translate(raw: string): string;
 declare function draw(): string;
 
 const { parse: decode, stringify } = JSON;
-const { entries, fromEntries, hasOwn } = Object;
+const { defineProperties, entries, fromEntries, hasOwn } = Object;
 const { isArray } = Array;
 const { Promise } = globalThis;
 
@@ -60,11 +60,18 @@ const parse = (s: z.ZodType, v: unknown, what: string) => {
   const issue = checked.error.issues[0]!;
   throw fail("invalid_input", `${plugin.id} ${what}: ${[...issue.path, issue.message].join(" ")}`);
 };
-async function run({ name, method, input, api, caller, step, settings, language }: any) {
+async function run(message: any) {
+  const { name, method, input, api, caller, step, settings, language } = message;
   const { contract, methods } = plugin.provides.get(name)!;
   const spec = contract.methods[method]!;
-  const ctx = client(api);
   const random = Math.random = () => Number(draw()); // Its own would repeat after every restore.
+  const parsed = parse(spec.input, input, method);
+  const identity = (key: string) => ({ __proto__: null, value: hasOwn(message, key) ? message[key] : undefined, enumerable: true });
+  const ctx = defineProperties({
+    ...client(api), caller, step: Object.freeze(step), language, signal: { aborted: false }, random, id: (word: string, taken: any) => shortId(word, taken, random),
+    t: (key: string, values: unknown) => translate(stringify([key, values])),
+    settings: plugin.settings ? parse(plugin.settings, settings, "settings") : {},
+  }, { actor: identity("actor"), viewer: identity("viewer") });
   for (const op of ["set", "append"]) {
     const write = ctx.state[op];
     ctx.state[op] = async (key: string, value: unknown) => {
@@ -77,12 +84,7 @@ async function run({ name, method, input, api, caller, step, settings, language 
     const field = hasOwn(plugin.state, key) && plugin.state[key];
     return putWrite(key, entry, field && "keyed" in field ? parse(field.value, value, "state." + key) : value);
   };
-  const value = await methods[method]!(parse(spec.input, input, method), {
-    ...ctx, caller, step: Object.freeze(step), language, signal: { aborted: false }, random, id: (word: string, taken: any) => shortId(word, taken, random),
-    t: (key: string, values: unknown) => translate(stringify([key, values])),
-    settings: plugin.settings ? parse(plugin.settings, settings, "settings") : {},
-  });
-  return parse(spec.output, value, method + " output");
+  return parse(spec.output, await methods[method]!(parsed, ctx), method + " output");
 }
 Object.defineProperty(globalThis, "bridge", { value: Object.freeze({
   take() { const raw = stringify(result ?? requests); requests = []; return raw; },

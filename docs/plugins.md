@@ -58,7 +58,8 @@ Key design rules:
 
 - **Await every call** and write only your own state. Never store mutable game data in module globals—each sandbox call starts from a fresh VM snapshot.
 - A custom narrator selected as the game's `main` can call `await ctx.emit("narration", "generating_story")` before generation and `await ctx.emit("narration", "settling")` before review. These signals carry no story text and create no saved step on their own.
-- `ctx.step.retry` is true when the next write repeats a failed call with the same request ID, method and input, or resumes the same failed handoff. This hint is local to the open game. Cancellation clears it, and saves omit it.
+- Read-only `ctx.actor` identifies the player who started a call, including through nested calls and handoffs. It defaults to `"local"` for player calls and can be absent on autonomous steps. `ctx.caller` still identifies the immediate caller.
+- `ctx.step.retry` is true when the next write repeats a failed call with the same actor, request ID, method and input, or resumes the same failed handoff. This hint is local to the open game. Cancellation clears it, and saves omit it.
 - If you provide `model@1/text`, use `throw fail("unavailable", CONTEXT_LIMIT)` with `CONTEXT_LIMIT` from `#contracts/model` only when the prompt exceeds capacity and the model has produced no output. This lets the narrator resume a deferred summary and try again without duplicating output.
 - **`review@1` vs `after@1`**: provide `review@1` for independent parallel observers; provide `after@1` when your plugin mutates state or notifies `changes@1` after the bookkeeper so sequential execution avoids write conflicts (as `official.time` and `official.plot` planner do).
 - **Facts & languages**: send narrator context via `facts@1/tell` and bookkeeper rules via `facts@1/check`. Use `ctx.t(key, values)` for model text, and return `{ key, values }` for players so two players in one game can read different languages.
@@ -68,7 +69,7 @@ Key design rules:
 
 ## Views, media cards & interactive `form` blocks
 
-`view@1/show` returns `{ place, block }` entries across **5 places** (`status`, `panel`, `focus`, `ideas`, `scene`) and **5 block primitives** (`text`, `card`, `choices`, `form`, `sound`).
+`view@1/show(null)` returns `{ place, block }` entries across **5 places** (`status`, `panel`, `focus`, `ideas`, `scene`) and **5 block primitives** (`text`, `card`, `choices`, `form`, `sound`). Use read-only `ctx.viewer` (default `"local"`) to tailor a view and its nested reads. This leaves the shared log and saves visible.
 
 - **`choices.layout`** can request a grid (`{ kind: "grid", columns: 3 }`, 2–4 columns), a scrollable hand (`{ kind: "hand" }`), or a map (`{ kind: "spatial", nodes, edges? }`). Each of the 1–40 nodes has percentage coordinates `x` and `y`, a localized `label`, optional `current` and optional zero-based `option` index. Each of up to 80 edges joins two distinct node indices. Unmapped options stay available below the map.
 - Put every action in `options` in shortcut order. Keep the `label` meaningful on its own. The grid and hand can add a localized `description` and an `image` such as `world/cover.webp` or a stored asset ID. Plain buttons must work without any of these hints.

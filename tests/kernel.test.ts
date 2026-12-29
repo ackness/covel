@@ -16,6 +16,7 @@ import {
   renderBlock,
   shortId,
   storage,
+  stepKey,
   translate,
   view,
   type Plugin,
@@ -427,6 +428,47 @@ test("stop, forgotten child calls, follow-up retry, infinite handoff guard, and 
   assert.match(loopRes && !loopRes.ok ? loopRes.error.message : "", /keep handing over/);
 });
 
+test("actors isolate stored results, cancellations and failed attempts sharing a request id", async () => {
+  const attempts: [boolean, object][] = [];
+  const probe = definePlugin({ id: "test.turn" }).provide(door, {
+    async go(_, ctx) {
+      attempts.push([!!ctx.step.retry, stepKey(ctx.signal)]);
+      throw fail("unavailable", "try again");
+    },
+  }).provide(main, {
+    ...idle,
+    async respond({ text }, ctx) {
+      await ctx.preview(text);
+      await ctx.show({ type: "text", text: ctx.actor! });
+      return null;
+    },
+  });
+  const { game } = await newGame([probe, counterPlugin]);
+  const add = (actor: string, seen?: number) => game.call("counter@1/add", { by: 1 }, "r1", seen, actor);
+  const seen = game.steps().at(-1)!.seq;
+  assert.deepEqual(await add("seat-a", seen), { ok: true, value: 1 });
+  const stale = await add("seat-b", seen);
+  assert.equal(!stale.ok && stale.error.code, "expired");
+  assert.deepEqual(await add("seat-b"), { ok: true, value: 2 });
+  assert.deepEqual(await add("seat-a"), { ok: true, value: 1 });
+  assert.deepEqual(game.steps().slice(-2).map(s => s.call.from.id), ["seat-a", "seat-b"]);
+
+  // Stop A once with B queued, then again with B running.
+  const send = (actor: string) => game.call("main@1/respond", { text: "go" }, "shared", undefined, actor);
+  game.subscribe(e => { if (e.type === "preview") game.stop("shared", "seat-a"); });
+  const [a, b] = await Promise.all([send("seat-a"), send("seat-b")]);
+  assert.equal(!a.ok && a.error.code, "cancelled");
+  assert.ok(b.ok);
+  assert.deepEqual(game.steps().at(-1)!.shows[0]!.block, { type: "text", text: "seat-b" });
+  game.stop("early", "seat-a");
+  assert.ok((await game.call("counter@1/add", { by: 1 }, "early", undefined, "seat-b")).ok);
+
+  for (const actor of ["seat-a", "seat-b", "seat-b"]) await game.call("door@1/go", null, "retry", undefined, actor);
+  assert.deepEqual(attempts.map(([retry]) => retry), [false, false, true]);
+  assert.notEqual(attempts[0]![1], attempts[1]![1]);
+  assert.equal(attempts[1]![1], attempts[2]![1]);
+});
+
 test("request deduplication, flaky storage recovery, every(), missing plugin, no-op writes, and model null-input tool", async () => {
   // Repeated request runs once across restarts and rejects conflicting input.
   const games = new Map<string, string[]>();
@@ -434,6 +476,7 @@ test("request deduplication, flaky storage recovery, every(), missing plugin, no
   const game = await createKernel(options).create({ id: "g", plugins: [echo.id, counterPlugin.id], main: echo.id });
   assert.deepEqual(await Promise.all([game.call("counter@1/add", { by: 1 }, "r1"), game.call("counter@1/add", { by: 1 }, "r1")]), [{ ok: true, value: 1 }, { ok: true, value: 1 }]);
   const reopened = await createKernel(options).open("g");
+  assert.deepEqual(reopened.steps().at(-1)!.call.from, { type: "player", id: "local" });
   assert.deepEqual(await reopened.call("counter@1/add", { by: 1 }, "r1"), { ok: true, value: 1 });
   const conflict = await reopened.call("counter@1/add", { by: 2 }, "r1");
   assert.equal(!conflict.ok && conflict.error.code, "conflict");
@@ -955,6 +998,75 @@ test("form blocks and card.media enforce validation, view-only/non-kernel, safe 
   const card = badMedia.at(-1)!.shows[0]!.block;
   if (card.type === "card" && card.media) card.media.src = "javascript:alert(1)";
   await assert.rejects(() => k.restore("m-bad", badMedia), { code: "invalid_input" });
+});
+
+test("nested calls inherit the actor across saved handoffs, while views use only the viewer", async () => {
+  const identity = defineContract("identity@1", { methods: {
+    read: { input: z.null(), output: z.string(), effect: "read", callers: ["plugin", "player"] },
+  } });
+  const reader = definePlugin({ id: "test.reader" }).provide(identity, {
+    async read(_, ctx) {
+      assert.equal(Reflect.set(ctx, "actor", "fake"), false);
+      assert.equal(Reflect.set(ctx, "viewer", "fake"), false);
+      return `${ctx.actor ?? "-"}:${ctx.viewer ?? "-"}`;
+    },
+  });
+  const director = definePlugin({ id: "test.director", uses: { identity, kernelContract } })
+    .provide(main, {
+      respond: (_, ctx) => ctx.use.kernelContract.handoff({ data: { actor: "fake" } }),
+      async takeOver(_, ctx) {
+        await ctx.preview("taking over");
+        await ctx.show({ type: "text", text: await ctx.use.identity.read(null) });
+        return null;
+      },
+    })
+    .provide(view, {
+      async show(input, ctx) {
+        assert.equal(input, null);
+        const text = await ctx.use.identity.read(null);
+        return [{ place: ctx.viewer === "seat-a" ? "focus" : "panel", block: { type: "text", text } } as const];
+      },
+    });
+  const { game, kernel } = await newGame([director, reader, counterPlugin]);
+  assert.deepEqual(game.steps().at(-1)!.shows[0]!.block, { type: "text", text: "-:-" });
+  assert.deepEqual(await game.call("identity@1/read", null), { ok: true, value: "local:-" });
+  assert.deepEqual(await game.call("identity@1/read", null, undefined, undefined, "seat-b"), { ok: true, value: "seat-b:-" });
+  for (const id of ["", " ", " padded", "x".repeat(65)]) {
+    const invalid = await game.call("identity@1/read", null, undefined, undefined, id);
+    assert.equal(!invalid.ok && invalid.error.code, "invalid_input");
+    assert.throws(() => game.stop("give", id), { code: "invalid_input" });
+    await assert.rejects(game.views(id), { code: "invalid_input" });
+  }
+  for (const viewer of [undefined, "seat-a", "seat-b"]) {
+    assert.deepEqual(await game.views(viewer), [{
+      plugin: director.id, place: viewer === "seat-a" ? "focus" : "panel", block: { type: "text", text: `-:${viewer ?? "local"}` },
+    }]);
+  }
+  assert.equal(view.methods.show.input.safeParse({ viewer: "seat-b" }).success, false);
+
+  const leave = game.subscribe(e => { if (e.type === "step") game.stop("give", "seat-a"); });
+  assert.ok((await game.call("main@1/respond", { text: "go" }, "give", undefined, "seat-a")).ok);
+  leave();
+  const step = game.steps().at(-1)!;
+  assert.deepEqual(step.call.from, { type: "player", id: "seat-a" });
+  const saved = await kernel.save(game.id);
+  const copy = await kernel.restore("copy", saved);
+  assert.ok((await copy.resume())?.ok);
+  const handoff = copy.steps().at(-1)!;
+  assert.deepEqual(handoff.call.from, { type: "kernel", id: "kernel" });
+  assert.deepEqual(handoff.shows[0]!.block, { type: "text", text: "seat-a:-" });
+  assert.ok((await copy.call("counter@1/add", { by: 1 }, undefined, undefined, "seat-b")).ok);
+  assert.ok((await copy.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(copy.steps().at(-2), handoff);
+  // Navigation by B must never pair B's request id with the restored handoff's actor A.
+  copy.subscribe(e => { if (e.type === "preview") copy.stop("nav", "seat-a"); });
+  assert.ok((await copy.call("kernel@1/goto", { step: step.seq }, "nav", undefined, "seat-b")).ok);
+  assert.deepEqual(copy.steps().at(-1)!.shows, handoff.shows);
+
+  const waiting = saved.at(-1)!.changes.find(change => change.key === "waiting")!;
+  waiting.value = { data: null, actor: " " };
+  const invalid = await (await kernel.restore("invalid", saved)).resume();
+  assert.equal(invalid && !invalid.ok && invalid.error.code, "invalid_input");
 });
 
 test("ctx.caller, ctx.step, appendOnly len/slice, and keyed map put/del/entry/conflict/branch/restore", async () => {
