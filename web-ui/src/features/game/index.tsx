@@ -54,7 +54,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
 
   const gameMeta = useMemo(() => (isStudio ? undefined : info?.games.find((g) => g.id === gameId)), [info?.games, gameId, isStudio]);
   const studioMeta = useMemo(() => (isStudio ? info?.studioSessions?.find((s) => s.id === gameId) : undefined), [info?.studioSessions, gameId, isStudio]);
-  const [studioAction, setStudioAction] = useState<"save" | "reload" | null>(null);
+  const [studioAction, setStudioAction] = useState<"save" | "reload" | "play" | null>(null);
   const studioOpRef = useRef(0);
   const [studioSavedBanner, setStudioSavedBanner] = useState<{ kind: "world" | "theme" | "plugin"; id: string; reloadError?: string } | null>(null);
   const [ideaUndoDraft, setIdeaUndoDraft] = useState<string | null>(null);
@@ -580,7 +580,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     return () => window.removeEventListener("covel:game-command", onCommand);
   }, [canUndo, inStage, isStudio, session, setViewMode, snap.hasScene, snap.views?.canSearchHistory, sound]);
 
-  const runStudioOp = useCallback(async (opKind: "save" | "reload", fn: (originEncoded: string, isCurrent: () => boolean) => Promise<void>) => {
+  const runStudioOp = useCallback(async (opKind: "save" | "reload" | "play", fn: (originEncoded: string, isCurrent: () => boolean) => Promise<void>) => {
     if (!isStudio || studioAction) return;
     const originEncoded = encodedId, op = ++studioOpRef.current;
     const isCurrent = () => mountedRef.current && activeEncodedRef.current === originEncoded && studioOpRef.current === op;
@@ -611,7 +611,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
         setStudioSavedBanner({ kind: "theme", id: res.id });
         toast({ title: t("studio_saved_theme"), description: res.id, variant: "success" });
       } else {
-        setStudioSavedBanner(null);
+        setStudioSavedBanner({ kind: "world", id: res.id });
         toast({ title: t("studio_saved"), description: res.id, variant: "success" });
       }
     } else {
@@ -620,13 +620,26 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     }
   }), [language, refreshStart, runStudioOp, snap.seen, studioMeta?.kind, t, toast]);
 
+  const handlePlaySavedWorld = useCallback((worldId: string) => runStudioOp("play", async (_originEncoded, isCurrent) => {
+    const res = await postApi<{ id: string }>(withLanguage("/games", language), { world: worldId, language });
+    if (!isCurrent()) return;
+    if ("id" in res && typeof res.id === "string") {
+      await refreshStart();
+      if (!isCurrent()) return;
+      navigateGame(res.id);
+    } else {
+      const err = "error" in res ? res.error : { code: "unavailable", message: "" };
+      toast({ title: t(err.code), description: err.message, variant: "destructive" });
+    }
+  }), [language, navigateGame, refreshStart, runStudioOp, t, toast]);
+
   const handleRetryStudioReload = useCallback(() => runStudioOp("reload", async (originEncoded, isCurrent) => {
     const res = await postApi<{ ok: true }>(withLanguage(`/studio/${originEncoded}/reload`, language), null);
     if (!isCurrent()) return;
     if ("ok" in res && res.ok) {
       await refreshStart();
       if (!isCurrent()) return;
-      setStudioSavedBanner((prev) => (prev && prev.kind !== "world" ? { kind: prev.kind, id: prev.id } : null));
+      setStudioSavedBanner((prev) => (prev ? { kind: prev.kind, id: prev.id } : null));
       toast({ title: t("studio_saved"), variant: "success" });
     } else {
       const err = "error" in res ? res.error : { code: "unavailable", message: "" };
@@ -991,6 +1004,11 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                             <RotateCcw aria-hidden="true" />
                             {t("studio_retry_reload")}
                           </Button>
+                        ) : studioSavedBanner.kind === "world" ? (
+                          <Button variant="primary" size="xs" disabled={studioAction !== null} loading={studioAction === "play"} onClick={() => void handlePlaySavedWorld(studioSavedBanner.id)}>
+                            <Play aria-hidden="true" />
+                            {t("studio_play_world")}
+                          </Button>
                         ) : (
                           <Button
                             variant="primary"
@@ -1004,7 +1022,13 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                     >
                       {studioSavedBanner.reloadError !== undefined
                         ? `${t("studio_saved_reload_failed")}${studioSavedBanner.reloadError ? ` (${studioSavedBanner.reloadError})` : ""}`
-                        : t(studioSavedBanner.kind === "plugin" ? "studio_saved_plugin_consent" : "studio_saved_theme_hint")}
+                        : t(
+                          studioSavedBanner.kind === "plugin"
+                            ? "studio_saved_plugin_consent"
+                            : studioSavedBanner.kind === "theme"
+                              ? "studio_saved_theme_hint"
+                              : "studio_saved_world_hint",
+                        )}
                     </Alert>
                   ) : null}
 

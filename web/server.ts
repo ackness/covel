@@ -517,7 +517,8 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
               }
             } catch {}
           }
-          const html = await mgr.renderThemePreview(decode(id), { nonce, mode, safeMode, settings, language });
+          const theme = url.searchParams.get("theme")?.trim() || undefined;
+          const html = await mgr.renderThemePreview(decode(id), { nonce, mode, safeMode, settings, language, theme });
           response.writeHead(200, {
             "content-type": "text/html; charset=utf-8",
             "x-content-type-options": "nosniff",

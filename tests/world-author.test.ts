@@ -128,6 +128,18 @@ test("book import parses front matter, skips fenced headings and limits UTF-8 pr
   const oddBook = parseBook(Buffer.from("---\nlang: en-x-aaaaaaaa-bbbbbbbb-cccccccc-dddddddd\n---\n# Ch\n\x01\x02Hello\x07 world."), "odd.md");
   assert.equal(bookSourceSchema.parse(oddBook).language, "en");
   assert.equal(oddBook.chapters[0]!.excerpt, "Hello world.");
+  // Markdown top-level # Title + optional Author/By/Chinese author line promotes cleanly when followed by ## chapters without prose.
+  const zhNovel = parseBook(Buffer.from("# \u6c34\u6d52\u4f20\u00b7\u6797\u51b2\u98ce\u96ea\u5c71\u795e\u5e99\n\n\u4f5c\u8005\uff1a\u65bd\u8010\u5eb5\n\n## \u7b2c\u4e00\u56de \u98ce\u96ea\u5c71\u795e\u5e99\n\u98ce\u96ea\u7d27\u8d77\uff0c\u6797\u51b2\u63d0\u67aa\u51fa\u95e8\u3002\n\n## \u7b2c\u4e8c\u56de \u706b\u70e7\u8349\u6599\u573a\n\u706b\u5149\u51b2\u5929\uff0c\u5c71\u795e\u5e99\u5916\u4eba\u5f71\u6643\u52a8\u3002\n"), "linchong.md");
+  assert.equal(zhNovel.title, "\u6c34\u6d52\u4f20\u00b7\u6797\u51b2\u98ce\u96ea\u5c71\u795e\u5e99");
+  assert.equal(zhNovel.author, "\u65bd\u8010\u5eb5");
+  assert.equal(zhNovel.language, "zh");
+  assert.deepEqual(zhNovel.chapters.map((c) => c.title), ["\u7b2c\u4e00\u56de \u98ce\u96ea\u5c71\u795e\u5e99", "\u7b2c\u4e8c\u56de \u706b\u70e7\u8349\u6599\u573a"]);
+  const enNovel = parseBook(Buffer.from("# Sea Wolf\nAuthor: Jack London\n\n## Chapter One\nSalt spray coats the deck.\n"), "sea.md");
+  assert.equal(enNovel.title, "Sea Wolf");
+  assert.equal(enNovel.author, "Jack London");
+  assert.deepEqual(enNovel.chapters.map((c) => c.title), ["Chapter One"]);
+  const proseAfterH1 = parseBook(Buffer.from("# Dawn\nA brass bell rings.\n## Dusk\nLanterns dim."), "dawn.md");
+  assert.deepEqual(proseAfterH1.chapters.map((c) => c.title), ["Dawn", "Dusk"]);
   for (const maxChapters of [0, 1.5, 61]) assert.throws(() => parseBook(raw, "long.txt", { maxChapters }), { code: "invalid_input" });
   assert.throws(() => parseBook(Buffer.from([0xff]), "bad.txt"), { code: "invalid_input" });
   assert.throws(() => parseBook(Buffer.alloc(20 * 1024 * 1024 + 1), "large.md"), { code: "pack_too_large" });
@@ -221,6 +233,52 @@ test("create --book integrates book sources with WorldAuthor, native openings, g
   assert.equal(existsSync(join(dir, "studio", sess.id, "base", "book.md")), false);
   const sGame = await studioMgr.openSession(sess.id);
   await sGame.resume();
+  // Book-aware welcome, director ideas, status metadata, readFile, patchFiles + Undo, book drawer, and World Studio theme preview.
+  const openingText = sGame.steps().flatMap((s) => s.shows.map((sh) => sGame.render(sh, "en"))).map((b) => (b.type === "text" ? b.text : "")).join("\n");
+  assert.match(openingText, /24 chapters attached as read-only reference/);
+  const initViews = await sGame.views();
+  const ideaLabels = initViews.filter((v) => v.place === "ideas").flatMap((v) => {
+    const b = sGame.render(v, "en");
+    return b.type === "choices" ? b.options.map((o) => o.label) : [];
+  });
+  assert.ok(ideaLabels.some((l) => /playable character identities/i.test(l)), ideaLabels.join(" | "));
+  const stRes = await sGame.call("studio@1/status", null);
+  assert.ok(stRes.ok);
+  const stVal = stRes.value as { hasBook?: boolean; files?: { path: string }[]; availableThemes?: { id: string }[] };
+  assert.equal(stVal.hasBook, true);
+  assert.ok(stVal.files?.some((f) => f.path === "world.json") && !stVal.files?.some((f) => f.path === "book.md"));
+  assert.ok(stVal.availableThemes?.some((th) => th.id === "lantern-chronicle"));
+
+  const bookRes = await sGame.call("studio@1/book", { chapter: 2 });
+  assert.ok(bookRes.ok);
+  const bookVal = bookRes.value as { chapters: { index: number }[]; content?: string };
+  assert.equal(bookVal.chapters.length, 24);
+  assert.match(bookVal.content ?? "", /^Unique body 2 /);
+  assert.equal((await sGame.call("studio@1/book", { chapter: 25 })).ok, false);
+  assert.equal((await sGame.call("studio@1/readFile", { path: "book.md" })).ok, false);
+  assert.equal((await sGame.call("studio@1/readFile", { path: "../meta.json" })).ok, false);
+
+  const rawManifestRes = await sGame.call("studio@1/readFile", { path: "world.json" });
+  assert.ok(rawManifestRes.ok);
+  const rawManifest = JSON.parse((rawManifestRes.value as { content: string }).content) as Record<string, Json>;
+  assert.equal((await sGame.call("studio@1/patchFiles", { changes: [{ path: "evil.ts", content: "export default 1;" }] })).ok, false);
+  assert.equal((await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: "{ bad json" }] })).ok, false);
+  const patchedManifest = { ...rawManifest, theme: "lantern-chronicle", themeSettings: { lanternGlow: 24 } };
+  const patchRes = await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: `${JSON.stringify(patchedManifest, null, 2)}\n` }] });
+  assert.ok(patchRes.ok);
+  assert.deepEqual(patchRes.value, { ok: true, problems: [] });
+  const worldPreviewHtml = await studioMgr.renderThemePreview(sess.id, { nonce: "n-world", theme: "lantern-chronicle", mode: "light", settings: { lanternGlow: 24 }, language: "en" });
+  assert.match(worldPreviewHtml, /data-mode="light"/);
+  assert.match(worldPreviewHtml, /--theme-glow: 24%/);
+  assert.match(worldPreviewHtml, /nonce="n-world"/);
+  assert.doesNotMatch(worldPreviewHtml, /<script/i);
+  const fallbackPreviewHtml = await studioMgr.renderThemePreview(sess.id, { nonce: "n-safe", theme: "../etc/passwd", mode: "dark", language: "en" });
+  assert.match(fallbackPreviewHtml, /data-mode="dark"/);
+  assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
+  const afterUndo = await sGame.call("studio@1/status", null);
+  assert.ok(afterUndo.ok);
+  assert.equal((afterUndo.value as { worldTheme?: string }).worldTheme, undefined);
+
   assert.equal((await sGame.call("main@1/respond", { text: "Check chapter 2" })).ok, true);
   const firstBatch = JSON.parse(guideResults[0]!.replace("[Tool results]\n", "")) as { result: string }[];
   assert.equal((firstBatch[0]!.result.match(/- Overview/g) ?? []).length, 1);
@@ -862,6 +920,9 @@ test("Studio SSE follow() keeps views, preview, and seen snapshot-consistent acr
     inspectSchema: async () => ({}),
     listFiles: (_meta, patches) => [{ path: "world.json", kind: "text", bytes: 10 }, { path: "world.en.md", kind: "text", bytes: 10 + patches.length }],
     readFile: () => "1: # Harbor\n",
+    readFileRaw: () => "# Harbor\n",
+    readBook: () => null,
+    availableThemes: () => [],
     validateEdit: () => null,
     checkDraft: async () => ({ ok: true, problems: [] }),
     async previewDraft(_meta, patches) {
@@ -993,6 +1054,9 @@ test("Studio cross-turn messages preserve byte-identical prompt prefix and exter
     inspectSchema: async () => ({}),
     listFiles: (_meta, patches) => [{ path: "world.json", kind: "text", bytes: 10 }, ...(patches.length ? [{ path: "notes.md", kind: "text" as const, bytes: 20 }] : [])],
     readFile: () => "1: # Harbor\n",
+    readFileRaw: () => "# Harbor\n",
+    readBook: () => null,
+    availableThemes: () => [],
     validateEdit: () => null,
     checkDraft: async () => ({ ok: true, problems: [] }),
     previewDraft: async () => ({ status: [], panel: [], relations: { nodes: [], edges: [] }, problems: [], plugins: [], fileCount: 1 }),

@@ -1146,7 +1146,7 @@ test("regression edges: same-name actor isolation, before leak on entry, trigger
   });
   const stPl = studioPlugin({
     guideCatalog: () => "", readGuide: () => "", inspectSchema: async () => ({}),
-    listFiles: () => [{ path: "world.en.md", kind: "text", bytes: 4 }], readFile: () => "# Ok",
+    listFiles: () => [{ path: "world.en.md", kind: "text", bytes: 4 }], readFile: () => "# Ok", readFileRaw: () => "# Ok", readBook: () => null, availableThemes: () => [],
     validateEdit: () => (rejectValidate ? "invalid path" : null),
     checkDraft: async () => { if (throwCheck) throw new Error("check exploded"); return { ok: true, problems: [] }; },
     previewDraft: async () => ({ status: [], panel: [], relations: { nodes: [], edges: [] }, problems: [], plugins: [], fileCount: 1 }),

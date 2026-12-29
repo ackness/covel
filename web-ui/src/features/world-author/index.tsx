@@ -287,6 +287,7 @@ export default function WorldAuthorDialog({
                         <Badge variant="outline" className="covel-tabular">{t("author_book_chapters", { count: book.chapters.length })}</Badge>
                         <Badge variant="outline">{book.language}</Badge>
                       </div>
+                      {onOpenStudio ? <p className="text-xs text-muted-foreground">{t("author_book_studio_hint")}</p> : null}
                     </div>
                     <Button
                       type="button"
@@ -401,14 +402,20 @@ export default function WorldAuthorDialog({
                     {t("cancel")}
                   </Button>
                   {mode === "create" && book && onOpenStudio ? (
-                    <Button type="button" variant="secondary" disabled={busy} onClick={() => void handleOpenStudio()}>
-                      <Wand2 aria-hidden="true" />
-                      {t("author_open_studio")}
+                    <>
+                      <Button type="submit" variant="secondary" loading={submitting} disabled={parsingBook}>
+                        {submitting ? t("author_working") : t("author_submit")}
+                      </Button>
+                      <Button type="button" variant="primary" disabled={busy} onClick={() => void handleOpenStudio()}>
+                        <Wand2 aria-hidden="true" />
+                        {t("author_open_studio")}
+                      </Button>
+                    </>
+                  ) : (
+                    <Button type="submit" variant="primary" loading={submitting} disabled={parsingBook}>
+                      {submitting ? t("author_working") : t("author_submit")}
                     </Button>
-                  ) : null}
-                  <Button type="submit" variant="primary" loading={submitting} disabled={parsingBook}>
-                    {submitting ? t("author_working") : t("author_submit")}
-                  </Button>
+                  )}
                 </>
               }
             />

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -457,6 +458,93 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   await authorDlg.getByRole("button", { name: "Apply" }).click();
   await authorDlg.waitFor({ state: "detached" });
   await page.locator('[data-slot="home-hero"] h1', { hasText: "Lantern Book" }).waitFor({ state: "visible" });
+
+  // Book -> Pack Studio Visual Design Workbench (Book drawer, Visual theme sandbox preview + Apply, Files direct editor, Save & Play loop).
+  await page.getByRole("button", { name: "Create world" }).click();
+  await authorDlg.waitFor({ state: "visible" });
+  await authorDlg.locator('input[type="file"]').setInputFiles({
+    name: "snow-temple.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Snow Temple\n\nAuthor: Shi\n\n## Chapter 1 Temple Snow\nWind howls over the straw yard.\n\n## Chapter 2 Fire in the Night\nFlames rise behind the mountain shrine.\n"),
+  });
+  await authorDlg.getByText("Snow Temple").waitFor({ state: "visible" });
+  await authorDlg.getByText("Shi").waitFor({ state: "visible" });
+  await authorDlg.locator("#author-slug").fill("snow-temple-studio");
+  await authorDlg.getByRole("button", { name: "Design in Studio" }).click();
+  await page.waitForFunction(() => location.hash.startsWith("#/studio/"));
+
+  const workbench = page.locator('[data-slot="studio-world-workbench"]');
+  await workbench.waitFor({ state: "visible" });
+  const worldPreviewFrame = workbench.locator('iframe[data-slot="studio-world-preview"]');
+  await worldPreviewFrame.waitFor({ state: "visible" });
+  assert.equal(await worldPreviewFrame.getAttribute("sandbox"), "", "World preview iframe must enforce strict empty sandbox");
+
+  // Book tab: read Chapter 2 excerpt and prefill composer with director prompt (never auto-sends).
+  await workbench.getByRole("tab", { name: "Book" }).click();
+  const bookDrawer = workbench.locator('[data-slot="studio-book-drawer"]');
+  await bookDrawer.getByText("Wind howls over the straw yard.").waitFor({ state: "visible" });
+  await selectRadixOption(page, bookDrawer.getByRole("combobox"), "2. Chapter 2 Fire in the Night");
+  await bookDrawer.getByText("Flames rise behind the mountain shrine.").waitFor({ state: "visible" });
+  await bookDrawer.getByRole("button", { name: "Use as opening" }).click();
+  assert.match(await page.locator('[data-slot="composer-input"]').inputValue(), /Chapter 2/);
+
+  // Visual tab: switch theme to Lantern Chronicle, toggle light mode, and apply cleanly to world.json.
+  await workbench.getByRole("tab", { name: "Visual" }).click();
+  const visualPanel = workbench.locator('[data-slot="studio-visual-panel"]');
+  await selectRadixOption(page, visualPanel.getByRole("combobox").first(), "Lantern Chronicle");
+  await visualPanel.getByRole("radio", { name: "Light mode" }).click();
+  await visualPanel.getByRole("button", { name: "Apply to draft" }).click();
+  await visualPanel.getByText("Theme applied to world.json").waitFor({ state: "visible" });
+
+  // Files tab: verify persisted world.json theme and apply direct edit to world.en.md with 0 issues.
+  await workbench.getByRole("tab", { name: "Files" }).click();
+  const fileEditor = workbench.locator('[data-slot="studio-file-editor"]');
+  const fileArea = fileEditor.locator("textarea");
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-slot="studio-file-editor"] textarea') as HTMLTextAreaElement | null;
+    return Boolean(el && el.value.includes('"lantern-chronicle"'));
+  });
+  await selectRadixOption(page, fileEditor.getByRole("combobox"), /^world\.en\.md/);
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-slot="studio-file-editor"] textarea') as HTMLTextAreaElement | null;
+    return Boolean(el && el.value.includes("Snow Temple"));
+  });
+  const origWorldMd = await fileArea.inputValue();
+  await fileArea.fill(`${origWorldMd}\nSnow falls heavier around the temple gate.\n`);
+  await fileEditor.getByRole("button", { name: "Apply & check" }).click();
+  await fileEditor.getByText("Saved to draft (0 issues)").waitFor({ state: "visible" });
+
+  // Save to library and jump straight into playing via the one-click Start playing CTA.
+  await page.getByRole("button", { name: "Save to library" }).click();
+  const playNowBtn = page.locator(".composer-dock").getByRole("button", { name: "Start playing" });
+  await playNowBtn.waitFor({ state: "visible" });
+  const savedWorldJson = JSON.parse(await readFile(join(server.packsDir, "snow-temple-studio", "world.json"), "utf8")) as { theme?: string };
+  assert.equal(savedWorldJson.theme, "lantern-chronicle", "saved world.json must persist theme chosen in Visual workbench");
+  assert.match(await readFile(join(server.packsDir, "snow-temple-studio", "world.en.md"), "utf8"), /Snow falls heavier around the temple gate/);
+  assert.equal(existsSync(join(server.packsDir, "snow-temple-studio", "book.md")), false, "saved world pack must never export read-only book.md");
+
+  await playNowBtn.click();
+  await page.waitForFunction(() => location.hash.startsWith("#/snow-temple-studio"));
+  await page.locator('[data-slot="topbar"] h1', { hasText: "Snow Temple" }).waitFor({ state: "visible" });
+  // When user chooses Follow the world, the newly saved world's theme applies live.
+  await page.evaluate(() => localStorage.setItem("theme", "follow"));
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "lantern-chronicle");
+  await assertNoOverflow(page, "saved studio world live play desktop");
+
+  // Phone 390px zh-CN Studio Workbench smoke: 0px overflow & localized Chinese workbench tabs.
+  const zhStudioPhone = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
+  await zhStudioPhone.page.locator('[data-slot="world-selector"] button[data-world-id="snow-temple-studio"]').click();
+  await zhStudioPhone.page.getByRole("button", { name: "\u5de5\u574a\u5bf9\u8bdd\u7f16\u8f91" }).click();
+  await zhStudioPhone.page.waitForFunction(() => location.hash.startsWith("#/studio/"));
+  await zhStudioPhone.page.locator(".panel-toggle").click();
+  const zhWb = zhStudioPhone.page.locator('[data-slot="studio-world-workbench"]');
+  await zhWb.waitFor({ state: "visible" });
+  await zhWb.getByRole("tab", { name: "\u89c6\u89c9" }).waitFor({ state: "visible" });
+  await zhWb.getByRole("tab", { name: "\u6587\u4ef6" }).waitFor({ state: "visible" });
+  await assertNoOverflow(zhStudioPhone.page, "studio world workbench phone zh-CN");
+  await zhStudioPhone.assertClean();
+  await zhStudioPhone.page.close();
 
   await app.assertClean();
 });

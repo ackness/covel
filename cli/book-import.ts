@@ -203,6 +203,25 @@ function prose(source: string, markdown: boolean, max: number): Source {
       source = source.slice(4 + end.index + end[0].length);
     }
   }
+  if (markdown) {
+    const h1 = /^\s*#\s+([^\n]+?)\s*#*\n/.exec(source);
+    if (h1) {
+      const rest = source.slice(h1[0].length);
+      const nextH2 = /(?:^|\n)##\s+\S/.exec(rest);
+      if (nextH2) {
+        const preamble = rest.slice(0, nextH2.index).split("\n").map((l) => l.trim()).filter(Boolean);
+        const authorRe = /^(?:author|by|\u4f5c\u8005)\s*[:\uff1a]\s*(.+)$/i;
+        if (preamble.every((l) => authorRe.test(l))) {
+          if (!book.title) book.title = h1[1]!.trim();
+          for (const l of preamble) {
+            const m = authorRe.exec(l);
+            if (m && !book.author) book.author = m[1]!.trim();
+          }
+          source = rest.slice(nextH2.index).replace(/^\n+/, "");
+        }
+      }
+    }
+  }
   let start = 0, title = "", fence = "";
   function add(end: number, opening = false) {
     const text = source.slice(start, end).trim();

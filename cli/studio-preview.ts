@@ -1,6 +1,7 @@
 import { pick, type Json } from "#kernel";
-import type { StudioFileEntry } from "../plugins/studio/index.ts";
+import type { StudioFileEntry } from "#contracts/studio";
 import type { WorldManifest } from "../plugins/world-author/index.ts";
+import type { ThemePreviewSample } from "./studio-packs.ts";
 
 export type StudioPanelItem = { plugin: string; block: Json };
 export type StudioTranslator = (key: string, values?: Record<string, string | number>) => string;
@@ -196,4 +197,95 @@ export function buildWorldInspectorPanels(params: {
     }
   }
   return out;
+}
+
+function resolveDraftValue(val: unknown, textFiles: ReadonlyMap<string, string>, lang: string): unknown {
+  const obj = asObj(val);
+  if (!obj) return val;
+  if ("file" in obj && Object.keys(obj).length === 1) {
+    const fileRef = typeof obj.file === "string"
+      ? obj.file
+      : asObj(obj.file) ? (pick(obj.file as Record<string, string>, lang) ?? Object.values(obj.file as Record<string, string>)[0]) : undefined;
+    if (!fileRef) return undefined;
+    const raw = textFiles.get(fileRef);
+    if (raw === undefined) return undefined;
+    if (fileRef.endsWith(".json")) {
+      try { return JSON.parse(raw); } catch { return undefined; }
+    }
+    return raw;
+  }
+  return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, resolveDraftValue(v, textFiles, lang)]));
+}
+
+function firstProseParagraph(md: string): string {
+  const cleaned = md.replace(/<!--[\s\S]*?-->/g, "").replace(/\r\n?/g, "\n");
+  let fallback = "";
+  for (const para of cleaned.split(/\n{2,}/)) {
+    const lines = para.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+    if (lines.length === 0) continue;
+    const text = clip(lines.join(" "), 240);
+    if (!fallback) fallback = text;
+    if (text.length >= 16) return text;
+  }
+  return fallback;
+}
+
+/** Extracts representative world draft text, meter, choices, and speaker for the sandboxed World Studio theme preview. */
+export function extractWorldPreviewSample(
+  manifest: WorldManifest | undefined,
+  textFiles: ReadonlyMap<string, string>,
+  lang: string,
+): ThemePreviewSample {
+  if (!manifest) return {};
+  const settings = manifest.settings ?? {};
+  const mainCfg = asObj(resolveDraftValue(settings[manifest.main], textFiles, lang)) ?? {};
+  const charCfg = asObj(resolveDraftValue(settings["official.character"], textFiles, lang)) ?? {};
+  const sheetCfg = asObj(resolveDraftValue(settings["official.sheet"], textFiles, lang)) ?? {};
+  const sceneCfg = asObj(resolveDraftValue(settings["official.scene"], textFiles, lang)) ?? {};
+  const plotCfg = asObj(resolveDraftValue(settings["official.plot"], textFiles, lang)) ?? {};
+
+  const worldMd = str(mainCfg.world) || textFiles.get(`world.${lang}.md`) || [...textFiles.entries()].find(([k]) => /^world\.[^.]+\.md$/.test(k))?.[1] || "";
+  const openings = objs(mainCfg.openings);
+  const summary = manifest.summary ? (pick(manifest.summary, lang) ?? Object.values(manifest.summary)[0] ?? "") : "";
+  const prose = firstProseParagraph(worldMd) || clip(labelOf(openings[0] ?? {}, "text", "prompt"), 240) || clip(summary, 240);
+
+  const presets = objs(asObj(charCfg.profile)?.presets);
+  const openTitles = openings.map((o) => clip(labelOf(o, "title", "id"), 60)).filter(Boolean);
+  const presetLabels = presets.map((p) => clip(str(p.label), 60)).filter(Boolean);
+  const questLabels = objs(plotCfg.points).filter((p) => p.hidden !== true).map((p) => clip(labelOf(p, "quest", "stage"), 60)).filter(Boolean);
+  const choices = (openTitles.length ? openTitles : presetLabels.length ? presetLabels : questLabels).slice(0, 2);
+  const said = choices[0] ? clip(choices[0], 100) : undefined;
+
+  let meter: string | undefined, meterVal: number | undefined, meterMax: number | undefined;
+  const firstVal = objs(sheetCfg.values).find((v) => v.hidden !== true);
+  if (firstVal) {
+    const name = labelOf(firstVal, "name", "id");
+    const stages = asArr(firstVal.stages).map(str).filter(Boolean);
+    if (name && stages.length) {
+      const idx = typeof firstVal.start === "number" ? Math.max(0, Math.min(stages.length - 1, Math.trunc(firstVal.start))) : 0;
+      meter = `${name}: ${stages[idx]!}`;
+      meterVal = idx + 1;
+      meterMax = stages.length;
+    } else if (name) {
+      const min = typeof firstVal.min === "number" ? firstVal.min : 0;
+      const max = typeof firstVal.max === "number" ? firstVal.max : 10;
+      const val = typeof firstVal.start === "number" ? firstVal.start : min;
+      meter = `${name}: ${val} / ${max}`;
+      meterMax = Math.max(1, max - min);
+      meterVal = Math.max(0, Math.min(meterMax, val - min));
+    }
+  }
+
+  const castMember = objs(sceneCfg.cast).find((c) => c.hidden !== true) ?? objs(mainCfg.cast).find((c) => c.hidden !== true);
+  const speaker = castMember ? clip(labelOf(castMember, "name", "id"), 48) : undefined;
+  const dialogue = castMember ? clip(str(castMember.about), 140) || undefined : undefined;
+
+  return {
+    ...(prose ? { prose } : {}),
+    ...(said ? { said } : {}),
+    ...(meter ? { meter, meterVal, meterMax } : {}),
+    ...(choices.length ? { choices } : {}),
+    ...(speaker ? { speaker } : {}),
+    ...(dialogue ? { dialogue } : {}),
+  };
 }

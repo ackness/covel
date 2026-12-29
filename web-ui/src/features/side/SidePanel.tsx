@@ -14,6 +14,7 @@ import { useApp, type GameCallResult } from "@/state/app.tsx";
 import { FloatingPanel } from "./FloatingPanel.tsx";
 import { RelationsGraph, type RelationsGraphData } from "./RelationsGraph.tsx";
 import { StudioThemePreview } from "./StudioThemePreview.tsx";
+import { StudioWorldWorkbench } from "./StudioWorldWorkbench.tsx";
 
 const PANEL_WIDTH_KEY = "panelWidth";
 const MIN_PANEL_WIDTH = 240;
@@ -451,6 +452,9 @@ export function SidePanel({
           ) : graphMatches && graphState.status === "loading" ? (
             <div data-slot="relations-loading" aria-busy="true" className="covel-shimmer h-28 rounded-md border border-border/60" />
           ) : null
+        ) : null}
+        {id === "official.studio" && studioKind === "world" ? (
+          <StudioWorldWorkbench key={encodedId} encodedId={encodedId} seen={seen} busy={busy} onChoose={onChoose} callDirect={callDirect} />
         ) : null}
         {items.map((item, idx) => renderBlock(item, keys[idx]!))}
         {id === "official.studio" && studioKind === "theme" ? (

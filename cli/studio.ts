@@ -3,12 +3,12 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSyn
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, CovelError, createKernel, fail, pick, shortId, toFailure, translate, type Game, type Json, type Kernel, type Plugin, type Texts } from "#kernel";
-import { studioKindSchema, type StudioKind, type StudioPatch } from "#contracts/studio";
+import { studioKindSchema, type StudioBookInfo, type StudioFileEntry, type StudioKind, type StudioMeta, type StudioPatch, type StudioPreviewResult, type StudioThemeOption } from "#contracts/studio";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
-import { studioPlugin, type StudioFileEntry, type StudioMeta, type StudioPreviewResult } from "../plugins/studio/index.ts";
+import { studioPlugin } from "../plugins/studio/index.ts";
 import { bookSourceSchema, DATA_FILE, MAX_DATA_FILE_BYTES, MAX_DATA_FILES, slugifyWorld, worldManifestSchema, worldPackSchema, type BookSource, type WorldPackData } from "../plugins/world-author/index.ts";
 import { formatBookReference } from "./book-import.ts";
 import { checkPack } from "./check.ts";
@@ -18,12 +18,12 @@ import { findPacks, localizeThemeSettings, parseJson, themesFolder, worldsFolder
 import { loadPlugins } from "./plugins.ts";
 import { loadWorld } from "./program.ts";
 import { inspectStudioSchema, listStudioGuides, parseMarkdownSections, readMarkdownSections, readStudioGuide } from "./studio-guides.ts";
-import { buildDraftFilesBlock, buildWorldInspectorPanels, type StudioPanelItem } from "./studio-preview.ts";
+import { buildDraftFilesBlock, buildWorldInspectorPanels, extractWorldPreviewSample, type StudioPanelItem } from "./studio-preview.ts";
 import {
   copyPluginSnapshot, copyThemeSnapshot, ensurePluginPackSlug, ensureThemeSlug, isAllowedPluginDraftPath,
   isEditablePluginPack, isEditableThemePack, packFolderVersion, pickFreePackSlug, remixManifestTitle,
   renderThemePreviewHtml, runPluginDryRun, slugifyTheme, stagePluginDraft, stageThemeDraft,
-  validatePluginDraftStatic, validateThemeDraft, writeBlankPluginSnapshot, writeBlankThemeSnapshot,
+  validatePluginDraftStatic, validateThemeCss, validateThemeDraft, writeBlankPluginSnapshot, writeBlankThemeSnapshot,
 } from "./studio-packs.ts";
 import type { EditablePackCommitResult } from "./install.ts";
 import { readTexts } from "./texts.ts";
@@ -241,6 +241,44 @@ export async function createStudioManager(options: StudioManagerOptions) {
     const path = bookPathOf(sessionId);
     return path && existsSync(path) ? parseMarkdownSections(readFileSync(path, "utf8")) : undefined;
   };
+  const readBookInfo = (sessionId: string, chapter?: number): StudioBookInfo | null => {
+    const secs = readBookSections(sessionId);
+    if (!secs?.length) return null;
+    const overview = secs[0]!.body;
+    const field = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, "m").exec(overview)?.[1]?.trim() ?? "";
+    const chapters = secs.slice(1).map((s, i) => {
+      const body = s.body.replace(/^##[^\n]*\n*/, "").replace(/^\\(?=#)/, "").trim();
+      const flat = body.replace(/\s+/g, " ");
+      return {
+        index: i + 1,
+        title: s.heading.replace(/^\d+\.\s*/, "").trim() || `Chapter ${i + 1}`,
+        summary: flat.length <= 160 ? flat : `${flat.slice(0, 157)}...`,
+      };
+    });
+    let content: string | undefined;
+    if (chapter !== undefined) {
+      const target = chapter >= 1 && chapter < secs.length ? secs[chapter] : undefined;
+      if (!target) throw fail("not_found", `No chapter ${chapter} in attached book`);
+      content = target.body.replace(/^##[^\n]*\n*/, "").replace(/^\\(?=#)/, "").trim();
+    }
+    return {
+      title: field("Title") || secs[0]!.heading,
+      author: field("Author"),
+      language: field("Language") || "en",
+      summary: field("Summary"),
+      chapters,
+      ...(content !== undefined ? { content } : {}),
+    };
+  };
+  const listAvailableThemes = (language: string): StudioThemeOption[] => {
+    const all = findPacks({ packs: options.packsDir }).themes;
+    return [...all.values()]
+      .sort((a, b) => (a.id === "default" ? -1 : b.id === "default" ? 1 : a.id.localeCompare(b.id)))
+      .map(({ id, title, modes, settings }) => {
+        const localized = localizeThemeSettings(settings, language) as Record<string, Json> | undefined;
+        return { id, title: pick(title, language) ?? Object.values(title)[0] ?? id, modes, ...(localized ? { settings: localized } : {}) };
+      });
+  };
   const pendingMeta = new Map<string, HostSessionMeta>();
   const readHostMeta = (sessionId: string): HostSessionMeta =>
     pendingMeta.get(sessionId) ?? (parseJson(readFileSync(metaPathOf(sessionId), "utf8"), "meta.json") as HostSessionMeta);
@@ -305,13 +343,17 @@ export async function createStudioManager(options: StudioManagerOptions) {
     const parsed = parseWorldDraft(text);
     if (!parsed.pack) return { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: parsed.problems, plugins: [], fileCount };
     const { manifest } = parsed.pack;
+    const worldThemeMeta = {
+      ...(manifest.theme ? { worldTheme: manifest.theme } : {}),
+      ...(manifest.themeSettings ? { worldThemeSettings: manifest.themeSettings as Record<string, Json> } : {}),
+    };
     const externalPlugins = manifest.plugins.filter((id) => !builtinPacks.plugins.has(id));
     const problems = [
       ...precheckPack(parsed.pack, builtinPacks),
       ...externalPlugins.map((id) => `External plugin "${id}" is not executed in Studio preview and requires explicit verification before play`),
     ];
     if (problems.length > 0) {
-      const out: StudioPreviewResult = { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems, plugins: manifest.plugins, fileCount };
+      const out: StudioPreviewResult = { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems, plugins: manifest.plugins, fileCount, ...worldThemeMeta };
       previewCache.set(cacheKey, out);
       return out;
     }
@@ -336,13 +378,13 @@ export async function createStudioManager(options: StudioManagerOptions) {
           const relRes = await previewGame.call("relations@1/list", null);
           if (relRes.ok && relRes.value && typeof relRes.value === "object" && "nodes" in relRes.value) relData = relRes.value as StudioPreviewResult["relations"];
         }
-        const out: StudioPreviewResult = { status, panel, relations: relData, ...(relationsPlugin ? { relationsPlugin } : {}), problems: [], plugins: manifest.plugins, fileCount };
+        const out: StudioPreviewResult = { status, panel, relations: relData, ...(relationsPlugin ? { relationsPlugin } : {}), problems: [], plugins: manifest.plugins, fileCount, ...worldThemeMeta };
         if (previewCache.size >= MAX_PREVIEW_CACHE) previewCache.delete(previewCache.keys().next().value!);
         previewCache.set(cacheKey, out);
         return out;
       });
     } catch (err) {
-      return { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: [toFailure(err).message], plugins: manifest.plugins, fileCount };
+      return { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: [toFailure(err).message], plugins: manifest.plugins, fileCount, ...worldThemeMeta };
     }
   };
 
@@ -429,6 +471,16 @@ export async function createStudioManager(options: StudioManagerOptions) {
       const to = Math.min(lines.length, endLine ?? from + 199);
       return lines.slice(from - 1, to).map((line, i) => `${from + i}: ${line}`).join("\n");
     },
+    readFileRaw(meta, patches, path) {
+      const { text } = overlayTextFiles(baseDirOf(meta.sessionId), meta.kind, patches);
+      const content = text.get(path);
+      if (content === undefined) throw fail("not_found", `File not found: ${path}`);
+      return content;
+    },
+    readBook(meta, chapter) {
+      return meta.kind === "world" ? readBookInfo(meta.sessionId, chapter) : null;
+    },
+    availableThemes: listAvailableThemes,
     validateEdit(meta, patches, changes) {
       const { text } = overlayTextFiles(baseDirOf(meta.sessionId), meta.kind, patches);
       const next = new Map(text);
@@ -626,31 +678,62 @@ export async function createStudioManager(options: StudioManagerOptions) {
 
   async function renderThemePreview(
     sessionId: string,
-    opts: { nonce: string; mode?: "dark" | "light"; safeMode?: boolean; settings?: Record<string, ThemeSettingValue>; language?: string },
+    opts: { nonce: string; mode?: "dark" | "light"; safeMode?: boolean; settings?: Record<string, ThemeSettingValue>; language?: string; theme?: string },
   ): Promise<string> {
     const game = await openSession(sessionId);
     const statusRes = await game.call("studio@1/status", null);
     if (!statusRes.ok) throw fail(statusRes.error.code, statusRes.error.message);
     const st = statusRes.value as { kind: StudioKind; slug: string; language: string; patches: StudioPatch[] };
-    if (st.kind !== "theme") throw fail("not_allowed", "Theme preview is only available for theme drafts");
-    const { text, binaries } = overlayTextFiles(baseDirOf(sessionId), "theme", st.patches);
-    const checked = validateThemeDraft(text, new Set(binaries.map((b) => b.path)));
     const lang = canonicalLanguage(opts.language ?? st.language);
-    const title = (checked.manifest?.title && (pick(checked.manifest.title, lang) ?? Object.values(checked.manifest.title)[0])) || st.slug;
-    const allowedModes = checked.manifest?.modes ?? ["dark"];
+    if (st.kind === "theme") {
+      const { text, binaries } = overlayTextFiles(baseDirOf(sessionId), "theme", st.patches);
+      const checked = validateThemeDraft(text, new Set(binaries.map((b) => b.path)));
+      const title = (checked.manifest?.title && (pick(checked.manifest.title, lang) ?? Object.values(checked.manifest.title)[0])) || st.slug;
+      const allowedModes = checked.manifest?.modes ?? ["dark"];
+      const mode = opts.mode && allowedModes.includes(opts.mode) ? opts.mode : allowedModes[0]!;
+      return renderThemePreviewHtml({
+        nonce: opts.nonce,
+        title,
+        language: lang,
+        texts: studioTexts["official.studio"],
+        mode,
+        css: checked.css ?? "",
+        cssValid: checked.ok,
+        safeMode: Boolean(opts.safeMode),
+        specs: checked.manifest?.settings,
+        settings: opts.settings,
+        problems: checked.problems,
+      });
+    }
+    if (st.kind !== "world") throw fail("not_allowed", "Theme preview is only available for world and theme drafts");
+    const { text } = overlayTextFiles(baseDirOf(sessionId), "world", st.patches);
+    const parsed = parseWorldDraft(text);
+    const manifest = parsed.pack?.manifest;
+    const title = (manifest?.title && (pick(manifest.title, lang) ?? Object.values(manifest.title)[0])) || st.slug;
+    const draftThemeId = manifest?.theme || "default";
+    const targetThemeId = opts.theme && opts.theme !== "__default__" ? opts.theme : draftThemeId;
+    const allThemes = findPacks({ packs: options.packsDir }).themes;
+    const themePack = allThemes.get(targetThemeId) ?? allThemes.get("default");
+    const themeCss = themePack ? readFileSync(join(themePack.folder, "theme.css"), "utf8") : "";
+    const themeStatics = themePack ? new Set(readdirSync(themePack.folder)) : new Set<string>();
+    const cssProblems = validateThemeCss(themeCss, themeStatics);
+    const allowedModes = themePack?.modes ?? ["dark", "light"];
     const mode = opts.mode && allowedModes.includes(opts.mode) ? opts.mode : allowedModes[0]!;
+    const settings = opts.settings ?? (targetThemeId === draftThemeId ? (manifest?.themeSettings as Record<string, ThemeSettingValue> | undefined) : undefined);
+    const sample = extractWorldPreviewSample(manifest, text, lang);
     return renderThemePreviewHtml({
       nonce: opts.nonce,
       title,
       language: lang,
       texts: studioTexts["official.studio"],
       mode,
-      css: checked.css ?? "",
-      cssValid: checked.ok,
+      css: themeCss,
+      cssValid: cssProblems.length === 0,
       safeMode: Boolean(opts.safeMode),
-      specs: checked.manifest?.settings,
-      settings: opts.settings,
-      problems: checked.problems,
+      specs: themePack?.settings,
+      settings,
+      problems: cssProblems,
+      sample,
     });
   }
 
