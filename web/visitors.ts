@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
+import { globSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
 import { createKernel, fail, type Kernel, type Plugin, type Texts } from "#kernel";
-import { findPacks, type Packs } from "../cli/packs.ts";
+import { findPacks, packFile, worldsFolder, type Packs } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models, testConnection } from "../plugins/models/index.ts";
@@ -63,6 +65,19 @@ function readCookie(header: string | undefined, name: string): string | undefine
   return undefined;
 }
 
+export function webDemo(packs: Packs, allowModel?: boolean) {
+  const worlds = [...packs.worlds.values()].filter((w) => !w.extends);
+  const bundled = worlds.filter((w) => w.folder === join(worldsFolder, w.id));
+  const worldHints = bundled.filter((w) => !worlds.some((other) =>
+    other !== w && Object.values(other.title).some((title) => Object.values(w.title).includes(title)))).map((w) => ({
+    id: w.id,
+    cast: w.cast?.map((actor) => actor.name) ?? [],
+    // shortcut: match exact bundled documents until model requests expose a world id.
+    texts: globSync("world.*.md", { cwd: w.folder }).map((file) => readFileSync(packFile(w.folder, file), "utf8")),
+  }));
+  return modelDemo(undefined, { allowModel, worldHints });
+}
+
 /** Creates an isolated per-visitor kernel pool for public demo mode: official bundled plugins only, in-memory storage, zero disk writes. */
 export async function createPublicVisitors(options: PublicOptions = {}) {
   const maxVisitors = positiveInt(options.maxVisitors, 100, "maxVisitors");
@@ -99,8 +114,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     ? { repository: resolvedBuild.repository, commit: resolvedBuild.commit }
     : { repository: resolvedBuild.repository };
   const poolEpoch = randomBytes(8).toString("hex");
-  const worldHints = [...packs.worlds.values()].filter((w) => !w.extends).map((w) => ({ id: w.id, titles: Object.values(w.title) }));
-  const publicDemo = () => modelDemo(undefined, { publicGuide: true, allowModel: allowedModels.length > 0, worldHints });
+  const publicDemo = webDemo(packs, allowedModels.length > 0);
 
   const sessions = new Map<string, VisitorRecord>();
   const ipBuckets = new Map<string, RateBucket>();
@@ -258,9 +272,9 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
               signal: m.abort.signal,
             };
           },
-          { fallback: publicDemo() },
+          { fallback: publicDemo },
         )
-      : publicDemo();
+      : publicDemo;
     record.kernel = createKernel({ texts, plugins: [storage.plugin, modelPlugin, ...plugins], random: options.random });
     sessions.set(key, record);
     consumeRate(visitorBuckets, key, visitorRateLimit);

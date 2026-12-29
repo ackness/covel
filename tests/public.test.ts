@@ -5,19 +5,22 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createKernel, type Json, type Step } from "#kernel";
+import { createKernel, type Json, type Kernel, type NewGame, type Step } from "#kernel";
 import { model } from "#contracts/model";
+import { applyGameplaySelection } from "../cli/gameplay.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
+import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
+import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { Start } from "../web/messages.ts";
 import {
   createSafeModelFetch, inferProviderType, isBlockedIp, matchAllowedModel, parseAllowedModels, scrubVisitorKey, visitorModelSaveSchema,
 } from "../web/public-models.ts";
 import { createWeb } from "../web/server.ts";
-import { createPublicVisitors, type PublicOptions } from "../web/visitors.ts";
+import { createPublicVisitors, webDemo, type PublicOptions } from "../web/visitors.ts";
 import { cleanup } from "./cleanup.ts";
 import { runCli, startMockHttp, startWeb, tempDir } from "./http-harness.ts";
 
@@ -733,7 +736,7 @@ test("clear aborts in-flight turns/backoff/tests, split-chunk & tool-arg scrubbi
 });
 
 test("public mode serves world-tailored demo replies (en/zh) and strictly validated publicBuild metadata (absent in private mode)", async (t) => {
-  // 1. Malformed repo (scheme/query/hash) and invalid commit fall back safely; empty COVEL_BUILD_COMMIT falls back to GIT_SHA.
+  // Malformed build metadata falls back safely, including an empty COVEL_BUILD_COMMIT.
   const badMeta = await createPublicVisitors({ publicBuild: { repository: "javascript:alert(1)", commit: "<img>" } });
   t.after(() => badMeta.disposeAll());
   assert.deepEqual(badMeta.publicBuild, { repository: "https://github.com/ackness/covel" });
@@ -761,15 +764,11 @@ test("public mode serves world-tailored demo replies (en/zh) and strictly valida
   }
 
   const goodCommit = "c1e2867d9abcdef1234567890abcdef123456789";
-  const demoOnlyVisitors = await createPublicVisitors({ publicBuild: { commit: goodCommit } });
-  t.after(() => demoOnlyVisitors.disposeAll());
-  const demoOnly = await startWeb(t, { public: demoOnlyVisitors });
-  const pubStart = (await (await fetch(`${demoOnly.base}/start`)).json()) as Start;
+  const demoOnly = await setupPublic(t, { publicBuild: { commit: goodCommit } });
+  const pubStart = (await (await demoOnly.req("/start")).json()) as Start;
   assert.deepEqual(pubStart.publicBuild, { repository: "https://github.com/ackness/covel", commit: goodCommit });
 
-  const visitors = await createPublicVisitors({ allowedModels: ["default"], publicBuild: { commit: goodCommit } });
-  t.after(() => visitors.disposeAll());
-  const pub = await startWeb(t, { public: visitors });
+  const pub = await setupPublic(t, { allowedModels: ["default"], publicBuild: { commit: goodCommit } });
 
   // Private mode never exposes publicBuild.
   const packs = findPacks();
@@ -781,22 +780,28 @@ test("public mode serves world-tailored demo replies (en/zh) and strictly valida
   assert.equal(privStart.publicMode, undefined);
   assert.equal(privStart.publicBuild, undefined);
 
-  // 2. Demo-only server (no --allow-model) keeps world opening but never tells players to enter an API key in Settings.
-  const demoCreate = await fetch(`${demoOnly.base}/games`, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mistport", language: "en", plugins: ["official.narrator"] }),
-  });
-  const demoCookie = cookiePair(demoCreate);
-  const { id: demoId } = (await demoCreate.json()) as { id: string };
-  await fetch(`${demoOnly.base}/games/${demoId}/call`, {
-    method: "POST", headers: { "content-type": "application/json", cookie: demoCookie },
-    body: JSON.stringify({ name: "main@1/respond", input: { text: "firefighting" }, request: "d0" }),
-  });
-  const demoSave = await (await fetch(`${demoOnly.base}/games/${demoId}/save`, { headers: { cookie: demoCookie } })).text();
+  async function demo(server: typeof pub, options: Json) {
+    const created = await server.post("/games", options);
+    const cookie = cookiePair(created);
+    const { id } = await created.json();
+    const path = "/games/" + id;
+    return {
+      async act(text: string) {
+        const call = { name: "main@1/respond", input: { text }, request: crypto.randomUUID() };
+        const response = await server.post(path + "/call", call, { cookie });
+        assert.equal((await response.json()).ok, true);
+      },
+      async save() { return (await server.req(path + "/save", { headers: { cookie } })).text(); },
+    };
+  }
+
+  const demoGame = await demo(demoOnly, { world: "mistport", language: "en", plugins: ["official.narrator"] });
+  await demoGame.act("firefighting");
+  const demoSave = await demoGame.save();
   assert.match(demoSave, /Su Yao.*Custom model keys are disabled/is);
   assert.doesNotMatch(demoSave, /Settings → Models|A wolf steps out/);
 
-  // 3. With --allow-model, all 4 built-in worlds produce distinct openings + honest memory-only copy; ensemble never recursively quotes guidance.
+  // Each built-in world has a distinct opening and describes the memory-only policy.
   const expected: Record<string, { en: RegExp; zh: RegExp }> = {
     mistport: { en: /Su Yao.*Settings → Models/is, zh: /苏窈.*设置 → 模型/s },
     "lantern-barrow": { en: /Ysolde.*Settings → Models/is, zh: /伊索德.*设置 → 模型/s },
@@ -805,49 +810,26 @@ test("public mode serves world-tailored demo replies (en/zh) and strictly valida
   };
   for (const [world, patterns] of Object.entries(expected)) {
     for (const lang of ["en", "zh"] as const) {
-      const created = await fetch(`${pub.base}/games`, {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ world, language: lang, plugins: ["official.narrator"] }),
-      });
-      const cookie = cookiePair(created);
-      const { id } = (await created.json()) as { id: string };
-      await fetch(`${pub.base}/games/${id}/call`, {
-        method: "POST", headers: { "content-type": "application/json", cookie },
-        body: JSON.stringify({ name: "main@1/respond", input: { text: "Hello" }, request: "r0" }),
-      });
-      const save0 = await (await fetch(`${pub.base}/games/${id}/save`, { headers: { cookie } })).text();
+      const game = await demo(pub, { world, language: lang, plugins: ["official.narrator"] });
+      await game.act("Hello");
+      const save0 = await game.save();
       assert.match(save0, patterns[lang], `${world} (${lang}) opening`);
       assert.doesNotMatch(save0, /\(demo\) You are heard:|nothing uploaded|绝不上传/i, `${world} (${lang}) must keep honest copy`);
-      await fetch(`${pub.base}/games/${id}/call`, {
-        method: "POST", headers: { "content-type": "application/json", cookie },
-        body: JSON.stringify({ name: "main@1/respond", input: { text: "firefighting" }, request: "r1" }),
-      });
-      const save1 = await (await fetch(`${pub.base}/games/${id}/save`, { headers: { cookie } })).text();
+      await game.act("firefighting");
+      const save1 = await game.save();
       assert.match(save1, lang === "en" ? /firefighting.*ephemeral memory/is : /firefighting.*内存中临时处理/s);
       assert.doesNotMatch(save1, /A wolf steps out/);
     }
   }
 
-  // 4. Ensemble (narrator-cast) multi-turn must not recursively quote prior actor setup instructions; custom worlds mentioning built-in titles fall back to default.
-  const ensCreate = await fetch(`${pub.base}/games`, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "haruka-academy", language: "en", gameplay: "ensemble" }),
-  });
-  const ensCookie = cookiePair(ensCreate);
-  const { id: ensId } = (await ensCreate.json()) as { id: string };
-  for (const [req, text] of [["e1", "Walk into the clubroom"], ["e2", "Ask about the festival"]] as const) {
-    await fetch(`${pub.base}/games/${ensId}/call`, {
-      method: "POST", headers: { "content-type": "application/json", cookie: ensCookie },
-      body: JSON.stringify({ name: "main@1/respond", input: { text }, request: req }),
-    });
-  }
-  const ensSave = await (await fetch(`${pub.base}/games/${ensId}/save`, { headers: { cookie: ensCookie } })).text();
+  // Ensemble dialogue must not quote previous actor instructions.
+  const ensemble = await demo(pub, { world: "haruka-academy", language: "en", gameplay: "ensemble" });
+  await ensemble.act("Walk into the clubroom");
+  await ensemble.act("Ask about the festival");
+  const ensSave = await ensemble.save();
   assert.doesNotMatch(ensSave, /hears your action.*Public preview mode/is);
 
-  const customDemo = modelDemo(undefined, { publicGuide: true, allowModel: true, worldHints: [{ id: "mistport", titles: ["Mistport: Quiet Fog"] }] });
-  const customSq = storageSqlite(":memory:");
-  t.after(() => customSq.close());
-  const customK = createKernel({ plugins: [customSq, customDemo, ...plugins], texts });
+  const customK = createKernel({ plugins: [storageMemory(), webDemo(packs, true), ...plugins], texts });
   const customG = await customK.create({
     id: "custom-mention",
     language: "en",
@@ -859,4 +841,73 @@ test("public mode serves world-tailored demo replies (en/zh) and strictly valida
   const customProse = customG.steps().flatMap((s) => s.shows).map((s) => (s.block.type === "text" ? s.block.text : "")).join("\n");
   assert.doesNotMatch(customProse, /Su Yao/);
   assert.match(customProse, /waiting for a narrator/i);
+});
+
+async function demoStory(kernel: Kernel, setup: NewGame, ...actions: string[]) {
+  const game = await kernel.create(setup);
+  await game.resume();
+  for (const text of actions) assert.ok((await game.call("main@1/respond", { text })).ok, setup.id);
+  return game.steps().flatMap((step) => step.shows.flatMap(({ plugin, block }) =>
+    plugin === setup.main && block.type === "text" ? [String(block.text)] : []));
+}
+
+test("Web demo uses localized follow-ups for duplicate titles and custom worlds", async () => {
+  const packs = findPacks();
+  const { plugins, texts } = await loadPlugins(packs, ":memory:");
+  const school = packs.worlds.get("haruka-academy")!;
+  packs.worlds.set("second-school", { ...school, id: "second-school" });
+  packs.worlds.set("skyport", { ...school, id: "skyport", title: { en: "Custom Skyport" } });
+  packs.worlds.set("last_train", { ...school, id: "last_train", title: { en: "A Different Train" } });
+  const samples: Record<string, RegExp> = { en: /footsteps/i, zh: /\u811a\u6b65/, ja: /\u8db3\u97f3/, ru: /\u0448\u0430\u0433\u0438/ };
+  const mist = packs.worlds.get("mistport")!.title.en!;
+  const custom = {
+    skyport: "# Custom Skyport",
+    last_train: "# A Different Train",
+    book: "The books on the counter include\n" + mist,
+    heading: "# A Bookshop\n\n# " + mist + "\n\nA travel guide.",
+    renamed: "# " + mist + "\n\nThis is a bookstore on a floating island.",
+  };
+  const main = "official.narrator";
+  const cases: NewGame[] = Object.entries(custom).map(([id, world]) => ({
+    id, main, plugins: [main], language: "en", settings: { [main]: { world } },
+  }));
+  for (const language of Object.keys(samples)) {
+    const { start } = await loadWorld(school.folder, language, [], packs);
+    assert.equal(start.language, language);
+    cases.push({ id: "school-" + language, ...start });
+  }
+  for (const allow of [undefined, false, true]) {
+    const kernel = createKernel({ plugins: [storageMemory(), webDemo(packs, allow), ...plugins], texts });
+    for (const setup of cases) {
+      const { id, language = "en" } = setup;
+      const story = await demoStory(kernel, setup, "Search the dorm.");
+      assert.equal(story.length, 2, id);
+      assert.notEqual(story[1], story[0], id);
+      assert.doesNotMatch(story[0]!, /Su Yao|Mistport|\u82cf\u7a88|\u8607\u7a88|\u0421\u0443 \u042f\u043e/);
+      assert.doesNotMatch(story[1]!, /Search the dorm|\[player\]|\[event\]|You are heard/);
+      assert.match(story[1]!, samples[language]!);
+      assert.equal(story[1]!.includes("**"), allow !== undefined);
+      await kernel.remove(id);
+    }
+  }
+});
+
+test("Web ensemble demo gives each speaker a distinct localized part across three turns", async () => {
+  const packs = findPacks();
+  const { plugins, texts } = await loadPlugins(packs, ":memory:");
+  const school = packs.worlds.get("haruka-academy")!;
+  for (const allow of [undefined, false, true]) {
+    const kernel = createKernel({ plugins: [storageMemory(), webDemo(packs, allow), ...plugins], texts });
+    for (const [language, opening] of Object.entries({ en: /club/i, zh: /\u6587\u5b66\u90e8/, ja: /\u6587\u82b8\u90e8/, ru: /\u043a\u043b\u0443\u0431/i })) {
+      const { start } = await loadWorld(school.folder, language, [], packs);
+      const setup = applyGameplaySelection(start, packs, { gameplay: "ensemble" });
+      const story = await demoStory(kernel, { id: "cast-" + language, ...setup }, "Read the note.", "Find the author.");
+      assert.equal(story.length, 3);
+      assert.match(story[0]!, opening);
+      const lines = story.flatMap((s) => s.split("\n\n").map((line) => line.replace(/^[^:]+: /, "")));
+      assert.equal(lines.length, 6);
+      assert.equal(new Set(lines).size, 6);
+      assert.doesNotMatch(lines.join(" "), /\*\*|\[event\]|\[player\]|Read the note/);
+    }
+  }
 });

@@ -3,15 +3,18 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
-import type { Browser, Page } from "playwright";
+import type { Browser } from "playwright";
+import { projectPlayerPrompt } from "#contracts/history";
 import { createAssetStore } from "../../plugins/assets/index.ts";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
+  callMethod,
   assertNoOverflow,
   launchBrowser,
   makeTestPng,
   makeTestWav,
+  mockGameEvents,
   openApp,
   openGlobalSettings,
   selectRadixOption,
@@ -19,12 +22,9 @@ import {
   startDemoGame,
   startMockAiServer,
   startServer,
+  viewsEv,
   waitForState,
 } from "./harness.ts";
-
-const viewsEv = (seen: number, extra: Record<string, unknown> = {}) => ({
-  type: "views", seen, undo: true, branches: [], status: [], panel: [], focus: [], ideas: [], scene: [], ...extra,
-});
 
 async function makeMediaStagePack(t: TestContext): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "covel-media-stage-pack-"));
@@ -68,15 +68,14 @@ async function makeMediaStagePack(t: TestContext): Promise<string> {
   return dir;
 }
 
-async function callGameMethod(page: Page, name: string, input: unknown): Promise<void> {
-  const ok = await page.evaluate(async ({ name, input }) => {
-    const res = await fetch(`/games/${location.hash.slice(2)}/call`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name, input, request: `test-${Date.now()}-${Math.random()}` }),
-    });
-    return res.ok;
-  }, { name, input });
-  assert.equal(ok, true, `${name} should succeed`);
+// These tests supply scripted lines as actions so the cast and media can change mid-scene.
+async function scriptedDialogue(t: TestContext, packsDir: string, extra: string[] = []) {
+  const mock = await startMockAiServer(t, {
+    reply: ({ messages }) => projectPlayerPrompt((messages as { content: string }[]).at(-1)?.content ?? "") ?? "Mist gathers.",
+  });
+  const path = join(packsDir, "models.json");
+  await writeFile(path, JSON.stringify({ providers: { mock: { type: "openai-compatible", url: mock.baseUrl } }, text: { default: "mock/demo-chat" } }));
+  return startServer(t, { args: ["--packs", packsDir, "--models", path, ...extra] });
 }
 
 describe("react-media-stage", { concurrency: BROWSER_CONCURRENCY }, () => {
@@ -86,7 +85,7 @@ after(async () => { await browser?.close(); });
 
 test("MediaLightbox, Topbar sound toggle, Relations shapes/curves/pan/zoom/fit, Stage immersive/history-gate/leaving-sprite, and dialogue departure parity", async (t) => {
   const packsDir = await makeMediaStagePack(t);
-  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { args: ["--packs", packsDir] } });
+  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop, server: await scriptedDialogue(t, packsDir) });
 
   await startDemoGame(page, {
     world: "Media Stage",
@@ -268,7 +267,7 @@ test("MediaLightbox, Topbar sound toggle, Relations shapes/curves/pan/zoom/fit, 
     });
     obs.observe(cast, { childList: true, subtree: true, attributes: true });
   });
-  await callGameMethod(page, "scene@1/move", { place: "pier", present: ["su"] });
+  await callMethod(page, "scene@1/move", { place: "pier", present: ["su"] });
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="stage-actor"]').length === 1 && document.querySelectorAll('[data-slot="stage-sprite"][data-leaving="true"]').length === 0);
   assert.equal(await page.evaluate(() => Boolean((window as unknown as { __sawLeaving?: boolean }).__sawLeaving)), true);
 
@@ -343,21 +342,7 @@ test("Alt-replies (stop before/after goto, 3/3 compare, combat takeover auto-com
   await waitForState(page, "idle");
 
   // 3. Same-origin ReadableStream SSE: Reasoning live/settled + Stop AFTER goto+screen before views + combat takeOver step 7 auto-compare!
-  await page.addInitScript(() => {
-    const win = window as unknown as { __pushSse?: (ev: unknown) => void };
-    if (!sessionStorage.getItem("__covelMockSse")) return;
-    const origFetch = window.fetch.bind(window);
-    const enc = new TextEncoder();
-    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes("/games/") && url.includes("/events")) {
-        const stream = new ReadableStream<Uint8Array>({ start(c) { win.__pushSse = (ev: unknown) => c.enqueue(enc.encode(`data: ${JSON.stringify(ev)}\n\n`)); } });
-        return Promise.resolve(new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }));
-      }
-      return origFetch(input, init);
-    };
-  });
-  const pushSse = (ev: unknown) => page.evaluate((p) => { (window as unknown as { __pushSse?: (e: unknown) => void }).__pushSse?.(p); }, ev);
+  const pushSse = (ev: unknown) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("test-sse", { detail })), ev);
 
   let mockRespondCount = 0;
   let lastGotoReq = "";
@@ -367,8 +352,8 @@ test("Alt-replies (stop before/after goto, 3/3 compare, combat takeover auto-com
   const v2 = { seq: 6, target: 6, said: "Check the lantern", texts: ["Draft two prose."] };
   await page.route("**/games/*/stop", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) }));
   await page.route("**/games/*/call", async (route) => {
-    const body = route.request().postDataJSON() as { name: string; request: string };
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, value: null }) });
+    const body = route.request().postDataJSON() as { name: string; request: string; seen: number };
+    await route.fulfill({ json: { ok: true, value: null, seen: body.seen === 5 ? 7 : body.seen + 1 } });
     if (body.name === "kernel@1/goto") { lastGotoReq = body.request; return; }
     if (body.name !== "main@1/respond") return;
     mockRespondCount += 1;
@@ -383,13 +368,12 @@ test("Alt-replies (stop before/after goto, 3/3 compare, combat takeover auto-com
     }
   });
 
-  await page.evaluate(() => sessionStorage.setItem("__covelMockSse", "1"));
+  await page.addInitScript(mockGameEvents, [
+    { type: "screen", steps: [] },
+    { type: "reasoning", text: "Checking harbor clues..." },
+    { type: "preview", text: "Fog curls along the dock." },
+  ]);
   await page.reload();
-  await page.waitForFunction(() => Boolean((window as unknown as { __pushSse?: unknown }).__pushSse));
-
-  await pushSse({ type: "screen", steps: [] });
-  await pushSse({ type: "reasoning", text: "Checking harbor clues..." });
-  await pushSse({ type: "preview", text: "Fog curls along the dock." });
   const liveReasoning = page.locator('[data-slot="reasoning-disclosure"][data-streaming="true"]');
   await liveReasoning.waitFor({ state: "visible" });
   assert.match((await liveReasoning.textContent()) ?? "", /Checking harbor clues/);
@@ -436,7 +420,6 @@ test("Alt-replies (stop before/after goto, 3/3 compare, combat takeover auto-com
   assert.equal(await page.locator(".reply-versions .version-count").textContent(), "3 / 3");
   assert.equal(await page.locator(".version-compare .version-card").count(), 3);
 
-  await page.evaluate(() => sessionStorage.removeItem("__covelMockSse"));
   await page.unroute("**/games/*/call");
   await page.unroute("**/games/*/stop");
   await assertClean();
@@ -538,25 +521,22 @@ test("TTS BGM ducking, illustration Lightbox, ModelsTab Vercel/Decision, GFM Mar
   await page.route("**/assets/asset-pend1", (r) => { pendAudioFetches += 1; return r.fulfill({ status: 200, contentType: "audio/wav", body: playableWav }); });
   await page.route("**/assets/asset-fail1/info", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "asset-fail1", status: "failed" }) }));
   const mediaCard = (title: string, kind: string, src: string) => ({ plugin: "official.lore", block: { type: "card", title, media: { kind, src, title }, rows: [] } });
-  await page.route("**/games/*/events*", (route) => route.fulfill({
-    status: 200,
-    headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
-    body: [
-      `data: ${JSON.stringify({ type: "screen", steps: [{ seq: 1, parent: 0, request: "md1", said: "Inspect ledger", shows: [{ story: true, block: { type: "text", text: mdSample } }] }] })}\n\n`,
-      `data: ${JSON.stringify(viewsEv(1, {
-        panel: [
-          mediaCard("Ambience Clip", "audio", "mediastage/calm.wav"),
-          mediaCard("Pending Clip", "audio", "asset-pend1"),
-          mediaCard("Failed Clip", "audio", "asset-fail1"),
-          mediaCard("Signal Tape", "video", "mediastage/clip.webm"),
-          mediaCard("External Map", "web", "https://example.com/harbor"),
-          mediaCard("Unsafe Web", "web", "javascript:alert(1)"),
-        ],
-        scene: [{ plugin: "official.music", block: { type: "sound", asset: "mediastage/calm.wav", loop: true } }],
-      }))}\n\n`,
-    ].join(""),
-  }));
+  await page.addInitScript(mockGameEvents, [
+    { type: "screen", steps: [{ seq: 1, parent: 0, request: "md1", said: "Inspect ledger", shows: [{ story: true, block: { type: "text", text: mdSample } }] }] },
+    viewsEv(1, {
+      panel: [
+        mediaCard("Ambience Clip", "audio", "mediastage/calm.wav"),
+        mediaCard("Pending Clip", "audio", "asset-pend1"),
+        mediaCard("Failed Clip", "audio", "asset-fail1"),
+        mediaCard("Signal Tape", "video", "mediastage/clip.webm"),
+        mediaCard("External Map", "web", "https://example.com/harbor"),
+        mediaCard("Unsafe Web", "web", "javascript:alert(1)"),
+      ],
+      scene: [{ plugin: "official.music", block: { type: "sound", asset: "mediastage/calm.wav", loop: true } }],
+    }),
+  ]);
   await page.reload();
+  await waitForState(page, "idle");
 
   const prose = page.locator('[data-slot="prose-block"]').first();
   await prose.locator("h2", { hasText: "Harbor Ledger" }).waitFor({ state: "visible" });
@@ -599,7 +579,7 @@ test("TTS BGM ducking, illustration Lightbox, ModelsTab Vercel/Decision, GFM Mar
   assert.equal(await webLinks.count(), 1);
   assert.equal(await webLinks.first().getAttribute("href"), "https://example.com/harbor");
 
-  for (const pat of ["**/games/*/events*", "**/worlds/mediastage/clip.webm", "**/assets/asset-pend1/info", "**/assets/asset-pend1", "**/assets/asset-fail1/info"]) await page.unroute(pat);
+  for (const pat of ["**/worlds/mediastage/clip.webm", "**/assets/asset-pend1/info", "**/assets/asset-pend1", "**/assets/asset-fail1/info"]) await page.unroute(pat);
   await assertNoOverflow(page, "markdown-and-mediaview");
   await assertClean();
 });
@@ -626,7 +606,7 @@ test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Co
     },
   }));
 
-  const server = await startServer(t, { args: ["--packs", packsDir, "--games", join(root, "games.db")] });
+  const server = await scriptedDialogue(t, packsDir, ["--games", join(root, "games.db")]);
   const { page, assertClean } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
   let infoPolls = 0;
   page.on("request", (req) => { if (new URL(req.url()).pathname === `/assets/${suPending.id}/info`) infoPolls++; });
@@ -656,7 +636,7 @@ test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Co
   await page.locator('.stage-head button[data-action="history"]').click();
   const history = page.locator('[data-slot="dialog-content"].stage-history');
   await history.waitFor({ state: "visible" });
-  await callGameMethod(page, "kernel@1/undo", null);
+  await callMethod(page, "kernel@1/undo", null);
   await history.waitFor({ state: "hidden" });
   await waitForState(page, "idle");
 
@@ -666,7 +646,7 @@ test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Co
   await page.waitForFunction(() => document.querySelector(".stage-progress")?.textContent === "1 / 2");
   const autoBtn = page.locator('.stage-controls button[data-action="auto"]');
   await autoBtn.click();
-  await callGameMethod(page, "kernel@1/undo", null);
+  await callMethod(page, "kernel@1/undo", null);
   await waitForState(page, "idle");
   await page.waitForFunction(() => document.querySelector('.stage-controls button[data-action="auto"]')?.getAttribute("aria-pressed") === "false");
   assert.equal(await autoBtn.getAttribute("aria-pressed"), "false");
@@ -684,7 +664,7 @@ test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Co
   await waitForState(page, "idle");
   await page.locator(".reply-versions .version-compare-toggle").last().click();
   await page.locator(".version-compare .dialogue-name", { hasText: "Su Yao" }).first().waitFor({ state: "visible" });
-  await callGameMethod(page, "scene@1/move", { place: "pier", present: ["ge"] });
+  await callMethod(page, "scene@1/move", { place: "pier", present: ["ge"] });
   await waitForState(page, "idle");
   await page.waitForFunction(() => [...document.querySelectorAll(".version-compare .dialogue-name")].every((n) => n.textContent !== "Su Yao"));
   assert.equal(await page.locator(".version-compare .dialogue-name", { hasText: "Su Yao" }).count(), 0);

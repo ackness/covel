@@ -12,7 +12,7 @@ import { chromium, type Browser, type BrowserContext, type Locator, type Page } 
 import { createProgram } from "../../cli/program.ts";
 import { createWeb } from "../../web/server.ts";
 import type { BrowserSaveRecord } from "../../web/shared/browser-saves.ts";
-import { createPublicVisitors } from "../../web/visitors.ts";
+import { createPublicVisitors, webDemo } from "../../web/visitors.ts";
 import { mistHarbourFolder } from "../fixtures.ts";
 
 /** Adaptive intra-file concurrency for browser specs (3 on multi-core dev boxes, 2 on 4-core CI runners). */
@@ -185,7 +185,7 @@ export async function startServer(t?: TestContext, options: ServerOptions = {}):
           packs: actualPacks,
           worlds: parsed.worlds,
           themes: parsed.themes,
-        });
+        }, webDemo);
         closeResources = () => prog.close();
         srv = createWeb({ ...prog, updateEnv: { COVEL_NO_UPDATE_CHECK: "1" } }).listen(0, "127.0.0.1");
       }

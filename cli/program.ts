@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
-import { canonicalLanguage, createKernel, fail, isNavigationStep, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type ReadableBlock, type Step } from "#kernel";
+import { canonicalLanguage, createKernel, fail, isNavigationStep, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type Plugin, type ReadableBlock, type Step } from "#kernel";
 import { inspectModelsConfig, readLiveModelSource } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
@@ -60,7 +60,7 @@ export function resolveTrustGames(options: { games?: string; models?: string; pa
   return ":memory:";
 }
 
-export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string }) {
+export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string }, demo: (packs: Packs) => Plugin = () => modelDemo()) {
   const target = resolveStorageTarget(options.games);
   const trustGames = resolveTrustGames(options);
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
@@ -80,10 +80,10 @@ export async function createProgram(options: { games: string; models?: string; d
   };
   let closePromise: Promise<void> | undefined;
   const readModelSource = readLiveModelSource(options.models);
-  const modelPlugin = models(readModelSource, { fallback: modelDemo() });
   const mediaPlugin = mediaModels(readModelSource, { assets, shutdownSignal: shutdown.signal, trackJob });
   const assemble = async () => {
     const packs = findPacks(options);
+    const modelPlugin = models(readModelSource, { fallback: demo(packs) });
     const { plugins, texts } = await loadPlugins(packs, trustGames);
     for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
     for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
