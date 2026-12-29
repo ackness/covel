@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -457,6 +458,182 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   await authorDlg.getByRole("button", { name: "Apply" }).click();
   await authorDlg.waitFor({ state: "detached" });
   await page.locator('[data-slot="home-hero"] h1', { hasText: "Lantern Book" }).waitFor({ state: "visible" });
+
+  // Book -> Pack Studio Visual Design Workbench (Book drawer, Visual theme sandbox preview + Apply, Files direct editor, Save & Play loop).
+  await page.getByRole("button", { name: "Create world" }).click();
+  await authorDlg.waitFor({ state: "visible" });
+  await authorDlg.locator('input[type="file"]').setInputFiles({
+    name: "snow-temple.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Snow Temple\n\nAuthor: Shi\n\n## Chapter 1 Temple Snow\nWind howls over the straw yard.\n\n## Chapter 2 Fire in the Night\nFlames rise behind the mountain shrine.\n"),
+  });
+  await authorDlg.getByText("Snow Temple").waitFor({ state: "visible" });
+  await authorDlg.getByText("Shi").waitFor({ state: "visible" });
+  await authorDlg.locator("#author-slug").fill("snow-temple-studio");
+  await authorDlg.getByRole("button", { name: "Design in Studio" }).click();
+  await page.waitForFunction(() => location.hash.startsWith("#/studio/"));
+
+  const workbench = page.locator('[data-slot="studio-world-workbench"]');
+  await workbench.waitFor({ state: "visible" });
+  const worldPreviewFrame = workbench.locator('iframe[data-slot="studio-world-preview"]');
+  await worldPreviewFrame.waitFor({ state: "visible" });
+  assert.equal(await worldPreviewFrame.getAttribute("sandbox"), "", "World preview iframe must enforce strict empty sandbox");
+
+  // Book tab: read Chapter 2 excerpt and prefill composer with director prompt (never auto-sends).
+  await workbench.getByRole("tab", { name: "Book" }).click();
+  const bookDrawer = workbench.locator('[data-slot="studio-book-drawer"]');
+  await bookDrawer.getByText("Wind howls over the straw yard.").waitFor({ state: "visible" });
+  await selectRadixOption(page, bookDrawer.getByRole("combobox"), "2. Chapter 2 Fire in the Night");
+  await bookDrawer.getByText("Flames rise behind the mountain shrine.").waitFor({ state: "visible" });
+  await bookDrawer.getByRole("button", { name: "Use as opening" }).click();
+  assert.match(await page.locator('[data-slot="composer-input"]').inputValue(), /Chapter 2/);
+
+  // Visual tab: test SchemaForm Reset sync, then switch to Lantern Chronicle + Light mode and apply cleanly to world.json.
+  await workbench.getByRole("tab", { name: "Visual" }).click();
+  const visualPanel = workbench.locator('[data-slot="studio-visual-panel"]');
+  const accentCombo = visualPanel.locator('[data-slot="schema-form"]').getByRole("combobox").first();
+  await selectRadixOption(page, accentCombo, "Ocean");
+  await visualPanel.getByRole("button", { name: "Reset" }).click();
+  assert.match((await accentCombo.textContent()) ?? "", /Violet/, "Visual Reset must resync SchemaForm internal controls");
+  await selectRadixOption(page, visualPanel.getByRole("combobox").first(), "Lantern Chronicle");
+  await visualPanel.getByRole("radio", { name: "Light mode" }).click();
+  await visualPanel.getByRole("button", { name: "Apply to draft" }).click();
+  await visualPanel.getByText("Theme applied to world.json").waitFor({ state: "visible" });
+
+  // Files tab: verify persisted world.json theme, no false stale on Book->Files, draft survives outer tab switch & collapse, and error never binds wrong file.
+  await workbench.getByRole("tab", { name: "Files" }).click();
+  const fileEditor = workbench.locator('[data-slot="studio-file-editor"]');
+  const fileArea = fileEditor.locator("textarea");
+  const waitFileText = (needle: string) => page.waitForFunction(
+    (s) => Boolean((document.querySelector('[data-slot="studio-file-editor"] textarea') as HTMLTextAreaElement | null)?.value.includes(s)),
+    needle,
+  );
+  await waitFileText('"lantern-chronicle"');
+  await selectRadixOption(page, fileEditor.getByRole("combobox"), /^world\.en\.md/);
+  await waitFileText("Snow Temple");
+  const origWorldMd = await fileArea.inputValue();
+  const editedWorldMd = `${origWorldMd}\nSnow falls heavier around the temple gate.\n`;
+  await fileArea.fill(editedWorldMd);
+  await workbench.getByRole("tab", { name: "Book" }).click();
+  await workbench.getByRole("tab", { name: "Files" }).click();
+  assert.equal(await fileEditor.getByText(/changed on the server/i).count(), 0, "tab switch must not trigger false stale warning");
+  await page.locator(".game aside").getByRole("tab", { name: "Narrator" }).click();
+  await page.locator(".game aside").getByRole("tab", { name: "Pack Studio" }).click();
+  assert.equal(await fileArea.inputValue(), editedWorldMd, "unsaved Files draft must survive outer SidePanel tab switch");
+
+  // Concurrent external edit triggers stale warning, disables Apply (never overwrites remote change), and Reload brings latest text cleanly.
+  const studioId = decodeURIComponent(new URL(page.url()).hash.replace("#/studio/", ""));
+  await fileArea.fill(`${editedWorldMd}Local unsaved note.\n`);
+  const remoteRes = await page.evaluate(async (sid) => {
+    const res = await fetch(`/studio/${encodeURIComponent(sid)}/call?language=en`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "studio@1/patchFiles", input: { changes: [{ path: "world.en.md", content: "# Snow Temple\n\nRemote concurrent edit.\n" }] }, request: "remote-conc-1" }),
+    });
+    return res.ok;
+  }, studioId);
+  assert.equal(remoteRes, true);
+  await fileEditor.getByText(/changed on the server/i).waitFor({ state: "visible" });
+  assert.equal(await fileEditor.getByRole("button", { name: "Apply & check" }).isDisabled(), true, "stale draft must block Apply to prevent overwriting newer revision");
+  await fileEditor.getByRole("button", { name: "Reload" }).click();
+  await waitFileText("Remote concurrent edit.");
+
+  // Read failure when switching files must disable textarea, never show previous file content, and allow retry.
+  let failNextRead = true;
+  await page.route(`**/studio/${encodeURIComponent(studioId)}/call*`, async (route) => {
+    const body = route.request().postDataJSON() as { name?: string; input?: { path?: string } } | null;
+    if (failNextRead && body?.name === "studio@1/readFile" && body.input?.path === "world.json") {
+      failNextRead = false;
+      await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "unavailable", message: "Read failed", retryable: true } }) });
+      return;
+    }
+    await route.continue();
+  });
+  await selectRadixOption(page, fileEditor.getByRole("combobox"), /^world\.json/);
+  await fileEditor.getByText("Read failed").waitFor({ state: "visible" });
+  assert.equal(await fileArea.isDisabled(), true, "failed readFile must keep textarea disabled");
+  assert.equal(await fileArea.inputValue(), "", "failed readFile must never display previous file contents");
+  await fileEditor.getByRole("button", { name: "Try again" }).click();
+  await waitFileText('"lantern-chronicle"');
+  assert.equal(await fileArea.isDisabled(), false);
+  await page.unroute(`**/studio/${encodeURIComponent(studioId)}/call*`);
+
+  // Reload with delayed initial studio@1/status: Visual controls stay disabled until baseline snapshot arrives.
+  let holdInitialStatus = true, releaseInitialStatus!: () => void;
+  const initialStatusGate = new Promise<void>((r) => { releaseInitialStatus = r; });
+  let initialStatusSeen!: () => void;
+  const initialStatusReady = new Promise<void>((r) => { initialStatusSeen = r; });
+  await page.route(`**/studio/${encodeURIComponent(studioId)}/call*`, async (route) => {
+    const body = route.request().postDataJSON() as { name?: string } | null;
+    if (holdInitialStatus && body?.name === "studio@1/status") {
+      holdInitialStatus = false;
+      initialStatusSeen();
+      await initialStatusGate;
+    }
+    await route.continue();
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await workbench.waitFor({ state: "visible" });
+  await initialStatusReady;
+  assert.equal(await visualPanel.getByRole("combobox").first().isDisabled(), true, "Visual theme select must stay disabled before first status snapshot");
+  assert.equal(await visualPanel.getByRole("button", { name: "Apply to draft" }).isDisabled(), true);
+  releaseInitialStatus();
+  await page.waitForFunction(() => !(document.querySelector('[data-slot="studio-visual-panel"] [role="combobox"]') as HTMLButtonElement | null)?.disabled);
+  await page.unroute(`**/studio/${encodeURIComponent(studioId)}/call*`);
+
+  // Save to library -> Start playing banner appears, hides on subsequent edit, and reappears cleanly after re-saving.
+  await workbench.getByRole("tab", { name: "Files" }).click();
+  await selectRadixOption(page, fileEditor.getByRole("combobox"), /^world\.en\.md/);
+  await waitFileText("Remote concurrent edit.");
+  await fileArea.fill(editedWorldMd);
+  await fileEditor.getByRole("button", { name: "Apply & check" }).click();
+  await fileEditor.getByText("Saved to draft (0 issues)").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Save to library" }).click();
+  const playNowBtn = page.locator(".composer-dock").getByRole("button", { name: "Start playing" });
+  await playNowBtn.waitFor({ state: "visible" });
+  await fileArea.fill(`${editedWorldMd}Lantern embers glow.\n`);
+  await fileEditor.getByRole("button", { name: "Apply & check" }).click();
+  await playNowBtn.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Save to library" }).click();
+  await playNowBtn.waitFor({ state: "visible" });
+  const savedWorldJson = JSON.parse(await readFile(join(server.packsDir, "snow-temple-studio", "world.json"), "utf8")) as { theme?: string };
+  assert.equal(savedWorldJson.theme, "lantern-chronicle", "saved world.json must persist theme chosen in Visual workbench");
+  assert.match(await readFile(join(server.packsDir, "snow-temple-studio", "world.en.md"), "utf8"), /Lantern embers glow/);
+  assert.equal(existsSync(join(server.packsDir, "snow-temple-studio", "book.md")), false, "saved world pack must never export read-only book.md");
+
+  // Unsaved local workbench edit asks confirmation before Start playing navigates away (even when panel is collapsed).
+  await fileArea.fill(`${editedWorldMd}Unapplied local draft.\n`);
+  await page.locator(".panel-toggle").click();
+  await playNowBtn.click();
+  await confirmDiscard.waitFor({ state: "visible" });
+  await confirmDiscard.getByRole("button", { name: "Keep editing" }).click();
+  await confirmDiscard.waitFor({ state: "detached" });
+  assert.ok(page.url().includes("#/studio/"), "Keep editing must stay in Studio");
+  await playNowBtn.click();
+  await confirmDiscard.waitFor({ state: "visible" });
+  await confirmDiscard.getByRole("button", { name: "Discard changes" }).click();
+  await confirmDiscard.waitFor({ state: "detached" });
+  await page.waitForFunction(() => location.hash.startsWith("#/snow-temple-studio"));
+  await page.locator('[data-slot="topbar"] h1', { hasText: "Snow Temple" }).waitFor({ state: "visible" });
+  // When user chooses Follow the world, the newly saved world's theme applies live.
+  await page.evaluate(() => localStorage.setItem("theme", "follow"));
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "lantern-chronicle");
+  await assertNoOverflow(page, "saved studio world live play desktop");
+
+  // Phone 390px zh-CN Studio Workbench smoke: 0px overflow & localized Chinese workbench tabs.
+  const zhStudioPhone = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
+  await zhStudioPhone.page.locator('[data-slot="world-selector"] button[data-world-id="snow-temple-studio"]').click();
+  await zhStudioPhone.page.getByRole("button", { name: "\u5de5\u574a\u5bf9\u8bdd\u7f16\u8f91" }).click();
+  await zhStudioPhone.page.waitForFunction(() => location.hash.startsWith("#/studio/"));
+  await zhStudioPhone.page.locator(".panel-toggle").click();
+  const zhWb = zhStudioPhone.page.locator('[data-slot="studio-world-workbench"]');
+  await zhWb.waitFor({ state: "visible" });
+  await zhWb.getByRole("tab", { name: "\u89c6\u89c9" }).waitFor({ state: "visible" });
+  await zhWb.getByRole("tab", { name: "\u6587\u4ef6" }).waitFor({ state: "visible" });
+  await assertNoOverflow(zhStudioPhone.page, "studio world workbench phone zh-CN");
+  await zhStudioPhone.assertClean();
+  await zhStudioPhone.page.close();
 
   await app.assertClean();
 });

@@ -456,7 +456,19 @@ export function copyThemeSnapshot(sourceDir: string, destDir: string, cloneTexts
 const escHtml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const escStyle = (s: string) => s.replace(/<\/style/gi, "<\\/style");
 
-/** Builds a strictly script-free, nonce-CSP HTML preview page for a sandboxed `<iframe sandbox="">` Theme Studio preview. */
+export type ThemePreviewSample = {
+  prose?: string;
+  said?: string;
+  ledger?: string;
+  meter?: string;
+  meterVal?: number;
+  meterMax?: number;
+  choices?: readonly string[];
+  speaker?: string;
+  dialogue?: string;
+};
+
+/** Builds a strictly script-free, nonce-CSP HTML preview page for a sandboxed `<iframe sandbox="">` Theme or World Studio preview. */
 export function renderThemePreviewHtml(opts: {
   nonce: string;
   title: string;
@@ -469,14 +481,15 @@ export function renderThemePreviewHtml(opts: {
   specs?: Record<string, ThemeSettingSpec>;
   settings?: Record<string, ThemeSettingValue>;
   problems?: readonly string[];
+  sample?: ThemePreviewSample;
 }): string {
   const lang = canonicalLanguage(opts.language ?? "en");
   const tr = (key: string, fallback: string, values?: Record<string, string | number>) =>
     (opts.texts && translate(opts.texts, lang, key, values)) || fallback;
   const attrs: string[] = [`data-mode="${opts.mode}"`, ...(opts.safeMode ? ['data-safe-mode="1"'] : [])];
   const cssVars: string[] = [];
-  if (!opts.safeMode && opts.specs && opts.settings) {
-    const { valid } = validateThemeSettings(opts.specs, opts.settings);
+  if (!opts.safeMode && opts.specs) {
+    const { valid } = opts.settings ? validateThemeSettings(opts.specs, opts.settings) : { valid: {} as Record<string, ThemeSettingValue> };
     for (const [key, spec] of Object.entries(opts.specs)) {
       const val = Object.hasOwn(valid, key) ? valid[key]! : spec.default;
       const formatted = spec.type === "number" ? `${val}${spec.unit ?? ""}` : String(val);
@@ -513,17 +526,28 @@ export function renderThemePreviewHtml(opts: {
     : !opts.cssValid && opts.problems?.length
       ? `<div class="notice">${escHtml(tr("preview_css_paused", "Draft CSS paused: {reason}", { reason: opts.problems[0]! }))}</div>`
       : "";
+  const s = opts.sample;
+  const prose = s?.prose || tr("preview_sample_prose", "Salt mist drifts past the lantern glass while footsteps pause along the timber pier.");
+  const said = s?.said || tr("preview_sample_said", "I raise the brass lantern and listen for the tide bell.");
+  const ledger = s?.ledger || tr("preview_sample_ledger", "Ledger");
+  const meter = s?.meter || tr("preview_sample_meter", "Composure: 7 / 10");
+  const meterMax = s?.meterMax && Number.isFinite(s.meterMax) && s.meterMax > 0 ? s.meterMax : 10;
+  const meterVal = s?.meterVal !== undefined && Number.isFinite(s.meterVal) ? Math.max(0, Math.min(meterMax, s.meterVal)) : 7;
+  const choice1 = s?.choices?.[0] || tr("preview_sample_choice_1", "Step onto the wet planks");
+  const choice2 = s?.choices?.[1] || tr("preview_sample_choice_2", "Check the dispatch seal");
+  const speaker = s?.speaker || tr("preview_sample_speaker", "Harbor Clerk");
+  const dialogue = s?.dialogue || tr("preview_sample_dialogue", "Keep your flame low until the fog bell rings.");
   return `<!doctype html>
 <html lang="${escHtml(lang)}" ${attrs.join(" ")}>
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escHtml(opts.title)}</title><style nonce="${opts.nonce}">${baseCss}</style>${draftStyle}${overrideStyle}</head>
 <body>
   ${banner}
   <div data-slot="topbar"><span>${escHtml(opts.title)}</span><span data-slot="badge">${opts.mode}</span></div>
-  <article data-slot="prose-block"><p>${escHtml(tr("preview_sample_prose", "Salt mist drifts past the lantern glass while footsteps pause along the timber pier."))}</p></article>
-  <div data-slot="said-block">${escHtml(tr("preview_sample_said", "I raise the brass lantern and listen for the tide bell."))}</div>
-  <section data-slot="side-card"><h2>${escHtml(tr("preview_sample_ledger", "Ledger"))}</h2><div data-slot="meter-bar"><span>${escHtml(tr("preview_sample_meter", "Composure: 7 / 10"))}</span><progress max="10" value="7"></progress></div></section>
-  <div data-slot="choice-list"><div data-slot="choice-btn">${escHtml(tr("preview_sample_choice_1", "Step onto the wet planks"))}</div><div data-slot="choice-btn">${escHtml(tr("preview_sample_choice_2", "Check the dispatch seal"))}</div></div>
-  <div data-slot="stage-dialogue"><span data-slot="stage-speaker">${escHtml(tr("preview_sample_speaker", "Harbor Clerk"))}</span><p>${escHtml(tr("preview_sample_dialogue", "Keep your flame low until the fog bell rings."))}</p></div>
+  <article data-slot="prose-block"><p>${escHtml(prose)}</p></article>
+  <div data-slot="said-block">${escHtml(said)}</div>
+  <section data-slot="side-card"><h2>${escHtml(ledger)}</h2><div data-slot="meter-bar"><span>${escHtml(meter)}</span><progress max="${meterMax}" value="${meterVal}"></progress></div></section>
+  <div data-slot="choice-list"><div data-slot="choice-btn">${escHtml(choice1)}</div><div data-slot="choice-btn">${escHtml(choice2)}</div></div>
+  <div data-slot="stage-dialogue"><span data-slot="stage-speaker">${escHtml(speaker)}</span><p>${escHtml(dialogue)}</p></div>
 </body>
 </html>`;
 }

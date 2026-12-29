@@ -23,7 +23,7 @@ import { useOverlayCount } from "@/state/overlays.tsx";
 
 export type Mode = "dark" | "light";
 export type ReadingWidth = "narrow" | "normal" | "wide";
-export type GameCallResult = { ok: true; value: Json } | { ok: false; code: string; message: string };
+export type GameCallResult = { ok: true; value: Json; seen?: number } | { ok: false; code: string; message: string };
 export type ActiveGameBridge = {
   encodedId: string;
   removed?: boolean;

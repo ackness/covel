@@ -2,40 +2,9 @@ import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, main, view, type BlockInput, type Ctx, type Json } from "#kernel";
 import { clipText, MAX_CONTEXT, MAX_INPUT } from "#contracts/agent";
 import { messageChars, model, type Message } from "#contracts/model";
-import { relations, type relationEdgeSchema, type relationNodeSchema } from "#contracts/relations";
-import { studio, studioKindSchema, studioPatchSchema, type StudioKind, type StudioPatch } from "#contracts/studio";
+import { relations } from "#contracts/relations";
+import { studio, studioKindSchema, studioPatchSchema, type StudioHost, type StudioMeta, type StudioPatch, type StudioPreviewResult } from "#contracts/studio";
 import { formatWatchLine, signals, watch, watchIdSchema } from "#contracts/watch";
-
-export type StudioMeta = { kind: StudioKind; slug: string; language: string; sessionId: string; sourceSlug?: string };
-
-export type StudioFileEntry = { path: string; kind: "text" | "binary"; bytes: number };
-export type StudioPreviewResult = {
-  status: { plugin: string; block: Json }[];
-  panel: { plugin: string; block: Json }[];
-  relations: { nodes: z.output<typeof relationNodeSchema>[]; edges: z.output<typeof relationEdgeSchema>[] };
-  relationsPlugin?: string;
-  problems: string[];
-  plugins: string[];
-  fileCount: number;
-  digest?: string;
-  uses?: string[];
-  sensitive?: string[];
-  themeModes?: ("dark" | "light")[];
-  themeSettings?: Record<string, Json>;
-};
-
-export type StudioHost = {
-  guideCatalog(meta: StudioMeta): string;
-  readGuide(meta: StudioMeta, topic: string, section?: string): string;
-  inspectSchema(id: string): Promise<Json>;
-  listFiles(meta: StudioMeta, patches: readonly StudioPatch[]): StudioFileEntry[];
-  readFile(meta: StudioMeta, patches: readonly StudioPatch[], path: string, startLine?: number, endLine?: number): string;
-  validateEdit(meta: StudioMeta, patches: readonly StudioPatch[], changes: readonly StudioPatch[]): string | null;
-  checkDraft(meta: StudioMeta, patches: readonly StudioPatch[]): Promise<{ ok: boolean; problems: string[] }>;
-  previewDraft(meta: StudioMeta, patches: readonly StudioPatch[], language: string): Promise<StudioPreviewResult>;
-  playtestDraft(meta: StudioMeta, patches: readonly StudioPatch[], language: string, useRealModel?: boolean): Promise<{ ok: boolean; opening: string; problems: string[] }>;
-  dryRunDraft(meta: StudioMeta, patches: readonly StudioPatch[], confirmDigest: string, language: string): Promise<{ ok: boolean; digest: string; uses: string[]; summary: string; problems: string[] }>;
-};
 
 const MAX_TOOL_ROUNDS = 120;
 const MAX_HISTORY = 40;
@@ -83,10 +52,11 @@ function metaOf(ctx: C): StudioMeta {
   return { kind, slug, language, sessionId, ...(sourceSlug ? { sourceSlug } : {}) };
 }
 
-function defaultIdeas(ctx: C, meta: StudioMeta, problems: readonly string[], preview: StudioPreviewResult): string[] {
+function defaultIdeas(ctx: C, meta: StudioMeta, problems: readonly string[], preview: StudioPreviewResult, hasBook: boolean): string[] {
   if (problems.length > 0) return [ctx.t("idea_fix_problems"), ctx.t("idea_review_files")];
   if (meta.kind === "theme") return [ctx.t("idea_theme_palette"), ctx.t("idea_theme_settings"), ctx.t("idea_theme_light")];
   if (meta.kind === "plugin") return [ctx.t("idea_plugin_mechanic"), ctx.t("idea_plugin_texts"), ctx.t("idea_plugin_dryrun")];
+  if (hasBook && preview.fileCount <= 2) return [ctx.t("idea_book_role"), ctx.t("idea_book_plot"), ctx.t("idea_book_visual")];
   const out: string[] = [];
   if (!preview.plugins.includes("official.relations")) out.push(ctx.t("idea_add_relations"));
   if (!preview.plugins.includes("official.sheet") && !preview.plugins.includes("official.plot")) out.push(ctx.t("idea_add_systems"));
@@ -96,13 +66,14 @@ function defaultIdeas(ctx: C, meta: StudioMeta, problems: readonly string[], pre
   return out.slice(0, 3);
 }
 
+const toolDef = (name: string, description: string, schema: z.ZodType) => ({ name, description, input: z.toJSONSchema(schema, { io: "input" }) as Json });
 const STUDIO_TOOLS = [
-  { name: "read_guide", description: "Read authoritative Covel authoring guides, skills, or starter templates by logical topic and optional heading filter.", input: z.toJSONSchema(readGuideArgs, { io: "input" }) as Json },
-  { name: "inspect_schema", description: "Inspect the exact JSON Schema of any official plugin or manifest (world.manifest, theme.manifest, plugin.manifest). Pass \"list\" to see all ids.", input: z.toJSONSchema(inspectSchemaArgs, { io: "input" }) as Json },
-  { name: "list_files", description: "List all current draft text files and static binary assets (filename, kind, byte size).", input: z.toJSONSchema(listFilesArgs, { io: "input" }) as Json },
-  { name: "read_file", description: "Read a text file in the current draft (optional 1-based startLine/endLine).", input: z.toJSONSchema(readFileArgs, { io: "input" }) as Json },
-  { name: "edit_files", description: "Atomically create, update, or delete (content: null) text files in the draft, immediately running pack validation and returning diagnostics. Optionally pass up to 3 concise nextIdeas in the user's language.", input: z.toJSONSchema(editFilesArgs, { io: "input" }) as Json },
-  { name: "track_requirement", description: "Record, update, or complete a persistent authoring requirement on this draft (e.g. bilingual files, light mode, theme settings). Requirements cannot be marked completed while draft validation has problems.", input: z.toJSONSchema(trackReqArgs, { io: "input" }) as Json },
+  toolDef("read_guide", "Read authoritative Covel authoring guides, skills, or starter templates by logical topic and optional heading filter.", readGuideArgs),
+  toolDef("inspect_schema", "Inspect the exact JSON Schema of any official plugin or manifest (world.manifest, theme.manifest, plugin.manifest). Pass \"list\" to see all ids.", inspectSchemaArgs),
+  toolDef("list_files", "List all current draft text files and static binary assets (filename, kind, byte size).", listFilesArgs),
+  toolDef("read_file", "Read a text file in the current draft (optional 1-based startLine/endLine).", readFileArgs),
+  toolDef("edit_files", "Atomically create, update, or delete (content: null) text files in the draft, immediately running pack validation and returning diagnostics. Optionally pass up to 3 concise nextIdeas in the user's language.", editFilesArgs),
+  toolDef("track_requirement", "Record, update, or complete a persistent authoring requirement on this draft (e.g. bilingual files, light mode, theme settings). Requirements cannot be marked completed while draft validation has problems.", trackReqArgs),
 ];
 
 function systemPrompt(ctx: C, meta: StudioMeta, host: StudioHost): string {
@@ -115,17 +86,14 @@ function systemPrompt(ctx: C, meta: StudioMeta, host: StudioHost): string {
 
 function demoFallbackPatch(meta: StudioMeta, patches: readonly StudioPatch[], host: StudioHost, text: string): StudioPatch {
   const safeNote = text.trim().replace(/\*\//g, "* /").replace(/[\r\n]+/g, " ");
-  if (meta.kind === "theme") {
-    const cur = host.readFile(meta, patches, "theme.css").replace(/^\d+: /gm, "");
-    return { path: "theme.css", content: `${cur.trimEnd()}\n/* studio-note: ${safeNote} */\n` };
-  }
-  if (meta.kind === "plugin") {
-    const cur = host.readFile(meta, patches, "index.ts").replace(/^\d+: /gm, "");
-    return { path: "index.ts", content: `${cur.trimEnd()}\n// studio-note: ${safeNote}\n` };
-  }
-  const worldFile = `world.${meta.language}.md`;
-  const cur = host.readFile(meta, patches, worldFile).replace(/^\d+: /gm, "");
-  return { path: worldFile, content: `${cur.trimEnd()}\n\n<!-- studio-note -->\n${text.trim()}\n` };
+  const existing = new Set(host.listFiles(meta, patches).filter((f) => f.kind === "text").map((f) => f.path));
+  const preferred = meta.kind === "theme" ? "theme.css" : meta.kind === "plugin" ? "index.ts" : `world.${meta.language}.md`;
+  const path = existing.has(preferred)
+    ? preferred
+    : (meta.kind === "world" ? ([...existing].find((p) => /^world\.[^.]+\.md$/.test(p)) ?? preferred) : preferred);
+  const cur = existing.has(path) ? host.readFileRaw(meta, patches, path).trimEnd() : "";
+  const tail = meta.kind === "theme" ? `\n/* studio-note: ${safeNote} */\n` : meta.kind === "plugin" ? `\n// studio-note: ${safeNote}\n` : `${cur ? "\n\n" : ""}<!-- studio-note -->\n${text.trim()}\n`;
+  return { path, content: `${cur}${tail}` };
 }
 
 function stripRawToolMarkup(text: string): string {
@@ -235,9 +203,12 @@ export function studioPlugin(host: StudioHost) {
         await ctx.state.set("lastProblems", checked.problems);
         await ctx.state.set("checked", true);
         const files = host.listFiles(meta, patches);
+        const book = meta.kind === "world" ? host.readBook(meta) : null;
         await ctx.show({
           type: "text",
-          text: { key: meta.sourceSlug ? "welcome_from" : `welcome_blank_${meta.kind}`, values: { slug: meta.slug, source: meta.sourceSlug ?? "", files: files.length } },
+          text: book
+            ? { key: "welcome_book_world", values: { slug: meta.slug, title: book.title, chapters: book.chapters.length, files: files.length } }
+            : { key: meta.sourceSlug ? "welcome_from" : `welcome_blank_${meta.kind}`, values: { slug: meta.slug, source: meta.sourceSlug ?? "", files: files.length } },
         });
         return null;
       },
@@ -354,17 +325,44 @@ export function studioPlugin(host: StudioHost) {
         const patches = await ctx.state.get("patches");
         const problems = await ctx.state.get("lastProblems");
         const prev = await host.previewDraft(meta, patches, ctx.language);
+        const isWorld = meta.kind === "world";
         return {
-          ...meta,
-          ok: problems.length === 0,
-          problems,
-          patches,
-          ...(prev.digest ? { digest: prev.digest } : {}),
-          ...(prev.uses ? { uses: prev.uses } : {}),
-          ...(prev.sensitive ? { sensitive: prev.sensitive } : {}),
-          ...(prev.themeModes ? { themeModes: prev.themeModes } : {}),
+          ...meta, ok: problems.length === 0, problems, patches, files: host.listFiles(meta, patches),
+          ...(prev.digest ? { digest: prev.digest } : {}), ...(prev.uses ? { uses: prev.uses } : {}),
+          ...(prev.sensitive ? { sensitive: prev.sensitive } : {}), ...(prev.themeModes ? { themeModes: prev.themeModes } : {}),
           ...(prev.themeSettings ? { themeSettings: prev.themeSettings } : {}),
+          ...(prev.worldTheme ? { worldTheme: prev.worldTheme } : {}),
+          ...(prev.worldThemeSettings ? { worldThemeSettings: prev.worldThemeSettings } : {}),
+          ...(isWorld ? { availableThemes: host.availableThemes(ctx.language), hasBook: host.hasBook(meta) } : {}),
         };
+      },
+      async readFile({ path }, ctx) {
+        const meta = metaOf(ctx);
+        return { path, content: host.readFileRaw(meta, await ctx.state.get("patches"), path) };
+      },
+      async patchFiles({ changes }, ctx) {
+        const meta = metaOf(ctx);
+        const patches = [...(await ctx.state.get("patches"))];
+        const rejected = host.validateEdit(meta, patches, changes);
+        if (rejected) throw fail("invalid_input", rejected);
+        const res = await host.checkDraft(meta, [...patches, ...changes]);
+        for (const p of changes) await ctx.state.append("patches", p);
+        await ctx.state.set("lastProblems", res.problems);
+        await ctx.state.set("checked", true);
+        await ctx.state.set("lastPlaytest", null);
+        await ctx.state.set("lastDryRun", null);
+        if (res.problems.length > 0) await ctx.state.set("ideas", []);
+        await ctx.show({
+          type: "text",
+          text: res.ok
+            ? { key: "workbench_applied_ok", values: { files: changes.map((c) => c.path).join(", ") } }
+            : { key: "workbench_applied_issues", values: { files: changes.map((c) => c.path).join(", "), count: res.problems.length } },
+        });
+        return res;
+      },
+      async book(input, ctx) {
+        const meta = metaOf(ctx);
+        return meta.kind === "world" ? host.readBook(meta, input?.chapter) : null;
       },
       async preview(_, ctx) {
         const meta = metaOf(ctx);
@@ -443,15 +441,15 @@ export function studioPlugin(host: StudioHost) {
         const lastPlaytest = await ctx.state.get("lastPlaytest");
         const lastDryRun = await ctx.state.get("lastDryRun");
         const customIdeas = await ctx.state.get("ideas");
-        const ideas = customIdeas.length > 0 ? customIdeas : defaultIdeas(ctx, meta, problems, preview);
+        const hasBook = host.hasBook(meta);
+        const ideas = customIdeas.length > 0 ? customIdeas : defaultIdeas(ctx, meta, problems, preview, hasBook);
 
         const rows: { name: string; value: string }[] = [
           { name: ctx.t(`row_slug_${meta.kind}`), value: meta.slug },
           { name: ctx.t("row_files"), value: String(preview.fileCount) },
         ];
-        if (meta.kind === "world") {
-          rows.push({ name: ctx.t("row_plugins"), value: preview.plugins.map((p) => p.replace(/^official\./, "")).join(", ") || "-" });
-        } else if (meta.kind === "theme") {
+        if (meta.kind === "world") rows.push({ name: ctx.t("row_plugins"), value: preview.plugins.map((p) => p.replace(/^official\./, "")).join(", ") || "-" });
+        else if (meta.kind === "theme") {
           rows.push({ name: ctx.t("row_modes"), value: (preview.themeModes ?? ["dark"]).join(", ") });
           rows.push({ name: ctx.t("row_settings"), value: String(Object.keys(preview.themeSettings ?? {}).length) });
         } else {
@@ -459,28 +457,23 @@ export function studioPlugin(host: StudioHost) {
           rows.push({ name: ctx.t("row_digest"), value: preview.digest ? `${preview.digest.slice(0, 12)}...` : "-" });
         }
         rows.push({ name: ctx.t("row_check"), value: problems.length === 0 ? ctx.t("status_ok") : ctx.t("status_issues", { count: problems.length }) });
-        if (meta.kind === "world" && lastPlaytest) {
-          rows.push({ name: ctx.t("row_playtest"), value: lastPlaytest.ok ? ctx.t("status_ok") : ctx.t("status_issues", { count: lastPlaytest.problems.length }) });
-        }
-        if (meta.kind === "plugin" && lastDryRun && lastDryRun.digest === preview.digest) {
-          rows.push({ name: ctx.t("row_dryrun"), value: lastDryRun.ok ? ctx.t("status_ok") : ctx.t("status_issues", { count: lastDryRun.problems.length }) });
-        }
+        if (meta.kind === "world" && lastPlaytest) rows.push({ name: ctx.t("row_playtest"), value: lastPlaytest.ok ? ctx.t("status_ok") : ctx.t("status_issues", { count: lastPlaytest.problems.length }) });
+        if (meta.kind === "plugin" && lastDryRun && lastDryRun.digest === preview.digest) rows.push({ name: ctx.t("row_dryrun"), value: lastDryRun.ok ? ctx.t("status_ok") : ctx.t("status_issues", { count: lastDryRun.problems.length }) });
 
         const notes: string[] = [];
         if (problems.length > 0) notes.push(...problems.slice(0, 8).map((p) => `- ${p}`));
         else if (meta.kind === "world" && lastPlaytest?.ok && lastPlaytest.opening) notes.push(lastPlaytest.opening.slice(0, 260));
         else if (meta.kind === "plugin") {
           if (preview.sensitive?.length) notes.push(ctx.t("plugin_sensitive_note", { names: preview.sensitive.join(", ") }));
-          if (lastDryRun?.ok && lastDryRun.digest === preview.digest) notes.push(lastDryRun.summary);
-          else notes.push(ctx.t("plugin_static_note"));
+          notes.push(lastDryRun?.ok && lastDryRun.digest === preview.digest ? lastDryRun.summary : ctx.t("plugin_static_note"));
         }
         const diagText = notes.length > 0 ? notes.join("\n") : undefined;
 
-        const actions: { label: { key: string }; call: string; input: Json }[] = [
-          { label: { key: "action_check" }, call: "studio@1/check", input: null },
-        ];
-        if (meta.kind === "world") actions.push({ label: { key: "action_playtest" }, call: "studio@1/playtest", input: {} });
-        else if (meta.kind === "plugin" && problems.length === 0 && preview.digest) {
+        const actions: { label: { key: string }; call: string; input: Json }[] = [{ label: { key: "action_check" }, call: "studio@1/check", input: null }];
+        if (meta.kind === "world") {
+          actions.push({ label: { key: "action_playtest" }, call: "studio@1/playtest", input: {} });
+          actions.push({ label: { key: "action_playtest_live" }, call: "studio@1/playtest", input: { useRealModel: true } });
+        } else if (meta.kind === "plugin" && problems.length === 0 && preview.digest) {
           actions.push({ label: { key: "action_dryrun" }, call: "studio@1/dryRun", input: { confirmDigest: preview.digest } });
         }
 

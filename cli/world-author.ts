@@ -13,7 +13,7 @@ import { loadGameplayPacks, pluginSetConflict } from "./gameplay.ts";
 import { statNoFollow } from "./host-io.ts";
 import { commitEditablePackDir, dirIdentity, listInstalledPacks, pickFreePackSlug, removeInstalledPack, withPackLock, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
 import { readLiveModelSource } from "./models.ts";
-import { findPacks, missing, parseJson, worldsFolder, type Packs } from "./packs.ts";
+import { findPacks, missing, parseJson, validateThemeSettings, worldsFolder, type Packs, type ThemeSettingValue } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 
 export const CODE_FILE = /\.(?:[cm]?[tj]s)$/i;
@@ -124,12 +124,19 @@ export function removeEditableWorldPack(packsDir: string, slug: string, opts: { 
 }
 
 export function precheckPack(data: WorldPackData, packs: Packs): string[] {
-  const { main, plugins } = data.manifest, miss = missing(packs, plugins);
+  const { main, plugins, theme, themeSettings } = data.manifest, miss = missing(packs, plugins);
   const conflict = pluginSetConflict(plugins, packs);
+  const themeErrs: string[] = [];
+  if (theme && !packs.themes.has(theme)) themeErrs.push(`No pack ${theme}`);
+  if (themeSettings) {
+    const bound = packs.themes.get(theme ?? "default");
+    if (bound) themeErrs.push(...validateThemeSettings(bound.settings, themeSettings as Record<string, ThemeSettingValue>).errors);
+  }
   const errs = [
     ...(!plugins.includes(main) ? [`Main plugin ${main} must be listed in plugins`] : []),
     ...(conflict ? [conflict] : []),
     ...(miss ? [miss] : []),
+    ...themeErrs,
   ];
   for (const [name, text] of Object.entries(data.files)) if (name.endsWith(".json")) try { JSON.parse(text); } catch { errs.push(`${name}: invalid JSON`); }
   return errs;

@@ -15,13 +15,14 @@ import { snapshot } from "../cli/plugins.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
 import { createStudioManager } from "../cli/studio.ts";
 import { isEditablePluginPack, packFolderVersion, stageThemeDraft, validatePluginDraftStatic, validateThemeCss } from "../cli/studio-packs.ts";
-import { buildWorldInspectorPanels } from "../cli/studio-preview.ts";
+import { buildWorldInspectorPanels, extractWorldPreviewSample } from "../cli/studio-preview.ts";
 import { readTexts } from "../cli/texts.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldEditorState, readWorldPackData, saveWorldEditorData, saveWorldPackData } from "../cli/world-author.ts";
 import { bookSourceSchema } from "../plugins/world-author/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
-import { studioPlugin, type StudioHost } from "../plugins/studio/index.ts";
+import type { StudioHost } from "#contracts/studio";
+import { studioPlugin } from "../plugins/studio/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { follow } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
@@ -128,6 +129,24 @@ test("book import parses front matter, skips fenced headings and limits UTF-8 pr
   const oddBook = parseBook(Buffer.from("---\nlang: en-x-aaaaaaaa-bbbbbbbb-cccccccc-dddddddd\n---\n# Ch\n\x01\x02Hello\x07 world."), "odd.md");
   assert.equal(bookSourceSchema.parse(oddBook).language, "en");
   assert.equal(oddBook.chapters[0]!.excerpt, "Hello world.");
+  // Markdown top-level # Title + optional Author/By/Chinese author line promotes cleanly when followed by ## chapters without prose.
+  const zhNovel = parseBook(Buffer.from("# \u6c34\u6d52\u4f20\u00b7\u6797\u51b2\u98ce\u96ea\u5c71\u795e\u5e99\n\n\u4f5c\u8005\uff1a\u65bd\u8010\u5eb5\n\n## \u7b2c\u4e00\u56de \u98ce\u96ea\u5c71\u795e\u5e99\n\u98ce\u96ea\u7d27\u8d77\uff0c\u6797\u51b2\u63d0\u67aa\u51fa\u95e8\u3002\n\n## \u7b2c\u4e8c\u56de \u706b\u70e7\u8349\u6599\u573a\n\u706b\u5149\u51b2\u5929\uff0c\u5c71\u795e\u5e99\u5916\u4eba\u5f71\u6643\u52a8\u3002\n"), "linchong.md");
+  assert.equal(zhNovel.title, "\u6c34\u6d52\u4f20\u00b7\u6797\u51b2\u98ce\u96ea\u5c71\u795e\u5e99");
+  assert.equal(zhNovel.author, "\u65bd\u8010\u5eb5");
+  assert.equal(zhNovel.language, "zh");
+  assert.deepEqual(zhNovel.chapters.map((c) => c.title), ["\u7b2c\u4e00\u56de \u98ce\u96ea\u5c71\u795e\u5e99", "\u7b2c\u4e8c\u56de \u706b\u70e7\u8349\u6599\u573a"]);
+  const enNovel = parseBook(Buffer.from("# Sea Wolf\nAuthor: Jack London\n\n## Chapter One\nSalt spray coats the deck.\n"), "sea.md");
+  assert.equal(enNovel.title, "Sea Wolf");
+  assert.equal(enNovel.author, "Jack London");
+  assert.deepEqual(enNovel.chapters.map((c) => c.title), ["Chapter One"]);
+  const proseAfterH1 = parseBook(Buffer.from("# Dawn\nA brass bell rings.\n## Dusk\nLanterns dim."), "dawn.md");
+  assert.deepEqual(proseAfterH1.chapters.map((c) => c.title), ["Dawn", "Dusk"]);
+  const csharpBook = parseBook(Buffer.from("# C#\n\n## Intro to C#\nSharp code.\n"), "cs.md");
+  assert.equal(csharpBook.title, "C#");
+  assert.equal(csharpBook.chapters[0]!.title, "Intro to C#");
+  const bareHash = parseBook(Buffer.from("#\nNormal prose line.\n## Ch 1\nBody.\n"), "bare.md");
+  assert.equal(bareHash.title, "bare");
+  assert.match(bareHash.chapters[0]!.excerpt, /Normal prose line\./);
   for (const maxChapters of [0, 1.5, 61]) assert.throws(() => parseBook(raw, "long.txt", { maxChapters }), { code: "invalid_input" });
   assert.throws(() => parseBook(Buffer.from([0xff]), "bad.txt"), { code: "invalid_input" });
   assert.throws(() => parseBook(Buffer.alloc(20 * 1024 * 1024 + 1), "large.md"), { code: "pack_too_large" });
@@ -221,6 +240,116 @@ test("create --book integrates book sources with WorldAuthor, native openings, g
   assert.equal(existsSync(join(dir, "studio", sess.id, "base", "book.md")), false);
   const sGame = await studioMgr.openSession(sess.id);
   await sGame.resume();
+  // Book-aware welcome, director ideas, status metadata, readFile, patchFiles + Undo, book drawer, and World Studio theme preview.
+  const openingText = sGame.steps().flatMap((s) => s.shows.map((sh) => sGame.render(sh, "en"))).map((b) => (b.type === "text" ? b.text : "")).join("\n");
+  assert.match(openingText, /24 chapters attached as read-only reference/);
+  const initViews = await sGame.views();
+  const ideaLabels = initViews.filter((v) => v.place === "ideas").flatMap((v) => {
+    const b = sGame.render(v, "en");
+    return b.type === "choices" ? b.options.map((o) => o.label) : [];
+  });
+  assert.ok(ideaLabels.some((l) => /playable character identities/i.test(l)), ideaLabels.join(" | "));
+  const stRes = await sGame.call("studio@1/status", null);
+  assert.ok(stRes.ok);
+  const stVal = stRes.value as { hasBook?: boolean; files?: { path: string }[]; availableThemes?: { id: string }[] };
+  assert.equal(stVal.hasBook, true);
+  assert.ok(stVal.files?.some((f) => f.path === "world.json") && !stVal.files?.some((f) => f.path === "book.md"));
+  assert.ok(stVal.availableThemes?.some((th) => th.id === "lantern-chronicle"));
+
+  const bookRes = await sGame.call("studio@1/book", { chapter: 2 });
+  assert.ok(bookRes.ok);
+  const bookVal = bookRes.value as { chapters: { index: number }[]; content?: string };
+  assert.equal(bookVal.chapters.length, 24);
+  assert.match(bookVal.content ?? "", /^Unique body 2 /);
+  assert.equal((await sGame.call("studio@1/book", { chapter: 25 })).ok, false);
+  assert.equal((await sGame.call("studio@1/readFile", { path: "book.md" })).ok, false);
+  assert.equal((await sGame.call("studio@1/readFile", { path: "../meta.json" })).ok, false);
+
+  const rawManifestRes = await sGame.call("studio@1/readFile", { path: "world.json" });
+  assert.ok(rawManifestRes.ok);
+  const rawManifest = JSON.parse((rawManifestRes.value as { content: string }).content) as Record<string, Json>;
+  assert.equal((await sGame.call("studio@1/patchFiles", { changes: [{ path: "evil.ts", content: "export default 1;" }] })).ok, false);
+  assert.equal((await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: "{ bad json" }] })).ok, false);
+  assert.equal((await sGame.call("studio@1/patchFiles", { changes: [{ path: "book.md", content: "Sneak book" }] })).ok, false);
+  assert.equal((await sGame.call("studio@1/patchFiles", { changes: [{ path: "BOOK.md", content: null }] })).ok, false);
+  const patchedManifest = { ...rawManifest, theme: "lantern-chronicle", themeSettings: { lanternGlow: 24 } };
+  const patchRes = await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: `${JSON.stringify(patchedManifest, null, 2)}\n` }] });
+  assert.ok(patchRes.ok);
+  assert.deepEqual(patchRes.value, { ok: true, problems: [] });
+  // Custom user theme in packsDir works across preview/check/playtest, and invalid themeSettings are rejected before save.
+  const customThemeDir = join(packsDir, "paper-review");
+  await import("node:fs/promises").then(async (fsp) => {
+    await fsp.mkdir(customThemeDir, { recursive: true });
+    await fsp.writeFile(join(customThemeDir, "theme.json"), JSON.stringify({
+      title: { en: "Paper Review" }, modes: ["dark", "light"],
+      settings: { grain: { type: "enum", label: { en: "Grain" }, options: ["fine", "coarse"], default: "fine", attr: "data-theme-grain" } },
+    }));
+    await fsp.writeFile(join(customThemeDir, "theme.css"), ":root { --accent: #b45309; }\n");
+  });
+  const goodCustom = await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: `${JSON.stringify({ ...rawManifest, theme: "paper-review", themeSettings: { grain: "coarse" } }, null, 2)}\n` }] });
+  assert.ok(goodCustom.ok);
+  assert.deepEqual(goodCustom.value, { ok: true, problems: [] });
+  const goodPrev = await sGame.call("studio@1/preview", null);
+  assert.ok(goodPrev.ok && (goodPrev.value as { problems: string[] }).problems.length === 0);
+  // Updating external theme option specs on disk invalidates previewCache immediately.
+  await import("node:fs/promises").then((fsp) => fsp.writeFile(join(customThemeDir, "theme.json"), JSON.stringify({
+    title: { en: "Paper Review" }, modes: ["dark", "light"],
+    settings: { grain: { type: "enum", label: { en: "Grain" }, options: ["fine", "medium"], default: "fine", attr: "data-theme-grain" } },
+  })));
+  const invalidatedPrev = await sGame.call("studio@1/preview", null);
+  assert.ok(invalidatedPrev.ok && (invalidatedPrev.value as { problems: string[] }).problems.some((p) => /grain/i.test(p)));
+  await import("node:fs/promises").then((fsp) => fsp.writeFile(join(customThemeDir, "theme.json"), JSON.stringify({
+    title: { en: "Paper Review" }, modes: ["dark", "light"],
+    settings: { grain: { type: "enum", label: { en: "Grain" }, options: ["fine", "coarse"], default: "fine", attr: "data-theme-grain" } },
+  })));
+  const goodPlaytest = await sGame.call("studio@1/playtest", {});
+  assert.ok(goodPlaytest.ok && (goodPlaytest.value as { ok: boolean }).ok);
+  const badCustom = await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: `${JSON.stringify({ ...rawManifest, theme: "paper-review", themeSettings: { grain: "bogus" } }, null, 2)}\n` }] });
+  assert.ok(badCustom.ok && !(badCustom.value as { ok: boolean }).ok);
+  await assert.rejects(studioMgr.saveSession(sess.id, { language: "en" }), { code: "invalid_input" });
+  assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
+  assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
+  assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
+  // Book titles and chapter titles preserve internal '#' through formatBookReference -> studio@1/book.
+  const csSess = await studioMgr.createSession({ kind: "world", mode: "blank", book: parseBook(Buffer.from("# C#\n\n## Intro to C#\nSharp code.\n"), "cs.md"), slug: "csharp-book" });
+  const csGame = await studioMgr.openSession(csSess.id);
+  await csGame.resume();
+  const csBookRes = await csGame.call("studio@1/book", { chapter: 1 });
+  assert.ok(csBookRes.ok);
+  assert.equal((csBookRes.value as { title: string; chapters: { title: string }[] }).title, "C#");
+  assert.equal((csBookRes.value as { title: string; chapters: { title: string }[] }).chapters[0]!.title, "Intro to C#");
+  await studioMgr.removeSession(csSess.id);
+
+  const worldPreviewHtml = await studioMgr.renderThemePreview(sess.id, { nonce: "n-world", theme: "lantern-chronicle", mode: "light", settings: { lanternGlow: 24 }, language: "en" });
+  assert.match(worldPreviewHtml, /data-mode="light"/);
+  assert.match(worldPreviewHtml, /--theme-glow: 24%/);
+  assert.match(worldPreviewHtml, /nonce="n-world"/);
+  assert.doesNotMatch(worldPreviewHtml, /<script/i);
+  const nestedCommentSample = extractWorldPreviewSample(
+    { title: { en: "C" }, summary: { en: "C" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: { file: { en: "world.en.md" } } } } },
+    new Map([["world.en.md", "# Title\n\n<!<!-- -->-- hidden -->Fog drifts across the old stone quay.<!-- trailing unclosed"]]),
+    "en",
+  );
+  assert.equal(nestedCommentSample.prose, "Fog drifts across the old stone quay.");
+  const fallbackPreviewHtml = await studioMgr.renderThemePreview(sess.id, { nonce: "n-safe", theme: "../etc/passwd", mode: "dark", language: "en" });
+  assert.match(fallbackPreviewHtml, /data-mode="dark"/);
+  assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
+  const afterUndo = await sGame.call("studio@1/status", null);
+  assert.ok(afterUndo.ok);
+  assert.equal((afterUndo.value as { worldTheme?: string }).worldTheme, undefined);
+
+  // Offline demo Studio session cloning a world in another language (ru cloning en/zh mistport) appends cleanly without File not found.
+  const ruClone = await studioMgr.createSession({ kind: "world", mode: "clone", sourceSlug: "mistport", language: "ru", slug: "mistport-ru-demo" });
+  const ruGame = await studioMgr.openSession(ruClone.id);
+  await ruGame.resume();
+  const demoMgr = await createStudioManager({ packsDir, gamesPath: ":memory:" });
+  clean.add(() => demoMgr.close());
+  const demoClone = await demoMgr.createSession({ kind: "world", mode: "clone", sourceSlug: "mistport", language: "ru", slug: "mistport-ru-offline" });
+  const demoGame = await demoMgr.openSession(demoClone.id);
+  await demoGame.resume();
+  assert.equal((await demoGame.call("main@1/respond", { text: "Add winter harbor notes" })).ok, true);
+  await studioMgr.removeSession(ruClone.id);
+
   assert.equal((await sGame.call("main@1/respond", { text: "Check chapter 2" })).ok, true);
   const firstBatch = JSON.parse(guideResults[0]!.replace("[Tool results]\n", "")) as { result: string }[];
   assert.equal((firstBatch[0]!.result.match(/- Overview/g) ?? []).length, 1);
@@ -629,10 +758,15 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   const tSave = await web.post(`/studio/${encodeURIComponent(tCreate.body.id)}/save?language=en`, {}, auth);
   assert.equal(tSave.status === 200 && tSave.body.id === "harbor-ink" && tSave.body.kind === "theme", true);
   assert.equal(existsSync(join(packsDir, "harbor-ink", "theme.css")), true);
-  // Consecutive blank creations reserve distinct slugs across unsaved drafts; backup survives double-rename failure; invalid remove fails safely.
+  // Consecutive blank creations reserve distinct slugs across unsaved drafts; Studio /call supports >100 KB edits with bounded 413 limit.
   const b1 = await web.post("/studio?language=en", { kind: "theme", mode: "blank", language: "en" }, auth);
   const b2 = await web.post("/studio?language=en", { kind: "theme", mode: "blank", language: "en" }, auth);
   assert.notEqual(b1.body.slug, b2.body.slug, "consecutive unsaved blank drafts must allocate distinct target slugs");
+  const bigCss = `:root { --accent: #ffffff; }\n/* ${"a".repeat(120_000)} */\n`;
+  const bigPatch = await web.post(`/studio/${encodeURIComponent(b1.body.id)}/call`, { name: "studio@1/patchFiles", input: { changes: [{ path: "theme.css", content: bigCss }] }, request: "big-1" }, auth);
+  assert.equal(bigPatch.status, 200);
+  const hugePatch = await web.post(`/studio/${encodeURIComponent(b1.body.id)}/call`, { name: "studio@1/patchFiles", input: { changes: [{ path: "theme.css", content: "x".repeat(1_600_000) }] }, request: "big-2" }, auth);
+  assert.equal(hugePatch.status, 413);
   assert.equal((await web.post("/studio/..%2Foutside/remove", null, auth)).status, 404);
   assert.equal((await web.post("/studio/nonexistent-draft/remove", null, auth)).status, 404);
   let renameCount = 0;
@@ -862,6 +996,10 @@ test("Studio SSE follow() keeps views, preview, and seen snapshot-consistent acr
     inspectSchema: async () => ({}),
     listFiles: (_meta, patches) => [{ path: "world.json", kind: "text", bytes: 10 }, { path: "world.en.md", kind: "text", bytes: 10 + patches.length }],
     readFile: () => "1: # Harbor\n",
+    readFileRaw: () => "# Harbor\n",
+    hasBook: () => false,
+    readBook: () => null,
+    availableThemes: () => [],
     validateEdit: () => null,
     checkDraft: async () => ({ ok: true, problems: [] }),
     async previewDraft(_meta, patches) {
@@ -993,6 +1131,10 @@ test("Studio cross-turn messages preserve byte-identical prompt prefix and exter
     inspectSchema: async () => ({}),
     listFiles: (_meta, patches) => [{ path: "world.json", kind: "text", bytes: 10 }, ...(patches.length ? [{ path: "notes.md", kind: "text" as const, bytes: 20 }] : [])],
     readFile: () => "1: # Harbor\n",
+    readFileRaw: () => "# Harbor\n",
+    hasBook: () => false,
+    readBook: () => null,
+    availableThemes: () => [],
     validateEdit: () => null,
     checkDraft: async () => ({ ok: true, problems: [] }),
     previewDraft: async () => ({ status: [], panel: [], relations: { nodes: [], edges: [] }, problems: [], plugins: [], fileCount: 1 }),
