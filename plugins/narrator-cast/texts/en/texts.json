@@ -1,5 +1,6 @@
 {
   "gone": "No longer true: {list}",
+  "returning": "You missed {count, plural, one {# exchange} other {# exchanges}} while away. You only know what you witnessed or have been told.",
   "fallback_rules": "You narrate an interactive story in {language}. Write one concise beat in plain prose or dialogue (Name: \"...\") and stop where the player can act.",
   "private_secrets": "Private knowledge known ONLY to {name} (never state directly unless {name} chooses to reveal it): {list}",
   "settings.cast.name": "Name",

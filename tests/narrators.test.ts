@@ -221,6 +221,7 @@ test("official.narrator-cast unifies lore profiles, isolates private secrets and
           { id: "su", name: "Su Yao", category: "person", text: "Harbor clerk.", voice: "SU_LORE_VOICE", rules: ["SU_LORE_RULE"], secrets: ["SU_SECRET_ONLY"] },
           { id: "lin", name: "Captain Lin", category: "person", text: "Smuggler captain.", voice: "LIN_LORE_VOICE", rules: ["LIN_LORE_RULE"], secrets: ["LIN_SECRET_ONLY"] },
           { id: "ge", name: "Old Ge", category: "person", text: "Watchman.", voice: "GE_LORE_VOICE", rules: ["GE_LORE_RULE"], secrets: ["GE_SECRET_ONLY"] },
+          { id: "lock", name: "the lock", text: "SILENT_WITNESS_CLUE" },
         ],
       },
     },
@@ -262,7 +263,8 @@ test("official.narrator-cast unifies lore profiles, isolates private secrets and
   const geCall = actorCalls.find((c) => c.speaker === "Old Ge")!;
   assert.ok(geCall);
   assert.match(geCall.sys, /GE_LORE_VOICE[\s\S]*GE_LORE_RULE[\s\S]*GE_SECRET_ONLY/);
-  assert.doesNotMatch(JSON.stringify(geCall.messages), /SU_SECRET_ONLY|LIN_SECRET_ONLY|OPEN_ONLY_SU|T1_ONLY_SU|T1_WHISPER_TO_SU/);
+  assert.doesNotMatch(JSON.stringify(geCall.messages), /SU_SECRET_ONLY|LIN_SECRET_ONLY|OPEN_ONLY_SU|T1_ONLY_SU|T1_WHISPER_TO_SU|while away/);
+  assert.match(geCall.messages.at(-1)!.text, /SILENT_WITNESS_CLUE/);
   assert.match(geCall.messages.at(-1)!.text, /Su Yao says T2_ALL_THREE/);
   assert.match(geCall.messages.at(-1)!.text, /Captain Lin says T2_ALL_THREE/);
 
@@ -341,6 +343,77 @@ test("official.narrator-cast unifies lore profiles, isolates private secrets and
   assert.ok((await isoGame.call("main@1/respond", { text: "Hello Bob." })).ok);
   assert.deepEqual(actorCalls.map((c) => c.speaker), ["Bob"]);
   assert.doesNotMatch(JSON.stringify(actorCalls[0]!.messages), /A_SECRET|ADA_VOICE|PRIVATE_TO_A/);
+});
+
+test("returning cast members hear only witnessed or retold facts across compaction, restore and undo", async () => {
+  const main = "official.narrator-cast";
+  const cast = [{ id: "ava", name: "Ava" }, { id: "ben", name: "Ben" }];
+  const h = await createPluginHarness({
+    [main]: { compactAt: 1000, cast: cast.map((c) => ({ ...c, voice: "Quiet.", secrets: [`${c.name}_PRIVATE`] })) },
+    "official.scene": { places: [{ id: "pier", name: "Pier" }], cast, start: { present: ["ava", "ben"] } },
+    "official.journal": { blocks: [{ id: "clue", name: "Clue" }] },
+    "official.lore": { entries: [
+      { id: "tide", name: "Tide", always: true, text: "PUBLIC_TIDE" },
+      { id: "pear", name: "Golden Pear", text: "OWL_MARKER" },
+      { id: "bell", name: "Glass Bell", keys: ["Chime"], caseSensitive: true, secondaryKeys: ["glass"], text: "BELL_MARKER" },
+    ] },
+  }, {
+    main, plugins: [main, "official.scene", "official.lore", "official.journal", "official.relations", "official.bookkeeper"],
+    onModel: ({ purpose }) => purpose === "compact" ? Promise.resolve({ text: "Fog at the pier." }) : undefined,
+  });
+  const actor = (name: string) => h.asked.findLast((r) => r.purpose === "actor" && r.messages[0]!.text.includes(`ONLY as ${name} in`))!;
+  const benStart = actor("Ben").messages, avaStart = actor("Ava").messages;
+  const move = async (present: string[]) => assert.ok((await h.game.call("scene@1/move", { place: "pier", present })).ok);
+  await move(["ava"]);
+  const clue = (text: string | null) => ({ name: "journal@1/note", input: { id: "clue", text } });
+  await h.turn("Tell me about Golden Pear.", "AVA_ONLY: I found a glass Chime.", clue("NOTE_MARKER"),
+    { name: "relations@1/set", input: { from: "Ava", to: "Owl", label: "REL_MARKER" } },
+    { name: "lore@1/learn", input: { name: "Lost Key", category: "item", about: "KEY_MARKER", keys: ["Brass Token"] } });
+  const ava = actor("Ava");
+  assert.deepEqual(ava.messages.slice(0, avaStart.length), avaStart);
+  assert.match(ava.last, /Golden Pear: OWL_MARKER/);
+  assert.doesNotMatch(JSON.stringify(ava.messages), /Ben_PRIVATE/);
+
+  await move(["ava", "ben"]);
+  await h.turn("Welcome back Ben", "Hello.", clue(null));
+  assert.deepEqual(h.asked.map((r) => r.purpose), ["actor", "actor", "judge"]);
+  const ben = actor("Ben");
+  const unseen = /OWL_MARKER|BELL_MARKER|KEY_MARKER|NOTE_MARKER|REL_MARKER|AVA_ONLY|Ava_PRIVATE/;
+  assert.deepEqual(ben.messages.slice(0, benStart.length), benStart);
+  assert.doesNotMatch(JSON.stringify(ben.messages), unseen);
+  assert.match(ben.last, /missed 1 exchange while away/);
+  for (const marker of ["BELL_MARKER", "KEY_MARKER", "NOTE_MARKER", "REL_MARKER"]) assert.ok(actor("Ava").last.includes(marker));
+  assert.doesNotMatch(actor("Ava").last, /while away/);
+
+  await h.turn("Ben, let me tell you about Golden Pear and the glass chime.");
+  assert.deepEqual(actor("Ben").messages.slice(0, ben.messages.length), ben.messages);
+  assert.match(actor("Ben").last, /OWL_MARKER/);
+  assert.doesNotMatch(actor("Ben").last, /while away|BELL_MARKER|KEY_MARKER|NOTE_MARKER/);
+  assert.match(actor("Ava").last, /No longer true: .*NOTE_MARKER/);
+  assert.ok((await h.game.call("kernel@1/undo", null)).ok);
+  for (let i = 0; i < 5; i++) {
+    await h.turn("Ben, wait by the pier.", "Waves lap against the jetty. ".repeat(10));
+    assert.doesNotMatch(JSON.stringify(actor("Ben").messages), unseen);
+  }
+  assert.match(actor("Ben").messages[1]!.text, /\[summary\]/);
+  assert.match(actor("Ben").last, /PUBLIC_TIDE/);
+
+  const copy = await h.roundTrip();
+  h.asked.length = 0;
+  assert.ok((await copy.call("main@1/respond", { text: "Ben, how is the weather?" })).ok);
+  assert.doesNotMatch(JSON.stringify(actor("Ben").messages), unseen);
+  await h.turn("Ava, what was made of glass?", "A Chime and a Brass Token.");
+  assert.match(actor("Ben").last, /BELL_MARKER[\s\S]*KEY_MARKER/);
+  assert.doesNotMatch(JSON.stringify(actor("Ben").messages), /OWL_MARKER|Ava_PRIVATE/);
+
+  await move([]);
+  await h.turn("Inspect Golden Pear.", "ALONE_AT_PIER");
+  assert.match(h.asked[0]!.last, /OWL_MARKER/);
+  await h.turn("Wait.");
+  await move(["ben"]);
+  await h.turn("Welcome back Ben");
+  assert.match(actor("Ben").last, /missed 2 exchanges while away/);
+  assert.doesNotMatch(JSON.stringify(actor("Ben").messages), /ALONE_AT_PIER|OWL_MARKER/);
 });
 
 test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/shared/dialogue parser work cleanly", async () => {
@@ -427,8 +500,8 @@ test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/share
   userPrompts.length = 0;
   const ck = createKernel({ plugins: [storageMemory(), capModel, probeFacts, ...official.plugins], texts: official.texts });
   const cg = await ck.create({
-    id: "dc", main: "official.narrator-cast", plugins: ["official.narrator-cast", "test.probe-facts"],
-    settings: { "official.narrator-cast": { world: "Harbor.", maxSpeakers: 2, cast: [{ id: "a", name: "Ada", voice: "S." }, { id: "b", name: "Ben", voice: "C." }] } },
+    id: "dc", main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.scene", "test.probe-facts"],
+    settings: { "official.scene": { places: [{ id: "dock", name: "Dock" }], cast: [{ id: "a", name: "Ada" }, { id: "b", name: "Ben" }], start: { present: ["a", "b"] } } },
   });
   await cg.resume();
   assert.equal(tellCount, 1);
@@ -436,6 +509,16 @@ test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/share
   await cg.call("main@1/respond", { text: "Listen." });
   assert.equal(tellCount, 2);
   assert.equal(userPrompts.slice(-2).filter((p) => p.includes("No longer true:")).length, 2);
+  assert.ok((await cg.call("scene@1/move", { place: "dock", present: ["a"] })).ok);
+  activeFact = "Blue lantern signals danger.";
+  assert.ok((await cg.call("main@1/respond", { text: "Look." })).ok);
+  assert.match(userPrompts.at(-1)!, /Blue lantern/);
+  assert.ok((await cg.call("scene@1/move", { place: "dock", present: ["b"] })).ok);
+  assert.ok((await cg.call("main@1/respond", { text: "Ben, look." })).ok);
+  assert.doesNotMatch(userPrompts.at(-1)!, /Blue lantern/);
+  assert.ok((await cg.call("main@1/respond", { text: activeFact })).ok);
+  assert.match(userPrompts.at(-1)!, /\[facts\]\nBlue lantern/);
+  assert.equal(tellCount, 5);
 
   // web/shared/dialogue parser against scene cast.
   const cast = castFromScene([

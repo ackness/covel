@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, main, view, type Ctx } from "#kernel";
+import { appendOnly, defineContract, definePlugin, every, fail, keyed, main, view, type Ctx } from "#kernel";
 import { activity } from "#contracts/activity";
 import { compactAtSchema, compactRetry, episodeSummarySchema } from "#contracts/compaction";
 import { decision } from "#contracts/decision";
@@ -28,10 +28,14 @@ type ResolvedActor = {
   secrets: string[];
 };
 
+const loreMentions = defineContract("lore-mentions@1", {
+  methods: { match: { input: z.string(), output: z.array(z.string()), effect: "read" } },
+});
 const uses = {
   ...standardNarratorUses,
   scenes: every(scene),
   lores: every(lore),
+  mentions: every(loreMentions),
   decisions: every(decision),
 };
 const state = {
@@ -46,6 +50,7 @@ const state = {
     }),
   ),
   told: appendOnly(z.object({ kind: z.enum(["actor", "narrator"]).optional(), speaker: z.string(), changes: z.record(z.string(), z.string().nullable()) })),
+  witnesses: keyed(z.object({ text: z.string(), ids: z.array(z.string()).nullable() })),
   summary: appendOnly(episodeSummarySchema.extend({ kind: z.enum(["actor", "narrator"]), speaker: z.string() })),
   compactRetry,
   heard: z.record(z.string(), z.int().min(0)).default({}),
@@ -130,6 +135,7 @@ async function seedOpening(ctx: C, chosen: Opening): Promise<null> {
     presentIds ? { kind, speaker: "", text, present: presentIds } : { kind, speaker: "", text };
   await ctx.state.append("log", entry("news", news));
   await ctx.state.append("log", entry("narrator", chosen.text));
+  await witnessFacts(ctx, factGroups, news, presentIds);
   if (eligible.length === 0) {
     const { text: updates, changes } = factUpdates(ctx, [], factGroups);
     const user: Message = { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news };
@@ -303,6 +309,52 @@ function formatLine(name: string, raw: string): string {
   return low.startsWith(`${n}:`) || low.startsWith(`${n}\uff1a`) ? text : `${name}: ${text}`;
 }
 
+/** Track each version separately, including silent witnesses. Null marks a shared starting fact. */
+async function witnessFacts(ctx: C, groups: [string, string][][], news: string, sceneIds?: string[], earlier?: string[]) {
+  const known = new Map(Object.entries(await ctx.state.get("witnesses")));
+  if (!sceneIds && !known.size) return;
+  const present = sceneIds ?? ctx.settings.cast.map((a) => a.id);
+  const shared = (ids: string[] | null) => !ids || present.every((who) => ids.includes(who));
+  const pending = new Map(groups.flat());
+  for (const id of known.keys()) if (!pending.has(id)) await ctx.state.del("witnesses", id);
+  for (const [id, text] of pending) {
+    const old = known.get(id);
+    if (id === "time" || id === "scene/current" || id.startsWith("sheet/rule/")) pending.delete(id);
+    else if (old?.text === text && shared(old.ids)) pending.delete(id);
+  }
+
+  async function hear(line: string) {
+    if (!pending.size) return;
+    const mentioned = new Set<string>();
+    for (const provider of ctx.use.mentions) {
+      for (const id of await provider.match(line)) mentioned.add(id);
+    }
+    for (const [id, text] of pending) {
+      const old = known.get(id);
+      const isLore = id.startsWith("lore/") && ctx.use.mentions.length > 0;
+      const reviewed = /^(lore\/dyn|memory|relations|plot|watch)\//.test(id);
+      const retold = isLore ? mentioned.has(id) : text.length > 0 && line.includes(text);
+      let ids: string[] | null = present;
+      if (old?.text === text) {
+        if (!retold || !old.ids) continue;
+        ids = old.ids;
+      } else if (earlier && (reviewed || (isLore && !retold))) {
+        // The previous reply and its review can introduce facts first collected on return.
+        ids = earlier;
+      } else if (!earlier && !isLore && !id.startsWith("scene/")) ids = null;
+      if (ids && retold && !shared(ids)) ids = [...new Set([...ids, ...present])];
+      if (shared(ids)) pending.delete(id);
+      known.set(id, { text, ids });
+      await ctx.state.put("witnesses", id, { text, ids });
+    }
+  }
+  await hear(news);
+  return {
+    hear,
+    forActor: (who: string) => groups.map((group) => group.filter(([id]) => known.get(id)?.ids?.includes(who) ?? true)),
+  };
+}
+
 async function tell(ctx: C, news: string): Promise<null> {
   await ctx.emit("narration", "generating_story");
   const allTalk = await ctx.state.get("talk");
@@ -316,9 +368,10 @@ async function tell(ctx: C, news: string): Promise<null> {
   const turn = log.reduce((count, entry) => isNews(entry) ? count + 1 : count, 0);
   const spokenIds = new Set(allTalk.filter((t) => !isNarrator(t) && !isNews(t)).map((t) => norm(t.speaker)));
   const { eligible, scoped } = await eligibleCast(ctx, spokenIds);
-  const present = scoped ? { present: eligible.map((a) => a.id) } : {};
+  const present = scoped ? eligible.map((a) => a.id) : undefined;
+  const witnesses = await witnessFacts(ctx, factGroups, news, present, log.at(-1)?.present);
   const appendLog = async (kind: "news" | "actor" | "narrator", speaker: string, text: string) => {
-    const entry = { kind, speaker, text, ...present };
+    const entry = { kind, speaker, text, ...(present && { present }) };
     log.push(entry);
     await ctx.state.append("log", entry);
   };
@@ -331,13 +384,26 @@ async function tell(ctx: C, news: string): Promise<null> {
     const previous = allTold.filter(match).map((t) => t.changes);
     const fresh = talk.length === 0;
     if (fresh) talk.push(systemMessage(ctx, actor));
-    const missed = actor && log.slice(heard[speaker] ?? 0)
-      .filter((e) => !match(e) && (!e.present || e.present.includes(speaker)))
-      .map((e) => e.text);
+    const missed: string[] = [];
+    let away = 0, seen = !fresh;
+    const backlog = actor ? log.slice(heard[speaker] ?? 0) : [];
+    for (const e of backlog) {
+      if (e.present && !e.present.includes(speaker)) {
+        if (seen && isNews(e)) away++;
+        continue;
+      }
+      seen = true;
+      if (!match(e)) missed.push(e.text);
+    }
+    const groups = actor && witnesses ? witnesses.forActor(speaker) : factGroups;
     const { text, user, changes, compacted } = await generatePassage(ctx, {
       talk, stored: allSummary.filter(match), compactAt: ctx.settings.compactAt, news, turn,
-      facts: (reset) => factUpdates(ctx, previous, factGroups, reset),
-      ...(actor && missed ? { actor: { id: speaker, missed }, labels: { user: "Scene", assistant: actor.name } } : {}),
+      facts: (reset) => {
+        const updates = factUpdates(ctx, previous, groups, reset);
+        if (away) updates.text = [ctx.t("returning", { count: away }), updates.text].filter(Boolean).join("\n");
+        return updates;
+      },
+      ...(actor ? { actor: { id: speaker, missed }, labels: { user: "Scene", assistant: actor.name } } : {}),
     });
     const line = actor ? formatLine(actor.name, text) : text;
     if (compacted) await ctx.state.append("summary", { kind, speaker, ...compacted });
@@ -360,13 +426,17 @@ async function tell(ctx: C, news: string): Promise<null> {
   let lastSpoke: string | null = null;
   for (const actor of picked) {
     if (ctx.signal.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
+    let line: string;
     try {
-      lines.push(await speak(actor));
-      heard[actor.id] = log.length;
-      lastSpoke = actor.id;
+      line = await speak(actor);
     } catch (error) {
       if (ctx.signal.aborted) throw error;
+      continue;
     }
+    lines.push(line);
+    await witnesses?.hear([news, ...lines].join("\n"));
+    heard[actor.id] = log.length;
+    lastSpoke = actor.id;
   }
   if (ctx.signal.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
   if (lines.length === 0) throw fail("unavailable", "No character answered", { retryable: true });
