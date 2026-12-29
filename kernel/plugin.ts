@@ -59,7 +59,7 @@ export type Ctx<U = {}, S extends StateSpec = {}, G extends SettingsSpec | undef
   /** Who invoked this contract method: "player", "model", "plugin", or "kernel". */
   caller: Caller;
   /** Active branch step coordinates: next seq/depth while writing, current head seq/depth while reading. */
-  step: Readonly<{ seq: number; depth: number }>;
+  step: Readonly<{ seq: number; depth: number; retry?: boolean }>;
   /** Add something to the story. */
   show(block: BlockInput): Promise<void>;
   /** Text shown while the step is still running; it is not saved. */

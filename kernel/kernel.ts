@@ -117,8 +117,8 @@ type Frame = {
   readGen?: number;
   /** The plugins on the way to this call, outermost first. */
   chain: readonly string[];
-  /** Set by goto. */
-  step: { continueFrom?: number };
+  /** Shared by all calls in this step, including nested previews and events. */
+  step: { continueFrom?: number; transient?: boolean; retry?: boolean };
   signal: AbortSignal;
   parent?: Frame;
   /** Numbers the calls for debugging. */
@@ -355,6 +355,7 @@ export function createKernel(options: {
         step: Object.freeze({
           seq: frame.writable ? history.steps.length : Math.max(0, history.steps.length - 1),
           depth: frame.writable ? history.depth() + 1 : history.depth(),
+          ...(frame.step.retry && { retry: true }),
         }),
         language: language(),
         t: (key: string, values?: Values) => words(plugin.id, { key, values }, language()),
@@ -413,12 +414,14 @@ export function createKernel(options: {
         preview: async (text: string) => {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot add to the story while reading`);
+          frame.step.transient = true;
           publish({ type: "preview", text });
         },
         emit: async (kind: string, data: Json) => {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot emit events while reading`);
           if (typeof kind !== "string" || !kind.trim()) throw fail("invalid_input", "Event kind must be a non-empty string");
+          frame.step.transient = true;
           publish({ type: "event", plugin: plugin.id, kind, data: plain(data) });
         },
         settings: settingsOf(plugin, frame),
@@ -562,14 +565,18 @@ export function createKernel(options: {
     }
 
     let running: AbortController | undefined;
-    let stops = 0;
+    let resumeVersion = 0;
+    let failedAttempt: Json | undefined;
 
     /** One step: everything the call did is stored together, or not at all. */
     async function runStep(name: string, input: Json, from: "player" | "kernel", request?: string): Promise<Result> {
+      const attempt = from === "kernel" ? history.get(KERNEL, "waiting") : request;
       try {
         const target = resolve(name, from);
         running = new AbortController();
         const frame = rootFrame(true, from, running.signal);
+        frame.step.retry = attempt !== undefined && attempt === failedAttempt;
+        failedAttempt = undefined;
         const stopped = new Promise<never>((_, reject) =>
           frame.signal.addEventListener("abort", () => {
             frame.open = false; // Whatever still runs can no longer do anything.
@@ -581,7 +588,10 @@ export function createKernel(options: {
         const value = await Promise.race([run(target, input, frame, from), stopped]);
         running = undefined; // From here on it is stored or not, but no longer stopped.
         const jump = frame.step.continueFrom;
-        if (jump === undefined && !frame.draft.changes.length && !frame.draft.shows.length) return { ok: true, value };
+        if (jump === undefined && !frame.draft.changes.length && !frame.draft.shows.length) {
+          if (frame.step.transient) publish({ type: "event", plugin: KERNEL, kind: "step_unchanged", data: request ?? null });
+          return { ok: true, value };
+        }
         await commit({
           parent: jump ?? history.steps.length - 1,
           call: { name, input, from: { type: from, id: from === "kernel" ? KERNEL : "local" }, request },
@@ -591,7 +601,8 @@ export function createKernel(options: {
         });
         return { ok: true, value };
       } catch (error) {
-        publish({ type: "event", plugin: KERNEL, kind: "step_aborted", data: null });
+        if (!running?.signal.aborted) failedAttempt = attempt;
+        publish({ type: "event", plugin: KERNEL, kind: "step_aborted", data: request ?? null });
         return refuse(error);
       } finally {
         running = undefined;
@@ -599,20 +610,19 @@ export function createKernel(options: {
     }
 
     /** A handoff is stored as state, so this also continues after a crash or an undo. */
-    async function runWaiting(): Promise<Result | undefined> {
+    async function runWaiting(trigger: "call" | "resume"): Promise<Result | undefined> {
       let last: Result | undefined;
-      for (let count = 0; ; count++) {
+      for (let count = 0; !last || last.ok; count++) {
         const waiting = history.get(KERNEL, "waiting") as { data: Json } | null | undefined;
         if (!waiting) return last;
-        if (count === 5) return { ok: false, error: toFailure(fail("internal", "Plugins keep handing over to each other")) };
-        last = await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel");
-        if (!last.ok) return last;
+        if (count === 5) last = refuse(fail("internal", "Plugins keep handing over to each other"));
+        else {
+          last = await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel");
+          resumeVersion++; // Readers queued before this attempt finished must not retry it on failure.
+        }
       }
-    }
-
-    async function followUp(): Promise<void> {
-      const result = await runWaiting();
-      if (result && !result.ok) publish({ type: "failed", error: result.error });
+      if (trigger === "call") publish({ type: "failed", error: last.error });
+      return last;
     }
 
     async function verifySettings(ids: readonly string[], settings: Settings, signal?: AbortSignal): Promise<void> {
@@ -732,59 +742,52 @@ export function createKernel(options: {
           const done = request === undefined ? undefined : history.steps.find((step) => step.call.request === request);
           if (!done) return undefined;
           if (done.call.name !== name || !same(done.call.input, input))
-            return { ok: false, error: toFailure(fail("conflict", `Request ${request} was another call`)) };
+            return refuse(fail("conflict", `Request ${request} was another call`));
           return { ok: true, value: done.result };
         };
-        const checkSeen = () => {
-          if (seen !== undefined && seen !== history.steps.length - 1) throw fail("expired", "The game has gone on since; look again");
+        const checkSeen = (generation = commitGen) => {
+          if (generation !== commitGen || (seen !== undefined && seen !== history.steps.length - 1))
+            throw fail("expired", "The game has gone on since; look again");
+        };
+        const read = async (target: Target): Promise<Result> => {
+          checkSeen();
+          const start = commitGen;
+          const value = await run(target, input, rootFrame(false, "player", undefined, start), "player");
+          checkSeen(start);
+          return { ok: true, value };
         };
         if (!uncertain) {
           const done = checkDone();
           if (done) return Promise.resolve(done);
-          let target: ReturnType<typeof resolve> | undefined;
-          try { target = resolve(name, "player"); } catch { target = undefined; }
-          if (target && target.contract.methods[target.method]!.effect === "read") {
-            try {
-              checkSeen();
-              const startGen = commitGen;
-              return run(target, input, rootFrame(false, "player", undefined, startGen), "player").then(
-                (value) => (commitGen !== startGen ? refuse(fail("expired", "The game has gone on since; look again")) : { ok: true as const, value }),
-                refuse,
-              );
-            } catch (error) {
-              return Promise.resolve(refuse(error));
-            }
-          }
+          try {
+            const target = resolve(name, "player");
+            if (target.contract.methods[target.method]!.effect === "read") return read(target).catch(refuse);
+          } catch { /* A queued step can change the provider. Resolve again after it. */ }
         }
         return enqueue(async (): Promise<Result> => {
           const done = checkDone();
           if (done) return done;
-          try {
-            checkSeen();
-            const target = resolve(name, "player");
-            if (target.contract.methods[target.method]!.effect === "read")
-              return { ok: true, value: await run(target, input, rootFrame(false, "player"), "player") };
-            // An unfinished handoff goes first.
-            const unfinished = isNavigationCall(name) ? undefined : await runWaiting();
-            if (unfinished && !unfinished.ok) return unfinished;
-            checkSeen(); // What was unfinished may have told something new.
-          } catch (error) {
-            return { ok: false, error: toFailure(error) };
-          }
+          checkSeen();
+          const target = resolve(name, "player");
+          if (target.contract.methods[target.method]!.effect === "read") return read(target);
+          // An unfinished handoff goes first.
+          const unfinished = isNavigationCall(name) ? undefined : await runWaiting("call");
+          if (unfinished && !unfinished.ok) return unfinished;
+          checkSeen(); // What was unfinished may have told something new.
           const result = await runStep(name, input, "player", request);
-          if (result.ok) await followUp();
+          if (result.ok) await runWaiting("call");
           return result;
         }).catch(refuse);
       },
       stop: () => {
-        stops++;
+        resumeVersion++;
         running?.abort();
       },
       canUndo: () => beforeLast() !== null,
       canChange,
       resume: () => {
-        const before = stops; // Whoever asked before the player stopped it does not start it again.
-        return enqueue(async () => (before === stops ? runWaiting() : undefined)).catch(refuse);
+        const before = resumeVersion;
+        return enqueue(async () => (before === resumeVersion ? runWaiting("resume") : undefined)).catch(refuse);
       },
       views: () =>
         enqueue(async () => {

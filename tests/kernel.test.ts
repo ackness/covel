@@ -382,14 +382,25 @@ test("stop, forgotten child calls, follow-up retry, infinite handoff guard, and 
 
   // Failed follow-up notifies and can be resumed; infinite handoffs abort.
   let broken = true;
+  const attempts: boolean[] = [];
   const taker = definePlugin({ id: "test.taker", uses: { kernel: kernelContract } }).provide(main, {
     respond: (_, ctx) => ctx.use.kernel.handoff({ data: "again" }),
-    async takeOver({ data }) { if (data === "again" && broken) throw fail("unavailable", "try later", { retryable: true }); return null; },
+    async takeOver({ data }, ctx) {
+      if (data === "again") {
+        attempts.push(Boolean(ctx.step.retry));
+        if (broken) throw fail("unavailable", "try later", { retryable: true });
+      }
+      return null;
+    },
   });
   const { game: retry } = await newGame([taker, counterPlugin]);
   const failures: string[] = [];
   retry.subscribe((e) => e.type === "failed" && failures.push(e.error.message));
-  assert.equal((await retry.call("main@1/respond", { text: "go" })).ok, true);
+  const response = retry.call("main@1/respond", { text: "go" });
+  const joined = retry.resume(); // A reader joins before the player's handoff commits.
+  assert.equal((await response).ok, true);
+  assert.equal(await joined, undefined, "the reader must not retry a later failed handoff");
+  assert.deepEqual(attempts, [false]);
   assert.deepEqual(failures, ["try later"]);
   const beforeRead = retry.steps().length;
   assert.equal(await value(retry), 0);
@@ -397,6 +408,7 @@ test("stop, forgotten child calls, follow-up retry, infinite handoff guard, and 
   broken = false;
   assert.equal((await retry.resume())?.ok, true);
   assert.equal(await retry.resume(), undefined);
+  assert.deepEqual(attempts, [false, true]);
 
   const loop = definePlugin({ id: "test.loop", uses: { kernel: kernelContract } }).provide(main, {
     respond: async () => null, takeOver: (_, ctx) => ctx.use.kernel.handoff({ data: null }),
@@ -462,13 +474,21 @@ test("request deduplication, flaky storage recovery, every(), missing plugin, no
 
   // Result-only write leaves no step/undo; model calls null-input tool with {}.
   let tries = 0;
-  const ask = definePlugin({ id: "test.ask" }).provide(door, { go: async () => ++tries });
+  const ask = definePlugin({ id: "test.ask" }).provide(door, {
+    async go(_, ctx) {
+      if (tries === 2) await ctx.preview("Transient");
+      return ++tries;
+    },
+  });
   const { game: gNoop } = await newGame([echo, ask]);
   const seen = gNoop.steps().at(-1)!.seq;
   const events: string[] = [];
-  gNoop.subscribe((e) => events.push(e.type));
+  gNoop.subscribe((e) => events.push(e.type === "event" ? e.kind : e.type));
   for (const v of [1, 2]) assert.deepEqual(await gNoop.call("door@1/go", null, "ask", seen), { ok: true, value: v });
   assert.deepEqual(events, []);
+  assert.deepEqual(await gNoop.call("door@1/go", null, "preview", seen), { ok: true, value: 3 });
+  assert.deepEqual(events, ["preview", "step_unchanged"]);
+  assert.equal(gNoop.steps().at(-1)!.seq, seen);
   assert.equal(gNoop.canUndo(), false);
   assert.ok((await gNoop.call("main@1/respond", { text: "go" }, "go", seen)).ok);
 
