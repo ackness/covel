@@ -1,0 +1,93 @@
+name: Setup Chromium headless shell and CJK fonts
+description: Restore/save cached Playwright headless shell and CJK fonts and verify shared libraries.
+inputs:
+  save-cache:
+    description: Whether this job should save the cache on a cache miss ("true" or "false").
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve Playwright version
+      id: pw
+      shell: bash
+      run: echo "version=$(node -p 'require("./node_modules/playwright/package.json").version')" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Chromium headless shell and CJK fonts
+      id: pw-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/ms-playwright
+          ~/.local/share/fonts/covel-ci
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-shell-cjk-${{ steps.pw.outputs.version }}
+
+    - name: Ensure Chromium headless shell, shared libraries, and CJK fonts
+      shell: bash
+      run: |
+        set -euo pipefail
+        find_shell() {
+          find "$HOME/.cache/ms-playwright" -path '*/chromium_headless_shell-*/*' -type f \( -name chrome-headless-shell -o -name headless_shell \) 2>/dev/null || true
+        }
+        check_ldd() {
+          local out
+          out="$(ldd "$@" 2>&1)" || return 1
+          ! grep -Fq 'not found' <<< "$out"
+        }
+        has_cjk_fonts() {
+          [[ -n "$(fc-list :lang=zh 2>/dev/null || true)" && -n "$(fc-list :lang=ja 2>/dev/null || true)" ]]
+        }
+
+        mapfile -t bins < <(find_shell)
+        if [[ "${#bins[@]}" -eq 0 ]]; then
+          pnpm exec playwright install --only-shell chromium
+          mapfile -t bins < <(find_shell)
+        fi
+        if [[ "${#bins[@]}" -eq 0 ]]; then
+          echo "::error::Chromium headless shell executable not found under $HOME/.cache/ms-playwright"
+          exit 1
+        fi
+        for bin in "${bins[@]}"; do
+          if [[ ! -x "$bin" ]]; then
+            echo "::error::Chromium headless shell is not executable: $bin"
+            exit 1
+          fi
+        done
+
+        if ! check_ldd "${bins[@]}"; then
+          pnpm exec playwright install-deps chromium
+          if ! ldd_out="$(ldd "${bins[@]}" 2>&1)" || grep -Fq 'not found' <<< "$ldd_out"; then
+            echo "::error::Missing Chromium shared libraries after install-deps:"
+            printf '%s\n' "$ldd_out"
+            exit 1
+          fi
+        fi
+
+        font_dir="$HOME/.local/share/fonts/covel-ci"
+        if [[ -d "$font_dir" ]]; then
+          fc-cache -f "$font_dir"
+        fi
+        if ! has_cjk_fonts; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei fonts-ipafont-gothic
+          mkdir -p "$font_dir"
+          while IFS= read -r f; do
+            [[ -f "$f" ]] && cp -f "$f" "$font_dir/"
+          done < <(dpkg -L fonts-wqy-zenhei fonts-ipafont-gothic | grep -E '\.(ttf|ttc|otf)$' || true)
+          fc-cache -f "$font_dir"
+          if ! has_cjk_fonts; then
+            echo "::error::CJK fonts still unavailable after installation (zh/ja)"
+            exit 1
+          fi
+        fi
+
+    - name: Save Chromium headless shell and CJK fonts cache
+      if: inputs.save-cache == 'true' && steps.pw-cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/ms-playwright
+          ~/.local/share/fonts/covel-ci
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-shell-cjk-${{ steps.pw.outputs.version }}
