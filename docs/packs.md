@@ -51,6 +51,30 @@ Trusted catalog endpoints return either a JSON array or an object with `entries`
 
 Legacy V1 catalog entries without `archiveUrl` (`downloadUrl`/`url`) or `github` (`repo`, `owner/repo[@ref][#subpath]`) display as incompatible and cannot be installed.
 
+## Step into a book
+
+Import a local book you have permission to use. The importer creates an editable world, checks it with fixed answers and leaves the source untouched. Start at the first chapter and decide what to change.
+
+```sh
+node cli/pack.ts import-book ./island.epub --id island --chapters 12
+node cli/play.ts --new --world island --demo
+```
+
+- EPUB follows the reading order in the book. Use unencrypted files with UTF-8 markup. The ZIP limits above apply.
+- UTF-8 `.txt` recognizes Chinese and English chapter headings. UTF-8 `.md` and `.markdown` use `#` and `##` headings outside fenced code blocks. Optional front matter accepts single-line `title`, `author`, `language` (or `lang`) and `summary` fields. Without headings, text is split near paragraph breaks roughly every 3,500 characters.
+- The source limit is 20 MiB. By default the first 24 chapters are imported. Choose 1–60 with `--chapters`. The language comes from `--language`, then book metadata, then a Chinese or English estimate. This sets the framing language without translating the book.
+- The pack keeps short extracts, a fixed opening, keyword-triggered lore and linked milestones for the first six chapters. Import runs locally. In play, passages can reach your configured model, and saves include the pack settings.
+
+For a chapter picker, optional spoilers and a log of changes, install and review the **Chapter Compass** plugin, then grant consent before importing with `--transmigrate`. Use the same `--packs` and `--games` paths throughout if you override them.
+
+```sh
+node cli/pack.ts install covel-ai/covel-plugins --subpath plugins/book-transmigrate
+node cli/pack.ts trust covel.book-transmigrate
+node cli/pack.ts import-book ./island.md --id island-compass --transmigrate
+```
+
+Revealing the original plot, advancing and recording a change use no model. Opening a chapter with **+ narration** can trigger paid calls.
+
 ## Creating, revising & translating by talking
 
 Host plugin `official.world-author` lets you build pure-data world packs without writing JSON manually (available in private mode with a configured packs folder; disabled in `--public`):

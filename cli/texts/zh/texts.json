@@ -1,4 +1,9 @@
 {
+  "cli.book.chapter": "第{n}章",
+  "cli.book.pitch": "从《{title}》的「{chapter}」走进书中，接下来的故事由你决定。",
+  "cli.book.world": "# 《{title}》\n{author}\n\n玩家带着对原著的记忆穿进了书中。书中摘录仅供了解故事背景。让角色依照各自的动机行事，允许玩家改变剧情，后续情节要体现这些选择的影响。时机未到，别提前揭开谜底。\n\n故事梗概\n{summary}\n\n开场 · {chapter}\n{opening}",
+  "cli.book.open": "书页从指间滑落。你已经身在《{title}》的「{chapter}」里。\n\n{opening}\n\n你还记得原本的故事。此刻，你想先做什么？",
+  "cli.book.turn": "玩家已经面对或改变了「{chapter}」中的局面（{context}）。",
   "download": "下载",
   "open_save": "打开存档",
   "delete": "删除",

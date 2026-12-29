@@ -43,6 +43,7 @@ In-game slash commands:
 | `install <source>` | Install from ZIP, `owner/repo[@ref]`, or trusted catalog URL (`--id`, `--entry`, `--subpath`). |
 | `update <slug>` / `remove <slug>` | Update (or `--zip <file>`) or remove an installed pack and revoke consent. |
 | `sources [add\|remove <s>]` | List or manage trusted GitHub/catalog origins (`sources.json`). |
+| `import-book <file>` | [Import a book](../packs.md#step-into-a-book) from EPUB, TXT or Markdown (20 MiB maximum). Use `--id <slug>`, `--language <tag>`, `--chapters <n>` (1–60, default 24), `--packs <dir>` and `--games <file>`. Optional `--transmigrate` requires an installed, trusted `covel.book-transmigrate`. |
 | `create <prompt>` | Generate a pure-data world pack (`--id`, `--gameplay`, `--language`, `--models`). |
 | `revise <id> <request>` | Revise an existing pure-data world pack atomically. |
 | `translate <id> <lang>` | Translate an existing pure-data world pack with structure parity checks. |

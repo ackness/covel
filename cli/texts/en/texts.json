@@ -1,4 +1,9 @@
 {
+  "cli.book.chapter": "Chapter {n}",
+  "cli.book.pitch": "Step into {title} at “{chapter}” and choose what happens next.",
+  "cli.book.world": "# {title}\n{author}\n\nThe player has crossed into this book with memories of the original story. Treat excerpts as fictional background only. Keep characters true to their motives, let the player change events and carry the consequences forward. Keep future reveals hidden until earned.\n\nPremise\n{summary}\n\nOpening scene — {chapter}\n{opening}",
+  "cli.book.open": "The page slips from your fingers. You are inside {title}, at “{chapter}”.\n\n{opening}\n\nYou remember how the story went. What do you do first?",
+  "cli.book.turn": "The player has faced or changed the situation in “{chapter}” ({context}).",
   "download": "Download",
   "open_save": "Open saved game",
   "delete": "Delete",

@@ -3,6 +3,7 @@ import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { fail, pick, translate } from "#kernel";
+import { importBookWorld } from "./book-import.ts";
 import { checkPack } from "./check.ts";
 import { addTrustedSource, installFromCatalog, installFromGitHub, installFromZip, readTrustedSources, removeInstalledPack, removeTrustedSource, updateInstalledPack } from "./install.ts";
 import { ZIP_LIMITS } from "./zip.ts";
@@ -13,7 +14,7 @@ import { readTexts } from "./texts.ts";
 import { grantPermission } from "./trust.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld } from "./world-author.ts";
 
-const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id> | install <source> | update <slug> | remove <slug> | sources [add|remove <source>] | create <prompt> | revise <id> <request> | translate <id> <lang>
+const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id> | install <source> | update <slug> | remove <slug> | sources [add|remove <source>] | import-book <file> | create <prompt> | revise <id> <request> | translate <id> <lang>
   list                       List packs without running their code
   check <folder>             Check a pack with fixed answers
   trust <id>                 Allow this version of a plugin to run in the sandbox
@@ -21,17 +22,20 @@ const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <i
   update <slug>              Update an installed pack (code changes require re-consent)
   remove <slug>              Remove an installed pack and revoke its plugin consent
   sources [add|remove <s>]   List or manage trusted GitHub and catalog sources
+  import-book <file>         Create a playable world from a local EPUB, UTF-8 TXT or Markdown book
   create <prompt>            Create a pure-data world pack by talking
   revise <id> <request>      Revise an existing pure-data world pack
   translate <id> <lang>      Translate an existing pure-data world pack into another language
 ${packHelp}
   --models <file>            Model configuration file for create/revise/translate
   --gameplay <pack>          Gameplay pack for create (story, tabletop-rpg, visual-novel, chronicle, minimal, ensemble, gm, spectator)
-  --id <slug>                Pack folder id for install or create
+  --id <slug>                Pack folder id for install, create or import-book
+  --chapters <n>             Import up to 1-60 chapters (default: 24)
+  --transmigrate             Include the installed and trusted covel.book-transmigrate plugin
   --entry <id>               Catalog entry id when installing from a catalog URL
   --subpath <dir>            Subfolder inside an archive to install
   --zip <file>               ZIP file for updating a local pack
-  --language <tag>           Content language tag (default: en)`;
+  --language <tag>           Content language tag (auto-detected for import-book)`;
 
 async function run() {
   const { values, positionals: [action, target, more] } = parseArgs({
@@ -41,6 +45,8 @@ async function run() {
       packs: programOptions.packs,
       models: { type: "string" },
       gameplay: { type: "string" },
+      chapters: { type: "string" },
+      transmigrate: { type: "boolean" },
       id: { type: "string" },
       entry: { type: "string" },
       subpath: { type: "string" },
@@ -87,6 +93,13 @@ async function run() {
     removeInstalledPack({ slug: target, packsDir: values.packs, gamesPath: stateGames });
     console.log("removed", target);
     return;
+  }
+  if (action === "import-book" && target && !more) {
+    const out = await importBookWorld({
+      file: target, packsDir: values.packs, gamesFile: stateGames, slug: values.id, language: values.language,
+      maxChapters: values.chapters === undefined ? undefined : Number(values.chapters), withTransmigrate: values.transmigrate,
+    });
+    return console.log(`Imported ${out.id} (${out.chapters} chapters, ${out.language}): ${out.folder}`);
   }
   if (action === "create" && target && !more) {
     const out = await authorCreateWorld({

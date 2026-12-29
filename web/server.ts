@@ -34,6 +34,8 @@ import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
 const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
+// CLI templates need input from local files and are never rendered by the browser.
+const webTextKeys = Object.keys(texts.en!).filter((key) => !key.startsWith("cli."));
 const defaultUiDir = join(import.meta.dirname, "../web-ui/dist");
 const iconFile = join(import.meta.dirname, "icon.png");
 const UI_ASSET = /^\/ui\/[\w-]+(?:\.[\w-]+)*\.(?:js|css|woff2?|png|svg)$/;
@@ -432,7 +434,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       : [];
     const defaultSources = [...DEFAULT_TRUSTED_SOURCES];
     return {
-      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}", slot: "{slot}" })!])),
+      texts: Object.fromEntries(webTextKeys.map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}", slot: "{slot}" })!])),
       languages: Object.keys(texts), themes: describeThemes(language), plugins: describePlugins(packs, language),
       gameplayPacks: describeGameplayPacks(packs, texts, language),
       permissions: visitors ? [] : describePermissions(language), canEditPermissions,

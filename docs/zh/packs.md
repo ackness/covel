@@ -51,6 +51,30 @@ node cli/pack.ts sources add github:author/*
 
 不含 `archiveUrl`（`downloadUrl`/`url`）或 `github`（`repo`、`owner/repo[@ref][#subpath]`）的旧版 V1 目录条目会显示为不兼容且不可安装。
 
+## 穿进一本书
+
+选择一本你有权使用的本地书籍。导入器会生成可编辑的世界包，用固定回答跑通校验，保留原文件。故事从第一章开始，接下来由你决定如何改写。
+
+```sh
+node cli/pack.ts import-book ./island.epub --id island --chapters 12
+node cli/play.ts --new --world island --demo
+```
+
+- EPUB 按书内的阅读顺序导入。请使用未加密、正文和标记均为 UTF-8 的文件，压缩包大小受上述 ZIP 限制。
+- UTF-8 编码的 `.txt` 支持中英文章节标题。`.md` 和 `.markdown` 同样使用 UTF-8，按围栏代码块外的 `#`、`##` 标题分章。文件开头可用 YAML 单行字段填写 `title`、`author`、`language`（或 `lang`）和 `summary`。没有标题时，每约 3,500 个字符分一节，优先在段落之间切分。
+- 源文件最大 20 MiB。默认导入前 24 章，用 `--chapters` 可指定 1 至 60 章。导入器优先采用 `--language`，其次读取书中标注的语言，否则根据正文推断中文或英文。指定语言只影响穿书引导语，不会翻译原文。
+- 世界包保留短摘录、固定开场、按关键词唤起的章节资料和前六章依次衔接的剧情节点。导入在本地完成。游玩时，摘录可能发送给你配置的模型，存档也会保留世界包设置。
+
+如果想选章、查看原著剧情或记录蝴蝶效应，先安装并审阅**穿书罗盘**插件，再授权并加上 `--transmigrate` 导入。自行指定 `--packs` 和 `--games` 时，各步请使用相同路径。
+
+```sh
+node cli/pack.ts install covel-ai/covel-plugins --subpath plugins/book-transmigrate
+node cli/pack.ts trust covel.book-transmigrate
+node cli/pack.ts import-book ./island.md --id island-compass --transmigrate
+```
+
+查看原著、翻到下一章和记录变化都不调用模型。打开标有「含旁白」的章节可能调用付费模型。
+
 ## 对话创作、修改与翻译世界包
 
 宿主插件 `official.world-author` 支持无需手写 JSON 直接生成纯数据世界包（仅限私有模式且已配置资源包目录；`--public` 模式下禁用）：

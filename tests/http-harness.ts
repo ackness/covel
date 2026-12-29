@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
+import { crc32, deflateRawSync } from "node:zlib";
 import { createProgram } from "../cli/program.ts";
 import type { ScreenEvent } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
@@ -159,33 +160,18 @@ export function makeWav(samples = 8, sampleRate = 8000): Buffer {
   return buf;
 }
 
-const CRC_TABLE = (() => {
-  const t = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    t[n] = c >>> 0;
-  }
-  return t;
-})();
-
-export function crc32(buf: Buffer): number {
-  let c = 0xffffffff;
-  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-/** Builds a valid uncompressed (STORE) ZIP buffer, optionally with raw Unix external attributes (e.g. symlinks). */
+/** Builds a STORE ZIP buffer with optional DEFLATE entries and raw Unix attributes. */
 export function makeStoredZip(entries: { name: string; content: string | Buffer; extAttr?: number; method?: number; declaredSize?: number }[]): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
   for (const e of entries) {
     const name = Buffer.from(e.name, "utf8");
-    const data = Buffer.isBuffer(e.content) ? e.content : Buffer.from(e.content, "utf8");
-    const crc = crc32(data);
+    const raw = Buffer.isBuffer(e.content) ? e.content : Buffer.from(e.content, "utf8");
+    const crc = crc32(raw);
     const method = e.method ?? 0;
-    const uncomp = e.declaredSize ?? data.length;
+    const data = method === 8 ? deflateRawSync(raw) : raw;
+    const uncomp = e.declaredSize ?? raw.length;
     const local = Buffer.alloc(30 + name.length);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);

@@ -1,4 +1,9 @@
 {
+  "cli.book.chapter": "第{n}章",
+  "cli.book.pitch": "『{title}』の「{chapter}」に入り、物語の続きを自分で選びましょう。",
+  "cli.book.world": "# 『{title}』\n{author}\n\nプレイヤーは原作の記憶を持ったまま本の中に迷い込んだ。引用は物語の背景としてのみ扱うこと。登場人物の動機を大切にし、プレイヤーの選択で筋書きが変われば、その影響を後の展開に反映する。先の展開は時が来るまで明かさない。\n\nあらすじ\n{summary}\n\n幕開け · {chapter}\n{opening}",
+  "cli.book.open": "指先からページがすり抜けた。ここは『{title}』の「{chapter}」の世界だ。\n\n{opening}\n\n元の物語は覚えている。まず何をする？",
+  "cli.book.turn": "プレイヤーが「{chapter}」の状況（{context}）に直面したか、その流れを変えた。",
   "download": "ダウンロード",
   "open_save": "セーブを開く",
   "delete": "削除",
