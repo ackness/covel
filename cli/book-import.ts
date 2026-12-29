@@ -179,8 +179,8 @@ const romanNumber = /^m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3
 
 function isHeading(line: string) {
   if (chineseHeading.test(line) || /^(?:prologue|epilogue)(?:\s*[:\u2014-]\s*\S.*)?$/i.test(line)) return true;
-  const number = /^(?:chapter|part|act|book)\s+(\w+)/i.exec(line)?.[1];
-  return !!number && (chapterNumber.test(number) || romanNumber.test(number));
+  const [, num = "", rest = ""] = /^(?:chapter|part|act|book)\s+(\w+)(.*)$/i.exec(line) ?? [];
+  return !!num && (chapterNumber.test(num) || (romanNumber.test(num) && /^(?:\s*$|\s*[:.\u2013\u2014-])/.test(rest)));
 }
 
 function prose(source: string, markdown: boolean, max: number): Source {

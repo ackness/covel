@@ -80,7 +80,7 @@ test("book import reads EPUB spine order, navigation labels and safe XHTML text"
 });
 
 test("book import distinguishes numbered headings and titled bookends from English prose", () => {
-  const lines = ["Part of the crew leaves at dawn.", "Act like a sailor.", "Book a cabin.", "Chapter titles vary.", "Prologue intro text."];
+  const lines = ["Part of the crew leaves at dawn.", "Act like a sailor.", "Book I read yesterday was great.", "Part I think we missed.", "Book a cabin.", "Chapter titles vary.", "Prologue intro text."];
   const plain = parseBook(Buffer.from(lines.join("\n")), "crew.txt");
   assert.deepEqual(plain.chapters.map((c) => [c.title, c.excerpt]), [["Chapter 1", lines.join(" ")]]);
   const titles = ["Prologue", "Book Three", "Part II", "Act 4", "Chapter Twenty-One", "Epilogue \u2014 Home"];
