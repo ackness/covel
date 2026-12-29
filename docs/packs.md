@@ -51,42 +51,21 @@ Trusted catalog endpoints return either a JSON array or an object with `entries`
 
 Legacy V1 catalog entries without `archiveUrl` (`downloadUrl`/`url`) or `github` (`repo`, `owner/repo[@ref][#subpath]`) display as incompatible and cannot be installed.
 
-## Step into a book
+## Creating, revising & translating by talking (or from a book)
 
-Import a local book you have permission to use. The importer creates an editable world, checks it with fixed answers and leaves the source untouched. Start at the first chapter and decide what to change.
-
-```sh
-node cli/pack.ts import-book ./island.epub --id island --chapters 12
-node cli/play.ts --new --world island --demo
-```
-
-- EPUB follows the reading order in the book. Use unencrypted files with UTF-8 markup. The ZIP limits above apply.
-- UTF-8 `.txt` recognizes Chinese headings, numbered English headings such as `Chapter 1`, `Part II` and `Book Three`, and `Prologue` or `Epilogue`. UTF-8 `.md` and `.markdown` use `#` and `##` headings outside fenced code blocks. Optional front matter accepts single-line `title`, `author`, `language` (or `lang`) and `summary` fields. Text before the first heading becomes a separate opening. Without headings, text is split near paragraph breaks roughly every 3,500 characters.
-- The source limit is 20 MiB. By default the first 24 chapters are imported. Choose 1–60 with `--chapters`. The language comes from `--language`, then book metadata, then a Chinese or English estimate. This sets the framing language without translating the book.
-- The pack keeps short extracts, a fixed opening, keyword-triggered lore and linked milestones for the first six chapters. Import runs locally. In play, passages can reach your configured model, and saves include the pack settings.
-
-For a chapter picker, optional spoilers and a log of changes, install and review the **Chapter Compass** plugin, then grant consent before importing with `--transmigrate`. Use the same `--packs` and `--games` paths throughout if you override them.
-
-```sh
-node cli/pack.ts install covel-ai/covel-plugins --subpath plugins/book-transmigrate
-node cli/pack.ts trust covel.book-transmigrate
-node cli/pack.ts import-book ./island.md --id island-compass --transmigrate
-```
-
-The chapter picker defaults to **Locate silently**. Jumping changes the compass and the narrator’s focus while preserving the current scene and quest milestones. Silent jumps, revealing the original plot, advancing and recording changes use no model. **Open scene with narration** can trigger paid calls.
-
-## Creating, revising & translating by talking
-
-Host plugin `official.world-author` lets you build pure-data world packs without writing JSON manually (available in private mode with a configured packs folder; disabled in `--public`):
+Host plugin `official.world-author` lets you build pure-data world packs from a prompt, from a local book you have permission to use (`.epub`, UTF-8 `.txt`, or `.md`/`.markdown`), or both (available in private mode with a configured packs folder; disabled in `--public`):
 
 ```sh
 node cli/pack.ts create "A brass observatory above a canyon of clouds" --id cloud-lens --gameplay chronicle --language en
+node cli/pack.ts create "Enter as the exiled alchemist in chapter 2" --book ./island.epub --id island --gameplay chronicle --chapters 24
 node cli/pack.ts revise cloud-lens "Add a cracked bronze telescope facing north"
 node cli/pack.ts translate cloud-lens zh
 node cli/pack.ts check ~/.covel/packs/cloud-lens
 ```
 
 - **Pure data only**: writes only `world.json`, `.md`, and `.json` files—never `.ts` or `.js` code.
+- **Book sources (zero dependencies)**: in **Create world** or `cli/pack.ts create --book <file>`, local books up to **20 MiB** and **1–60 chapters** (default `24`) are parsed locally without touching the source file. Unencrypted UTF-8 EPUBs follow spine order and scoped navigation labels; `.txt` recognizes Chinese headings, numbered English headings, and `Prologue`/`Epilogue`; `.md`/`.markdown` reads `#`/`##` headings outside fenced code blocks and single-line YAML front matter (`title`, `author`, `language`/`lang`, `summary`). Language defaults to `--language`, then book metadata, then a Chinese/English estimate.
+- **Reuses native world systems**: generated worlds flow through the chosen gameplay pack's existing plugins (`world.md`, multi-choice `openings`, `official.lore`, `official.plot`, `official.scene`, `official.relations`, `official.sheet`, etc.) and pass `checkPack` atomically—no extra companion plugin required. In Web UI, click **Design in Studio** after attaching a book to keep the parsed chapters as a read-only `book` guide outside `base/` while iteratively crafting the world in Pack Studio (raw book text is never exported into the final world pack).
 - **Atomic staging**: every draft runs through `checkPack` in a temporary directory (including bilingual structure/reference parity and a full demo opening + turn) before replacing disk files. Failed drafts write nothing.
 - **Protected targets**: built-in `worlds/`, symlinks, path traversal, and packs containing plugin code cannot be overwritten.
 

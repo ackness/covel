@@ -7,7 +7,7 @@ import { EventEmitter } from "node:events";
 import type { ServerResponse } from "node:http";
 import { createKernel, definePlugin, fail, type Json } from "#kernel";
 import { model } from "#contracts/model";
-import { importBookWorld, parseBook } from "../cli/book-import.ts";
+import { parseBook, readBookFile } from "../cli/book-import.ts";
 import { checkPack } from "../cli/check.ts";
 import { commitEditablePackDir } from "../cli/install.ts";
 import { findPacks } from "../cli/packs.ts";
@@ -75,15 +75,31 @@ test("book import reads EPUB spine order, navigation labels and safe XHTML text"
     <nav epub:type="page-list"><a href="text/a%201.xhtml">10</a></nav>
     <nav epub:type="frontmatter toc"><a href="custom-app:open">Open</a><a href="text/a%201.xhtml">The voyage</a></nav>`;
   assert.equal(parseBook(archive("text/a%201.xhtml", nav), "isle.epub").chapters[1]!.title, "The voyage");
+  // Without epub:type="toc", fallback accepts only untyped <nav> and skips page-list/landmarks so NCX labels win.
+  const pageListOnly = '<nav epub:type="page-list"><a href="text/c.xhtml">2</a></nav><nav epub:type="landmarks"><a href="text/c.xhtml">Start</a></nav>';
+  assert.equal(parseBook(archive("text/a%201.xhtml", pageListOnly), "isle.epub").chapters[2]!.title, "Home");
+  const pageListBeforeUntyped = '<nav epub:type="page-list"><a href="text/a%201.xhtml">9</a></nav><nav><a href="text/a%201.xhtml">Harbor</a></nav>';
+  assert.equal(parseBook(archive("text/a%201.xhtml", pageListBeforeUntyped), "isle.epub").chapters[1]!.title, "Harbor");
   for (const href of ["../../outside", "%2e%2e/%2e%2e/a", "/abs", "C:%5cfile", "https://example.org/a"])
     assert.throws(() => parseBook(archive(href), "isle.epub"), { code: "invalid_input" });
 });
 
 test("book import distinguishes numbered headings and titled bookends from English prose", () => {
-  const lines = ["Part of the crew leaves at dawn.", "Act like a sailor.", "Book I read yesterday was great.", "Part I think we missed.", "Book a cabin.", "Chapter titles vary.", "Prologue intro text."];
+  const lines = [
+    "Part of the crew leaves at dawn.",
+    "Act like a sailor.",
+    "Book I read yesterday was great.",
+    "Part I think we missed.",
+    "Book one room for me.",
+    "Book 2 seats today.",
+    "Act one way at work and another at home.",
+    "Book a cabin.",
+    "Chapter titles vary.",
+    "Prologue intro text.",
+  ];
   const plain = parseBook(Buffer.from(lines.join("\n")), "crew.txt");
   assert.deepEqual(plain.chapters.map((c) => [c.title, c.excerpt]), [["Chapter 1", lines.join(" ")]]);
-  const titles = ["Prologue", "Book Three", "Part II", "Act 4", "Chapter Twenty-One", "Epilogue \u2014 Home"];
+  const titles = ["Prologue", "Book Three", "Book Twenty-One: Ashes", "Part II", "Act 4", "Act II \u2014 Betrayal", "Chapter Twenty-One", "Epilogue \u2014 Home"];
   const book = parseBook(Buffer.from(titles.map((title) => title + "\nAt sea.").join("\n")), "crew.txt");
   assert.deepEqual(book.chapters.map((c) => c.title), titles);
   for (const [file, marker, language, opening] of [["crew.md", "# ", "en", "Opening"], ["crew.txt", "", "zh", "\u5f15\u5b50"]] as const) {
@@ -112,26 +128,96 @@ test("book import parses front matter, skips fenced headings and limits UTF-8 pr
   assert.throws(() => parseBook(Buffer.alloc(20 * 1024 * 1024 + 1), "large.md"), { code: "pack_too_large" });
 });
 
-test("import-book stages a playable, editable world without overwriting an existing pack", async (t) => {
-  const dir = await tempDir(t), packsDir = join(dir, "packs"), gamesFile = join(dir, "games.db"), file = join(dir, "Harbor.md");
-  await writeFile(file, "# Dawn\nA brass bell rings.\n## Stormfront\nThe bridge falls.\n## Night\nThe lamp goes out.");
-  const res = await runCli(["cli/pack.ts", "import-book", file, "--packs", packsDir, "--games", gamesFile, "--id", "harbor", "--chapters", "2", "--language", "zh"]);
+test("create --book integrates book sources with WorldAuthor, native openings, gameplay presets, and Pack Studio", async (t) => {
+  const clean = cleanup(t);
+  const dir = await tempDir(clean), packsDir = join(dir, "packs"), gamesFile = join(dir, "games.db"), modelsPath = join(dir, "none.json");
+  const file = join(dir, "Harbor.md");
+  await writeFile(file, "# Dawn\nA brass bell rings.\n## Stormfront\nThe bridge falls.\n## Harbor Vault\nKeys clink below.\n## Night\nThe lamp goes out.");
+
+  // 1. CLI `create --book` routes through WorldAuthor, seeds multi-opening transmigration, lore & plot, and passes checkPack.
+  const res = await runCli(["cli/pack.ts", "create", "Play as the harbor watchman", "--book", file, "--gameplay", "chronicle", "--packs", packsDir, "--games", gamesFile, "--models", modelsPath, "--id", "harbor", "--chapters", "4", "--language", "zh"]);
   assert.equal(res.status, 0, res.stderr);
   const folder = join(packsDir, "harbor"), { manifest, files } = readWorldPackData(packsDir, "harbor");
   assert.equal(manifest.main, "official.narrator");
-  assert.ok(!manifest.plugins.includes("covel.book-transmigrate"));
-  assert.match(files["world.zh.md"]!, /\u73a9\u5bb6[\s\S]*brass bell/);
+  assert.match(files["world.zh.md"]!, /Play as the harbor watchman[\s\S]*brass bell/);
   assert.doesNotMatch(files["world.zh.md"]!, /bridge falls/);
-  const entries = JSON.parse(files["lore.zh.json"]!);
-  assert.equal(entries.length, 2);
+  const openings = JSON.parse(files["narrator-openings.zh.json"]!);
+  assert.deepEqual(openings.map((o: { id: string }) => o.id), ["ch-1", "ch-3"]);
+  const entries = JSON.parse(files["lore-entries.zh.json"]!);
+  assert.equal(entries.length, 4);
   assert.ok(entries[1].keys.includes("Stormfront"));
-  const points = JSON.parse(files["plot.zh.json"]!);
+  const points = JSON.parse(files["plot-points.zh.json"]!);
   assert.deepEqual(points[1].after, [points[0].id]);
   assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), folder, gamesFile)).problems, []);
-  await assert.rejects(importBookWorld({ packsDir, gamesFile, file, slug: "harbor" }), { code: "conflict" });
-  assert.equal((await importBookWorld({ packsDir, gamesFile, file })).id, "harbor-2");
-  await assert.rejects(importBookWorld({ packsDir, gamesFile, file, slug: "with-plugin", withTransmigrate: true }), /covel.book-transmigrate/);
-  assert.ok(!existsSync(join(packsDir, "with-plugin")));
+
+  // Multi-opening transmigration uses built-in opening@1; translating preserves localized openings file cleanly.
+  const prog = await createProgram({ games: gamesFile, packs: packsDir, models: modelsPath });
+  clean.add(() => prog.close());
+  const game = await prog.kernel.create({ id: "play-harbor", ...(await loadWorld(folder, "zh", [], prog.packs)).start });
+  await game.resume();
+  assert.equal((await game.call("opening@1/pick", { id: "ch-3" })).ok, true);
+  await authorTranslateWorld({ packsDir, gamesFile, slug: "harbor", targetLanguage: "en" });
+  assert.ok("narrator-openings.en.json" in readWorldPackData(packsDir, "harbor").files);
+
+  // 2. Book works across tabletop-rpg & ensemble presets, real model mocking receives bounded book + prompt guard, and conflicts/bad flags fail cleanly.
+  const book = await readBookFile(file);
+  for (const gameplay of ["tabletop-rpg", "ensemble"]) {
+    const built = await authorCreateWorld({ packsDir, gamesFile, book, gameplay, slug: `harbor-${gameplay}` });
+    assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), built.folder, gamesFile)).problems, []);
+  }
+  await assert.rejects(authorCreateWorld({ packsDir, gamesFile, book, slug: "harbor" }), { code: "conflict" });
+  assert.notEqual((await runCli(["cli/pack.ts", "create", "Only prompt", "--chapters", "5", "--packs", packsDir, "--games", gamesFile, "--models", modelsPath])).status, 0);
+
+  let seenPrompt = "";
+  const llmModel = definePlugin({ id: "test.book-llm", scope: "host" }).provide(model, {
+    async text({ messages }) {
+      seenPrompt = messages.map((m) => m.text).join("\n");
+      return {
+        model: "mock", text: "", usage: { input: 10, cached: 0, output: 10 },
+        toolCalls: [{
+          name: "world_draft",
+          input: {
+            slug: "harbor-llm", title: "Harbor Adapted", summary: "Adapted.", worldPrompt: "# Harbor Adapted\n\nFog.",
+            settings: { "official.narrator": { openings: [{ id: "ch1", title: "Dawn", text: "The bell rings." }] }, "official.lore": { entries: [] } },
+          },
+        }],
+      };
+    },
+  });
+  const llmWorld = await authorCreateWorld({ packsDir, gamesFile, book, prompt: "Focus on chapter 2", gameplay: "story", modelPlugin: llmModel });
+  assert.match(seenPrompt, /fictional source material/i);
+  assert.match(seenPrompt, /Focus on chapter 2/);
+  assert.match(seenPrompt, /Stormfront/);
+  assert.ok("narrator-openings.en.json" in readWorldPackData(packsDir, llmWorld.id).files);
+
+  // 3. Pack Studio attaches book as a read-only `book` guide outside base/ so raw book text never ships in saved packs.
+  let readBookResult = "";
+  const studioModel = definePlugin({ id: "test.studio-book", scope: "host" }).provide(model, {
+    async text({ messages }) {
+      const last = messages.at(-1)?.text ?? "";
+      if (last.startsWith("[Tool results]")) {
+        readBookResult = last;
+        return { model: "mock", text: "Loaded chapter 2.", toolCalls: [], usage: { input: 5, cached: 0, output: 5 } };
+      }
+      assert.match(messages[0]!.text, /- book:/);
+      return { model: "mock", text: "", toolCalls: [{ name: "read_guide", input: { topic: "book", section: "2." } }], usage: { input: 5, cached: 0, output: 5 } };
+    },
+  });
+  const studioMgr = await createStudioManager({ packsDir, gamesPath: gamesFile, modelPlugin: studioModel });
+  clean.add(() => studioMgr.close());
+  await assert.rejects(studioMgr.createSession({ kind: "theme", mode: "blank", book }), { code: "invalid_input" });
+  const sess = await studioMgr.createSession({ kind: "world", mode: "blank", book, prompt: "Darker tone", gameplay: "chronicle", slug: "studio-book-world" });
+  assert.equal(existsSync(join(dir, "studio", sess.id, "book.md")), true);
+  assert.equal(existsSync(join(dir, "studio", sess.id, "base", "book.md")), false);
+  const sGame = await studioMgr.openSession(sess.id);
+  await sGame.resume();
+  assert.equal((await sGame.call("main@1/respond", { text: "Check chapter 2" })).ok, true);
+  assert.match(readBookResult, /Stormfront[\s\S]*The bridge falls/);
+  const saved = await studioMgr.saveSession(sess.id, { language: "en" });
+  assert.equal(existsSync(join(packsDir, saved.id, "book.md")), false);
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), join(packsDir, saved.id), gamesFile)).problems, []);
+  await studioMgr.removeSession(sess.id);
+  assert.equal(existsSync(join(dir, "studio", sess.id)), false);
 });
 
 test("author create/revise/translate: retry-on-invalid, bilingual checkPack, regional tags, partial merge, point-buy, and checkPack ref validation", async (t) => {
@@ -322,9 +408,23 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   assert.equal((await web.post("/worlds/author/create", { prompt: "x" })).status, 401);
   assert.equal((await web.post("/worlds/author/create", { prompt: "x" }, { ...auth, "sec-fetch-site": "cross-site" })).status, 403);
   const start = (await web.get<Start>("/start?language=en", auth)).body;
-  assert.ok(!Object.hasOwn(start.texts, "cli.book.world"));
+  assert.ok(!Object.hasOwn(start.texts, "cli.book.pitch"));
   assert.deepEqual([start.canAuthorWorlds, start.worlds.find((w) => w.id === "mistport")?.editable, start.worlds.find((w) => w.id === "glass-lake")?.editable], [true, undefined, true]);
   assert.equal((await web.post("/worlds/author/revise", { slug: "mistport", request: "edit" }, auth)).status, 403);
+
+  // Book upload parsing: rejects CSRF-simple text/plain & missing filename, auto-detects book language independent of UI language, and feeds create & studio cleanly.
+  const zhBook = Buffer.from("# \u7b2c\u4e00\u7ae0 \u96fe\u6e2f\n\u949f\u58f0\u5728\u6d77\u96fe\u4e2d\u54cd\u8d77\u3002\n## \u7b2c\u4e8c\u7ae0 \u706f\u5854\n\u5b88\u5854\u4eba\u70b9\u4eae\u63d0\u706f\u3002");
+  const badMime = await fetch(`${web.base}/worlds/author/parse-book?name=fog.md`, { method: "POST", headers: { ...auth, "content-type": "text/plain" }, body: zhBook });
+  assert.equal(badMime.status, 400);
+  const parsedRes = await fetch(`${web.base}/worlds/author/parse-book?name=fog.md&language=en`, { method: "POST", headers: { ...auth, "content-type": "application/octet-stream" }, body: zhBook });
+  assert.equal(parsedRes.status, 200);
+  const parsedBook = (await parsedRes.json() as { ok: true; book: ReturnType<typeof parseBook> }).book;
+  assert.equal(parsedBook.language, "zh");
+  const fromBook = await web.post("/worlds/author/create?language=en", { book: parsedBook, slug: "fog-book", language: parsedBook.language, gameplay: "chronicle" }, auth);
+  assert.equal(fromBook.status === 200 && fromBook.body.id === "fog-book", true);
+  const studioFromBook = await web.post("/studio?language=en", { kind: "world", mode: "blank", book: parsedBook, gameplay: "chronicle", slug: "fog-studio" }, auth);
+  assert.equal(studioFromBook.status, 201);
+  await web.post(`/studio/${encodeURIComponent(studioFromBook.body.id as string)}/remove`, null, auth);
 
   const cRes = await web.post("/worlds/author/create?language=en", { prompt: "Clockwork train", slug: "red-sand", language: "en", gameplay: "chronicle" }, auth);
   assert.equal(cRes.status === 200 && cRes.body.id === "red-sand" && cRes.body.worlds.find((w: { id: string }) => w.id === "red-sand")?.editable === true, true);
@@ -338,8 +438,9 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   assert.deepEqual([
     (await pub.get<Start>("/start?language=en")).body.canAuthorWorlds,
     (await pub.post("/worlds/author/create", { prompt: "x" })).status,
+    (await fetch(`${pub.base}/worlds/author/parse-book?name=a.md`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: "# A\nHi" })).status,
     (await pub.post("/studio", { mode: "blank" })).status,
-  ], [undefined, 403, 403]);
+  ], [undefined, 403, 403, 403]);
 
   // 3. Isolated Pack Studio kernel: 5-tool Agent, live preview + relations graph, code-write refusal, undo, built-in clone asset rewrite, playtest, and explicit host Save.
   const studioPacks = join(dir, "studio-packs");

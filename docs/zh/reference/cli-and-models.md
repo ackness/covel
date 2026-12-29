@@ -43,8 +43,7 @@
 | `install <source>` | 从 ZIP、`owner/repo[@ref]` 或受信任目录 URL 安装（支持 `--id`、`--entry`、`--subpath`）。 |
 | `update <slug>` / `remove <slug>` | 更新（支持 `--zip <file>`）或卸载资源包并撤销授权。 |
 | `sources [add\|remove <s>]` | 查看或维护受信任的 GitHub/目录源（`sources.json`）。 |
-| `import-book <file>` | 从 EPUB、TXT 或 Markdown [导入书籍](../packs.md#穿进一本书)（最大 20 MiB）。支持 `--id <slug>`、`--language <tag>`、`--chapters <n>`（1 至 60，默认 24）、`--packs <dir>` 和 `--games <file>`。可选的 `--transmigrate` 需要先安装并授权 `covel.book-transmigrate`。 |
-| `create <prompt>` | 对话生成纯数据世界包（`--id`、`--gameplay`、`--language`、`--models`）。 |
+| `create [prompt]` | 对话或附带 `--book <file>`（EPUB/TXT/Markdown，最大 20 MiB，`--chapters 1–60`）生成纯数据世界包（`--id`、`--gameplay`、`--language`、`--models`）。详见[资源包文档](../packs.md#对话创作导入书籍与翻译世界包)。 |
 | `revise <id> <request>` | 原子修改已有纯数据世界包。 |
 | `translate <id> <lang>` | 翻译已有纯数据世界包并校验跨语言结构一致。 |
 
