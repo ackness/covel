@@ -5,71 +5,70 @@ export const defaultStorageMemoryLimits = { maxGames: 16, maxStepsPerGame: 2_000
 
 type Entry = { steps: string[]; stepBytes: number; lastTime: string; origin: string; title?: string; titleBytes: number };
 
-const positiveInt = (value: number | undefined, fallback: number, name: string) => {
-  const n = value ?? fallback;
-  if (!Number.isInteger(n) || n < 1) throw new RangeError(`${name} must be a positive integer`);
-  return n;
-};
+const utf8 = new TextEncoder();
+
+// Match the byte order of the persistent stores, including supplementary characters.
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    if (a[i] !== b[i]) return a[i]! - b[i]!;
+  }
+  return a.length - b.length;
+}
 
 /** Keeps all games of one kernel in memory with strict per-instance game, step and byte caps. */
 export function createMemoryStorage(limits: StorageMemoryLimits = {}) {
-  const maxGames = positiveInt(limits.maxGames, defaultStorageMemoryLimits.maxGames, "maxGames");
-  const maxStepsPerGame = positiveInt(limits.maxStepsPerGame, defaultStorageMemoryLimits.maxStepsPerGame, "maxStepsPerGame");
-  const maxTotalSteps = positiveInt(limits.maxTotalSteps, defaultStorageMemoryLimits.maxTotalSteps, "maxTotalSteps");
-  const maxBytes = positiveInt(limits.maxBytes, defaultStorageMemoryLimits.maxBytes, "maxBytes");
+  function limit(name: keyof StorageMemoryLimits) {
+    const n = limits[name] ?? defaultStorageMemoryLimits[name];
+    if (!Number.isInteger(n) || n < 1) throw new RangeError(`${name} must be a positive integer`);
+    return n;
+  }
+  const maxGames = limit("maxGames"), maxStepsPerGame = limit("maxStepsPerGame");
+  const maxTotalSteps = limit("maxTotalSteps"), maxBytes = limit("maxBytes");
   const games = new Map<string, Entry>();
   let totalSteps = 0;
   let totalBytes = 0;
 
-  const plugin = definePlugin({ id: "official.storage-memory", scope: "host" }).provide(storage, {
-    async append({ game, expected, step }) {
-      const entry = games.get(game);
-      const current = entry?.steps.length ?? 0;
-      if (current !== expected) throw fail("conflict", `Another program has added to game ${game}`);
-      if (!entry && games.size >= maxGames) throw fail("save_too_large", "Too many games in memory");
-      if (current + 1 > maxStepsPerGame) throw fail("save_too_large", "Too many steps in this game");
-      if (totalSteps + 1 > maxTotalSteps) throw fail("save_too_large", "Too many steps in memory");
+  // An append expects an exact length. A restore requires a new game and contiguous steps.
+  function write(game: string, steps: Step[], expected: number | null) {
+    const entry = games.get(game);
+    const current = entry?.steps.length ?? 0;
+    const restoring = expected === null;
+    if (restoring ? entry : current !== expected) throw fail("conflict", `Another program has added to game ${game}`);
+    if (!entry && games.size >= maxGames) throw fail("save_too_large", "Too many games in memory");
+    if (current + steps.length > maxStepsPerGame) throw fail("save_too_large", "Too many steps in this game");
+    if (totalSteps + steps.length > maxTotalSteps) throw fail("save_too_large", "Too many steps in memory");
+
+    const rawSteps: string[] = [];
+    let addedBytes = 0;
+    for (const [i, step] of steps.entries()) {
+      if (restoring && step.seq !== i) throw fail("conflict", `Another program has added to game ${game}`);
       const raw = JSON.stringify(step);
-      const bytes = Buffer.byteLength(raw, "utf8");
-      if (totalBytes + bytes > maxBytes) throw fail("save_too_large", "Memory limit reached");
-      if (!entry) games.set(game, { steps: [raw], stepBytes: bytes, lastTime: step.time, origin: JSON.stringify(step.call.input), titleBytes: 0 });
-      else { entry.steps.push(raw); entry.stepBytes += bytes; entry.lastTime = step.time; }
-      totalSteps += 1;
-      totalBytes += bytes;
-      return null;
-    },
-    async restore({ game, steps }) {
-      if (games.has(game)) throw fail("conflict", `Another program has added to game ${game}`);
-      if (games.size >= maxGames) throw fail("save_too_large", "Too many games in memory");
-      if (steps.length > maxStepsPerGame) throw fail("save_too_large", "Too many steps in this game");
-      if (totalSteps + steps.length > maxTotalSteps) throw fail("save_too_large", "Too many steps in memory");
-      const rawSteps: string[] = [];
-      let addedBytes = 0;
-      for (let i = 0; i < steps.length; i++) {
-        const step = steps[i]!;
-        if (step.seq !== i) throw fail("conflict", `Another program has added to game ${game}`);
-        const raw = JSON.stringify(step);
-        addedBytes += Buffer.byteLength(raw, "utf8");
-        if (totalBytes + addedBytes > maxBytes) throw fail("save_too_large", "Memory limit reached");
-        rawSteps.push(raw);
-      }
-      games.set(game, {
-        steps: rawSteps,
-        stepBytes: addedBytes,
-        lastTime: steps.at(-1)!.time,
-        origin: JSON.stringify(steps[0]!.call.input),
-        titleBytes: 0,
-      });
-      totalSteps += rawSteps.length;
-      totalBytes += addedBytes;
-      return null;
-    },
+      addedBytes += utf8.encode(raw).byteLength;
+      if (totalBytes + addedBytes > maxBytes) throw fail("save_too_large", "Memory limit reached");
+      rawSteps.push(raw);
+    }
+    const lastTime = steps.at(-1)!.time;
+    if (entry) {
+      entry.steps.push(...rawSteps);
+      entry.stepBytes += addedBytes;
+      entry.lastTime = lastTime;
+    } else {
+      games.set(game, { steps: rawSteps, stepBytes: addedBytes, lastTime, origin: JSON.stringify(steps[0]!.call.input), titleBytes: 0 });
+    }
+    totalSteps += steps.length;
+    totalBytes += addedBytes;
+    return null;
+  }
+
+  const plugin = definePlugin({ id: "official.storage-memory", scope: "host" }).provide(storage, {
+    append: async ({ game, expected, step }) => write(game, [step], expected),
+    restore: async ({ game, steps }) => write(game, steps, null),
     read: async ({ game }) => (games.get(game)?.steps ?? []).map((raw) => JSON.parse(raw) as Step),
     async rename({ game, title }) {
       const entry = games.get(game);
       if (!entry) throw fail("not_found", `No game ${game}`);
       const trimmed = title.trim();
-      const nextBytes = trimmed ? Buffer.byteLength(trimmed, "utf8") : 0;
+      const nextBytes = utf8.encode(trimmed).byteLength;
       if (totalBytes - entry.titleBytes + nextBytes > maxBytes) throw fail("save_too_large", "Memory limit reached");
       totalBytes = totalBytes - entry.titleBytes + nextBytes;
       entry.titleBytes = nextBytes;
@@ -87,8 +86,12 @@ export function createMemoryStorage(limits: StorageMemoryLimits = {}) {
     },
     list: async () =>
       [...games.entries()]
-        .map(([game, e]) => ({ game, time: e.lastTime, origin: JSON.parse(e.origin), ...(e.title !== undefined ? { title: e.title } : {}) }))
-        .sort((a, b) => (b.time < a.time ? -1 : b.time > a.time ? 1 : Buffer.compare(Buffer.from(a.game), Buffer.from(b.game)))),
+        .map(([game, e]) => ({ game, e, bytes: utf8.encode(game) }))
+        .sort((a, b) => {
+          if (a.e.lastTime === b.e.lastTime) return compareBytes(a.bytes, b.bytes);
+          return a.e.lastTime > b.e.lastTime ? -1 : 1;
+        })
+        .map(({ game, e }) => ({ game, time: e.lastTime, origin: JSON.parse(e.origin), ...(e.title !== undefined ? { title: e.title } : {}) })),
   });
 
   return {
