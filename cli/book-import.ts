@@ -9,7 +9,7 @@ import { assertRealPacksDir, ensureSlug, pickFreeSlug, saveWorldPackData } from 
 import { normalizeArchivePath, parseZip, ZIP_LIMITS } from "./zip.ts";
 
 type Options = { language?: string; maxChapters?: number };
-type Section = { title: string; text: string };
+type Section = { title: string; text: string; opening?: boolean };
 type Source = { title?: string; author?: string; language?: string; summary?: string; sections: Section[] };
 const tooLarge = () => fail("pack_too_large", "Book exceeds 20 MiB");
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -29,7 +29,7 @@ function unescapeXml(text: string) {
 
 // Read only tags, quoted attributes and literal text. Never resolve a DTD or external entity.
 function* xml(source: string) {
-  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+/y;
+  const tokens = /<!--[\s\S]*?-->|<!DOCTYPE\b[^>\[]*\[[\s\S]*?\]\s*>|<!\[CDATA\[([\s\S]*?)\]\]>|<(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+/y;
   while (tokens.lastIndex < source.length) {
     const match = tokens.exec(source);
     if (!match) throw fail("invalid_input", "Malformed EPUB markup");
@@ -63,16 +63,39 @@ function relativeFile(base: string, href = "") {
   return normalizeArchivePath(posix.join(posix.dirname(base), path)).path;
 }
 
-function readLabels(source: string, base: string, labels: Map<string, string>) {
-  let label = "", href = "", capture = false;
+const isToc = (attrs: Record<string, string>) => attrs["epub:type"]?.split(/\s+/).includes("toc");
+function hasToc(source: string) {
+  for (const { tag, attrs } of xml(source)) if (tag === "nav" && isToc(attrs)) return true;
+  return false;
+}
+
+function readLabels(source: string, base: string, ncx: boolean, labels: Map<string, string>) {
+  const tocOnly = !ncx && hasToc(source);
+  // NCX pairs a navLabel with a following content element. XHTML puts the URL on the link itself.
+  const scope = ncx ? "navpoint" : "nav", link = ncx ? "navlabel" : "a", target = ncx ? "content" : "/a";
+  let inMap = !ncx, depth = 0, label = "", href = "", capture = false;
   for (const { tag, text, attrs } of xml(source)) {
-    if (tag === "a" || tag === "navlabel") { capture = true; label = ""; href = attrs.href ?? ""; }
+    if (ncx && (tag === "navmap" || tag === "/navmap")) inMap = tag === "navmap";
+    if (!inMap) continue;
+    if (tag === scope && (depth || !tocOnly || isToc(attrs))) {
+      depth++;
+      label = "";
+    }
+    if (tag === "/" + scope) depth = Math.max(0, depth - 1);
+    if (!depth) continue;
+    if (tag === link) {
+      capture = true;
+      label = "";
+      href = attrs.href?.trim() ?? "";
+    }
     if (capture) label += text;
-    if (tag === "/a" || tag === "/navlabel") capture = false;
-    if (tag === "content") href = attrs.src ?? "";
-    if ((tag !== "/a" && tag !== "content") || !label.trim() || !href || /^[#\/]|^\w+:/.test(href)) continue;
+    if (tag === "/" + link) capture = false;
+    if (tag !== target) continue;
+    if (ncx) href = attrs.src?.trim() ?? "";
+    label = label.trim();
+    if (!label || !href || /^[#\/]|^[a-z][\w+.-]*:/i.test(href)) continue;
     const path = relativeFile(base, href);
-    if (labels.size < ZIP_LIMITS.maxEntries && !labels.has(path)) labels.set(path, label.trim());
+    if (labels.size < ZIP_LIMITS.maxEntries && !labels.has(path)) labels.set(path, label);
   }
 }
 
@@ -80,7 +103,7 @@ function readChapter(source: string, label?: string): Section | undefined {
   let capture = "", heading = "", title = "", text = "", head = false, nav = 0, link = false, prose = false;
   for (const { tag, text: part, attrs } of xml(source)) {
     if (tag === "nav") nav++;
-    if (tag === "/nav") nav--;
+    if (tag === "/nav") nav = Math.max(0, nav - 1);
     if (nav) continue;
     if (tag === "body" && /\b(?:cover|toc)\b/.test(attrs["epub:type"] ?? "")) return;
     if (tag === "head" || tag === "/head") head = tag === "head";
@@ -110,7 +133,7 @@ function epub(bytes: Buffer, max: number): Source {
   }
   if (!opf) throw fail("invalid_input", "Missing EPUB rootfile");
   const book: Source = { sections: [] }, labels = new Map<string, string>();
-  const manifest = new Map<string, string>(), spine = new Set<string>(), indexes = new Set<string>();
+  const manifest = new Map<string, string>(), spine = new Set<string>(), indexes = new Map<string, boolean>();
   let field = "", value = "", group = "";
   for (const { tag, attrs, text } of xml(read(opf))) {
     if (tag === "metadata" || tag === "manifest" || tag === "spine") group = tag;
@@ -132,11 +155,12 @@ function epub(bytes: Buffer, max: number): Source {
     if (group !== "manifest" || tag !== "item" || !attrs.id || !attrs.href) continue;
     const path = relativeFile(opf, attrs.href);
     manifest.set(attrs.id, path);
-    if (attrs.properties?.split(/\s+/).includes("nav") || attrs["media-type"] === "application/x-dtbncx+xml") indexes.add(path);
+    const ncx = attrs["media-type"] === "application/x-dtbncx+xml";
+    if (ncx || attrs.properties?.split(/\s+/).includes("nav")) indexes.set(path, ncx);
     if (manifest.size > ZIP_LIMITS.maxEntries) throw fail("pack_too_large", "Too many EPUB manifest entries");
   }
-  for (const path of indexes) readLabels(read(path), path, labels);
-  const seen = new Set(indexes);
+  for (const [path, ncx] of indexes) readLabels(read(path), path, ncx, labels);
+  const seen = new Set(indexes.keys());
   for (const id of spine) {
     const path = manifest.get(id);
     if (!path) throw fail("invalid_input", "Unknown EPUB spine item");
@@ -149,7 +173,15 @@ function epub(bytes: Buffer, max: number): Source {
   return book;
 }
 
-const chapterHeading = /^(?:\u7b2c\s*[\d\uff10-\uff19\u3007\u96f6\u4e00\u4e8c\u4e24\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u5343\u4e07\u5eff\u5345]+\s*[\u7ae0\u56de\u8282\u5377\u90e8\u7bc7]|(?:chapter|part|act|prologue|epilogue|book)\b)/i;
+const chineseHeading = /^\u7b2c\s*[\d\uff10-\uff19\u3007\u96f6\u4e00\u4e8c\u4e24\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u5343\u4e07\u5eff\u5345]+\s*[\u7ae0\u56de\u8282\u5377\u90e8\u7bc7]/;
+const chapterNumber = /^(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)$/i;
+const romanNumber = /^m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$/i;
+
+function isHeading(line: string) {
+  if (chineseHeading.test(line) || /^(?:prologue|epilogue)(?:\s*[:\u2014-]\s*\S.*)?$/i.test(line)) return true;
+  const number = /^(?:chapter|part|act|book)\s+(\w+)/i.exec(line)?.[1];
+  return !!number && (chapterNumber.test(number) || romanNumber.test(number));
+}
 
 function prose(source: string, markdown: boolean, max: number): Source {
   const book: Source = { sections: [] };
@@ -165,9 +197,9 @@ function prose(source: string, markdown: boolean, max: number): Source {
     }
   }
   let start = 0, title = "", fence = "";
-  function add(end: number) {
+  function add(end: number, opening = false) {
     const text = source.slice(start, end).trim();
-    if (text) book.sections.push({ title, text });
+    if (text) book.sections.push({ title, text, opening });
   }
   for (const line of source.matchAll(/[^\n]+/g)) {
     const s = line[0].trim();
@@ -179,8 +211,8 @@ function prose(source: string, markdown: boolean, max: number): Source {
       }
       if (marker) { fence = marker; continue; }
       if (!/^#{1,2}\s+\S/.test(s)) continue;
-    } else if (s.length > 200 || !chapterHeading.test(s)) continue;
-    add(line.index);
+    } else if (s.length > 200 || !isHeading(s)) continue;
+    add(line.index, start === 0);
     if (book.sections.length === max) return book;
     start = line.index + line[0].length;
     title = markdown ? s.replace(/^#+\s+/, "").slice(0, 200).replace(/\s+#+$/, "") : s;
@@ -218,8 +250,9 @@ export function parseBook(bytes: Buffer, filename: string, opts: Options = {}) {
   const guess = (sample.match(/\p{Script=Han}/gu)?.length ?? 0) > sample.length * 0.2 ? "zh" : "en";
   const language = canonicalLanguage(opts.language ?? (source.language || guess));
   const title = compact(source.title || basename(filename, ext), 160) || "Book";
-  const chapters = source.sections.map(({ title, text }, i) => {
-    const name = compact(title, 160) || translate(texts, language, "cli.book.chapter", { n: i + 1 })!;
+  const chapters = source.sections.map(({ title, text, opening }, i) => {
+    const fallback = opening ? "cli.book.opening" : "cli.book.chapter";
+    const name = compact(title, 160) || translate(texts, language, fallback, { n: i + 1 })!;
     const excerpt = compact(text, 1200);
     return { id: `ch-${i + 1}`, title: name, excerpt, summary: compact(excerpt, 320) };
   });
@@ -244,7 +277,7 @@ function world(book: ReturnType<typeof parseBook>, withTransmigrate?: boolean): 
   const entries = chapters.map(({ id, title, excerpt }) => {
     const keys = new Set<string>();
     for (const { segment, isWordLike, index } of segmenter.segment(title + " " + excerpt.slice(0, 320))) {
-      if (!isWordLike || segment.length > 32 || chapterHeading.test(segment)) continue;
+      if (!isWordLike || segment.length > 32 || chineseHeading.test(segment) || /^(chapter|part|act|book|prologue|epilogue)$/i.test(segment)) continue;
       if (segment.length >= (index < title.length ? 4 : 7) || /\p{Script=Han}{2}/u.test(segment)) keys.add(segment);
       if (keys.size === 4) break;
     }

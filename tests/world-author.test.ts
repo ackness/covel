@@ -39,7 +39,7 @@ function mockModel(replies: ({ name: string; input: Json }[])[], finalText = "")
 
 describe("world-author", { concurrency: true }, () => {
 test("book import reads EPUB spine order, navigation labels and safe XHTML text", () => {
-  const archive = (href: string) => makeStoredZip([
+  const archive = (href: string, nav = '<nav><a href="text/a%201.xhtml#point">The <b>return</b></a></nav>') => makeStoredZip([
     { name: "mimetype", content: "application/epub+zip" },
     { name: "META-INF/container.xml", content: '<container><rootfiles><rootfile full-path="OPS/story.opf"/></rootfiles></container>' },
     { name: "OPS/story.opf", method: 8, content: `<package xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -47,23 +47,49 @@ test("book import reads EPUB spine order, navigation labels and safe XHTML text"
       <dc:description>&lt;p&gt;An island.&lt;/p&gt;</dc:description></metadata>
       <manifest><item id="a" href="${href}" media-type="application/xhtml+xml"/>
       <item id="b" href="./text/b.xhtml" media-type="application/xhtml+xml"/>
+      <item id="c" href="text/c.xhtml" media-type="application/xhtml+xml"/>
+      <item id="ncx" href="index.ncx" media-type="application/x-dtbncx+xml"/>
       <item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>
       <item id="list" href="list.xhtml" media-type="application/xhtml+xml"/>
       <item id="nav" properties="nav" href="nav.xhtml" media-type="application/xhtml+xml"/></manifest>
-      <spine><itemref idref="cover"/><itemref idref="nav"/><itemref idref="list"/><itemref idref="b"/><itemref idref="a"/></spine></package>` },
+      <spine><itemref idref="cover"/><itemref idref="nav"/><itemref idref="list"/><itemref idref="b"/><itemref idref="a"/><itemref idref="c"/></spine></package>` },
     { name: "OPS/list.xhtml", content: '<h1>Contents</h1><a href="text/b.xhtml">Chapter 1</a>' },
-    { name: "OPS/nav.xhtml", content: '<nav><a href="text/a%201.xhtml#point">The <b>return</b></a></nav>' },
+    { name: "OPS/nav.xhtml", content: nav },
+    { name: "OPS/index.ncx", content: `<ncx>
+      <pageList><pageTarget><navLabel><text>20</text></navLabel><content src="text/c.xhtml"/></pageTarget></pageList>
+      <navMap><navPoint><navLabel><text>Home</text></navLabel><content src="text/c.xhtml"/></navPoint></navMap></ncx>` },
     { name: "OPS/cover.xhtml", content: "<p>Not a chapter</p>" },
-    { name: "OPS/text/a 1.xhtml", content: "<p>Again.</p>" },
-    { name: "OPS/text/b.xhtml", method: 8, content: `<html><head><title>Salt</title><style>hidden</style></head>
+    { name: "OPS/text/a 1.xhtml", content: "</nav><p>Again.</p>" },
+    { name: "OPS/text/c.xhtml", content: '<!DOCTYPE html [<!ENTITY custom "ignored">]><p>&custom;</p>' },
+    { name: "OPS/text/b.xhtml", method: 8, content: `<!DOCTYPE html [<!ENTITY nbsp "&#160;">]>
+      <html><head><title>Salt</title><style>hidden</style></head>
       <body><h2>The <i>pier</i></h2><nav>skip me</nav><script>if (3 < 5) hidden()</script>
       <p>&quot;&#x41;&apos;s&nbsp;boat&quot;</p><p>&lt;3 &#38; sea</p></body></html>` },
   ]);
   const book = parseBook(archive("text/a%201.xhtml"), "isle.epub");
   assert.deepEqual([book.title, book.author, book.language, book.summary], ["Salt & Snow", "Cam", "ja", "An island."]);
-  assert.deepEqual(book.chapters.map((c) => [c.title, c.excerpt]), [["The pier", `"A's boat" <3 & sea`], ["The return", "Again."]]);
+  assert.deepEqual(book.chapters.map((c) => [c.title, c.excerpt]), [
+    ["The pier", `"A's boat" <3 & sea`], ["The return", "Again."], ["Home", "&custom;"],
+  ]);
+  const nav = `<a href="text/a%201.xhtml">Outside</a>
+    <nav epub:type="page-list"><a href="text/a%201.xhtml">10</a></nav>
+    <nav epub:type="frontmatter toc"><a href="custom-app:open">Open</a><a href="text/a%201.xhtml">The voyage</a></nav>`;
+  assert.equal(parseBook(archive("text/a%201.xhtml", nav), "isle.epub").chapters[1]!.title, "The voyage");
   for (const href of ["../../outside", "%2e%2e/%2e%2e/a", "/abs", "C:%5cfile", "https://example.org/a"])
     assert.throws(() => parseBook(archive(href), "isle.epub"), { code: "invalid_input" });
+});
+
+test("book import distinguishes numbered headings and titled bookends from English prose", () => {
+  const lines = ["Part of the crew leaves at dawn.", "Act like a sailor.", "Book a cabin.", "Chapter titles vary.", "Prologue intro text."];
+  const plain = parseBook(Buffer.from(lines.join("\n")), "crew.txt");
+  assert.deepEqual(plain.chapters.map((c) => [c.title, c.excerpt]), [["Chapter 1", lines.join(" ")]]);
+  const titles = ["Prologue", "Book Three", "Part II", "Act 4", "Chapter Twenty-One", "Epilogue \u2014 Home"];
+  const book = parseBook(Buffer.from(titles.map((title) => title + "\nAt sea.").join("\n")), "crew.txt");
+  assert.deepEqual(book.chapters.map((c) => c.title), titles);
+  for (const [file, marker, language, opening] of [["crew.md", "# ", "en", "Opening"], ["crew.txt", "", "zh", "\u5f15\u5b50"]] as const) {
+    const bytes = Buffer.from(`Prologue intro text.\n\n${marker}Chapter 1\nMain story.`);
+    assert.deepEqual(parseBook(bytes, file, { language }).chapters.map((c) => c.title), [opening, "Chapter 1"]);
+  }
 });
 
 test("book import parses front matter, skips fenced headings and limits UTF-8 prose", () => {

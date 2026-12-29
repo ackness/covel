@@ -61,7 +61,7 @@ node cli/play.ts --new --world island --demo
 ```
 
 - EPUB 按书内的阅读顺序导入。请使用未加密、正文和标记均为 UTF-8 的文件，压缩包大小受上述 ZIP 限制。
-- UTF-8 编码的 `.txt` 支持中英文章节标题。`.md` 和 `.markdown` 同样使用 UTF-8，按围栏代码块外的 `#`、`##` 标题分章。文件开头可用 YAML 单行字段填写 `title`、`author`、`language`（或 `lang`）和 `summary`。没有标题时，每约 3,500 个字符分一节，优先在段落之间切分。
+- UTF-8 编码的 `.txt` 支持中文章回标题、带编号的英文标题（如 `Chapter 1`、`Part II`、`Book Three`），以及 `Prologue` 和 `Epilogue`。`.md` 和 `.markdown` 同样使用 UTF-8，按围栏代码块外的 `#`、`##` 标题分章。文件开头可用 YAML 单行字段填写 `title`、`author`、`language`（或 `lang`）和 `summary`。首个标题前的正文会单独作为引子。没有标题时，每约 3,500 个字符分一节，优先在段落之间切分。
 - 源文件最大 20 MiB。默认导入前 24 章，用 `--chapters` 可指定 1 至 60 章。导入器优先采用 `--language`，其次读取书中标注的语言，否则根据正文推断中文或英文。指定语言只影响穿书引导语，不会翻译原文。
 - 世界包保留短摘录、固定开场、按关键词唤起的章节资料和前六章依次衔接的剧情节点。导入在本地完成。游玩时，摘录可能发送给你配置的模型，存档也会保留世界包设置。
 
@@ -73,7 +73,7 @@ node cli/pack.ts trust covel.book-transmigrate
 node cli/pack.ts import-book ./island.md --id island-compass --transmigrate
 ```
 
-查看原著、翻到下一章和记录变化都不调用模型。打开标有「含旁白」的章节可能调用付费模型。
+选章默认使用**静默定位**。跳章会改变罗盘指向和叙述者关注的章节，保留当前场景和已有的任务进度。静默跳章、查看原著、翻到下一章和记录变化都不调用模型。选择**用旁白开启场景**可能调用付费模型。
 
 ## 对话创作、修改与翻译世界包
 

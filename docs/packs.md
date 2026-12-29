@@ -61,7 +61,7 @@ node cli/play.ts --new --world island --demo
 ```
 
 - EPUB follows the reading order in the book. Use unencrypted files with UTF-8 markup. The ZIP limits above apply.
-- UTF-8 `.txt` recognizes Chinese and English chapter headings. UTF-8 `.md` and `.markdown` use `#` and `##` headings outside fenced code blocks. Optional front matter accepts single-line `title`, `author`, `language` (or `lang`) and `summary` fields. Without headings, text is split near paragraph breaks roughly every 3,500 characters.
+- UTF-8 `.txt` recognizes Chinese headings, numbered English headings such as `Chapter 1`, `Part II` and `Book Three`, and `Prologue` or `Epilogue`. UTF-8 `.md` and `.markdown` use `#` and `##` headings outside fenced code blocks. Optional front matter accepts single-line `title`, `author`, `language` (or `lang`) and `summary` fields. Text before the first heading becomes a separate opening. Without headings, text is split near paragraph breaks roughly every 3,500 characters.
 - The source limit is 20 MiB. By default the first 24 chapters are imported. Choose 1–60 with `--chapters`. The language comes from `--language`, then book metadata, then a Chinese or English estimate. This sets the framing language without translating the book.
 - The pack keeps short extracts, a fixed opening, keyword-triggered lore and linked milestones for the first six chapters. Import runs locally. In play, passages can reach your configured model, and saves include the pack settings.
 
@@ -73,7 +73,7 @@ node cli/pack.ts trust covel.book-transmigrate
 node cli/pack.ts import-book ./island.md --id island-compass --transmigrate
 ```
 
-Revealing the original plot, advancing and recording a change use no model. Opening a chapter with **+ narration** can trigger paid calls.
+The chapter picker defaults to **Locate silently**. Jumping changes the compass and the narrator’s focus while preserving the current scene and quest milestones. Silent jumps, revealing the original plot, advancing and recording changes use no model. **Open scene with narration** can trigger paid calls.
 
 ## Creating, revising & translating by talking
 
