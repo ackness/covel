@@ -1,6 +1,6 @@
 # Covel
 
-**An open-source AI RPG studio and modular storytelling engine. Compose gameplay with plugins; ship worlds as portable packs.**
+**An MIT-licensed AI RPG studio and modular storytelling engine—built as a next-generation tavern where gameplay runs in sandboxed plugins, AI agents author portable worlds, and you self-host the entire stack.**
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -12,18 +12,70 @@
 
 **[▶ Watch the full demo at covel.cc](https://covel.cc/)** · **[🎮 Play in your browser at demo.covel.cc](https://demo.covel.cc/)** · **[⬇ Desktop Releases](https://github.com/ackness/covel/releases)** · **[📖 Documentation](docs/start/quickstart.md)**
 
-Covel combines a tiny, replaceable-plugin kernel with a full interactive studio for AI-driven RPGs, visual novels, and tabletop adventures. Play locally on desktop, web, or terminal, bring your own models, and shape every world's rules, visuals, and cast without touching framework code.
+Covel combines a tiny three-concept kernel (`plugin` · `contract` · `step`) with a full interactive studio for AI-driven RPGs, visual novels, and tabletop adventures. External rule plugins run inside a zero-network QuickJS WASM sandbox, every step commits state and story together in an append-only tree, and the software is MIT-licensed, local-first, and free to self-host (you bring your own local or cloud models).
 
 ![Covel world selector — full-bleed artwork, cast preview, and one-click start](docs/images/home.en.jpg)
 
+## Design pillars
+
+| Pillar | How Covel implements it |
+| --- | --- |
+| **MIT license & self-hosting** | Full-stack **MIT** open source (bundled fonts retain their SIL OFL files under `themes/`). Free to run locally or self-host via Desktop, Web, CLI, or Docker with SQLite or PostgreSQL; bring local models (such as Ollama) or your own API keys. |
+| **Sandboxed external plugins** | Built-in official plugins ship with the host; **external plugins** never import before consent, bind their modules, `texts/`, requested `uses` contracts, and optional `slot` to a **SHA-256 digest**, and execute in a **zero-network QuickJS WASM sandbox** with per-call fresh snapshots and CPU/memory caps. |
+| **Atomic step log & branching** | Every committed **step** writes state changes and story output together (one player action may commit multiple steps across handoffs). Undo, rewrite, compare replies, jump to any node, and fork independent saves without desyncing dice, inventory, or quests. |
+| **Prefix-stable prompt caching** | System prompts, world lore, and tools stay fixed at game start while changing state appends as `[facts]` deltas on the newest turn until episode compaction runs. With Developer Mode enabled, **Settings → Developer** inspects cumulative and per-call cached tokens and cost whenever your provider reports usage. |
+| **Read & Stage views + safe themes** | Worlds with scene views switch between **Stage (visual novel)** and **Read (interactive fiction & RPG)** mid-session. Theme Packs are **pure CSS + JSON (zero scripts)** with a 4-layer Safe Mode (`?safe=1`, 5× `Escape` within 2s, 15s external trial, 300ms visibility sentinel). |
+| **Simple plugins & agent-friendly authoring** | Every world manifest and plugin setting is Zod / JSON Schema-validated. Author packs conversationally in **Pack Studio** or hand `docs/authors.md`, `docs/plugins.md`, and bundled coding-agent skills (`create-world`, `create-plugin`) to an AI agent, then verify offline with `node cli/pack.ts check <folder>`. |
+| **Native multilingual design** | Built-in **English, Simplified Chinese, Japanese, and Russian** UIs (ICU MessageFormat). Story language and reader UI language are independent; adding a new language requires only data files. |
+
 ## Two ways to play
 
-Switch freely between **Stage** and **Read** mode inside any session, with seamless ambient soundtracks and dual Dark / Light support.
+In any world with scene cards enabled, switch between **Stage** and **Read** mode inside the session, with seamless ambient soundtracks and dual Dark / Light support.
 
 | Stage mode (visual novel) | Read mode (interactive fiction & RPG) |
 | :---: | :---: |
 | ![Stage mode in Haruka Academy: oceanfront classroom backdrop, character sprites, and dialogue](docs/images/stage-haruka.en.jpg) | ![Read mode in Mistport: atmospheric prose, character avatars, choices, and live side panels](docs/images/read-mistport.en.jpg) |
 | Full-bleed scene art, active speaker sprites, ambient audio, and immersive fullscreen. | Crisp narrative typography, character dialogue avatars, action suggestions, dice receipts, and resizable or floating side panels. |
+
+## Simple plugins, built for humans and AI agents
+
+Covel has only three core concepts—**plugin**, **contract**, and **step**. A complete external plugin is a `plugin.json` manifest, a TypeScript module, and localized `texts/`—no framework hooks or glue code. Here is the exact starter template from [`templates/plugin/index.ts`](templates/plugin/index.ts):
+
+```ts
+import { z } from "zod";
+import { definePlugin, every, view } from "#kernel";
+import { changes } from "#contracts/changes";
+import { review } from "#contracts/review";
+import { values } from "#contracts/values";
+
+export default definePlugin({
+  id: "ann.clock",
+  state: { day: z.int().default(1) },
+  uses: { listeners: every(changes) },
+})
+  .provide(values, {
+    values: async (_, ctx) => ({ day: await ctx.state.get("day") }),
+  })
+  .provide(review, {
+    async review({ news }, ctx) {
+      if (!news.startsWith("[player]")) return null;
+      const before = await ctx.state.get("day");
+      const now = before + 1;
+      await ctx.state.set("day", now);
+      for (const listener of ctx.use.listeners) await listener.changed({ id: "day", before, now });
+      return null;
+    },
+  })
+  .provide(view, {
+    async show(_, ctx) {
+      const text = { key: "today", values: { day: await ctx.state.get("day") } };
+      return [{ place: "panel" as const, block: { type: "text" as const, text } }];
+    },
+  });
+```
+
+- **Zero-trust external code**: listing packs reads data only; external plugin code runs only after explicit approval of its contracts, optional slot, and SHA-256 digest, inside an isolated QuickJS VM with no filesystem or network access.
+- **Agent-native workflow**: hand [`docs/authors.md`](docs/authors.md), [`docs/plugins.md`](docs/plugins.md), or `.claude/skills/{create-world,create-plugin}` to your coding agent, or build interactively in **Pack Studio**, then validate openings across every language offline with `node cli/pack.ts check <folder>`.
 
 ## Four worlds, four visual languages
 
@@ -38,12 +90,12 @@ Themes change structure, typography, and atmosphere across Dark and Light modes 
 
 ## What Covel can do
 
-- **Composable gameplay, not one fixed genre** — choose from 8 gameplay presets (*Story*, *Tabletop RPG*, *Visual Novel*, *Chronicle*, *Ensemble*, *GM*, *Spectator*, *Minimal*) and 5 narrator modes, or add and toggle plugins mid-game without losing progress.
-- **Living RPG systems & world state** — pre-rolled dice checks with clear receipts, tactical encounters, quests with hidden branches, inventory and equipment, interactive character/faction relationship graphs, world clocks, ongoing natural-language conditions, and optional autonomous character actors.
-- **Nonlinear story tree** — undo any turn, rewrite your input, compare alternate replies side-by-side, jump back to earlier moments, fork any branch into an independent save, and search across full long-story history.
-- **Built-in Pack Studio & safe plugins** — create, remix, live-preview, and validate worlds, themes, and plugins conversationally right inside the app, or install community packs from GitHub and directories. External plugins require explicit consent and run inside a QuickJS sandbox.
-- **Bring any model, stay local-first** — try immediately in demo mode, or connect OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, Vercel AI Gateway, Ollama, or any OpenAI-compatible endpoint in **Settings → Models**. Optional voice reading, voice input, and persistent scene illustrations work on demand. Personal saves default to local SQLite in `~/.covel/`, with optional PostgreSQL for self-hosting and browser-local saves in public trial mode.
-- **Desktop, Web, CLI & Docker in four languages** — native macOS (Apple Silicon) and Windows x64 apps with instant startup splash, portable mode, and switchable GitHub or Custom CDN incremental updates; browser-save public trial mode; terminal play; and built-in English, Simplified Chinese, Japanese, and Russian interfaces.
+- **Composable gameplay, not one fixed genre** — 35 official plugins, 8 gameplay presets (*Story*, *Tabletop RPG*, *Visual Novel*, *Chronicle*, *Ensemble*, *GM*, *Spectator*, *Minimal*), 5 narrator modes, declarative choice layouts (`grid`, `hand`, and `spatial` maps), and replaceable contract-based gameplay slots (such as swapping combat plugins mid-game or at setup).
+- **Living RPG systems & world state** — pre-rolled dice checks with clear receipts, tactical encounters, quests with hidden branches and deadlines, inventory and equipment, interactive character/faction relationship graphs, world clocks, ongoing natural-language conditions (`watch`), witness-scoped ensemble narration, and optional autonomous character actors.
+- **Nonlinear story tree** — undo committed steps, rewrite your input, compare alternate replies side-by-side, jump back to earlier moments, fork any branch into an independent save, and search across full compacted history.
+- **Prefix-friendly narration & model routing** — narrators stream a single long text pass without tools while a short-context bookkeeper (`review@1`) settles state afterward; assign separate models to narration, judging, speech, transcription, and illustrations, and inspect cached tokens, latency, and estimated cost in **Settings → Developer** when Developer Mode is enabled.
+- **Bring any model, self-host anywhere** — start immediately in offline demo mode, or connect OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, Vercel AI Gateway, local Ollama, or any OpenAI-compatible endpoint in **Settings → Models** (third-party APIs may charge according to their provider rates). Personal saves default to local SQLite in `~/.covel/`, with PostgreSQL for self-hosting and browser-local IndexedDB saves in `--public` trial mode.
+- **Desktop, Web, CLI & Docker in four languages** — native macOS (Apple Silicon) and Windows x64 builds with portable mode and switchable GitHub or Custom CDN updates; terminal play (`node cli/play.ts`); Docker deployment; and built-in English, Simplified Chinese, Japanese, and Russian interfaces.
 
 ## Bundled worlds
 
@@ -62,7 +114,7 @@ Try **[demo.covel.cc](https://demo.covel.cc/)** with zero installation—saves s
 
 Download the macOS (Apple Silicon) or Windows x64 installer or portable build from **[GitHub Releases](https://github.com/ackness/covel/releases)**. Your saves, model configs, and packs live cleanly in `~/.covel/` (or `covel-data/` beside the Windows portable executable).
 
-### Run from source or Docker
+### Run from source or self-host with Docker
 
 Requires Node 26 and pnpm:
 
@@ -79,19 +131,19 @@ docker build -t covel .
 docker run --rm -p 127.0.0.1:3300:3300 -e COVEL_PUBLIC_MODEL_ORIGINS=default covel
 ```
 
-Once open, play immediately in demo mode or configure your provider in **Settings → Models**. Prefer the terminal? Run `node cli/play.ts` (`node cli/play.ts --help` for world, gameplay, and restore flags). For server flags, environment variables, `.env.example`, PostgreSQL storage, private Docker hosting, reverse proxies, and update channels, see **[Deployment & Configuration](docs/deployment.md)**.
+Once open, play immediately in demo mode or configure your provider in **Settings → Models**. Prefer the terminal? Run `node cli/play.ts` (`node cli/play.ts --help` for world, gameplay, and restore flags). For server flags, password protection, `.env.example`, PostgreSQL storage, private Docker hosting, reverse proxies, and update channels, see **[Deployment & Configuration](docs/deployment.md)**.
 
 ## Create & extend
 
 - **Pack Studio** — open Studio from the home screen to author worlds, themes, and plugins interactively with live preview and validation.
 - **[Quick Start & Gameplay](docs/start/quickstart.md)** — core concepts, [8 presets & 5 narrators](docs/start/gameplay.md), and mechanics guides ([sheet/plot/time](docs/mechanics/state-and-plot.md), [checks/combat](docs/mechanics/checks-and-combat.md), [items/lore/relations](docs/mechanics/world-systems.md), [scene/music/media](docs/mechanics/stage-and-media.md), [agents/watch/actors](docs/mechanics/agents-and-actors.md)).
 - **[World Pack Guide](docs/authors.md)** — manifest fields, localization, extensions, secrets, and [`templates/world/`](templates/world/).
-- **[Sandboxed Plugins](docs/plugins.md)** — build TypeScript rule plugins from [`templates/plugin/`](templates/plugin/), views, `form` blocks, and QuickJS isolation.
+- **[Sandboxed Plugins](docs/plugins.md)** — build TypeScript rule plugins from [`templates/plugin/`](templates/plugin/), declarative choice layouts, `form` blocks, and QuickJS isolation.
 - **[Theme Packs & Safe Mode](docs/themes.md)** — design dual-mode skins with pure CSS, declarative settings, and `data-slot` hooks.
 - **[Installing & Authoring Packs](docs/packs.md)** — Pack Studio, conversational world creation, World Editor, and community catalogs.
 - **[Plugin & CLI Reference](docs/reference/plugins.md)** — all 35 official plugins, visibility matrix, [CLI flags, models & saves](docs/reference/cli-and-models.md).
 - **[Deployment & Updates](docs/deployment.md)** — Docker, PostgreSQL, Render Blueprint, and [release notes / update sources](docs/updates.md).
-- **Community directories** — browse or publish packs at [covel-plugins](https://github.com/covel-ai/covel-plugins) and [covel-worlds](https://github.com/covel-ai/covel-worlds).
+- **Community directories** — browse or publish packs at [covel-plugins](https://github.com/covel-ai/covel-plugins) (including optional `atlas`, `combat-card`, and `schedules` plugins) and [covel-worlds](https://github.com/covel-ai/covel-worlds).
 
 Architecture and contributor notes live in [dev/design.md](dev/design.md), [dev/spec.md](dev/spec.md), and [dev/practices.md](dev/practices.md).
 
