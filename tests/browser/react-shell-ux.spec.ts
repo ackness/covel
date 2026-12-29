@@ -77,11 +77,17 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   );
   await wizard.getByRole("button", { name: "Fetch models" }).click();
   await wizard.getByRole("button", { name: "openrouter/auto", exact: true }).click();
-  // Editing API key clears the discovered pills, yet the picked upstream model ID ("openrouter/auto") must remain intact.
+  // Editing API key OR closing and reopening the wizard preserves the picked upstream model ID ("openrouter/auto").
   await wizard.getByLabel("API key").fill("sk-mock-key-2");
+  await wizard.getByRole("button", { name: "Skip setup" }).click();
+  await wizard.waitFor({ state: "detached" });
+  await page.locator('[data-slot="onboarding-trigger"]').click();
+  await wizard.waitFor({ state: "visible" });
+  await wizard.getByRole("button", { name: "Next" }).click();
+  await wizard.getByLabel("API key").fill("sk-mock-key-3");
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.getByText("Connected").waitFor({ state: "visible" });
-  assert.equal(testPayloads.at(-1)?.["model"], "openrouter/auto", "picked same-prefix model must retain upstream ID after API key edit");
+  assert.equal(testPayloads.at(-1)?.["model"], "openrouter/auto", "picked same-prefix model must retain upstream ID after API key edit and reopen");
   await wizard.getByRole("button", { name: "Fetch models" }).click();
   await wizard.getByRole("button", { name: "openai/gpt-4o-mini", exact: true }).click();
   await page.unroute("**/models/discover");
@@ -158,16 +164,16 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
     window.dispatchEvent(new Event("covel:settings"));
   });
   await side.getByRole("button", { name: "Developer", exact: true }).waitFor({ state: "visible" });
-  await page.evaluate(() => localStorage.setItem("panelWidth", "240"));
+  await page.evaluate(() => localStorage.setItem("panelWidth", "360"));
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
   const getSideWidth = () => side.evaluate((el) => Math.round(el.getBoundingClientRect().width));
-  assert.equal(await getSideWidth(), 240);
+  assert.equal(await getSideWidth(), 360);
   await page.setViewportSize({ width: 390, height: 844 });
   await side.waitFor({ state: "detached" });
   await page.setViewportSize({ width: 1280, height: 800 });
   await side.waitFor({ state: "visible" });
-  assert.equal(await getSideWidth(), 240, "desktop side panel must preserve custom width across breakpoint remount");
+  assert.equal(await getSideWidth(), 360, "desktop side panel must preserve custom 360px width across breakpoint remount");
   await page.evaluate(() => { localStorage.removeItem("developerMode"); localStorage.removeItem("panelWidth"); });
   page.off("request", onDebugReq);
 

@@ -49,7 +49,6 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
     discoverReqRef.current += 1;
     setStatus(null);
     setDiscovered({ status: "idle", models: [] });
-    setPickedModel(null);
     setBusy("idle");
     setDraft((d) => (d.apiKey ? { ...d, apiKey: "" } : d));
     if (open) setStepIndex(0);
@@ -82,7 +81,6 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
     discoverReqRef.current += 1;
     setStatus(null);
     setDiscovered({ status: "idle", models: [] });
-    setPickedModel(null);
     setDraft((d) => (d.apiKey ? { ...d, apiKey: "" } : d));
     try { localStorage.setItem("onboardingDone", "1"); } catch {}
     onOpenChange(false);

@@ -348,7 +348,7 @@ export function SidePanel({
     else el.style.removeProperty("--user-panel-width");
     const rect = el.getBoundingClientRect().width;
     if (rect > 0) setMeasuredWidth(Math.round(rect));
-  }, [userWidth, desktopOpen, hasSideContent]);
+  }, [userWidth, maxWidth, desktopOpen, hasSideContent]);
 
   /* Keep bounds, floating panel & mobile Sheet synchronized across viewport resizes. */
   useEffect(() => {
@@ -363,7 +363,6 @@ export function SidePanel({
     };
     const onResize = () => {
       setMaxWidth(maxAllowedWidth());
-      setUserWidth((prev) => (prev === null ? null : clampPanelWidth(prev)));
       if (!mq.matches) setPoppedTab(null);
       const rect = asideRef.current?.getBoundingClientRect().width;
       if (rect && rect > 0) setMeasuredWidth(Math.round(rect));
