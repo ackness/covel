@@ -30,25 +30,17 @@ const isBareProse = (res: { text: string; toolCalls: readonly unknown[] }) => {
 const uncertain = (questions: readonly AgentQuestion[], reason = ""): AgentVerdict[] =>
   questions.map((q) => ({ id: q.id, choice: null, reason, evidence: [] }));
 
-function parseToolPayload(raw: Json): { ok: true; value: Json } | { ok: false } {
-  if (typeof raw !== "string") return { ok: true, value: raw };
-  const parsed = parseLooseJson(raw);
-  return parsed === undefined ? { ok: false } : { ok: true, value: parsed as Json };
+function parseToolPayload(raw: Json): Json | undefined {
+  return typeof raw === "string" ? parseLooseJson(raw) as Json | undefined : raw;
 }
 
 function extractVerdicts(
   reply: { text: string; toolCalls: readonly { name: string; input: Json }[] },
   questions: readonly AgentQuestion[],
-): { ok: true; verdicts: AgentVerdict[] } | { ok: false } {
+): AgentVerdict[] | undefined {
   const call = reply.toolCalls.find((c) => c.name === SUBMIT_TOOL);
-  const candidate = call
-    ? (() => {
-        const parsed = parseToolPayload(call.input);
-        return parsed.ok ? parsed.value : undefined;
-      })()
-    : parseLooseJson(reply.text);
-  const parsed = rawBatchSchema.safeParse(candidate);
-  if (!parsed.success) return { ok: false };
+  const parsed = rawBatchSchema.safeParse(parseToolPayload(call ? call.input : reply.text));
+  if (!parsed.success) return;
 
   const qMap = new Map(questions.map((q) => [q.id, q]));
   const byId = new Map<string, AgentVerdict>();
@@ -63,10 +55,7 @@ function extractVerdicts(
       evidence: item.evidence.map((e) => e.trim().slice(0, MAX_EVIDENCE_LEN)).filter(Boolean).slice(0, MAX_EVIDENCE_ITEMS),
     });
   }
-  return {
-    ok: true,
-    verdicts: questions.map((q) => byId.get(q.id) ?? { id: q.id, choice: null, reason: "", evidence: [] }),
-  };
+  return questions.map((q) => byId.get(q.id) ?? { id: q.id, choice: null, reason: "", evidence: [] });
 }
 
 function compileToolValidator(spec: AgentToolSpec): (value: Json) => boolean {
@@ -91,9 +80,8 @@ function filterActions(
   for (const call of calls) {
     const validate = validators.get(call.name);
     if (!validate) continue;
-    const parsed = parseToolPayload(call.input);
-    if (!parsed.ok || !validate(parsed.value)) continue;
-    valid.push({ name: call.name, input: parsed.value });
+    const input = parseToolPayload(call.input);
+    if (input !== undefined && validate(input)) valid.push({ name: call.name, input });
   }
   return dedupeActions(valid).slice(0, limit);
 }
@@ -103,6 +91,9 @@ function filterActions(
  * Never holds kernel.useTool; execution authority stays with the calling domain plugin.
  */
 export default definePlugin({ id: "official.agent", uses }).provide(agent, {
+  async canJudgeConcurrently(_, ctx) {
+    return await ctx.use.models[0]?.supportsParallelText(null) ?? false;
+  },
   async judge({ role, evidence, questions, purpose }, ctx) {
     const llm = ctx.use.models[0];
     if (!llm) return uncertain(questions);
@@ -125,7 +116,7 @@ export default definePlugin({ id: "official.agent", uses }).provide(agent, {
         return uncertain(questions);
       }
       const extracted = extractVerdicts(reply, questions);
-      if (extracted.ok) return extracted.verdicts;
+      if (extracted) return extracted;
       if (reply.model === "demo" || attempt === 1) return uncertain(questions);
       messages.push(
         { role: "assistant", text: reply.text || JSON.stringify(reply.toolCalls) },

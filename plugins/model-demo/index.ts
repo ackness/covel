@@ -27,6 +27,7 @@ function publicDemoReply(purpose: string, messages: readonly Message[], language
 export function modelDemo(onRequest: (request: Request) => void = () => {}, options: DemoOptions = {}) {
   return definePlugin({ id: "official.model-demo", scope: "host" })
     .provide(model, {
+      async supportsParallelText() { return true; },
       async text({ purpose, messages, tools, preview }, ctx) {
         onRequest({ purpose, messages, tools });
         const said = messages.at(-1)?.text.split("[passage]\n").at(-1)!.split("\n\n[facts]")[0] ?? ""; // Only what is new.

@@ -47,6 +47,15 @@ test("debug store records model & decision calls, sanitizes paths/purposes, enfo
   assert.ok(Math.abs((rep.calls[0]!.cost ?? 0) - 0.0026625) < 1e-9 && Math.abs((rep.totals.cost ?? 0) - 0.005325) < 1e-9);
   assert.equal(JSON.stringify(rep).includes(fakeSecret) || JSON.stringify(rep).includes(dir), false);
 
+  // Capability probes belong in the raw trace only, even when the optional method is missing.
+  for (const ok of [true, false]) store.record({
+    time: new Date(clock).toISOString(), game: "g1", step: 2, id: 33, parent: null, plugin: "official.models",
+    name: "model@1/supportsParallelText", input: null, ms: 1,
+    result: ok ? { ok, value: true } : { ok, error: { code: "unavailable", message: "not implemented", retryable: false } },
+  });
+  assert.deepEqual(store.report({ game: "g1", costOf: (m, u) => estimateCost(prices, m, u) }), rep);
+  assert.equal(readFileSync(tracePath, "utf8").match(/model@1\/supportsParallelText/g)?.length, 2);
+
   // Failed call records error code only; expired record (>7d) pruned; path/free-text redacted while preserving pricing.
   const rec = (id: number, g: string, purpose: string, modelName: string, offsetMs = 0, ok = true) => store.record({
     time: new Date(clock + offsetMs).toISOString(), game: g, step: id, id, parent: null, plugin: "official.models", name: "model@1/text",

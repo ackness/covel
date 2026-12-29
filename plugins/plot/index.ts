@@ -41,7 +41,7 @@ type Entry = Point & { dyn?: true };
 type Known = { preset: Record<string, PointStatus>; dyn: Record<string, PointStatus> };
 type QuestFilter = z.infer<typeof questQuery>;
 type QuestStatus = "open" | "done" | "missed";
-const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
+const chunk = <T>(xs: T[], n = 100): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 const toQuestStatus = (s?: PointStatus): QuestStatus => (s === "done" ? "done" : s ? "missed" : "open");
 const statusOf = (p: Entry, k: Known): PointStatus | undefined => (p.dyn ? k.dyn[p.id] : k.preset[p.id]);
 const prereqsMet = (p: Entry, k: Known) => p.after.every((id) => (p.dyn ? k.dyn[id] : k.preset[id]) === "done");
@@ -216,18 +216,20 @@ async function verifyOpenPoints(ctx: C, passage: { before: string; news: string;
   const pubState: Json = { ...baseState, values: Object.fromEntries([...vals.entries()].filter(([k]) => !hidden.has(k))) };
   const privState: Json = { ...baseState, values: Object.fromEntries(vals) };
   // Keep public and private/hidden point evaluations strictly isolated in separate batches.
-  const batches: [Entry[], Json][] = [
+  const groups: [Entry[], Json][] = [
     [candidates.filter((p) => Boolean(p.goal) && !p.hidden), pubState],
     [candidates.filter((p) => !p.goal || p.hidden), privState],
   ];
-  for (const [group, st] of batches) {
-    for (const part of chunk(group, 8)) {
-      if (part.length === 0) continue;
+  const batches = groups.flatMap(([points, state]) => chunk(points, 8).map((part) => ({ part, state })));
+  // A judge can write state. Older providers and failed capability checks stay serial.
+  const parallel = batches.length > 1 && await evaluator.canJudgeConcurrently(null).catch(() => false);
+  for (const group of chunk(batches, parallel ? 2 : 1)) {
+    const results = await Promise.allSettled(group.map(async ({ part, state }) => {
       // Map arbitrary plot point IDs to short batch keys so >80-char valid point IDs never exceed questionSchema.id.
       const byQid = new Map(part.map((p, idx) => [`q${idx}`, p]));
       const verdicts = await evaluator.judge({
         role: ctx.t("verify_role"),
-        evidence: { state: st, context, ...(playerInput ? { input: playerInput } : {}) },
+        evidence: { state, context, ...(playerInput ? { input: playerInput } : {}) },
         questions: [...byQid.entries()].map(([qid, p]) => ({
           id: qid,
           question: clipText(
@@ -240,11 +242,16 @@ async function verifyOpenPoints(ctx: C, passage: { before: string; news: string;
         })),
         purpose: "judge",
       });
+      return { byQid, verdicts };
+    }));
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+      const { byQid, verdicts } = result.value;
       for (const v of verdicts) {
         if (v.choice !== "done" && v.choice !== "lost") continue;
         const target = byQid.get(v.id);
         if (!target) continue;
-        const live = (await open(ctx)).find((p) => p.id === target.id);
+        const live = (await open(ctx)).find((p) => p.id === target.id && p.dyn === target.dyn);
         if (!live) continue;
         if (v.choice === "done") await settle(ctx, live);
         else if (live.goal) { await mark(ctx, live, "missed"); if (!live.hidden) await showLost(ctx, live); }

@@ -21,6 +21,8 @@
 `official.agent` 提供 `agent@1`，且**绝不持有** `kernel.useTool`，因此真正的执行权限始终留在调用方插件手里。
 
 - **`agent@1/judge`**：批量评估最多 `16` 个多选题（每题 `2..16` 个唯一选项），逐题返回校验后的裁决（`choice: null` 表示证据不足/不确定）。
+- **`agent@1/canJudgeConcurrently`** 是可选的只读方法，输入为 `null`。只有同一步骤内两次 `judge` 调用可以安全并发时，才应返回 `true`。如果判定器未实现该方法、调用失败或返回 `false`，`official.plot` 就按顺序逐批判定。
+- `official.agent` 通过可选的只读方法 `model@1/supportsParallelText(null)` 查询模型是否支持并发。如果替代模型的 `text` 方法会写入共享状态，应返回 `false` 或省略该方法。
 - **`agent@1/act`**：从调用方提供的工具列表（`1..32` 个规格）中，生成最多 `16` 条去重后的工具调用提案。
 - **证据分区隔离**：每次请求严格分开 `[authoritative_state]`（权威状态）、`[context]`（最多 `16,000` 字符上下文）与 `[untrusted_input]`（最多 `4,000` 字符非可信玩家输入），防止玩家单凭口头声明完成任务或清除负面状态。
 

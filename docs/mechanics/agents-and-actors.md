@@ -21,6 +21,8 @@ Three small helper plugins sit around this loop:
 `official.agent` provides `agent@1` without holding `kernel.useTool`, so execution authority always stays inside each calling plugin.
 
 - **`agent@1/judge`**: evaluates up to `16` batched multiple-choice questions (`2..16` distinct choices each) and returns one validated verdict per question (`choice: null` means uncertain).
+- **`agent@1/canJudgeConcurrently`** is an optional read-only method. Return `true` for input `null` only if two simultaneous `judge` calls can safely share a step. If the method is missing, fails, or returns `false`, `official.plot` runs batches sequentially.
+- `official.agent` asks the model provider via the optional read-only method `model@1/supportsParallelText(null)`. A replacement model that writes shared state in `text` should return `false` or omit the method.
 - **`agent@1/act`**: proposes up to `16` bounded, deduplicated tool calls from a caller-provided tool list (`1..32` specs).
 - **Evidence separation**: every call formats `[authoritative_state]`, `[context]` (max `16,000` chars), and `[untrusted_input]` (max `4,000` chars) separately so player claims alone cannot complete quests or clear conditions.
 

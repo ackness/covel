@@ -111,7 +111,7 @@
 条件规则：
 
 - `if`：所有键必须同时满足当前 `values@1`。阶段数组匹配其中任意一项；`{ min, max }` 为闭区间整数判断。
-- `when`：语义条件。启用 `official.agent` 时，`official.plot` 会在 `after@1` 中把公开与隐藏的 `when` 分批交给 `agent@1/judge` 核验，防止玩家自说自话完成任务。省略 `when` 则只要 `if` 与 `after` 满足就自动触发。
+- `when` 是语义条件。`official.plot` 会在 `after@1` 中把公开和隐藏条件分开，交给 `agent@1/judge` 核验玩家的说法。每批最多 8 个问题。`official.agent` 最多同时处理两批，其他判定器默认逐批处理，除非明确支持并发。结果按批次顺序生效，每次生效前都会重新确认剧情点仍然开放。省略 `when` 时，只要满足 `if` 与 `after` 就会自动触发。
 - `after[]` / `cancels[]`：`after` 要求全部前置节点已完成；`cancels` 会在本节点触发后取消尚未完成的指定节点。
 - `quest` + `goal`：必须成对出现（秘密节点两者都省略）。可选 `about`、`giver`、`reward` 与 `deadline`。
 - `stage`：已达成阶段展示在**主线（已完成/总数）**卡片中，绝不泄露未到达阶段。阶段节点可以省略 `when` 与 `if`，用于开局激活或随 `after` 自动推进。
