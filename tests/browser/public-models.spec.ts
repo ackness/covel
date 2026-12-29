@@ -12,9 +12,11 @@ import {
   launchBrowser,
   openApp,
   openGlobalSettings,
+  readIdbSaves,
   sendAnswer,
   startDemoGame,
   startMockAiServer,
+  waitForRestore,
   waitUntil,
   type DemoServer,
 } from "./harness.ts";
@@ -24,7 +26,6 @@ let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
-const defer = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
 const RESTART_NET_ERROR = /Failed to load resource: net::ERR_(?:INCOMPLETE_CHUNKED_ENCODING|CONNECTION_RESET|CONNECTION_REFUSED|CONNECTION_CLOSED|EMPTY_RESPONSE)/;
 
 async function startPublicKeyFixture(t: TestContext) {
@@ -61,25 +62,8 @@ async function startPublicKeyFixture(t: TestContext) {
 }
 
 async function waitForIdbText(page: Page, needle: string): Promise<void> {
-  await waitUntil(
-    () =>
-      page.evaluate(async (text: string) => {
-        const db = await new Promise<IDBDatabase>((res, rej) => {
-          const r = indexedDB.open("covel-browser-saves", 1);
-          r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves", { keyPath: "id" }); };
-          r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-        });
-        try {
-          const list = await new Promise<Array<{ id?: string; deleted?: boolean; save?: unknown }>>((res, rej) => {
-            const q = db.transaction("saves", "readonly").objectStore("saves").getAll();
-            q.onsuccess = () => res(q.result as Array<{ id?: string; deleted?: boolean; save?: unknown }>); q.onerror = () => rej(q.error);
-          });
-          return list.some((r) => !r.deleted && (r.id === text || JSON.stringify(r.save ?? "").includes(text)));
-        } finally { db.close(); }
-      }, needle),
-    15_000,
-    `IDB(${needle})`,
-  );
+  await waitUntil(async () => (await readIdbSaves(page)).some((row) =>
+    row.id === needle || JSON.stringify(row.save ?? "").includes(needle)), 15_000, "IDB(" + needle + ")");
 }
 
 async function applyVisitorModelApi(page: Page, url: string, apiKey: string): Promise<void> {
@@ -266,7 +250,7 @@ test("model loss across idle eviction, server restart, reconnect, rewrite/edit p
   await lostAlert.waitFor({ state: "visible" });
   await page.waitForTimeout(120);
   await form.locator('button[type="submit"]').click();
-  await page.waitForFunction((oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle", idBeforeIdle);
+  await waitForRestore(page, idBeforeIdle);
   await lostAlert.waitFor({ state: "visible" });
   await page.locator(".editing").waitFor({ state: "visible" });
   assert.equal(await textarea.inputValue(), "Replaced after idle");
@@ -297,7 +281,7 @@ test("model loss across idle eviction, server restart, reconnect, rewrite/edit p
   assert.equal(advanceAndSweep(31 * 60_000), 1);
   await lostAlert.waitFor({ state: "visible" });
   await lostAlert.getByRole("button", { name: "Continue" }).click();
-  await page.waitForFunction((oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle", idBeforeContinue);
+  await waitForRestore(page, idBeforeContinue);
   await lostAlert.waitFor({ state: "visible" });
   assert.equal(await lostAlert.getByRole("button", { name: "Continue" }).count(), 0);
 
@@ -312,7 +296,7 @@ test("model loss across idle eviction, server restart, reconnect, rewrite/edit p
   await adjustSheet.waitFor({ state: "visible" });
   await context.clearCookies();
   await adjustSheet.locator('[id^="game-plugin-"]').first().click();
-  await page.waitForFunction((oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle", idBeforeAdjust);
+  await waitForRestore(page, idBeforeAdjust);
   if (await adjustSheet.isVisible()) {
     await adjustSheet.getByRole("button", { name: "Close" }).click();
     await adjustSheet.waitFor({ state: "detached" });
@@ -358,7 +342,7 @@ test("model loss across idle eviction, server restart, reconnect, rewrite/edit p
   await waitForIdbText(page, "Before server restart");
   const idBeforeRestart = page.url().split("#/")[1]!;
   await restart();
-  await page.waitForFunction((oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle", idBeforeRestart);
+  await waitForRestore(page, idBeforeRestart);
   await lostAlert.waitFor({ state: "visible" });
   await page.setViewportSize(VIEWPORTS.phone);
   await assertNoOverflow(page, "phone session_model_lost notice");
@@ -394,7 +378,7 @@ test("model-loss races: concurrent /start during /call 404, undo keeping needsMo
   await textarea.fill("Draft during concurrent start");
   const urlBeforeRace = page.url();
   let callCount = 0; let held404 = false;
-  const gate404 = defer(); const waited404 = defer();
+  const gate404 = Promise.withResolvers<void>(), waited404 = Promise.withResolvers<void>();
   await page.route("**/games/*/call", async (route) => {
     callCount++;
     if (!held404) {
@@ -595,7 +579,7 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   const beforeR1Auths = auths.filter((h) => h === `Bearer ${secretA}`).length;
   const idBeforeR1 = a.page.url().split("#/")[1]!;
   await restart();
-  await a.page.waitForFunction((oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle", idBeforeR1);
+  await waitForRestore(a.page, idBeforeR1);
   assert.equal(await lostAlert.count(), 0, "Browser-saved API key must auto-restore with zero model_lost warning");
   assert.equal(await a.page.evaluate(() => document.documentElement.dataset.theme), "ink-mist", "Game-scoped theme must migrate to remapped ID");
   assert.equal((await a.page.locator(".game header h1").textContent())?.trim(), "Mistport: Quiet Fog");
@@ -642,9 +626,9 @@ test("public server restarts preserve browser-local API key, saves (rename/fork/
   const bIdBeforeR3 = b.page.url().split("#/")[1]!;
   await restart();
   await Promise.all([
-    a.page.waitForFunction((oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle", idBeforeR3),
-    tabA2.waitForFunction((oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle", idBeforeR3),
-    b.page.waitForFunction((oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle", bIdBeforeR3),
+    waitForRestore(a.page, idBeforeR3),
+    waitForRestore(tabA2, idBeforeR3),
+    waitForRestore(b.page, bIdBeforeR3),
   ]);
   assert.equal(tabA2.url(), a.page.url(), "Both concurrent tabs must converge on the same remapped save ID");
   assert.equal(stats().visitors, 2, "Visitor A's 2 concurrent tabs share 1 session + Visitor B has 1 isolated session (never 3)");

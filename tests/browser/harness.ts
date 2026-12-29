@@ -11,6 +11,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
 import { createProgram } from "../../cli/program.ts";
 import { createWeb } from "../../web/server.ts";
+import type { BrowserSaveRecord } from "../../web/shared/browser-saves.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
 import { mistHarbourFolder } from "../fixtures.ts";
 
@@ -133,8 +134,8 @@ function parseInProcessArgs(args: readonly string[] | undefined): ParsedServeArg
   return out;
 }
 
-/** Boots a real HTTP Covel server on 127.0.0.1 with an isolated temp DB/packs dir (in-process by default for high-concurrency speed). */
-export async function startServer(t: TestContext, options: ServerOptions = {}): Promise<DemoServer> {
+/** Starts an isolated local server. Suite fixtures without a test context must call stop() in after(). */
+export async function startServer(t?: TestContext, options: ServerOptions = {}): Promise<DemoServer> {
   const dir = await mkdtemp(join(tmpdir(), "covel-browser-"));
   const gamesPath = join(dir, "games.db");
   const modelsPath = join(dir, "models.json");
@@ -209,7 +210,7 @@ export async function startServer(t: TestContext, options: ServerOptions = {}): 
       await closeResources();
       await rm(dir, { recursive: true, force: true });
     };
-    t.after(stop);
+    t?.after(stop);
     return { url: `http://127.0.0.1:${port}`, port, dir, gamesPath: actualGames, modelsPath: actualModels, packsDir: actualPacks, stop };
   }
 
@@ -289,7 +290,7 @@ export async function startServer(t: TestContext, options: ServerOptions = {}): 
     await stopChild(running);
     await rm(dir, { recursive: true, force: true });
   };
-  t.after(stop);
+  t?.after(stop);
 
   return { url: `http://127.0.0.1:${port}`, port, dir, gamesPath, modelsPath, packsDir, stop };
 }
@@ -384,6 +385,28 @@ export async function openGameSettings(page: Page): Promise<Locator> {
   return sheet;
 }
 
+/** Specify a title when more than one other branch can be selected. */
+export async function switchBranch(page: Page, title?: string) {
+  const sheet = await openGameSettings(page);
+  const target = title ? sheet.locator('[data-slot="surface-card"]', { hasText: title }) : sheet;
+  await target.getByRole("button", { name: "Switch", exact: true }).click();
+  await sheet.waitFor({ state: "hidden" });
+  await waitForState(page, "idle");
+}
+
+/** The interrupted edit must belong only to its original turn, apart from both ordinary drafts. */
+export async function assertParkedEdit(page: Page, revision: string, currentDraft: string, originalDraft = "") {
+  const input = page.locator("[data-slot=composer-input]");
+  assert.equal(await input.inputValue(), currentDraft);
+  assert.ok((await page.locator(".composer-dock").innerText()).includes(revision), "interrupted edit is visible");
+  await switchBranch(page);
+  assert.equal(await input.inputValue(), originalDraft);
+  await page.locator(".story .said-edit").last().click();
+  assert.equal(await input.inputValue(), revision);
+  await input.press("Escape");
+  assert.equal(await input.inputValue(), originalDraft);
+}
+
 /** Selects an option from a Radix Select trigger. */
 export async function selectRadixOption(page: Page, trigger: Locator, option: string | RegExp): Promise<void> {
   await trigger.click();
@@ -421,33 +444,59 @@ export async function waitForState(page: Page, states: string | readonly string[
   return (await handle.jsonValue()) as string;
 }
 
-/** Starts a game from the home page using the demo model and finishes any character setup. */
-export async function startDemoGame(page: Page, options: { world?: string; intro?: string } = {}): Promise<void> {
-  if (options.world) {
-    await page.locator('[data-slot="world-selector"] button', { hasText: options.world }).click();
-  }
+export async function reloadGame(page: Page) {
+  await page.reload();
+  await waitForState(page, "idle");
+}
+
+export async function waitForRestore(page: Page, oldId: string) {
+  await page.waitForFunction((id) => location.hash.startsWith("#/") && location.hash.slice(2) !== id &&
+    document.documentElement.dataset.state === "idle", oldId);
+}
+
+/** Read the browser's persisted state independently of the application's save cache. */
+export async function readIdbSaves(page: Page, includeDeleted = false): Promise<BrowserSaveRecord[]> {
+  return page.evaluate(async (all) => {
+    const result = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const open = indexedDB.open("covel-browser-saves", 1);
+    open.onupgradeneeded = () => {
+      if (!open.result.objectStoreNames.contains("saves")) open.result.createObjectStore("saves", { keyPath: "id" });
+    };
+    const db = await result(open);
+    try {
+      const rows: BrowserSaveRecord[] = await result(db.transaction("saves").objectStore("saves").getAll());
+      return all ? rows : rows.filter((row) => !row.deleted);
+    } finally { db.close(); }
+  }, includeDeleted);
+}
+
+export async function openWorld(page: Page, title?: string) {
+  if (title) await page.locator('[data-slot="world-selector"] button', { hasText: title }).click();
   await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
   await page.locator(".game").waitFor({ state: "visible" });
+  await finishSetupChoices(page);
+}
 
-  let state = await waitForState(page, ["choice", "idle"]);
-  while (state === "choice") {
-    const prevTitle = (await page.locator(".focus .card h2").textContent()) ?? "";
-    await page.locator(".focus .choices button").first().click();
-    const handle = await page.waitForFunction((before: string) => {
-      const next = document.documentElement.dataset.state ?? "";
-      if (next === "idle") return next;
-      if (next === "choice") {
-        const title = document.querySelector(".focus .card h2")?.textContent ?? "";
-        if (title && title !== before) return next;
-      }
-      return false;
-    }, prevTitle);
-    state = (await handle.jsonValue()) as string;
-  }
-
+/** Starts a game from the home page using the demo model and finishes any character setup. */
+export async function startDemoGame(page: Page, options: { world?: string; intro?: string } = {}): Promise<void> {
+  await openWorld(page, options.world);
   if (options.intro !== undefined || (await page.locator(".story .prose").count()) === 0) {
     await sendAnswer(page, options.intro ?? "I am Ash");
   }
+}
+
+export async function callMethod(page: Page, name: string, input: unknown): Promise<void> {
+  const ok = await page.evaluate(async ({ name, input }) => {
+    const res = await fetch(`/games/${location.hash.slice(2)}/call`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name, input, request: crypto.randomUUID() }),
+    });
+    return res.ok && Boolean(((await res.json()) as { ok?: boolean }).ok);
+  }, { name, input });
+  assert.equal(ok, true, `call ${name} should succeed`);
 }
 
 /** Submits a player response and waits for both the bubble and the narrator's reply to settle. */
@@ -466,6 +515,19 @@ export async function sendAnswer(page: Page, text: string): Promise<void> {
     },
     { expectedProse: beforeProse, expectedText: text },
   );
+}
+
+/** Keep a history edit and a separate ordinary draft open while changing equipment. */
+export async function prepareBagEdit(page: Page) {
+  await sendAnswer(page, "I am Rowan.");
+  await sendAnswer(page, "Inspect the barrow");
+  const aside = page.locator("[data-slot=side-panel]");
+  await aside.getByRole("tab", { name: "Bag" }).click();
+  const input = page.locator("[data-slot=composer-input]");
+  await input.fill("Next action");
+  await page.locator(".story .said-edit").last().click();
+  await input.fill("Edited action");
+  return aside;
 }
 
 /** Triggers Undo from the topbar menu and waits for the story to revert. */
@@ -500,6 +562,14 @@ export async function assertNoOverflow(page: Page, context = "page"): Promise<vo
   );
 }
 
+// Locator.click() can scroll an overflow-hidden ancestor that a player cannot scroll.
+export async function assertExposed(target: Locator) {
+  await waitUntil(() => target.evaluate((el) => {
+    const { x, top, bottom, width } = el.getBoundingClientRect();
+    return [top + 2, (top + bottom) / 2, bottom - 2].every((y) => el.contains(document.elementFromPoint(x + width / 2, y)));
+  }), 3000, `${target} to be unobstructed before interaction`);
+}
+
 /** Asserts an element is visible with non-zero size and stays inside the horizontal viewport. */
 export async function assertInViewport(page: Page, locator: Locator, label: string): Promise<void> {
   const viewport = page.viewportSize();
@@ -525,6 +595,30 @@ export async function assertAllImagesLoaded(page: Page, label: string): Promise<
   assert.deepEqual(broken, [], `${label}: broken images ${broken.join(", ")}`);
 }
 
+export const viewsEv = (seen: number, extra: Record<string, unknown> = {}) => ({
+  type: "views", seen, undo: true, branches: [], status: [], panel: [], focus: [], ideas: [], scene: [], ...extra,
+});
+
+/** Run in the page. A finite HTTP response signals a disconnect, so keep the fixture open until navigation. */
+export function mockGameEvents(events: unknown[]) {
+  const send = window.fetch;
+  window.fetch = async (input, init) => {
+    if (!String(input).includes("/events?")) return send(input, init);
+    window.fetch = send;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        const push = (event: unknown) => controller.enqueue(encoder.encode("data: " + JSON.stringify(event) + "\n\n"));
+        events.forEach(push);
+        const signal = init?.signal ?? undefined;
+        window.addEventListener("test-sse", (event) => push((event as CustomEvent).detail), { signal });
+        signal?.addEventListener("abort", () => controller.close(), { once: true });
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
+  };
+}
+
 /** Creates a game via POST /games, navigates directly to it, and waits for `.game`. */
 export async function createAndOpenGame(
   page: Page,
@@ -548,21 +642,17 @@ export async function createAndOpenGame(
   return id;
 }
 
-/** Completes any opening setup choices or point-buy allocator until the game reaches `idle`. */
-export async function finishSetupChoices(page: Page, options: { useKeyboardFirst?: boolean } = {}): Promise<void> {
+/** Pick the opening choices, leaving point allocation to the caller. */
+export async function reachAllocator(page: Page, useKeyboardFirst = false) {
   let state = await waitForState(page, ["choice", "idle"]);
-  let usedKey = false;
+  const allocator = page.locator('[data-slot="point-buy"]');
   for (let i = 0; i < 8 && state === "choice"; i++) {
-    if ((await page.locator('[data-slot="point-buy"]').count()) > 0) {
-      const alloc = page.locator('[data-slot="point-buy"]');
-      await alloc.locator('[data-slot="form-auto-fill"]').click();
-      await alloc.locator('[data-slot="form-submit"]').click();
-      state = await waitForState(page, "idle");
-      break;
+    if (await allocator.count()) {
+      await allocator.waitFor();
+      return allocator;
     }
     const prevFocus = (await page.locator(".focus").textContent()) ?? "";
-    if (options.useKeyboardFirst && !usedKey) {
-      usedKey = true;
+    if (useKeyboardFirst && i === 0) {
       await page.keyboard.press("1");
     } else {
       await page.locator(".focus .choices button").first().click();
@@ -578,6 +668,16 @@ export async function finishSetupChoices(page: Page, options: { useKeyboardFirst
     }, prevFocus);
     state = (await handle.jsonValue()) as string;
   }
+  assert.equal(state, "idle", "opening choices did not finish");
+}
+
+/** Completes any opening setup choices or point-buy allocator until the game reaches `idle`. */
+export async function finishSetupChoices(page: Page, options: { useKeyboardFirst?: boolean } = {}) {
+  const allocator = await reachAllocator(page, options.useKeyboardFirst);
+  if (!allocator) return;
+  await allocator.locator('[data-slot="form-auto-fill"]').click();
+  await allocator.locator('[data-slot="form-submit"]').click();
+  await waitForState(page, "idle");
 }
 
 /** Builds a minimal valid RGB PNG buffer (default 1x1, or larger solid color for media tests). */
@@ -621,7 +721,7 @@ export function makeTestWav(seconds = 0.25): Buffer<ArrayBuffer> {
 export async function startMockAiServer(
   t: TestContext,
   options: {
-    reply?: string;
+    reply?: string | ((body: Record<string, unknown>) => string);
     onRequest?: (req: IncomingMessage, body: Record<string, unknown>, res: ServerResponse) => boolean | Promise<boolean>;
   } = {},
 ) {
@@ -629,7 +729,6 @@ export async function startMockAiServer(
   let speechCalls = 0;
   let imageCalls = 0;
   const auths: string[] = [];
-  const reply = options.reply ?? "OK";
   const server = createHttpServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -651,6 +750,7 @@ export async function startMockAiServer(
       );
       return;
     }
+    const reply = typeof options.reply === "function" ? options.reply(body) : options.reply ?? "OK";
     if (body.stream) {
       const chunk = JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { content: reply }, finish_reason: "stop" }] });
       res.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${chunk}\n\ndata: [DONE]\n\n`);
