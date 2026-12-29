@@ -9,6 +9,7 @@ import { mistHarbourFolder } from "../fixtures.ts";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
+  assertAllImagesLoaded,
   assertNoOverflow,
   launchBrowser,
   openApp,
@@ -55,6 +56,8 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   // WorldSelector uses aria-pressed only (no duplicate aria-current).
   assert.equal(await worldButtons.first().getAttribute("aria-current"), null);
 
+  assert.equal(await worldButtons.locator("img").count(), 4);
+  await assertAllImagesLoaded(page, "react-home 4 official world covers");
   const loadedCovers = await worldButtons.locator("img").evaluateAll((imgs) =>
     imgs.every((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0),
   );

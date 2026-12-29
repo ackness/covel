@@ -266,3 +266,25 @@ test("debug detail exposes scrubbed messages, tools, reasoning, and output while
     assert.equal(serialized.includes(forbidden), false, forbidden);
   }
 });
+
+test("CI shard runner partitions all Node default unit tests and browser specs without duplicates or omissions", async () => {
+  const { discoverFiles, parseArgs, selectShard } = await import("../.github/scripts/ci-shard.mjs" as string);
+  const { globSync, statSync } = await import("node:fs");
+  const defaultUnit = globSync("**/{test,test/**/*,test-*,*[._-]test}.{js,mjs,cjs,ts,mts,cts}", {
+    exclude: ["node_modules/**", "**/node_modules/**", ".git/**", "**/.git/**"],
+  }).filter((f) => statSync(f).isFile()).map((f) => f.replaceAll("\\", "/")).sort();
+  assert.deepEqual(discoverFiles("unit"), defaultUnit);
+  const browserSpecs = globSync("tests/browser/**/*.spec.ts").map((f) => f.replaceAll("\\", "/")).sort();
+  assert.deepEqual(discoverFiles("browser"), browserSpecs);
+  for (const [suite, total, expected] of [["unit", 3, defaultUnit], ["unit", 4, defaultUnit], ["browser", 7, browserSpecs]] as const) {
+    const seen: string[] = [];
+    for (let i = 1; i <= total; i++) seen.push(...selectShard(suite, i, total).bucket.files);
+    assert.equal(seen.length, expected.length, `${suite}/${total} count`);
+    assert.deepEqual([...new Set(seen)].sort(), expected, `${suite}/${total} coverage`);
+  }
+  for (const bad of [["unit", "1/2", "extra"], ["unit", "0/2"], ["unit", "3/2"], ["unknown", "1/2"], ["toString", "1/2"], ["unit", "1/2", "--dry-run", "--dry-run"]]) {
+    assert.throws(() => parseArgs(bad));
+  }
+  assert.throws(() => discoverFiles("toString"));
+  assert.throws(() => selectShard("browser", 1, browserSpecs.length + 1));
+});

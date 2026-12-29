@@ -1,29 +1,27 @@
 name: Check
 
-# The same command as before every commit, plus a short browser test.
+# Parallel static checks, sharded Linux/Windows unit suites, and sharded browser E2E.
+# Reusable from release.yml via workflow_call; branch protection requires "All checks pass".
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   group: check-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
-  check:
-    name: Check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+  static:
+    name: Static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,16 +31,51 @@ jobs:
         with:
           node-version-file: mise.toml
           cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            web-ui/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir web-ui install --frozen-lockfile
       - run: pnpm run check:ui
-      - run: pnpm run check:site
-      - run: pnpm check
+      - run: pnpm exec tsc -p site && pnpm run check:site
+      - run: pnpm exec tsc && node scripts/check.ts
 
-  browser:
-    name: Browser test
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  unit:
+    name: Unit (${{ matrix.label }} ${{ matrix.shard }}/${{ matrix.total }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: Linux
+            shard: 1
+            total: 3
+          - os: ubuntu-latest
+            label: Linux
+            shard: 2
+            total: 3
+          - os: ubuntu-latest
+            label: Linux
+            shard: 3
+            total: 3
+          - os: windows-latest
+            label: Windows
+            shard: 1
+            total: 4
+          - os: windows-latest
+            label: Windows
+            shard: 2
+            total: 4
+          - os: windows-latest
+            label: Windows
+            shard: 3
+            total: 4
+          - os: windows-latest
+            label: Windows
+            shard: 4
+            total: 4
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,16 +85,137 @@ jobs:
         with:
           node-version-file: mise.toml
           cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            web-ui/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir web-ui install --frozen-lockfile
+      - name: Check UI (Windows)
+        if: matrix.os == 'windows-latest' && matrix.shard == 1
+        run: pnpm run check:ui
+      - name: Check site (Windows)
+        if: matrix.os == 'windows-latest' && matrix.shard == 1
+        run: pnpm run check:site
+      - name: Typecheck (Windows)
+        if: matrix.os == 'windows-latest' && matrix.shard == 1
+        run: pnpm exec tsc
+      - name: Check borders and hygiene (Windows)
+        if: matrix.os == 'windows-latest' && matrix.shard == 1
+        run: node scripts/check.ts
+      - name: Build UI
+        if: matrix.os != 'windows-latest' || matrix.shard != 1
+        run: pnpm run build:ui
+      - name: Run unit test shard
+        run: node .github/scripts/ci-shard.mjs unit ${{ matrix.shard }}/${{ matrix.total }}
+
+  browser:
+    name: Browser (${{ matrix.shard }}/7)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: mise.toml
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            web-ui/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir web-ui install --frozen-lockfile
       - run: pnpm run build:ui
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:browser
+      - name: Resolve Playwright version
+        id: pw
+        shell: bash
+        run: echo "version=$(node -p 'require("./node_modules/playwright/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium headless shell and CJK fonts
+        id: pw-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.local/share/fonts/covel-ci
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-shell-cjk-${{ steps.pw.outputs.version }}
+      - name: Ensure Chromium headless shell, shared libraries, and CJK fonts
+        shell: bash
+        run: |
+          set -euo pipefail
+          find_shell() {
+            find "$HOME/.cache/ms-playwright" -path '*/chromium_headless_shell-*/*' -type f \( -name chrome-headless-shell -o -name headless_shell \) 2>/dev/null || true
+          }
+          check_ldd() {
+            local out
+            out="$(ldd "$@" 2>&1)" || return 1
+            ! grep -Fq 'not found' <<< "$out"
+          }
+          has_cjk_fonts() {
+            [[ -n "$(fc-list :lang=zh 2>/dev/null || true)" && -n "$(fc-list :lang=ja 2>/dev/null || true)" ]]
+          }
+
+          mapfile -t bins < <(find_shell)
+          if [[ "${#bins[@]}" -eq 0 ]]; then
+            pnpm exec playwright install --only-shell chromium
+            mapfile -t bins < <(find_shell)
+          fi
+          if [[ "${#bins[@]}" -eq 0 ]]; then
+            echo "::error::Chromium headless shell executable not found under $HOME/.cache/ms-playwright"
+            exit 1
+          fi
+          for bin in "${bins[@]}"; do
+            if [[ ! -x "$bin" ]]; then
+              echo "::error::Chromium headless shell is not executable: $bin"
+              exit 1
+            fi
+          done
+
+          if ! check_ldd "${bins[@]}"; then
+            pnpm exec playwright install-deps chromium
+            if ! ldd_out="$(ldd "${bins[@]}" 2>&1)" || grep -Fq 'not found' <<< "$ldd_out"; then
+              echo "::error::Missing Chromium shared libraries after install-deps:"
+              printf '%s\n' "$ldd_out"
+              exit 1
+            fi
+          fi
+
+          font_dir="$HOME/.local/share/fonts/covel-ci"
+          if [[ -d "$font_dir" ]]; then
+            fc-cache -f "$font_dir"
+          fi
+          if ! has_cjk_fonts; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei fonts-ipafont-gothic
+            mkdir -p "$font_dir"
+            while IFS= read -r f; do
+              [[ -f "$f" ]] && cp -f "$f" "$font_dir/"
+            done < <(dpkg -L fonts-wqy-zenhei fonts-ipafont-gothic | grep -E '\.(ttf|ttc|otf)$' || true)
+            fc-cache -f "$font_dir"
+            if ! has_cjk_fonts; then
+              echo "::error::CJK fonts still unavailable after installation (zh/ja)"
+              exit 1
+            fi
+          fi
+      - name: Save Chromium headless shell and CJK fonts cache
+        if: steps.pw-cache.outputs.cache-hit != 'true' && matrix.shard == 1
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.local/share/fonts/covel-ci
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-shell-cjk-${{ steps.pw.outputs.version }}
+      - name: Run browser shard
+        run: node .github/scripts/ci-shard.mjs browser ${{ matrix.shard }}/7
 
   gate:
     name: All checks pass
-    needs: [check, browser]
+    needs: [static, unit, browser]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -69,10 +223,11 @@ jobs:
       - name: Verify required checks passed
         shell: bash
         env:
-          CHECK_RESULT: ${{ needs.check.result }}
+          STATIC_RESULT: ${{ needs.static.result }}
+          UNIT_RESULT: ${{ needs.unit.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
         run: |
-          if [[ "$CHECK_RESULT" != "success" || "$BROWSER_RESULT" != "success" ]]; then
-            echo "::error::Required checks did not pass (check=$CHECK_RESULT, browser=$BROWSER_RESULT)."
+          if [[ "$STATIC_RESULT" != "success" || "$UNIT_RESULT" != "success" || "$BROWSER_RESULT" != "success" ]]; then
+            echo "::error::Required checks did not pass (static=$STATIC_RESULT, unit=$UNIT_RESULT, browser=$BROWSER_RESULT)."
             exit 1
           fi
