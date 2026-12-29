@@ -58,7 +58,8 @@ export default definePlugin({
 
 - **每个异步调用都必须 `await`**，只写入自身状态。不要在模块全局变量里存可变游戏状态——每次沙箱调用都会从干净的 VM 快照启动。
 - 如果自定义叙述者是对局的 `main`，可在开始生成时调用 `await ctx.emit("narration", "generating_story")`，在结算前调用 `await ctx.emit("narration", "settling")`。这两个信号不含正文，单独发送也不会新增存档步骤。
-- 写入失败后，如果下一次写入的请求 ID、方法和输入都与上次相同，或继续上次失败的交接，`ctx.step.retry` 会是 `true`。这个标记仅在当前打开的对局中有效，取消时清除，也不会写入存档。
+- 只读的 `ctx.actor` 表示最初发起调用的玩家，嵌套调用和交接后仍保留该值。玩家调用默认使用 `"local"`，内核自主执行的步骤可能没有这个值。`ctx.caller` 仍表示直接调用方。
+- 写入失败后，如果下一次写入的操作者、请求 ID、方法和输入都与上次相同，或继续上次失败的交接，`ctx.step.retry` 会是 `true`。这个标记仅在当前打开的对局中有效，取消时清除，也不会写入存档。
 - 实现 `model@1/text` 时，只有提示词超过上下文容量且模型还没有任何输出，才应使用 `throw fail("unavailable", CONTEXT_LIMIT)`。`CONTEXT_LIMIT` 从 `#contracts/model` 导入。这样叙述者就能补做推迟的摘要并重试，避免重复输出。
 - **`review@1` 与 `after@1`**：相互独立的并行观察者实现 `review@1`；需要在记录员之后修改状态或通知 `changes@1` 以避免冲突时，实现顺序执行的 `after@1`（如 `official.time` 与 `official.plot` 规划器）。
 - **事实与多语言**：给叙述者用 `facts@1/tell`，给记录员规则用 `facts@1/check`。模型文案用 `ctx.t(key, values)`，玩家界面返回 `{ key, values }`，让同局两名玩家也能用各自语言阅读。
@@ -68,7 +69,7 @@ export default definePlugin({
 
 ## 视图、媒体卡片与 `type: "form"` 表单块
 
-`view@1/show` 返回落在 **5 个区域**（`status`、`panel`、`focus`、`ideas`、`scene`）的 **5 种原语**（`text`、`card`、`choices`、`form`、`sound`）。
+`view@1/show(null)` 返回 `{ place, block }` 列表，支持 **5 个区域**（`status`、`panel`、`focus`、`ideas`、`scene`）和 **5 种内容块**（`text`、`card`、`choices`、`form`、`sound`）。视图和嵌套的读取调用都可以根据只读的 `ctx.viewer`（默认值为 `"local"`）为不同玩家展示不同内容。共享日志和存档不会因此自动过滤。
 
 - **`choices.layout`** 可以指定网格（`{ kind: "grid", columns: 3 }`，2 至 4 列）、可横向滚动的手牌（`{ kind: "hand" }`）或地图（`{ kind: "spatial", nodes, edges? }`）。地图包含 1 至 40 个节点，每个节点都要提供百分比坐标 `x`、`y` 和可本地化的 `label`，还可用 `current` 标记当前位置，用 `option` 指向从 0 开始的选项索引。`edges` 最多 80 条，每条用两个不同的节点索引表示。未绑定节点的选项仍显示在地图下方。
 - 把所有操作按快捷键顺序放在 `options` 中。网格和手牌可以额外显示可本地化的 `description` 和 `image`（如 `world/cover.webp` 或已保存的资源 ID）。即使去掉布局、描述和图片，玩家也应能根据 `label` 用普通按钮完成所有操作。

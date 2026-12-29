@@ -45,7 +45,8 @@ export default definePlugin({
 ```
 
 - Every method is `(input, ctx) => Promise<Output>` with JSON on both sides. Failures use `fail(code, message, { retryable })`.
-- `ctx`: `use`, `state` (`get`, `len`, `slice`, `entry`, `set`, `append`, `put`, `del`), `caller`, `step` (`{ seq, depth, retry? }`), `show`, `preview`, `emit`, `language`, `t`, `id`, `settings`, `signal`, `random`.
+- `ctx` exposes `use`, `state` (`get`, `len`, `slice`, `entry`, `set`, `append`, `put`, `del`), `caller`, `actor`, `viewer`, `step` (`{ seq, depth, retry? }`), `show`, `preview`, `emit`, `language`, `t`, `id`, `settings`, `signal`, `random`.
+- `ctx.caller` names the immediate caller. Read-only `ctx.actor` identifies the initiating player across nested calls and handoffs, including a saved `waiting` step resumed after restore or undo. Autonomous steps can have no actor. Only a view and its nested reads get `ctx.viewer`. QuickJS receives the same read-only identities.
 - Built-in host plugins (`scope: "host"`, 9 total) live outside worlds and are wired by the program: `official.storage-sqlite`, `official.storage-postgres`, `official.storage-memory`, `official.models` (`model@1`, `decision@1`), `official.model-demo` (offline demo fallback), `official.media-models` (`speech@1`, `transcribe@1`, `image@1`), `official.assets` (`assets@1`), `official.world-author`, and `official.debug-jsonl` (`debug@1`).
 - Settings are stored as the world gave them; at creation the kernel refuses settings for absent or undeclared plugins, and hands each plugin its parsed settings (or `{}`). Fields marked `.meta({ player: true })` may be updated during play through `kernel@1/change` (`set: { plugin: { field: value } }`); everything else in settings stays fixed.
 - `every(contract)` gives the providers in the order in which the game lists its plugins. Calls inside a step may run in parallel, but a plugin that reads, calls and then writes the same state must do it one after the other.
@@ -80,7 +81,10 @@ type Step = {
 
 - `ctx.show(block)` puts something into the story and the save; `ctx.preview(text)` is only for watching it being written.
 - `NewGame.origin` is optional JSON, stored as the input of `kernel@1/create` and returned by `storage@1/list` as `origin` (default `null`). The program records `{ world, extensions }` by id. The first step holds the combined settings and plugin list.
-- A client gives every request an id. Sending the same id again does not run it again but returns the first result, also after a restart. A step that changed and showed nothing is not stored, so it may run again.
+- The host supplies actor and viewer IDs (1–64 ASCII letters, digits, underscores, dots or hyphens). Both default to `"local"`. The HTTP server keeps these defaults.
+- `game.call(name, input, request?, seen?, actor?)` records the actor in `Step.call.from.id` for player steps. A repeat of the same stored call by the same actor and request ID returns its result even after restart. A step that changed and showed nothing can run again. New calls with `seen` must match the global head.
+- `game.stop(request?, actor?)` cancels a named request only for that actor, even while queued. With no arguments the host stops the running step.
+- `game.views(viewer?)` projects read-only views for one reader via `view@1/show(null)`. The shared log, events and saves remain unfiltered.
 - Kernel error codes: `invalid_input`, `not_found`, `not_allowed`, `conflict`, `unavailable`, `expired` (the caller saw an older step), `cancelled` (the player stopped it), `internal`. Program and HTTP boundaries add specific codes such as `invalid_save`, `v1_save`, `rate_limited`, and `save_too_large`. The message is for developers; clients translate the code.
 - Calls between plugins only go to the debug record. Everything the model has seen must be in the log.
 - Unknown content is skipped if it is marked as ignorable; otherwise the game does not open and says what is missing.

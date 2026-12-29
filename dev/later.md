@@ -7,8 +7,13 @@ One line each. Work out how to express it with the three concepts before startin
 - Chapter-novel export plugin turning a finished save branch into formatted prose/chapters without changing core save formats
 - Native Go or Rust kernel implementation if long-running benchmark evidence justifies replacing the Node 26 runtime while keeping the JSON contract boundary intact
 
+## Several players in one game
+- Keep one authoritative, append-only `Step` log. The host binds each seat to an `actor` for calls and a `viewer` for its own projection through `view@1/show(null)`.
+- A director plugin uses `main@1` and game contracts to route different roles, phases and agent flows. It checks which actions each seat may take and presents that seat's panels and focus.
+- Before sharing private information, authenticate seats and enforce `audience` visibility across history, live events, model context and assets. Authorize reads and writes, and redact exports per recipient. View projection alone provides no privacy.
+- For simultaneous moves, let the plugin validate `{ phaseId, revision, action }` against its own state inside the queued write. Keep the kernel's global `seen` check strict whenever supplied.
+
 ## To do later
-- Several players in one game (the log already records who spoke)
 - Login and administration of servers with several users (one password and public visitor isolation are there)
 - Video or other long-running generated media providers beyond `image@1` and `speech@1` (reusing `assets@1` two-phase reservation; `card.media` and `<MediaView />` already render `video`/`audio`/`web` blocks generically)
 - Changing the language of a story halfway (the reading language can change at any time; changing the story language loses the cache)

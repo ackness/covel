@@ -28,7 +28,7 @@ import {
   type Text,
 } from "./contracts.ts";
 import { Draft, History, isNavigationCall, type Lookup } from "./draft.ts";
-import type { Plugin } from "./plugin.ts";
+import type { Ctx, Plugin } from "./plugin.ts";
 import { shortId } from "./id.ts";
 import { canonicalLanguage, translate, type Texts, type Values } from "./texts.ts";
 
@@ -62,16 +62,16 @@ export type Game = {
   id: string;
   /**
    * A player's call. Resolves after the steps that follow from it, but reports only on itself.
-   * Repeating a stored call with the same request id returns the first result instead of running again.
+   * Repeating a stored call with the same actor and request id returns the first result.
    * `seen` is the newest step the player knew of; if the game has gone on since, the call is refused.
    */
-  call(name: string, input: Json, request?: string, seen?: number): Promise<Result>;
-  /** Stop the running step, or cancel only the named request, including while queued. */
-  stop(request?: string): void;
+  call(name: string, input: Json, request?: string, seen?: number, actor?: string): Promise<Result>;
+  /** Stop the running step, or cancel an actor's named request, including while queued. */
+  stop(request?: string, actor?: string): void;
   canUndo(): boolean;
   /** Runs the step a handoff is still waiting for, if any. */
   resume(): Promise<Result | undefined>;
-  views(): Promise<(Shown & { place: Place })[]>;
+  views(viewer?: string): Promise<(Shown & { place: Place })[]>;
   /** What could take part in this game, and what does. */
   plugins(): { id: string; on: boolean; provides: string[] }[];
   canChange(): boolean;
@@ -102,6 +102,7 @@ export type Kernel = {
 };
 
 const KERNEL = "kernel";
+const validIdentity = (id: string) => typeof id === "string" && /^[\w.-]{1,64}$/.test(id) && safeProp(id);
 const noSettings = z.strictObject({});
 const settingsSchema = z.record(z.string(), z.record(z.string(), z.json()));
 type Settings = Record<string, Record<string, Json>>;
@@ -113,17 +114,15 @@ const stepKeys = new WeakMap<AbortSignal, object>();
 export const stepKey = (signal: AbortSignal): object => stepKeys.get(signal) ?? signal;
 
 /** What one running call knows about the step it belongs to. */
-type Frame = {
+type Frame = Pick<Ctx, "caller" | "actor" | "viewer" | "signal"> & {
   draft: Draft;
   writable: boolean;
-  caller: Caller;
   /** Committed history generation captured for snapshot-isolated reads. */
   readGen?: number;
   /** The plugins on the way to this call, outermost first. */
   chain: readonly string[];
   /** Shared by all calls in this step, including nested previews and events. */
   step: { continueFrom?: number; transient?: boolean; retry?: boolean };
-  signal: AbortSignal;
   parent?: Frame;
   /** Numbers the calls for debugging. */
   id: number | null;
@@ -351,7 +350,7 @@ export function createKernel(options: {
             },
           ]),
         );
-      return {
+      return Object.defineProperties({
         caller: frame.caller,
         step: Object.freeze({
           seq: frame.writable ? history.steps.length : Math.max(0, history.steps.length - 1),
@@ -429,7 +428,10 @@ export function createKernel(options: {
         signal: frame.signal,
         random,
         id: (word: string, taken?: (id: string) => boolean) => shortId(word, taken, random),
-      };
+      }, {
+        actor: { value: frame.actor, enumerable: true },
+        viewer: { value: frame.viewer, enumerable: true },
+      });
     }
 
     const providers = (contract: string) => [builtin, ...active()].filter((p) => p.provides.has(contract));
@@ -536,7 +538,7 @@ export function createKernel(options: {
                   throw fail("unavailable", `${next} cannot answer the player in this game`);
                 frame.draft.changes.push(
                   { plugin: KERNEL, key: "holder", op: "set", value: next },
-                  { plugin: KERNEL, key: "waiting", op: "set", value: { data } },
+                  { plugin: KERNEL, key: "waiting", op: "set", value: frame.actor ? { data, actor: frame.actor } : { data } },
                 );
                 return null;
               },
@@ -561,26 +563,28 @@ export function createKernel(options: {
       ]),
     };
 
-    function rootFrame(writable: boolean, caller: Caller, signal = new AbortController().signal, readGen?: number): Frame {
-      return { draft: new Draft(lookup), writable, caller, ...(readGen !== undefined ? { readGen } : {}), chain: [], step: {}, signal, id: null, open: true };
+    function rootFrame(writable: boolean, caller: Caller, context: Pick<Frame, "actor" | "viewer" | "readGen">, signal = new AbortController().signal): Frame {
+      return { draft: new Draft(lookup), writable, caller, ...context, chain: [], step: {}, signal, id: null, open: true };
     }
 
     let running: AbortController | undefined;
     let resumeVersion = 0;
     let failedAttempt: { call: object; key: object } | undefined;
-    let activeRequest: string | undefined, lastStopped: string | undefined;
-    const pending = new Set<{ request?: string; cancelled: boolean }>();
+    let activeTurn: { actor?: string; request?: string } | undefined;
+    const lastStopped = new Map<string, string>();
+    const pending = new Set<{ actor: string; request?: string; cancelled: boolean }>();
 
     /** One step: everything the call did is stored together, or not at all. */
-    async function runStep(name: string, input: Json, from: "player" | "kernel", request?: string): Promise<Result> {
-      const call = { generation: commitGen, from, request, name, input };
+    async function runStep(name: string, input: Json, from: "player" | "kernel", actor: string | undefined, request?: string): Promise<Result> {
+      const call = { generation: commitGen, from, actor, request, name, input };
       const retry = failedAttempt && same(failedAttempt.call, call) ? failedAttempt.key : undefined;
       const key = retry ?? Object.freeze({});
       failedAttempt = undefined;
       try {
+        if (from === "kernel" && actor !== undefined && !validIdentity(actor)) throw fail("invalid_input", "Invalid handoff actor");
         const target = resolve(name, from);
         running = new AbortController();
-        const frame = rootFrame(true, from, running.signal);
+        const frame = rootFrame(true, from, { actor }, running.signal);
         frame.step.retry = !!retry;
         stepKeys.set(frame.signal, key);
         const stopped = new Promise<never>((_, reject) =>
@@ -600,7 +604,7 @@ export function createKernel(options: {
         }
         await commit({
           parent: jump ?? history.steps.length - 1,
-          call: { name, input, from: { type: from, id: from === "kernel" ? KERNEL : "local" }, request },
+          call: { name, input, from: { type: from, id: from === "kernel" ? KERNEL : actor! }, request },
           result: value,
           changes: jump === undefined ? frame.draft.changes : [],
           shows: jump === undefined ? frame.draft.shows : [],
@@ -619,11 +623,13 @@ export function createKernel(options: {
     async function runWaiting(trigger: "call" | "resume", before = resumeVersion): Promise<Result | undefined> {
       let last: Result | undefined;
       for (let count = 0; !last || last.ok; count++) {
-        const waiting = history.get(KERNEL, "waiting") as { data: Json } | null | undefined;
+        const waiting = history.get(KERNEL, "waiting") as { data: Json; actor?: string } | null | undefined;
         if (!waiting || before !== resumeVersion) return last;
+        // Navigation can restore another actor's handoff, outside the navigating request.
+        if (activeTurn?.actor !== waiting.actor) activeTurn = { actor: waiting.actor };
         last = count === 5
           ? refuse(fail("internal", "Plugins keep handing over to each other"))
-          : await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel");
+          : await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel", waiting.actor);
       }
       resumeVersion++; // Readers already queued must not retry the same failed handoff.
       if (trigger === "call") publish({ type: "failed", error: last.error });
@@ -725,7 +731,7 @@ export function createKernel(options: {
       const next = queue.then(async () => {
         await reload(); // Only after a step that may or may not be stored.
         return task();
-      });
+      }).finally(() => { activeTurn = undefined; });
       queue = next.catch(() => undefined);
       return next;
     }
@@ -741,16 +747,18 @@ export function createKernel(options: {
 
     return {
       id: gameId,
-      call: (name, given, request, seen) => {
+      call: (name, given, request, seen, actor = "local") => {
+        if (!validIdentity(actor)) return Promise.resolve(refuse(fail("invalid_input", "Invalid actor")));
         const input = plain(given); // The caller may change its object while this waits.
         const checkDone = (): Result | undefined => {
-          const done = request === undefined ? undefined : history.steps.find((step) => step.call.request === request);
+          const done = request === undefined ? undefined : history.steps.find(({ call }) =>
+            call.request === request && call.from.type === "player" && call.from.id === actor);
           if (!done) return undefined;
           if (done.call.name !== name || !same(done.call.input, input))
             return refuse(fail("conflict", `Request ${request} was another call`));
           return { ok: true, value: done.result };
         };
-        const turn = { request, cancelled: request !== undefined && request === lastStopped };
+        const turn = { actor, request, cancelled: request !== undefined && request === lastStopped.get(actor) };
         const checkCurrent = (generation = commitGen) => {
           if (turn.cancelled) throw fail("cancelled", "The player stopped it", { retryable: true });
           if (generation !== commitGen || (seen !== undefined && seen !== history.steps.length - 1)) throw fail("expired", "The game has gone on since; look again");
@@ -758,7 +766,7 @@ export function createKernel(options: {
         const read = async (target: Target): Promise<Result> => {
           checkCurrent();
           const startGen = commitGen;
-          const value = await run(target, input, rootFrame(false, "player", undefined, startGen), "player");
+          const value = await run(target, input, rootFrame(false, "player", { actor, readGen: startGen }), "player");
           checkCurrent(startGen);
           return { ok: true, value };
         };
@@ -780,22 +788,25 @@ export function createKernel(options: {
           const unfinished = isNavigationCall(name) ? undefined : await runWaiting("call");
           if (unfinished && !unfinished.ok) return unfinished;
           checkCurrent(); // The handoff can advance the game or receive a stop.
-          activeRequest = request;
+          activeTurn = turn;
           const before = resumeVersion;
-          const result = await runStep(name, input, "player", request);
+          const result = await runStep(name, input, "player", actor, request);
           if (result.ok) await runWaiting("call", before);
           return result;
-        }).finally(() => {
-          activeRequest = undefined;
-          pending.delete(turn);
-        }).catch(refuse);
+        }).finally(() => pending.delete(turn)).catch(refuse);
       },
-      stop: (request) => {
+      stop: (request, actor) => {
+        if (actor !== undefined && !validIdentity(actor)) throw fail("invalid_input", "Invalid actor");
         if (request !== undefined) {
-          lastStopped = request;
-          for (const turn of pending) if (turn.request === request) turn.cancelled = true;
-          if (activeRequest !== request) return;
+          actor ??= "local";
+          if (lastStopped.size >= 256 && !lastStopped.has(actor)) lastStopped.delete(lastStopped.keys().next().value!);
+          lastStopped.set(actor, request);
+          for (const turn of pending) if (turn.actor === actor && turn.request === request) turn.cancelled = true;
+          if (activeTurn?.request !== request) return;
+        } else if (actor !== undefined) {
+          for (const turn of pending) if (turn.actor === actor) turn.cancelled = true;
         }
+        if (actor !== undefined && actor !== activeTurn?.actor) return;
         resumeVersion++;
         running?.abort();
       },
@@ -805,12 +816,13 @@ export function createKernel(options: {
         const before = resumeVersion;
         return enqueue(() => runWaiting("resume", before)).catch(refuse);
       },
-      views: () =>
+      views: (viewer = "local") =>
         enqueue(async () => {
+          if (!validIdentity(viewer)) throw fail("invalid_input", "Invalid viewer");
           const all = [];
           for (const plugin of active().filter((p) => p.provides.has(view.name))) {
             const target = { plugin, contract: view, method: "show" };
-            const items = (await run(target, null, rootFrame(false, "kernel"), "kernel")) as { place: Place; block: Block }[];
+            const items = (await run(target, null, rootFrame(false, "kernel", { viewer }), "kernel")) as { place: Place; block: Block }[];
             const views = items.map((item) => ({ plugin: plugin.id, ...item }));
             // A label can promise anything, so a plugin cannot offer to change the game itself.
             if (items.some(({ block }) => (block.type === "choices" && block.options.some(({ call }) => call.startsWith(`${kernelContract.name}/`))) || (block.type === "form" && block.call.startsWith(`${kernelContract.name}/`))))
