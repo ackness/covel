@@ -52,7 +52,8 @@ In-game slash commands:
 Configure providers in **Settings → Models** (recommended—keys save into a restricted sidecar file beside `models.json`) or directly in `~/.covel/models.json`. To pull a key from the environment instead, set `"key"` to the env var name (e.g. `"OPENAI_API_KEY"`).
 
 - **Supported provider types**: `"openai"`, `"anthropic"`, `"google"`, `"vercel"` (Vercel AI Gateway, default `https://ai-gateway.vercel.sh/v4/ai`), and `"openai-compatible"` (OpenRouter, DeepSeek, Qwen, Ollama, local gateways).
-- **Optional task slots**: assign specific models for `"default"`, `"decision"`, `"speech"`, `"transcribe"`, `"image"`, or custom purposes (e.g. `"plan"`, `"compact"`, `"author"`, `"judge"`). Media and decision tasks **never** fall back to `"default"`.
+- Under **Tasks**, choose a model with a writing style you like for `narrate` and a fast model with tool calling for `judge`. If `suggest` is blank, **Copy judge model** fills it once. You can still change either model independently. Save to apply the assignments.
+- Set `compact` separately for history summaries. Unassigned text tasks, including `author` and custom tasks such as `plan`, use `text.default`. The `speech`, `transcribe`, `image`, and `decision` tasks have no default fallback.
 - **Decision models (`decision@1/decide`)**: fast structured judgements (`choice`, `score`, `boolean`) over shared `state`. Accepts `"openai"`, `"anthropic"`, `"google"`, or `"vercel"` (`"openai-compatible"` returns `not_allowed`). Test directly via **Settings → Models** or `POST /models/test` with `kind: "decision"`. `official.model-demo` provides deterministic offline answers.
 
 ## Append-only step tree & Fork as New Save
@@ -69,6 +70,8 @@ Every committed step stores `{ v: 1, seq, parent, time, call, result, changes, s
 `web/serve.ts` exposes a small core protocol plus management endpoints (see `dev/spec.md` §4 for full specs):
 
 - **Play & stream**: `POST /games/:id/call` (with `name`, `input`, `request`, `seen`—rejects stale clicks with `expired`), `POST /games/:id/stop`, and `POST /games/:id/events?language=...` (POST-based SSE stream so free tunnels do not buffer GET responses).
+- `generating_story` signals the start of narration, even before the first `preview` chunk or when the narrator generates a passage without streaming. `settling` signals that the passage is ready and the turn is still being resolved. Both are transient. A reader joining mid-turn gets the current phase in `screen.phase` without receiving a copy of the draft.
+- Show committed content on each `step`. On `discard`, clear the current draft and reasoning immediately. Remove the pending player action only if its ID matches `discard.request`. Another turn can start before the next `views` event. Use `views` to update choices and `seen` before accepting input. A late HTTP reply belongs to its own request and must leave newer drafts alone. Readers who join during the same opening share one generation attempt.
 - **Discovery & saves**: `GET /start`, `POST /games`, `GET /games/:id/save`, `POST /games/:id/rename`, `POST /games/:id/fork`, `POST /games/:id/remove`, `POST /restore`.
 - **Assets & media**: `/worlds/:id/:file`, `/themes/:id/:file`, `/assets`, `/assets/:id`, `/assets/upload`, `POST /speech`, `POST /transcribe`, `POST /image`.
 - **Private management**: `/models`, `/models/test`, `/models/discover`, `/network`, `/packs`, `/permissions`, `/debug`, `GET/POST /update`, `/worlds/author/*`, `/worlds/editor/*`, `/studio/*`, plus unauthenticated `GET /healthz`.

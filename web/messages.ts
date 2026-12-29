@@ -288,14 +288,19 @@ export type ShownStep = {
   versions?: ReplyVersion[];
 };
 
+export type NarrationPhase = "generating_story" | "settling";
 export type ScreenEvent =
   | { type: "removed" }
   | { type: "idle" }
   /** The whole game: when a page connects, and after going back. */
-  | { type: "screen"; steps: ShownStep[] }
+  | { type: "screen"; steps: ShownStep[]; phase?: NarrationPhase }
   | { type: "step"; step: ShownStep }
   | { type: "preview"; text: string }
   | { type: "reasoning"; text: string }
+  /** Drop the uncommitted draft immediately. A queued write can start before views arrive. */
+  | { type: "discard"; request?: string }
+  /** Progress only. The draft is still uncommitted in either phase. */
+  | { type: NarrationPhase }
   | { type: "failed"; error: Failure }
   /** Comes when the game has nothing left to do, so it is the player's turn. */
   | {

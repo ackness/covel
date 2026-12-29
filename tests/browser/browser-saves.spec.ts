@@ -335,7 +335,7 @@ test("multi-tab concurrency: Web Locks restore, Home delete broadcast, remapped-
   await mountSavesMod(raceApp.context);
   await startDemoGame(raceApp.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const rOldId = raceApp.page.url().split("#/")[1]!;
-  await waitForIdb(raceApp.page, 2);
+  await waitForIdb(raceApp.page, 2, rOldId, "I am Ash");
   const raceTabB = await raceApp.context.newPage();
   await raceTabB.goto(server.url, { waitUntil: "domcontentloaded" });
   await raceApp.context.clearCookies();

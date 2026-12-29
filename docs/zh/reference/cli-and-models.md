@@ -52,7 +52,8 @@
 推荐在**设置 → 模型**中配置（密钥存入 `models.json` 旁受权限保护的侧车文件），也可直接编辑 `~/.covel/models.json`。若想从环境变量读取密钥，将 `"key"` 字段设为环境变量名即可（如 `"OPENAI_API_KEY"`）。
 
 - **支持的提供方类型**：`"openai"`、`"anthropic"`、`"google"`、`"vercel"`（Vercel AI Gateway，默认地址 `https://ai-gateway.vercel.sh/v4/ai`），以及 `"openai-compatible"`（OpenRouter、DeepSeek、通义千问、Ollama、本地网关）。
-- **可选任务槽位**：可分别为 `"default"`、`"decision"`、`"speech"`、`"transcribe"`、`"image"` 或自定义用途（如 `"plan"`、`"compact"`、`"author"`、`"judge"`）指定模型。媒体与决策槽位**绝不**回退到 `"default"`。
+- 在**任务分工**中，给故事叙述（`narrate`）选一个文风合意的模型，给记账与判定（`judge`）选一个响应快、支持工具调用的模型。行动建议（`suggest`）留空时，点击**复制判定模型**即可填入当前选择。复制后两项仍可独立修改，保存后生效。
+- 历史摘要（`compact`）也可单独指定模型。未指定模型的文本任务（包括 `author` 和自定义的 `plan` 等）使用 `text.default`。`speech`、`transcribe`、`image` 和 `decision` 不使用默认模型。
 - **决策模型（`decision@1/decide`）**：针对共享 `state` 执行快速的 `choice`、`score`、`boolean` 结构化裁决。仅支持 `"openai"`、`"anthropic"`、`"google"` 或 `"vercel"`（`"openai-compatible"` 返回 `not_allowed`）。可在**设置 → 模型**点击内联按钮测试，或调用 `POST /models/test`（`kind: "decision"`）。`official.model-demo` 提供离线确定性回退。
 
 ## 仅追加步骤树与派生独立存档（Fork）
@@ -69,6 +70,8 @@
 `web/serve.ts` 提供精简核心协议与管理接口（完整约定见 `dev/spec.md` §4）：
 
 - **对局与流**：`POST /games/:id/call`（携带 `name`、`input`、`request`、`seen`，旧屏幕点击返回 `expired`）、`POST /games/:id/stop`，以及 `POST /games/:id/events?language=...`（采用 POST 承载 SSE，避免免费隧道缓冲 GET 响应）。
+- `generating_story` 表示叙述者开始生成正文，先于首个 `preview` 片段到达。没有流式预览时也会发送。`settling` 表示正文已生成，回合还在结算。这两个事件都只在当前步骤有效。中途接入的页面可从 `screen.phase` 获取当前阶段，不会收到之前的草稿。
+- 收到 `step` 后显示已保存的内容，收到 `discard` 后立即清空当前草稿和推理。只有玩家行动的请求 ID 与 `discard.request` 一致时，才移除对应的临时气泡。下一回合可能先于 `views` 开始，客户端要等到 `views` 到达后再更新选项和 `seen`，并开放输入。迟到的 HTTP 响应只处理对应的请求，不能清除新草稿。开场生成期间接入的多个页面共用同一次生成请求。
 - **发现与存档**：`GET /start`、`POST /games`、`GET /games/:id/save`、`POST /games/:id/rename`、`POST /games/:id/fork`、`POST /games/:id/remove`、`POST /restore`。
 - **静态资源与媒体**：`/worlds/:id/:file`、`/themes/:id/:file`、`/assets`、`/assets/:id`、`/assets/upload`、`POST /speech`、`POST /transcribe`、`POST /image`。
 - **私有管理接口**：`/models`、`/models/test`、`/models/discover`、`/network`、`/packs`、`/permissions`、`/debug`、`GET/POST /update`、`/worlds/author/*`、`/worlds/editor/*`、`/studio/*`，以及免鉴权的 `GET /healthz`。

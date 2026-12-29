@@ -3,7 +3,8 @@ import { globSync, readFileSync } from "node:fs";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createKernel, definePlugin, fail, main as mainContract, view as viewContract, type Json, type Step } from "#kernel";
+import { z } from "zod";
+import { createKernel, defineContract, definePlugin, fail, main as mainContract, view as viewContract, type Json, type Step } from "#kernel";
 import { model } from "#contracts/model";
 import { relations as relationsContract } from "#contracts/relations";
 import { findPacks } from "../cli/packs.ts";
@@ -44,9 +45,11 @@ test("two pages follow one game in different languages, undo races cleanly, and 
   const { base, postRaw, watch } = await setup(t);
   const { id } = await postRaw("/games", { world: "mistport", language: "en" });
   for (const option of ["apprentice", "climbing", "honest"]) await postRaw(`/games/${id}/call`, { name: "character@1/choose", input: { option }, request: option });
-  await postRaw(`/games/${id}/call`, { name: "main@1/respond", input: { text: "I am Ash" }, request: "r0" });
   const english = await watch(id, "en");
   await english(UNTIL_DONE);
+  await postRaw(`/games/${id}/call`, { name: "main@1/respond", input: { text: "I am Ash" }, request: "r0" });
+  const handoff = await english(UNTIL_DONE);
+  assert.deepEqual(handoff.map((e) => e.type), ["step", "generating_story", "preview", "settling", "step", "views"]);
   const chinese = await watch(id, "zh-CN");
   assert.equal((await chinese(UNTIL_DONE))[0]!.type, "screen");
 
@@ -449,6 +452,8 @@ test("SSE streams settings notices, scene isolation, sound blocks, goto rewrites
 
   await live.postRaw(`/games/${gid}/call`, { name: "main@1/respond", input: { text: "First path" }, request: "r1" });
   const ev1 = await page();
+  assert.deepEqual(ev1.filter((e) => e.type !== "reasoning").map((e) => e.type), ["generating_story", "preview", "settling", "step", "views"]);
+  assert.deepEqual(ev1.find((e) => e.type === "settling"), { type: "settling" });
   assert.equal(ev1.filter((e): e is { type: "reasoning"; text: string } => e.type === "reasoning").map((e) => e.text).join(""), "Weigh the fog.");
   assert.equal(JSON.stringify(ev1).includes("SECRET_JUDGE_THOUGHT"), false);
   const step1 = ev1.find((e): e is Extract<ScreenEvent, { type: "step" }> => e.type === "step");
@@ -762,19 +767,102 @@ test("SSE views expose plugin-declared repeat action across locales and contract
   assert.match(String((reenableTime.body as { error?: { message?: string } }).error?.message ?? ""), /Several plugins provide value day/);
 });
 
+test("non-streaming actor openings and reconnects carry the current phase without replaying draft text", async (t) => {
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const actor = definePlugin({ id: "test.actor", scope: "host" }).provide(model, {
+    async text({ purpose, preview }) {
+      assert.equal(purpose, "actor");
+      assert.equal(preview, false);
+      entered.resolve();
+      await finish.promise;
+      return { model: "test", text: "Welcome.", toolCalls: [], usage: { input: 1, cached: 0, output: 1 } };
+    },
+  });
+  const web = await setup(t, { modelPlugin: actor, hasModel: true });
+  const main = "official.narrator-cast";
+  const game = await web.kernel.create({
+    id: "cast-start", main, plugins: [main], settings: { [main]: { cast: [{ id: "ada", name: "Ada", voice: "Dry" }] } },
+  });
+  const first = await web.watch(game.id);
+  await entered.promise;
+  const late = await web.watch(game.id);
+  const [snapshot] = await late((e) => e.type === "screen");
+  finish.resolve();
+  assert.ok(snapshot?.type === "screen" && snapshot.phase === "generating_story");
+  assert.deepEqual((await first()).map((e) => e.type), ["screen", "generating_story", "settling", "step", "views"]);
+  assert.deepEqual((await late()).map((e) => e.type), ["settling", "step", "views"]);
+  const [after] = await (await web.watch(game.id))();
+  assert.ok(after?.type === "screen" && !after.phase);
+});
+
+test("a second reader shares a failed opening instead of queuing another model request", async (t) => {
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const resuming = Promise.withResolvers<void>(), retryFailed = Promise.withResolvers<void>();
+  let attempts = 0;
+  const provider = definePlugin({ id: "test.opening", scope: "host" }).provide(model, {
+    async text(_, ctx) {
+      attempts++;
+      if (attempts === 2) {
+        resuming.resolve();
+        await retryFailed.promise;
+        throw fail("unavailable", "Opening still unavailable", { retryable: true });
+      }
+      entered.resolve();
+      await finish.promise;
+      await ctx.preview(attempts === 1 ? "Incomplete." : "Ready.");
+      if (attempts === 1) throw fail("unavailable", "Stream failed");
+      return { model: "test", text: "Ready.", toolCalls: [], usage: { input: 1, cached: 0, output: 1 } };
+    },
+  });
+  const web = await setup(t, { modelPlugin: provider, hasModel: true });
+  const game = await web.kernel.create({ id: "retry-start", main: "official.narrator", plugins: ["official.narrator"] });
+  const first = await web.watch(game.id);
+  await entered.promise;
+  const second = await web.watch(game.id);
+  finish.resolve();
+  await game.views();
+  assert.equal(attempts, 1);
+  for (const stream of [first, second]) {
+    const events = await stream(UNTIL_DONE);
+    assert.equal(events.filter((e) => e.type === "preview").length, 1);
+    assert.equal(events.filter((e) => e.type === "failed").length, 1);
+    assert.ok(!events.some((e) => e.type === "step"));
+  }
+  // A player action can also resume the opening. A joining reader shares that failure.
+  const action = game.call("main@1/respond", { text: "Go" }, "resume", 0);
+  await resuming.promise;
+  const joined = await web.watch(game.id);
+  retryFailed.resolve();
+  assert.equal((await action).ok, false);
+  for (const stream of [first, second, joined]) {
+    const events = await stream(UNTIL_DONE);
+    assert.deepEqual(events.filter((e) => e.type === "failed").map((e) => e.error.message), ["Opening still unavailable"]);
+  }
+  assert.equal(attempts, 2);
+  const retry = await web.watch(game.id);
+  await retry(UNTIL_DONE);
+  assert.equal(attempts, 3, "a later explicit reconnect can retry");
+  for (const stream of [first, second, joined]) {
+    const events = await stream(UNTIL_DONE);
+    assert.deepEqual(events.map((e) => e.type), ["generating_story", "preview", "settling", "step", "views"]);
+    assert.doesNotMatch(JSON.stringify(events), /Incomplete/);
+  }
+});
+
 test("streaming stop and upstream failure refresh all SSE watchers via step_aborted without committing a step", async (t) => {
   const clean = cleanup(t);
   const store = storageSqlite(":memory:");
   clean.add(() => store.close());
 
   let armed = false;
-  let mode: "stop" | "error" = "stop";
+  let mode: "stop" | "error" | "settle" = "stop";
   let streamGate = Promise.withResolvers<void>();
   let streamed = Promise.withResolvers<void>();
   const streamingModel = definePlugin({ id: "test.stream-abort-model", scope: "host" }).provide(model, {
-    async text({ preview }, ctx) {
+    async text({ preview, purpose }, ctx) {
       if (!armed) return { model: "test", text: "Opening harbor scene.", toolCalls: [], usage: { input: 1, cached: 0, output: 1 } };
       if (preview) await ctx.preview("Halfway through the sentence...");
+      if (mode === "settle" && purpose === "narrate") return { model: "test", text: "A draft.", toolCalls: [], usage: { input: 1, cached: 0, output: 1 } };
       streamed.resolve();
       if (mode === "error") throw fail("unavailable", "upstream stream dropped", { retryable: true });
       await new Promise<void>((_, reject) => {
@@ -785,10 +873,29 @@ test("streaming stop and upstream failure refresh all SSE watchers via step_abor
     },
   });
 
-  const kernel = createKernel({ plugins: [store, streamingModel, ...basePlugins], texts: baseTexts });
+  const meter = defineContract("meter@1", { methods: {
+    wait: { input: z.null(), output: z.null(), effect: "write", callers: ["player"] },
+  } });
+  const unrelated = definePlugin({ id: "test.meter" }).provide(mainContract, {
+    takeOver: async () => null,
+    async respond({ text }, ctx) {
+      if (text === "Old") await ctx.emit("reasoning", "Old thought");
+      await ctx.preview(text);
+      if (text === "New") await ctx.show({ type: "text", text });
+      return null;
+    },
+  }).provide(meter, {
+    async wait(_, ctx) {
+      await ctx.emit("settling", null);
+      await ctx.emit("narration", "generating_story");
+      await ctx.emit("narration", "settling");
+      return null;
+    },
+  });
+  const kernel = createKernel({ plugins: [store, streamingModel, unrelated, ...basePlugins], texts: baseTexts });
   const web = await startWeb(clean, { kernel, hasModel: true, packs: basePacks });
   await kernel.create({
-    id: "stream-abort", main: "official.narrator", plugins: ["official.narrator"], language: "en",
+    id: "stream-abort", main: "official.narrator", plugins: ["official.narrator", "official.guide", unrelated.id], language: "en",
     settings: { "official.narrator": { world: "Harbor." } },
   });
 
@@ -800,11 +907,39 @@ test("streaming stop and upstream failure refresh all SSE watchers via step_abor
   const baseSeen = init1.type === "views" ? init1.seen : -1;
   armed = true;
 
+  // An unrelated no-op emits no phase and cannot leave either reader waiting for a nonexistent step.
+  const noop = await web.post("/games/stream-abort/call", { name: "meter@1/wait", input: null, request: "noop", seen: baseSeen });
+  assert.equal(noop.body.ok, true);
+  for (const stream of [w1, w2]) {
+    const events = await stream(UNTIL_DONE);
+    assert.deepEqual(events.map((e) => e.type), ["discard", "views"]);
+    assert.ok(events[1]?.type === "views" && events[1].seen === baseSeen);
+  }
+
+  // Even an opted-in main can finish a transient update without committing anything.
+  const meterGame = await kernel.create({ id: "meter", main: unrelated.id, plugins: [unrelated.id] });
+  const meterStream = await web.watch(meterGame.id);
+  await meterStream();
+  const before = meterGame.steps().length;
+  assert.ok((await meterGame.call("meter@1/wait", null)).ok);
+  assert.equal(meterGame.steps().length, before);
+  assert.deepEqual((await meterStream()).map((e) => e.type), ["generating_story", "settling", "discard", "views"]);
+  const [reset] = await (await web.watch(meterGame.id))();
+  assert.ok(reset?.type === "screen" && !reset.phase);
+
+  // A custom main need not emit narration phases. Discard must still precede the next preview.
+  await Promise.all(["Old", "New"].map((text) => meterGame.call("main@1/respond", { text }, text, before - 1)));
+  const adjacent = await meterStream();
+  assert.deepEqual(adjacent.map((e) => e.type), ["reasoning", "preview", "discard", "preview", "step", "views"]);
+  assert.deepEqual(adjacent[2], { type: "discard", request: "Old" });
+  assert.ok(adjacent[4]?.type === "step" && !adjacent[4].step.reasoning);
+
   // (a) Player stops mid-stream: both SSE watchers receive preview, then fresh views at baseSeen with no step committed.
   const call1 = web.post("/games/stream-abort/call", { name: "main@1/respond", input: { text: "Look outside" }, request: "abort-1" });
   await streamed.promise;
-  assert.equal((await w1((e) => e.type === "preview")).at(-1)?.type, "preview");
-  assert.equal((await w2((e) => e.type === "preview")).at(-1)?.type, "preview");
+  for (const stream of [w1, w2]) {
+    assert.deepEqual((await stream((e) => e.type === "preview")).map((e) => e.type), ["generating_story", "preview"]);
+  }
   assert.equal((await web.post("/games/stream-abort/stop", null)).status, 200);
   const res1 = await call1;
   assert.equal(res1.body.ok, false);
@@ -825,6 +960,27 @@ test("streaming stop and upstream failure refresh all SSE watchers via step_abor
   const after2B = (await w2(UNTIL_DONE)).at(-1)!;
   assert.equal(after2A.type === "views" ? after2A.seen : -1, baseSeen);
   assert.equal(after2B.type === "views" ? after2B.seen : -1, baseSeen);
+
+  // (c) Stop while the Guide is still working. Neither watcher should see a committed draft.
+  mode = "settle";
+  streamed = Promise.withResolvers<void>();
+  const call3 = web.post("/games/stream-abort/call", { name: "main@1/respond", input: { text: "Wait" }, request: "abort-3" });
+  await streamed.promise;
+  const reconnect = await web.watch("stream-abort");
+  const [snapshot] = await reconnect((e) => e.type === "screen");
+  assert.ok(snapshot?.type === "screen" && snapshot.phase === "settling");
+  assert.doesNotMatch(JSON.stringify(snapshot), /Halfway|A draft/);
+  assert.equal((await web.post("/games/stream-abort/stop", null)).status, 200);
+  assert.equal((await call3).body.ok, false);
+  for (const events of await Promise.all([w1(UNTIL_DONE), w2(UNTIL_DONE)])) {
+    assert.deepEqual(events.map((e) => e.type), ["generating_story", "preview", "settling", "discard", "views"]);
+    assert.deepEqual(events[3], { type: "discard", request: "abort-3" });
+    const last = events.at(-1)!;
+    assert.ok(last.type === "views" && last.seen === baseSeen);
+  }
+  assert.deepEqual((await reconnect()).map((e) => e.type), ["discard", "views"]);
+  const [afterStop] = await (await web.watch("stream-abort"))();
+  assert.ok(afterStop?.type === "screen" && !afterStop.phase);
 });
 
 test("unknown browser HTML navigations return 404 SPA shell while API, asset, download, and cross-site guards stay JSON", async (t) => {

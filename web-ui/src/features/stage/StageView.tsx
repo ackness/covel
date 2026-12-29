@@ -28,7 +28,8 @@ export type StageViewProps = {
   steps: readonly ShownStep[];
   preview: string;
   screenGen: number;
-  busy?: boolean;
+  busy: boolean;
+  statusKey: string;
   immersive?: boolean;
   onRewind?: (parent: number) => void;
   onToggleImmersive?: () => void;
@@ -38,7 +39,7 @@ export type StageViewProps = {
  * Full-canvas visual-novel stage driven 100% by theme `--stage-*` CSS tokens and stable `data-slot` hooks:
  * widescreen backdrop, tall cast portraits anchored to the dialogue frame, line-by-line reader, auto-play, and history dialog.
  */
-export function StageView({ gameId, world, scene, steps, preview, screenGen, busy = false, immersive = false, onRewind, onToggleImmersive }: StageViewProps) {
+export function StageView({ gameId, world, scene, steps, preview, screenGen, busy, statusKey, immersive = false, onRewind, onToggleImmersive }: StageViewProps) {
   const { info, language, openOverlays, t } = useApp();
   const { prefs } = useReadingPrefs();
 
@@ -70,13 +71,13 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
   const showPreview = Boolean(preview && prefs.streamText);
 
   const latest = useMemo<{ seq: number; text: string; streaming: boolean }>(() => {
-    if (showPreview) return { seq: -2, text: preview, streaming: true };
+    if (showPreview) return { seq: -2, text: preview, streaming: statusKey !== "settling" };
     for (let i = steps.length - 1; i >= 0; i--) {
       const text = storyTextOf(steps[i]!);
       if (text) return { seq: steps[i]!.seq, text, streaming: false };
     }
     return { seq: -1, text: "", streaming: false };
-  }, [showPreview, preview, steps]);
+  }, [showPreview, preview, steps, statusKey]);
 
   const lines = useMemo(
     () => (latest.text ? parseDialogue(latest.text, cast, latest.streaming) : []),
@@ -558,13 +559,13 @@ export function StageView({ gameId, world, scene, steps, preview, screenGen, bus
               {busy ? (
                 <span role="status" aria-live="polite" className="ms-auto inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] px-2 py-0.5 text-xs font-medium text-[var(--stage-hud-text)]">
                   <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                  <span>{t("waiting")}</span>
+                  <span>{t(statusKey)}</span>
                 </span>
               ) : null}
             </div>
             <p className="stage-line-text min-h-[3.5rem] font-[family-name:var(--story-font,var(--serif))] text-[length:var(--story-size,1.0625rem)] leading-[var(--story-leading,1.76)] text-[var(--stage-box-text)] [&_em]:text-[var(--em-color)]">
-              {parsedCurrent ? (parsedCurrent.displayText ? renderInline(parseInline(parsedCurrent.displayText, showPreview && atEnd)) : "") : (busy ? t("waiting") : t("stage_empty"))}
-              {showPreview && atEnd ? <span className="covel-caret" aria-hidden="true" /> : null}
+              {parsedCurrent ? (parsedCurrent.displayText ? renderInline(parseInline(parsedCurrent.displayText, latest.streaming && atEnd)) : "") : (busy ? t(statusKey) : t("stage_empty"))}
+              {latest.streaming && atEnd ? <span className="covel-caret" aria-hidden="true" /> : null}
             </p>
           </div>
 

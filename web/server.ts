@@ -29,7 +29,7 @@ import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import { debugRetentionSchema, type DebugStore } from "../plugins/debug-jsonl/index.ts";
 import { estimateCost, scrubKey } from "../cli/model-shared.ts";
 import { createUpdateService, resolveBuildInfo } from "./build-info.ts";
-import type { Branch, BuildInfo, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
+import type { Branch, BuildInfo, NarrationPhase, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
@@ -96,29 +96,40 @@ const updateActionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("channel"), source: z.enum(["github", "custom"]), customUrl: z.string().max(512).optional() }),
 ]);
 
-type ReasoningHub = { listeners: Set<(text: string) => void>; pending: string; byStep: Map<number, string> };
-const reasoningHubs = new WeakMap<Game, ReasoningHub>();
-function hubOf(game: Game): ReasoningHub {
-  let hub = reasoningHubs.get(game);
-  if (!hub) {
-    hub = { listeners: new Set(), pending: "", byStep: new Map() };
-    reasoningHubs.set(game, hub);
-    game.subscribe((event) => {
-      if (event.type === "event" && event.kind === "reasoning" && typeof event.data === "string") {
-        const left = 16_384 - hub!.pending.length;
-        if (left > 0) hub!.pending += event.data.slice(0, left);
-        for (const listener of hub!.listeners) listener(event.data);
-      } else if (event.type === "event" && event.plugin === "kernel" && event.kind === "step_aborted") {
-        hub!.pending = "";
-      } else if (event.type === "step") {
-        if (hub!.pending.trim() && event.shows.some((s) => s.block.type === "text" && typeof s.block.text === "string")) {
-          hub!.byStep.set(event.seq, hub!.pending);
-          if (hub!.byStep.size > 50) hub!.byStep.delete(hub!.byStep.keys().next().value!);
-        }
-        hub!.pending = "";
-      } else if (event.type === "failed" || event.type === "reloaded") hub!.pending = "";
-    });
-  }
+type TurnHub = {
+  listeners: Set<(event: ScreenEvent) => void>;
+  phase?: NarrationPhase;
+  byStep: Map<number, string>;
+};
+const endsWithoutStep = (plugin: string, kind: string) => plugin === "kernel" && (kind === "step_aborted" || kind === "step_unchanged");
+const hubs = new WeakMap<Game, TurnHub>();
+function hubOf(game: Game): TurnHub {
+  const cached = hubs.get(game);
+  if (cached) return cached;
+  const hub: TurnHub = { listeners: new Set(), byStep: new Map() };
+  hubs.set(game, hub);
+  const main = initial(game, "main");
+  let pending = "";
+  game.subscribe((event) => {
+    if (event.type === "preview") return;
+    if (event.type === "event") {
+      const { plugin, kind, data } = event;
+      if (plugin === main && kind === "narration" && (data === "generating_story" || data === "settling")) {
+        hub.phase = data;
+        for (const listener of hub.listeners) listener({ type: data });
+      } else if (kind === "reasoning" && typeof data === "string") {
+        pending += data.slice(0, 16_384 - pending.length);
+        for (const listener of hub.listeners) listener({ type: "reasoning", text: data });
+      }
+      if (!endsWithoutStep(plugin, kind)) return;
+    }
+    if (event.type === "step" && pending.trim() && event.shows.some((s) => s.block.type === "text" && typeof s.block.text === "string")) {
+      hub.byStep.set(event.seq, pending);
+      if (hub.byStep.size > 50) hub.byStep.delete(hub.byStep.keys().next().value!);
+    }
+    pending = "";
+    hub.phase = undefined;
+  });
   return hub;
 }
 const forkGameReq = z.strictObject({ step: z.int().min(0).optional(), mode: z.enum(["line", "all"]).optional() }).nullable().transform((v) => v ?? {});
@@ -889,6 +900,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             }
           }
           if (!visitors) { await trustQueue; if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again"); }
+          hubOf(game); // A reader may first connect while this call is already running.
           return sendJson(response, await game.call(method, payload, requestId, targetSeen));
         }
         if (action === "stop") {
@@ -1015,7 +1027,7 @@ export function follow(game: Game, language: string, response: ServerResponse, p
       ...(versions ? { versions } : {}),
     };
   };
-  const screen = (): ScreenEvent => { const versionsAt = indexVersions(game.allSteps(), renderText); return { type: "screen", steps: game.steps().map((step) => show(step, versionsAt)) }; };
+  const screen = (): ScreenEvent => { const versionsAt = indexVersions(game.allSteps(), renderText); return { type: "screen", phase: hub.phase, steps: game.steps().map((step) => show(step, versionsAt)) }; };
 
   let asked = false;
   let pending = false;
@@ -1032,10 +1044,7 @@ export function follow(game: Game, language: string, response: ServerResponse, p
         const views = await game.views();
         if (response.writableEnded) return;
         const seq = game.steps().at(-1)!.seq;
-        if (seq !== beforeSeq) {
-          pending = true;
-          continue;
-        }
+        if (pending || seq !== beforeSeq) continue;
         const at = (place: string) => views.filter((v) => v.place === place).map((v) => ({ plugin: v.plugin, block: game.render(v, language) }));
         const active = game.plugins().filter((p) => p.on), on = active.map((p) => p.id), settings = activePlayerSettings(game, on, packs);
         const main = game.canChange() ? initial(game, "main") : null;
@@ -1052,25 +1061,14 @@ export function follow(game: Game, language: string, response: ServerResponse, p
         if (isStudio) {
           const preview = await game.call("studio@1/preview", null, undefined, seq);
           if (response.writableEnded) return;
-          if (!preview.ok) {
-            if (preview.error.code === "expired" || game.steps().at(-1)!.seq !== seq) {
-              pending = true;
-              continue;
-            }
-            previewError = preview.error;
-          } else if (game.steps().at(-1)!.seq !== seq) {
-            pending = true;
-            continue;
-          } else if (preview.value && typeof preview.value === "object") {
+          if (pending || hub.phase || game.steps().at(-1)!.seq !== seq || (!preview.ok && preview.error.code === "expired")) continue;
+          if (!preview.ok) previewError = preview.error;
+          else if (preview.value && typeof preview.value === "object") {
             const p = preview.value as { status?: typeof status; panel?: typeof panel; relationsPlugin?: string };
             if (Array.isArray(p.status)) status = [...status, ...p.status];
             if (Array.isArray(p.panel)) panel = [...panel, ...p.panel];
             if (typeof p.relationsPlugin === "string") relationsPlugin = p.relationsPlugin;
           }
-        }
-        if (game.steps().at(-1)!.seq !== seq) {
-          pending = true;
-          continue;
         }
         send({
           type: "views", main, canPropose, canSearchHistory, ...(relationsPlugin ? { relationsPlugin } : {}),
@@ -1078,7 +1076,7 @@ export function follow(game: Game, language: string, response: ServerResponse, p
           status, panel, focus, ideas, scene, undo, branches, seen: seq,
         });
         if (previewError) send({ type: "failed", error: previewError });
-        if (!pending) return;
+        return;
       }
     } finally {
       asked = false;
@@ -1088,11 +1086,12 @@ export function follow(game: Game, language: string, response: ServerResponse, p
   const first = screen();
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
   send(first);
-  const onReasoning = (text: string) => send({ type: "reasoning", text });
-  hub.listeners.add(onReasoning);
+  hub.listeners.add(send);
   const leave = game.subscribe((event) => {
     if (event.type === "event") {
-      if (event.plugin === "kernel" && event.kind === "step_aborted") refresh();
+      if (!endsWithoutStep(event.plugin, event.kind)) return;
+      send({ type: "discard", request: typeof event.data === "string" ? event.data : undefined });
+      if (!asked) refresh();
       return;
     }
     if (event.type === "preview") return send(event);
@@ -1104,8 +1103,10 @@ export function follow(game: Game, language: string, response: ServerResponse, p
     refresh();
   });
   const alive = setInterval(() => response.write(":\n\n"), 25_000);
-  response.on("close", () => { hub.listeners.delete(onReasoning); leave(); clearInterval(alive); });
-  void game.resume().then((result) => { if (result && !result.ok) send({ type: "failed", error: result.error }); });
+  response.on("close", () => { hub.listeners.delete(send); leave(); clearInterval(alive); });
+  void game.resume().then((result) => {
+    if (result && !result.ok) for (const listener of hub.listeners) listener({ type: "failed", error: result.error });
+  });
   refresh();
 }
 

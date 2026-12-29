@@ -124,6 +124,7 @@ test("Reading preferences (streamText, updatesOpen, visibleMessages, reset), spe
   await form.locator('button[type="submit"]').click();
   await chunkSent.promise;
   await page.locator(".story .live .waiting").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".story .live .waiting").textContent(), "Writing the story…");
   await page.waitForTimeout(150);
   assert.equal(await page.locator(".story .live .prose").count(), 0);
   assert.doesNotMatch((await page.locator(".story").textContent()) ?? "", /PARTIAL-TOKEN-/);
@@ -236,12 +237,16 @@ test("Reading preferences (streamText, updatesOpen, visibleMessages, reset), spe
     localStorage.setItem("streamText", "1"); localStorage.setItem("viewMode", "stage"); dispatchEvent(new Event("covel:reading"));
     const origFetch = window.fetch.bind(window); const enc = new TextEncoder(); let ctrl: ReadableStreamDefaultController<Uint8Array> | null = null;
     const w = window as unknown as { __push7b?: (ev: unknown) => void; __end7b?: () => void };
+    let connections = 0;
     window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (url.includes("/games/stage-7b-probe/events")) {
+        connections++;
+        if (connections === 2) return Promise.resolve(new Response(null, { status: 503 }));
+        if (connections === 3) window.fetch = origFetch;
         const stream = new ReadableStream<Uint8Array>({ start(c) { ctrl = c; } });
         w.__push7b = (ev) => ctrl?.enqueue(enc.encode(`data: ${JSON.stringify(ev)}\n\n`));
-        w.__end7b = () => { try { ctrl?.close(); } catch {} window.fetch = origFetch; };
+        w.__end7b = () => { ctrl?.close(); delete w.__push7b; };
         return Promise.resolve(new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }));
       }
       return origFetch(input, init);
@@ -249,17 +254,90 @@ test("Reading preferences (streamText, updatesOpen, visibleMessages, reset), spe
     location.hash = "#/stage-7b-probe";
   });
   await page.waitForFunction(() => typeof (window as unknown as { __push7b?: unknown }).__push7b === "function");
-  await page.evaluate(() => {
+  const pushEvents = (...events: unknown[]) => page.evaluate((items) => {
     const push = (window as unknown as { __push7b: (ev: unknown) => void }).__push7b;
-    push({ type: "screen", steps: [{ seq: 1, parent: null, shows: [{ story: true, block: { type: "text", text: "Committed line." } }] }] });
-    push({ type: "views", seen: 1, undo: false, main: "official.narrator", on: ["official.narrator", "ann.readprobe"], extensions: [], canPropose: false, branches: [], status: [], scene: [{ plugin: "ann.readprobe", block: { type: "card", title: "Dock", rows: [] } }], panel: [], focus: [], ideas: [], settings: {} });
-  });
+    for (const event of items) push(event);
+  }, events);
+  const views = { type: "views", seen: 1, undo: false, main: "official.narrator", on: ["official.narrator", "ann.readprobe"], extensions: [], canPropose: false, branches: [], status: [], scene: [{ plugin: "ann.readprobe", block: { type: "card", title: "Dock", rows: [] } }], panel: [], focus: [], ideas: [], settings: {} };
+  const screen = { type: "screen", steps: [{ seq: 1, parent: null, shows: [{ story: true, block: { type: "text", text: "Committed line." } }] }] };
+  await pushEvents(screen, views);
   await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Committed line.");
-  await page.evaluate(() => (window as unknown as { __push7b: (ev: unknown) => void }).__push7b({ type: "preview", text: "STALE-PREVIEW" }));
+  const stageStatus = page.locator('[data-slot="stage-dialogue"] [role="status"]');
+  await pushEvents({ ...screen, phase: "settling" });
+  await stageStatus.getByText("Resolving the turn…").waitFor();
+  await pushEvents(views);
+  await waitForState(page, "idle");
+  await pushEvents({ type: "step", step: { seq: 2, parent: 1, shows: [] } }, { type: "generating_story" });
+  await stageStatus.getByText("Writing the story…").waitFor();
+  assert.equal(await form.locator('button[type="submit"]').count(), 0);
+  // Another page's failed turn can be followed by a queued turn before views arrive.
+  await pushEvents({ type: "preview", text: "Discarded" }, { type: "reasoning", text: "Old thought" });
+  await page.locator(".stage-line-text", { hasText: "Discarded" }).waitFor();
+  await pushEvents({ type: "preview", text: " pending" }, { type: "generating_story" });
+  await pushEvents({ type: "preview", text: "STALE-PREVIEW" });
   await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").includes("STALE-PREVIEW"));
-  await page.evaluate(() => (window as unknown as { __push7b: (ev: unknown) => void }).__push7b({ type: "step", step: { seq: 2, parent: 1, shows: [{ story: false, block: { type: "card", title: "Note", rows: [] } }] } }));
+  assert.equal(await page.locator(".stage-line-text").textContent(), "STALE-PREVIEW");
+  assert.doesNotMatch(await page.locator(".story").textContent() ?? "", /Old thought/);
+  assert.equal(await stageStatus.textContent(), "Writing the story…");
+  await pushEvents({ type: "preview", text: " ends." }, { type: "settling" });
+  await page.locator(".stage-line-text", { hasText: "STALE-PREVIEW ends." }).waitFor();
+  assert.equal(await stageStatus.textContent(), "Resolving the turn…");
+  assert.equal(await page.locator(".story .live .waiting").textContent(), "Resolving the turn…");
+  assert.equal(await page.locator(".stage-line-text .covel-caret").count(), 0);
+  await pushEvents({ type: "step", step: { seq: 3, parent: 2, shows: [{ story: false, block: { type: "card", title: "Note", rows: [] } }] } });
   await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Committed line.");
+  assert.equal(await stageStatus.textContent(), "Updating choices…");
+  assert.equal(await form.getByRole("status").textContent(), "Updating choices…");
+  assert.equal(await form.locator('button[type="submit"]').count(), 0);
+  await pushEvents({ ...views, seen: 3 });
+  await waitForState(page, "idle");
+  assert.equal(await stageStatus.count(), 0);
+  // Hold the first writer's HTTP failure until the next draft is visible, without phase events.
+  let posted = Promise.withResolvers<string>(), respond = defer();
+  await page.route("**/games/stage-7b-probe/call", async (route) => {
+    posted.resolve(route.request().postDataJSON().request);
+    await respond.promise;
+    await route.fulfill({ json: { ok: false, error: { code: "cancelled", message: "Stopped", retryable: true } } });
+  });
+  await form.getByRole("textbox").fill("Keep my input");
+  await form.locator('button[type="submit"]').click();
+  const request = await posted.promise;
+  const action = page.locator('.story .live [data-slot="said-block"]');
+  await pushEvents({ type: "preview", text: "Other" }, { type: "discard", request: "other" }, { type: "preview", text: "Old" });
+  await page.locator(".stage-line-text", { hasText: "Old" }).waitFor();
+  assert.equal(await action.textContent(), "Keep my input");
+  await pushEvents({ type: "reasoning", text: "Old thought" }, { type: "discard", request }, { type: "preview", text: "New turn." });
+  await page.locator(".stage-line-text", { hasText: "New turn." }).waitFor();
+  const pendingActions = await action.count();
+  respond.resolve();
+  assert.equal(pendingActions, 0);
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('form[data-slot="composer"] textarea')?.value === "Keep my input");
+  assert.equal(await page.locator(".stage-line-text").textContent(), "New turn.");
+  assert.equal(await page.locator('[data-slot="reasoning-disclosure"]').count(), 0);
+  assert.equal(await form.locator('button[type="submit"]').count(), 0);
+  await stageStatus.getByText("Writing the story…").waitFor();
+  await pushEvents({ type: "settling" }, { type: "failed", error: { code: "cancelled", message: "Stopped", retryable: true } });
+  await waitForState(page, "failed");
+  assert.equal(await stageStatus.count(), 0);
+  // The cancel response can arrive after a failed reconnect. Retry must resubscribe, not resend.
+  posted = Promise.withResolvers();
+  respond = defer();
+  await form.locator('button[type="submit"]').click();
+  await posted.promise;
+  await pushEvents({ type: "preview", text: "Unfinished" }, { type: "reasoning", text: "Private draft" });
+  await page.locator(".stage-line-text", { hasText: "Unfinished" }).waitFor();
   await page.evaluate(() => (window as unknown as { __end7b?: () => void }).__end7b?.());
+  await page.getByText(/HTTP 503/).waitFor();
+  respond.resolve();
+  await waitForState(page, "failed");
+  assert.equal(await page.getByText(/HTTP 503/).count(), 1);
+  assert.equal(await page.locator(".stage-line-text").textContent(), "Committed line.");
+  assert.equal(await form.getByRole("textbox").inputValue(), "Keep my input");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.waitForFunction(() => typeof (window as unknown as { __push7b?: unknown }).__push7b === "function");
+  await pushEvents(screen, views);
+  await waitForState(page, "idle");
+  assert.equal(await form.getByRole("textbox").inputValue(), "Keep my input");
   await assertClean();
 
   // 9. Phone zh-CN Reading settings render cleanly without horizontal overflow.
