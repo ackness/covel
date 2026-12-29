@@ -102,6 +102,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: mise.toml
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - name: Validate changelog contract
         run: node desktop/scripts/pack-runtime.ts check-changelog
@@ -111,52 +113,13 @@ jobs:
           pnpm --dir web-ui audit --audit-level=high
           pnpm --dir desktop audit --audit-level=high
 
-  check:
-    name: Check (${{ matrix.os }})
-    needs: [preflight]
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: mise.toml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --dir web-ui install --frozen-lockfile
-      - run: pnpm run check:ui
-      - run: pnpm run check:site
-      - run: pnpm check
-
-  browser:
-    name: Browser test
-    needs: [preflight]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: mise.toml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --dir web-ui install --frozen-lockfile
-      - run: pnpm run build:ui
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:browser
+  checks:
+    name: Checks
+    uses: ./.github/workflows/check.yml
 
   build-electron-mac:
     name: Electron mac-arm64
-    needs: [check, browser]
+    needs: [preflight, checks]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -167,8 +130,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: mise.toml
-      - name: Restore Electron binaries
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            web-ui/pnpm-lock.yaml
+            desktop/pnpm-lock.yaml
+      - name: Cache Electron binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/electron
@@ -243,7 +211,7 @@ jobs:
 
   build-electron-win:
     name: Electron windows-x64
-    needs: [check, browser]
+    needs: [preflight, checks]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -254,8 +222,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: mise.toml
-      - name: Restore Electron binaries
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            web-ui/pnpm-lock.yaml
+            desktop/pnpm-lock.yaml
+      - name: Cache Electron binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~\AppData\Local\electron\Cache
@@ -297,7 +270,7 @@ jobs:
 
   package:
     name: Assemble release artifacts and checksums
-    needs: [check, browser, build-electron-mac, build-electron-win]
+    needs: [preflight, checks, build-electron-mac, build-electron-win]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -312,6 +285,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: mise.toml
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            web-ui/pnpm-lock.yaml
       - name: Download Electron artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

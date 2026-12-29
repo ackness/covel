@@ -19,10 +19,9 @@ import { mistHarbourFolder } from "../fixtures.ts";
 const cores = availableParallelism();
 const requested = Number(process.env.COVEL_BROWSER_CONCURRENCY);
 const defaultLimit = process.env.CI === "true" ? 2 : cores >= 16 ? 4 : 3;
-export const BROWSER_CONCURRENCY = Math.min(
-  Math.ceil(cores / 2),
-  Number.isSafeInteger(requested) && requested > 0 ? requested : defaultLimit,
-);
+export const BROWSER_CONCURRENCY = Number.isSafeInteger(requested) && requested > 0
+  ? Math.min(cores, requested)
+  : Math.min(Math.ceil(cores / 2), defaultLimit);
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
