@@ -106,11 +106,11 @@ async function runSummaryModel(
   for (let i = 0; i < maxTake; i++) {
     const item = entry(i);
     if (!item) break;
-    raw += item.chars;
-    if (!item.text) continue;
-    const part = excerpt ? `\n\n${item.text}` : item.text;
+    const part = excerpt && item.text ? `\n\n${item.text}` : item.text;
     if (excerpt.length + part.length > MAX_COMPACT_EXCERPT_CHARS) break;
     excerpt += part;
+    raw += item.chars;
+    if (!part) ends.pop(); // A hidden beat extends the same excerpt's coverage.
     ends.push({ end: excerpt.length, raw, until: from + i + 1 });
   }
   if (!excerpt) return;

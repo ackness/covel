@@ -341,9 +341,34 @@ test("a wide excerpt search makes progress across several retries of one request
   assert.equal((summary.value as { until: number }).until, 17);
 });
 
+const cast = [{ id: "ada", name: "Ada", voice: "Dry" }, { id: "bob", name: "Bob", voice: "Warm" }];
+
+test("a missed check extends the covered scene without sending the event to either model", async () => {
+  const main = "official.narrator-cast";
+  let actorLimit = Infinity;
+  const h = await createPluginHarness({ [main]: { compactAt: 1000, cast, maxSpeakers: 1 } }, {
+    main, plugins: [main, "official.bookkeeper", "official.checks"],
+    onModel: ({ purpose, messages }) => {
+      if (purpose === "compact") return Promise.resolve({ text: "Ada reached the door." });
+      if (purpose === "actor" && promptChars(messages) > actorLimit) return Promise.reject(fail("unavailable", "context length exceeded"));
+    },
+  });
+  const { added } = await h.turn("Ada, pick the lock. " + "Water rises. ".repeat(75), "Ada: The lock clicks.", {
+    name: "check@1/attempt", input: { what: "Ada tries the BACKLOG_EVENT_MARKER lock", difficulty: "normal" },
+  });
+  assert.equal(added[1]?.call.name, "main@1/takeOver");
+  // Bob missed the opening, the action and the check. Only the check's reply and his cue must stay verbatim.
+  actorLimit = 1160;
+  await h.turn("Bob?");
+  const prompts = h.asked.filter((q) => q.purpose === "compact" || q.purpose === "actor");
+  assert.deepEqual(prompts.map((q) => q.purpose), ["compact", "actor"]);
+  assert.doesNotMatch(JSON.stringify(prompts[0]!.messages), /BACKLOG_EVENT_MARKER|\[event\]/);
+  assert.doesNotMatch(prompts[1]!.last, /BACKLOG_EVENT_MARKER/);
+  assert.match(prompts[1]!.last, /Ada reached the door\.\n\nAda: The lock clicks\.\n\n\[player\] Bob\?/);
+});
+
 test("actor retries combine the most useful history and missed-scene excerpts", async () => {
   const main = "official.narrator-cast";
-  const cast = [{ id: "ada", name: "Ada", voice: "Dry" }, { id: "bob", name: "Bob", voice: "Warm" }];
   let turn = 0, summaryLimit = 2700, storyLimit = 8000;
   let summarize = (_messages: Message[]): string => "A shorter episode.";
   const h = await createPluginHarness({ [main]: { compactAt: 1000, cast, maxSpeakers: 1 } }, {
@@ -477,7 +502,7 @@ test("one cast member's failed summary defers only that speaker", async () => {
   const main = "official.narrator-cast";
   let attempts = 0;
   const h = await createPluginHarness({
-    [main]: { compactAt: 1000, cast: [{ id: "ada", name: "Ada", voice: "Dry" }, { id: "bob", name: "Bob", voice: "Warm" }] },
+    [main]: { compactAt: 1000, cast },
   }, {
     main, plugins: [main],
     onModel: ({ purpose }) => {
@@ -846,7 +871,7 @@ test("history@1 multilingual search, expand, privacy isolation, branch sentinels
   assert.deepEqual(castAfterFallbackCompact.episodes, []);
   assert.ok((await search(castH.game, "Salt mist")).totalHits >= 1);
 
-  // Internal [event] handoff JSON is stripped from compaction excerpts (both talk and Cast backlog) and history@1/search.
+  // Internal [event] handoff JSON is stripped from compaction excerpts and history@1/search.
   const handoffCompactPrompts: string[] = [];
   const secretHandoff = definePlugin({ id: "test.handoff", uses: { kernel: kernelContract } }).provide(main, {
     respond: async () => null,
@@ -869,24 +894,6 @@ test("history@1 multilingual search, expand, privacy isolation, branch sentinels
   assert.ok(handoffCompactPrompts.length >= 1, "handoff narrator should trigger compaction");
   assert.doesNotMatch(handoffCompactPrompts.join("\n"), /PRIVATE_EVENT_MARKER|\[event\]/);
   assert.equal((await search(hEvent.game, "PRIVATE_EVENT_MARKER")).totalHits, 0);
-
-  const backlogPrompts: string[] = [];
-  const backlogOut = await compactBacklog({
-    entries: [
-      '[event] {"reason":"handoff","secret":"BACKLOG_EVENT_MARKER"}',
-      ...Array.from({ length: 5 }, (_, i) => `Beat ${i + 1}: ${"Rain drummed on timber crates. ".repeat(8)}`),
-    ],
-    compactAt: 200,
-    signal: new AbortController().signal,
-    language: "en",
-    t: (key, vals) => (key === "compact_episode" ? String(vals?.excerpt ?? "") : `${key}:${String(vals?.summary ?? "")}`),
-    compact: async (msgs) => {
-      backlogPrompts.push(msgs.map((m) => m.text).join("\n"));
-      return "Clean backlog summary.";
-    },
-  });
-  assert.ok(backlogPrompts.length === 1 && backlogOut.includes("Clean backlog summary."));
-  assert.doesNotMatch(backlogPrompts[0]!, /BACKLOG_EVENT_MARKER|\[event\]/);
 
   // 500-turn real kernel save/restore + search/expand performance baseline + 2000-turn lexical search baseline.
   const h500 = await createPluginHarness(
