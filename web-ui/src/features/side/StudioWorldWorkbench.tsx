@@ -31,8 +31,10 @@ type CallDirect = (name: string, input: Json, at?: number) => Promise<GameCallRe
 
 export type WorldWorkbenchDraft = {
   tab: "visual" | "files" | "book";
+  dirty: boolean;
   visual: {
     baseSeen: number | null;
+    savedSeen: number | null;
     savedTheme: string;
     savedSettings: Record<string, Json>;
     theme: string;
@@ -90,7 +92,8 @@ function patchManifestTheme(raw: string, themeId: string, specs: Record<string, 
 function defaultDraft(mode: "dark" | "light"): WorldWorkbenchDraft {
   return {
     tab: "visual",
-    visual: { baseSeen: null, savedTheme: "default", savedSettings: {}, theme: "default", settings: {}, mode },
+    dirty: false,
+    visual: { baseSeen: null, savedSeen: null, savedTheme: "default", savedSettings: {}, theme: "default", settings: {}, mode },
     file: { selectedPath: "world.json", loadedPath: "", loadedSeen: null, loadedContent: "", draft: "", deletedRemotely: false },
     book: { chapter: 1 },
   };
@@ -218,7 +221,10 @@ export function StudioWorldWorkbench({
 
   const [visual, setVisual] = useState(init.visual);
   const [applyingVisual, setApplyingVisual] = useState(false);
+  const [reloadingVisual, setReloadingVisual] = useState(false);
   const [visualNotice, setVisualNotice] = useState<{ kind: "info" | "destructive"; text: string } | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusRetry, setStatusRetry] = useState(0);
 
   const [file, setFile] = useState(init.file);
   const [loadingFile, setLoadingFile] = useState(false);
@@ -229,19 +235,20 @@ export function StudioWorldWorkbench({
 
   const mountedRef = useRef(true);
   const schemaFormRef = useRef<SchemaFormHandle | null>(null);
+  const visualRef = useRef(visual);
   const visualDirtyRef = useRef(false);
   const fileRef = useRef(file);
   const fileDirtyRef = useRef(false);
+  const statusReqRef = useRef(0);
   const fileReqRef = useRef(0);
   const themesRef = useRef<ThemeOption[]>([]);
+  visualRef.current = visual;
   fileRef.current = file;
 
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
-
-  if (draftRef) draftRef.current = { tab, visual, file, book: { chapter: selectedChapter } };
 
   // Prefer UI-localized themes from `/start`, filling in any theme only returned by Studio status.
   const themes = useMemo<ThemeOption[]>(() => {
@@ -285,6 +292,8 @@ export function StudioWorldWorkbench({
   const fileStale = fileDirty && (file.deletedRemotely || (file.loadedSeen !== null && seen !== file.loadedSeen));
   fileDirtyRef.current = fileDirty;
 
+  if (draftRef) draftRef.current = { tab, dirty: visualDirty || fileDirty, visual, file, book: { chapter: selectedChapter } };
+
   const syncVisualControls = useCallback((nextTheme: string, nextSettings: Record<string, Json>, patch?: Partial<WorldWorkbenchDraft["visual"]>, list?: readonly ThemeOption[]) => {
     const match = (list ?? themesRef.current).find((x) => x.id === nextTheme);
     setVisual((cur) => ({
@@ -297,34 +306,62 @@ export function StudioWorldWorkbench({
     schemaFormRef.current?.reset(effectiveOf(match?.settings, nextSettings));
   }, []);
 
-  useEffect(() => {
-    let alive = true;
-    void callDirect("studio@1/status", null).then((res) => {
-      if (!alive || !res.ok || !res.value || typeof res.value !== "object") return;
-      const st = res.value as WorldStudioStatus;
-      const nextFiles = st.files ?? [], nextStatusThemes = st.availableThemes ?? [];
-      const nextSavedTheme = st.worldTheme || "default", nextSavedSettings = st.worldThemeSettings ?? {};
-      const statusSeen = res.seen ?? seen;
-      setFiles(nextFiles);
-      setStatusThemes(nextStatusThemes);
-      setHasBook(Boolean(st.hasBook));
-      if (!st.hasBook) setTab((cur) => (cur === "book" ? "visual" : cur));
-      if (visualDirtyRef.current) {
-        setVisual((cur) => ({ ...cur, savedTheme: nextSavedTheme, savedSettings: nextSavedSettings }));
-      } else {
-        const merged = themesRef.current.length ? themesRef.current : nextStatusThemes;
-        syncVisualControls(nextSavedTheme, nextSavedSettings, { baseSeen: statusSeen, savedTheme: nextSavedTheme, savedSettings: nextSavedSettings }, merged);
-      }
-      const nextTexts = nextFiles.filter((f) => f.kind === "text");
-      if (nextTexts.length === 0) return;
-      setFile((cur) => {
-        if (nextTexts.some((f) => f.path === cur.selectedPath)) return cur.deletedRemotely ? { ...cur, deletedRemotely: false } : cur;
-        if (fileDirtyRef.current && cur.loadedPath === cur.selectedPath) return { ...cur, deletedRemotely: true };
-        return { ...cur, selectedPath: nextTexts.find((f) => f.path === "world.json")?.path ?? nextTexts[0]!.path, deletedRemotely: false };
-      });
+  const applyStatusSnapshot = useCallback((res: GameCallResult, forceResetVisual: boolean) => {
+    if (!res.ok || !res.value || typeof res.value !== "object") {
+      setStatusError(res.ok ? t("unavailable") : res.message);
+      return false;
+    }
+    setStatusError(null);
+    const st = res.value as WorldStudioStatus;
+    const nextFiles = st.files ?? [], nextStatusThemes = st.availableThemes ?? [];
+    const nextSavedTheme = st.worldTheme || "default", nextSavedSettings = st.worldThemeSettings ?? {};
+    const statusSeen = res.seen ?? seen;
+    setFiles(nextFiles);
+    setStatusThemes(nextStatusThemes);
+    setHasBook(Boolean(st.hasBook));
+    if (!st.hasBook) setTab((cur) => (cur === "book" ? "visual" : cur));
+    if (!forceResetVisual && visualDirtyRef.current) {
+      setVisual((cur) => ({ ...cur, savedSeen: statusSeen, savedTheme: nextSavedTheme, savedSettings: nextSavedSettings }));
+    } else {
+      const merged = themesRef.current.length ? themesRef.current : nextStatusThemes;
+      syncVisualControls(nextSavedTheme, nextSavedSettings, { baseSeen: statusSeen, savedSeen: statusSeen, savedTheme: nextSavedTheme, savedSettings: nextSavedSettings }, merged);
+    }
+    const nextTexts = nextFiles.filter((f) => f.kind === "text");
+    if (nextTexts.length === 0) return true;
+    setFile((cur) => {
+      if (nextTexts.some((f) => f.path === cur.selectedPath)) return cur.deletedRemotely ? { ...cur, deletedRemotely: false } : cur;
+      if (fileDirtyRef.current && cur.loadedPath === cur.selectedPath) return { ...cur, deletedRemotely: true };
+      return { ...cur, selectedPath: nextTexts.find((f) => f.path === "world.json")?.path ?? nextTexts[0]!.path, deletedRemotely: false };
     });
-    return () => { alive = false; };
-  }, [encodedId, seen, callDirect, syncVisualControls]);
+    return true;
+  }, [seen, syncVisualControls, t]);
+
+  useEffect(() => {
+    const req = ++statusReqRef.current;
+    void callDirect("studio@1/status", null).then((res) => {
+      if (!mountedRef.current || statusReqRef.current !== req) return;
+      applyStatusSnapshot(res, false);
+    });
+  }, [encodedId, seen, statusRetry, callDirect, applyStatusSnapshot]);
+
+  const handleReloadVisual = useCallback(async () => {
+    const cur = visualRef.current;
+    setVisualNotice(null);
+    if (cur.savedSeen === seen && !statusError) {
+      syncVisualControls(cur.savedTheme, cur.savedSettings, { baseSeen: cur.savedSeen });
+      return;
+    }
+    if (reloadingVisual) return;
+    const req = ++statusReqRef.current;
+    setReloadingVisual(true);
+    try {
+      const res = await callDirect("studio@1/status", null);
+      if (!mountedRef.current || statusReqRef.current !== req) return;
+      applyStatusSnapshot(res, true);
+    } finally {
+      if (mountedRef.current) setReloadingVisual(false);
+    }
+  }, [applyStatusSnapshot, callDirect, reloadingVisual, seen, statusError, syncVisualControls]);
 
   const previewSrc = useMemo(() => {
     const params = new URLSearchParams({ language, mode: visual.mode, theme: visual.theme, v: String(seen) });
@@ -352,7 +389,8 @@ export function StudioWorldWorkbench({
       if (!mountedRef.current) return;
       if (!patchRes.ok) { setVisualNotice({ kind: "destructive", text: patchRes.message }); return; }
       const out = patchRes.value as PatchResult;
-      syncVisualControls(visual.theme, patched.cleaned, { baseSeen: patchRes.seen ?? seen, savedTheme: visual.theme, savedSettings: patched.cleaned });
+      const nextSeen = patchRes.seen ?? seen;
+      syncVisualControls(visual.theme, patched.cleaned, { baseSeen: nextSeen, savedSeen: nextSeen, savedTheme: visual.theme, savedSettings: patched.cleaned });
       setVisualNotice(out.ok ? { kind: "info", text: t("studio_visual_applied") } : { kind: "destructive", text: out.problems.slice(0, 3).join("; ") });
     } finally {
       if (mountedRef.current) setApplyingVisual(false);
@@ -457,7 +495,7 @@ export function StudioWorldWorkbench({
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-0 flex-1 space-y-1">
               <Label htmlFor={`studio-world-theme-${encodedId}`} className="text-[11px] text-muted-foreground">{t("studio_visual_theme")}</Label>
-              <SelectField id={`studio-world-theme-${encodedId}`} aria-label={t("studio_visual_theme")} value={visual.theme} onValueChange={(nextId) => { setVisualNotice(null); syncVisualControls(nextId, nextId === visual.savedTheme ? visual.savedSettings : {}); }} disabled={busy || applyingVisual || themeOptions.length === 0} options={themeOptions} />
+              <SelectField id={`studio-world-theme-${encodedId}`} aria-label={t("studio_visual_theme")} value={visual.theme} onValueChange={(nextId) => { setVisualNotice(null); syncVisualControls(nextId, nextId === visual.savedTheme ? visual.savedSettings : {}); }} disabled={busy || applyingVisual || reloadingVisual || themeOptions.length === 0} options={themeOptions} />
             </div>
             {modes.length > 1 ? (
               <SegmentedControl size="sm" aria-label={t("studio_theme_preview")} value={visual.mode} options={[{ value: "dark", label: t("dark_mode") }, { value: "light", label: t("light_mode") }]} onValueChange={(next) => setVisual((cur) => ({ ...cur, mode: next as "dark" | "light" }))} />
@@ -465,15 +503,20 @@ export function StudioWorldWorkbench({
           </div>
 
           {safeMode ? <Alert variant="warning">{t("studio_theme_preview_safe")}</Alert> : null}
+          {statusError ? (
+            <Alert variant="destructive" action={<Button type="button" variant="secondary" size="xs" onClick={() => setStatusRetry((n) => n + 1)}><RotateCcw aria-hidden="true" />{t("retry")}</Button>}>
+              {statusError}
+            </Alert>
+          ) : null}
           {visualStale ? (
-            <Alert variant="warning" action={<Button type="button" variant="secondary" size="xs" onClick={() => { syncVisualControls(visual.savedTheme, visual.savedSettings, { baseSeen: seen }); setVisualNotice(null); }}><RotateCcw aria-hidden="true" />{t("studio_file_reload")}</Button>}>
+            <Alert variant="warning" action={<Button type="button" variant="secondary" size="xs" loading={reloadingVisual} onClick={() => void handleReloadVisual()}><RotateCcw aria-hidden="true" />{t("studio_file_reload")}</Button>}>
               {t("studio_file_stale")}
             </Alert>
           ) : null}
 
           {schemaBundle && !safeMode ? (
             <div className="rounded-sm border border-border/70 bg-secondary/25 px-2.5 py-1.5">
-              <SchemaForm compact formRef={schemaFormRef} disabled={busy || applyingVisual} key={`${encodedId}:${visual.theme}:${Object.keys(specs ?? {}).join(",")}`} schema={schemaBundle.schema} values={effectiveSettings} labels={schemaBundle.labels} onChange={(next) => { setVisualNotice(null); setVisual((cur) => ({ ...cur, settings: next })); }} />
+              <SchemaForm compact formRef={schemaFormRef} disabled={busy || applyingVisual || reloadingVisual} key={`${encodedId}:${visual.theme}:${Object.keys(specs ?? {}).join(",")}`} schema={schemaBundle.schema} values={effectiveSettings} labels={schemaBundle.labels} onChange={(next) => { setVisualNotice(null); setVisual((cur) => ({ ...cur, settings: next })); }} />
             </div>
           ) : null}
 
@@ -481,11 +524,11 @@ export function StudioWorldWorkbench({
           {visualNotice ? <Alert variant={visualNotice.kind}>{visualNotice.text}</Alert> : null}
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button type="button" variant="primary" size="xs" disabled={busy || applyingVisual || !visualDirty || visualStale} loading={applyingVisual} onClick={() => void handleApplyVisual()}>
+            <Button type="button" variant="primary" size="xs" disabled={busy || applyingVisual || reloadingVisual || !visualDirty || visualStale} loading={applyingVisual} onClick={() => void handleApplyVisual()}>
               <Check aria-hidden="true" />{t("studio_visual_apply")}
             </Button>
             {visualDirty ? (
-              <Button type="button" variant="ghost" size="xs" disabled={applyingVisual} onClick={() => { syncVisualControls(visual.savedTheme, visual.savedSettings, { baseSeen: seen }); setVisualNotice(null); }}>
+              <Button type="button" variant="ghost" size="xs" disabled={applyingVisual || reloadingVisual} loading={reloadingVisual} onClick={() => { if (visualStale) { void handleReloadVisual(); return; } syncVisualControls(visual.savedTheme, visual.savedSettings, { baseSeen: visual.savedSeen }); setVisualNotice(null); }}>
                 <RotateCcw aria-hidden="true" />{t("reset_defaults")}
               </Button>
             ) : null}
@@ -519,7 +562,7 @@ export function StudioWorldWorkbench({
             <Button type="button" variant="primary" size="xs" disabled={busy || applyingFile || loadingFile || !fileDirty || fileStale} loading={applyingFile} onClick={() => void handleApplyFile()}>
               <Check aria-hidden="true" />{t("studio_file_apply")}
             </Button>
-            <Button type="button" variant="ghost" size="xs" disabled={applyingFile || !fileDirty} onClick={() => { if (file.deletedRemotely) { handleReloadFile(); return; } setFile((prev) => ({ ...prev, draft: prev.loadedContent })); setFileNotice(null); }}>
+            <Button type="button" variant="ghost" size="xs" disabled={applyingFile || !fileDirty} onClick={() => { if (file.deletedRemotely || fileStale) { handleReloadFile(); return; } setFile((prev) => ({ ...prev, draft: prev.loadedContent })); setFileNotice(null); }}>
               <RotateCcw aria-hidden="true" />{t("reset_defaults")}
             </Button>
           </div>

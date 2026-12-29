@@ -337,7 +337,9 @@ export async function createStudioManager(options: StudioManagerOptions) {
     }
 
     const themePacks = studioThemePacks();
-    const themeDigest = [...themePacks.themes.values()].map((t) => `${t.id}:${Object.keys(t.settings ?? {}).sort().join(",")}`).sort().join("|");
+    const themeDigest = createHash("sha1")
+      .update(JSON.stringify([...themePacks.themes.values()].sort((a, b) => a.id.localeCompare(b.id)).map((t) => [t.id, t.modes, t.settings ?? null])))
+      .digest("hex").slice(0, 12);
     const digest = createHash("sha1").update(JSON.stringify(patches)).digest("hex").slice(0, 12);
     const cacheKey = `${meta.sessionId}:${patches.length}:${digest}:${language}:${themeDigest}`;
     const hit = previewCache.get(cacheKey);

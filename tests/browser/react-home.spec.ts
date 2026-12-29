@@ -577,7 +577,18 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   assert.match(await readFile(join(server.packsDir, "snow-temple-studio", "world.en.md"), "utf8"), /Lantern embers glow/);
   assert.equal(existsSync(join(server.packsDir, "snow-temple-studio", "book.md")), false, "saved world pack must never export read-only book.md");
 
+  // Unsaved local workbench edit asks confirmation before Start playing navigates away (even when panel is collapsed).
+  await fileArea.fill(`${editedWorldMd}Unapplied local draft.\n`);
+  await page.locator(".panel-toggle").click();
   await playNowBtn.click();
+  await confirmDiscard.waitFor({ state: "visible" });
+  await confirmDiscard.getByRole("button", { name: "Keep editing" }).click();
+  await confirmDiscard.waitFor({ state: "detached" });
+  assert.ok(page.url().includes("#/studio/"), "Keep editing must stay in Studio");
+  await playNowBtn.click();
+  await confirmDiscard.waitFor({ state: "visible" });
+  await confirmDiscard.getByRole("button", { name: "Discard changes" }).click();
+  await confirmDiscard.waitFor({ state: "detached" });
   await page.waitForFunction(() => location.hash.startsWith("#/snow-temple-studio"));
   await page.locator('[data-slot="topbar"] h1', { hasText: "Snow Temple" }).waitFor({ state: "visible" });
   // When user chooses Follow the world, the newly saved world's theme applies live.

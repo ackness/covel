@@ -141,8 +141,9 @@ test("book import parses front matter, skips fenced headings and limits UTF-8 pr
   assert.deepEqual(enNovel.chapters.map((c) => c.title), ["Chapter One"]);
   const proseAfterH1 = parseBook(Buffer.from("# Dawn\nA brass bell rings.\n## Dusk\nLanterns dim."), "dawn.md");
   assert.deepEqual(proseAfterH1.chapters.map((c) => c.title), ["Dawn", "Dusk"]);
-  const csharpBook = parseBook(Buffer.from("# C#\n\n## Ch 1\nSharp code.\n"), "cs.md");
+  const csharpBook = parseBook(Buffer.from("# C#\n\n## Intro to C#\nSharp code.\n"), "cs.md");
   assert.equal(csharpBook.title, "C#");
+  assert.equal(csharpBook.chapters[0]!.title, "Intro to C#");
   const bareHash = parseBook(Buffer.from("#\nNormal prose line.\n## Ch 1\nBody.\n"), "bare.md");
   assert.equal(bareHash.title, "bare");
   assert.match(bareHash.chapters[0]!.excerpt, /Normal prose line\./);
@@ -288,6 +289,19 @@ test("create --book integrates book sources with WorldAuthor, native openings, g
   const goodCustom = await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: `${JSON.stringify({ ...rawManifest, theme: "paper-review", themeSettings: { grain: "coarse" } }, null, 2)}\n` }] });
   assert.ok(goodCustom.ok);
   assert.deepEqual(goodCustom.value, { ok: true, problems: [] });
+  const goodPrev = await sGame.call("studio@1/preview", null);
+  assert.ok(goodPrev.ok && (goodPrev.value as { problems: string[] }).problems.length === 0);
+  // Updating external theme option specs on disk invalidates previewCache immediately.
+  await import("node:fs/promises").then((fsp) => fsp.writeFile(join(customThemeDir, "theme.json"), JSON.stringify({
+    title: { en: "Paper Review" }, modes: ["dark", "light"],
+    settings: { grain: { type: "enum", label: { en: "Grain" }, options: ["fine", "medium"], default: "fine", attr: "data-theme-grain" } },
+  })));
+  const invalidatedPrev = await sGame.call("studio@1/preview", null);
+  assert.ok(invalidatedPrev.ok && (invalidatedPrev.value as { problems: string[] }).problems.some((p) => /grain/i.test(p)));
+  await import("node:fs/promises").then((fsp) => fsp.writeFile(join(customThemeDir, "theme.json"), JSON.stringify({
+    title: { en: "Paper Review" }, modes: ["dark", "light"],
+    settings: { grain: { type: "enum", label: { en: "Grain" }, options: ["fine", "coarse"], default: "fine", attr: "data-theme-grain" } },
+  })));
   const goodPlaytest = await sGame.call("studio@1/playtest", {});
   assert.ok(goodPlaytest.ok && (goodPlaytest.value as { ok: boolean }).ok);
   const badCustom = await sGame.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: `${JSON.stringify({ ...rawManifest, theme: "paper-review", themeSettings: { grain: "bogus" } }, null, 2)}\n` }] });
@@ -296,6 +310,15 @@ test("create --book integrates book sources with WorldAuthor, native openings, g
   assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
   assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
   assert.equal((await sGame.call("kernel@1/undo", null)).ok, true);
+  // Book titles and chapter titles preserve internal '#' through formatBookReference -> studio@1/book.
+  const csSess = await studioMgr.createSession({ kind: "world", mode: "blank", book: parseBook(Buffer.from("# C#\n\n## Intro to C#\nSharp code.\n"), "cs.md"), slug: "csharp-book" });
+  const csGame = await studioMgr.openSession(csSess.id);
+  await csGame.resume();
+  const csBookRes = await csGame.call("studio@1/book", { chapter: 1 });
+  assert.ok(csBookRes.ok);
+  assert.equal((csBookRes.value as { title: string; chapters: { title: string }[] }).title, "C#");
+  assert.equal((csBookRes.value as { title: string; chapters: { title: string }[] }).chapters[0]!.title, "Intro to C#");
+  await studioMgr.removeSession(csSess.id);
 
   const worldPreviewHtml = await studioMgr.renderThemePreview(sess.id, { nonce: "n-world", theme: "lantern-chronicle", mode: "light", settings: { lanternGlow: 24 }, language: "en" });
   assert.match(worldPreviewHtml, /data-mode="light"/);

@@ -6,6 +6,7 @@ import {
 import { Popover } from "radix-ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { postApi, statusOf, withLanguage, type ShownStep } from "@/api/client.ts";
+import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { MediaLightboxHost } from "@/components/MediaLightbox.tsx";
 import { NotFoundView } from "@/components/NotFoundView.tsx";
@@ -49,6 +50,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     openSettings, setActiveGame, refreshStart, t,
   } = useApp();
   const deleteGame = useDeleteGame();
+  const { confirm } = useConfirm();
   const { toast } = useToast();
 
   const gameId = routeGameId ?? encodedId;
@@ -623,18 +625,32 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     }
   }), [language, refreshStart, runStudioOp, snap.seen, studioMeta?.kind, t, toast]);
 
-  const handlePlaySavedWorld = useCallback((worldId: string) => runStudioOp("play", async (_originEncoded, isCurrent) => {
-    const res = await postApi<{ id: string }>(withLanguage("/games", language), { world: worldId, language });
-    if (!isCurrent()) return;
-    if ("id" in res && typeof res.id === "string") {
-      await refreshStart();
-      if (!isCurrent()) return;
-      navigateGame(res.id);
-    } else {
-      const err = "error" in res ? res.error : { code: "unavailable", message: "" };
-      toast({ title: t(err.code), description: err.message, variant: "destructive" });
+  const handlePlaySavedWorld = useCallback(async (worldId: string) => {
+    if (!isStudio || studioAction) return;
+    const originEncoded = encodedId;
+    if (studioWorkbenchDraftRef.current?.dirty) {
+      const discard = await confirm({
+        title: t("unsaved_changes"),
+        description: t("editor_discard_title"),
+        confirmLabel: t("discard_changes"),
+        cancelLabel: t("keep_editing"),
+        variant: "destructive",
+      });
+      if (!discard || !mountedRef.current || activeEncodedRef.current !== originEncoded) return;
     }
-  }), [language, navigateGame, refreshStart, runStudioOp, t, toast]);
+    await runStudioOp("play", async (_originEncoded, isCurrent) => {
+      const res = await postApi<{ id: string }>(withLanguage("/games", language), { world: worldId, language });
+      if (!isCurrent()) return;
+      if ("id" in res && typeof res.id === "string") {
+        await refreshStart();
+        if (!isCurrent()) return;
+        navigateGame(res.id);
+      } else {
+        const err = "error" in res ? res.error : { code: "unavailable", message: "" };
+        toast({ title: t(err.code), description: err.message, variant: "destructive" });
+      }
+    });
+  }, [confirm, encodedId, isStudio, language, navigateGame, refreshStart, runStudioOp, studioAction, t, toast]);
 
   const handleRetryStudioReload = useCallback(() => runStudioOp("reload", async (originEncoded, isCurrent) => {
     const res = await postApi<{ ok: true }>(withLanguage(`/studio/${originEncoded}/reload`, language), null);
