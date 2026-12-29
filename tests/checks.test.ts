@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createKernel, type Json } from "#kernel";
+import { createKernel, definePlugin, type Json } from "#kernel";
+import type { AgentQuestion } from "#contracts/agent";
+import { modifiers } from "#contracts/modifiers";
 import {
   attributeMod,
   attributeModifier,
@@ -13,7 +15,7 @@ import {
 import { DEFAULT_SYSTEM, parseDice, resolveCheck, stepDifficulty, systemSchema } from "../plugins/checks/rules.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
-import { createPluginHarness, faces, official, rng } from "./plugin-harness.ts";
+import { createPluginHarness, faces, official, rng, type HarnessOptions } from "./plugin-harness.ts";
 
 const CHECK_PLUGINS = ["official.narrator", "official.bookkeeper", "official.sheet", "official.plot", "official.items", "official.checks"];
 
@@ -43,8 +45,8 @@ const checkSettings: Record<string, Json> = {
   ],
 };
 
-async function checkHarness(settings: Record<string, Record<string, Json>>, plugins = CHECK_PLUGINS) {
-  const h = await createPluginHarness({ "official.sheet": { values: [] }, "official.plot": { points: [] }, ...settings }, { plugins });
+async function checkHarness(settings: Record<string, Record<string, Json>>, options: HarnessOptions = {}) {
+  const h = await createPluginHarness({ "official.sheet": { values: [] }, "official.plot": { points: [] }, ...settings }, { plugins: CHECK_PLUGINS, ...options });
   const attempt = async (input: Json, ...randoms: number[]) => {
     h.queue.push(...randoms);
     const res = await h.turn("I try", "You try.", { name: "check@1/attempt", input });
@@ -190,6 +192,87 @@ test("d20, 2d6, percentile, and pool systems enforce targets, edge, criticals, h
     "official.checks": { system: { kind: "pool", dice: 2, sides: 6, success: 5, targets: { easy: 1, normal: 2, hard: 2, extreme: 3 }, edge: "reroll" } },
   });
   assert.equal((await reroll.attempt({ what: "brace", difficulty: "normal", edge: "advantage" }, ...faces(6, 2, 3, 5, 6))).card.rows.at(-1)?.name, "Rolled 2, 3 / 5, 6 (2 successes)");
+});
+
+test("a blocked check commits without dice or cost and resumes once after a failed handoff", async () => {
+  const what = "cut the rope", kind = "might", blockedReason = "Both hands are tied";
+  let outage = true;
+  const h = await checkHarness({
+    "official.items": { start: startItems },
+    "official.watch": { autoReview: false, initial: [{ target: "player", state: blockedReason }] },
+    "official.checks": { system: { kind: "d20", edge: false }, costs: [{ id: "loss", item: "item-1", text: "Torch lost" }] },
+  }, {
+    plugins: [...CHECK_PLUGINS, "official.agent", "official.watch"],
+    randoms: faces(20, 1),
+    onModel: ({ messages, purpose, tools }) => {
+      if (tools.some(t => t.name === "submit_verdicts"))
+        return Promise.resolve({ text: JSON.stringify({ verdicts: [{ id: "check_edge", choice: "blocked", reason: blockedReason }] }) });
+      if (outage && purpose === "narrate" && messages.at(-1)!.text.includes('"outcome":"blocked"')) {
+        outage = false;
+        return Promise.reject(new Error("Narrator offline"));
+      }
+    },
+  });
+  const turn = await h.turn(what, "You reach for the blade.", { name: "check@1/attempt", input: { what, kind, difficulty: "normal" } });
+  assert.equal(turn.added.length, 1);
+  const step = turn.added[0]!;
+  const changes = step.changes.filter(c => c.plugin === "official.checks");
+  assert.equal(changes.findLast(c => c.key === "open")?.value, false);
+  assert.deepEqual(changes.filter(c => c.key === "log").map(c => c.value), [{ entry: "blocked", by: "check", what, kind, blockedReason }]);
+  assert.equal(step.changes.some(c => c.plugin === "official.items"), false);
+  assert.equal(h.asked.filter(r => r.tools.includes("check@1/attempt")).length, 1, "no bookkeeper correction");
+  assert.match(h.asked.find(r => r.tools.includes("submit_verdicts"))!.last, /"choices":\["normal","blocked"\]/);
+  const show = step.shows.find(s => s.plugin === "official.checks")!;
+  const card = h.game.render(show);
+  assert.ok(card.type === "card");
+  assert.deepEqual(card.rows, [{ name: "Action blocked", value: blockedReason }]);
+  const copy = await h.roundTrip();
+  assert.ok((await copy.resume())?.ok);
+  assert.deepEqual(copy.steps().at(-1)!.call.input, { data: { reason: "check", what, kind, outcome: "blocked", blockedReason } });
+  assert.equal(await copy.resume(), undefined);
+  assert.deepEqual(h.queue, faces(20, 1));
+  const panel = async () => (await h.viewsOf(copy)).find(v => v.plugin === "official.checks")!.block;
+  assert.match(JSON.stringify(await panel()), /Blocked .* Both hands are tied/);
+  assert.ok((await copy.call("kernel@1/undo", null)).ok);
+  assert.doesNotMatch(JSON.stringify(await panel()), /Blocked/);
+});
+
+test("uncertain item rulings keep burdens, suppress upgrades and skip stale equipment across batches", async () => {
+  const extra = definePlugin({ id: "test.gear" }).provide(modifiers, {
+    forCheck: async () => [
+      { reason: "Skill", rating: 40 },
+      { reason: "Missing", itemId: "gone", bonus: -10 },
+      { reason: "Stowed", itemId: "spare", bonus: -10 },
+      { reason: "Curse", itemId: "ring-0", rating: 45, steps: -1, bonus: -1 },
+    ],
+  });
+  const rings = Array.from({ length: 15 }, (_, i) => ({
+    id: `ring-${i}`, name: `Ring ${i}`, equipped: true, effects: { check: { attribute: "might", modifier: i === 0 ? -2 : 2 } },
+  }));
+  const batches: AgentQuestion[][] = [];
+  const h = await checkHarness({
+    "official.items": { start: [...rings, { id: "spare", name: "Spare" }] },
+    "official.watch": { autoReview: false, initial: [{ target: "player", state: "Hands tied" }] },
+    "official.checks": { system: { kind: "percentile", base: 50 } },
+  }, {
+    plugins: [extra.id, ...CHECK_PLUGINS, "official.watch", "official.agent"],
+    extraPlugins: [extra],
+    onModel: ({ messages, tools }) => {
+      if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
+      const batch: AgentQuestion[] = JSON.parse(messages.at(-1)!.text.split("[questions]\n")[1]!);
+      batches.push(batch);
+      const verdicts = batch.map(q => ({ id: q.id, choice: q.question.includes("Ring 14") ? "applicable" : null, reason: "Unclear" }));
+      return Promise.resolve({ text: JSON.stringify({ verdicts }) });
+    },
+  });
+  const { card } = await h.attempt({ what: "lift", kind: "might", difficulty: "normal", helps: "Ring 1" }, ...faces(100, 40, 10));
+  assert.deepEqual(batches.map(b => b.length), [16, 1]);
+  assert.deepEqual(batches[0]![0]!.choices, ["normal", "advantage", "disadvantage", "blocked"]);
+  assert.equal(card.rows[0]!.value, "39 or under");
+  assert.match(card.rows[1]!.name, /Effect unclear/);
+  assert.equal(card.rows[2]!.value, "Skill, Curse, Ring 0 (-2), Ring 14 (+2)");
+  assert.deepEqual(h.queue, faces(100, 10), "an unconfirmed item cannot also grant advantage via helps");
+  assert.equal(card.rows.at(-1)!.value, "Failure");
 });
 
 test("failure costs settle by specificity, advance clocks and stages, fall through on full/missing items, and honor harder caps and secrecy", async () => {

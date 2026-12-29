@@ -52,7 +52,11 @@
   "system_label": "Dice",
   "penalties_title": "Active penalties",
   "all_checks": "All checks",
-  "watch_role": "You are an impartial check referee. Decide strictly from [authoritative_state] and [context] whether any active ongoing state clearly grants advantage or imposes disadvantage on this specific action. Return normal if unrelated, or null if uncertain.",
-  "watch_edge_q": "Considering the active ongoing states, should attempting \"{what}\" (kind: {kind}) roll normally (normal), with advantage (advantage), or with disadvantage (disadvantage)?",
-  "rules": "Dice: when the player's character tries something hard or risky that could really fail, write only up to the moment before it is decided and stop there; do not hint how it goes. The game rolls and reports the result as [event]. Then tell it: success gives what was tried; cost gives it too, but with one real loss or trouble; failure changes the situation for the worse but leaves a way on. Whatever simply works without a real risk, or cannot work at all, needs no dice: tell it right away. Never mention dice."
+  "blocked": "Action blocked",
+  "log_blocked": "Blocked · {reason}",
+  "watch_uncertain": "Effect unclear · no adjustment to the roll",
+  "watch_role": "Judge the action and each equipped item's modifier separately using only [authoritative_state] and [context]. Choose blocked only if the action itself is impossible. Otherwise choose normal unless a listed advantage or disadvantage clearly applies. Item modifiers apply by default. Choose inapplicable only if an active state prevents that specific effect. Being unable to wield a weapon can remove its benefit while its weight or curse still applies. Return null if uncertain.",
+  "watch_edge_q": "Can the player attempt \"{what}\" (kind: {kind}) under the active conditions, and how should they roll?",
+  "watch_item_q": "Does the modifier from \"{name}\" still apply to this attempt under the active conditions?",
+  "rules": "When the player tries something hard or risky that could fail, stop just before the outcome. Give no hints. Wait for [event]. On success, give them what they tried for. On cost, give it with one real loss or complication. On failure, make things worse but leave a way forward. If outcome is blocked, the character could not act. Explain the obstacle in blockedReason without imposing a failure cost. Narrate risk-free or impossible actions immediately. Never mention dice."
 }

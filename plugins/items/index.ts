@@ -243,7 +243,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       return (await held(ctx)).flatMap((item) => {
         const c = item.equipped ? item.effects?.check : undefined;
         if (!c || (!same(c.attribute, kind) && (!matched || !same(c.attribute, matched.id)))) return [];
-        return [{ reason: `${item.name} (${c.modifier >= 0 ? `+${c.modifier}` : c.modifier})`, bonus: c.modifier }];
+        return [{ itemId: item.id, reason: `${item.name} (${c.modifier >= 0 ? `+${c.modifier}` : c.modifier})`, bonus: c.modifier }];
       });
     },
   })

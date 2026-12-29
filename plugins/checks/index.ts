@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, kernel, toFailure, view, type BlockInput, type Ctx, type Text } from "#kernel";
-import { agent, clipText, MAX_CONTEXT, MAX_QUESTION } from "#contracts/agent";
+import { appendOnly, definePlugin, every, fail, kernel, toFailure, view, type BlockInput, type Ctx, type Json, type Text } from "#kernel";
+import { agent, clipText, MAX_CONTEXT, MAX_QUESTION, MAX_QUESTIONS, type AgentVerdict } from "#contracts/agent";
 import { check } from "#contracts/check";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
-import { modifiers } from "#contracts/modifiers";
+import { modifiers, type CheckModifier } from "#contracts/modifiers";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
 import { formatWatchLine, watch } from "#contracts/watch";
@@ -50,6 +50,7 @@ const settings = z.strictObject({
 const logEntrySchema = z.discriminatedUnion("entry", [
   z.strictObject({ entry: z.literal("roll"), by: z.enum(["player", "plugin"]), dice: z.string(), label: z.string(), summary: z.string(), total: z.int() }),
   z.strictObject({ entry: z.literal("check"), by: z.enum(["player", "check"]), what: z.string(), kind: z.string(), difficulty: z.enum(DIFFICULTIES), outcome: z.enum(OUTCOMES), dice: z.string(), target: z.int(), cost: z.string().optional() }),
+  z.strictObject({ entry: z.literal("blocked"), by: z.literal("check"), what: z.string(), kind: z.string(), blockedReason: idStr }),
 ]);
 
 const uses = { kernel, values: every(values), sheet: every(sheet), items: every(items), modifiers: every(modifiers), agents: every(agent), watches: every(watch) };
@@ -131,52 +132,92 @@ type CheckArgs = { what: string; difficulty: Difficulty; kind: string; person: s
 const mergeReason = (base: string, extra: string) =>
   !base ? extra : !extra || base.toLowerCase().includes(extra.toLowerCase()) ? base : `${base}; ${extra}`;
 
-async function evaluateWatchEdge(
-  ctx: C,
-  args: CheckArgs,
-  system: CheckSystem,
-): Promise<{ edge: "advantage" | "disadvantage"; reason: string } | undefined> {
-  const [watchSvc, evaluator] = [ctx.use.watches[0], ctx.use.agents[0]];
-  const edgeEnabled = system.kind === "pool" ? system.edge !== "off" : system.edge;
-  if (!watchSvc || !evaluator || !edgeEnabled) return undefined;
-  const rel = await watchSvc.list({ scope: "player", ...(args.person ? { extra: [args.person] } : {}) });
-  if (rel.length === 0) return undefined;
-  const lines = rel.map(formatWatchLine);
-  const [verdict] = await evaluator.judge({
-    role: ctx.t("watch_role"),
-    evidence: {
-      state: { check: { what: args.what, kind: args.kind, difficulty: args.difficulty, person: args.person }, activeStates: lines },
-      context: clipText(lines.join("\n"), MAX_CONTEXT),
-    },
-    questions: [{
-      id: "check_edge",
-      question: clipText(ctx.t("watch_edge_q", { what: clipText(args.what, 80), kind: args.kind || "-" }), MAX_QUESTION),
-      choices: ["normal", "advantage", "disadvantage"],
-    }],
-    purpose: "judge",
-  });
-  if (verdict?.choice !== "advantage" && verdict?.choice !== "disadvantage") return undefined;
-  return { edge: verdict.choice, reason: verdict.reason || clipText(rel.map((r) => r.state).join("; "), 120) };
+// A single item may confer a benefit and a burden. Only confirmed benefits apply.
+function burdens({ bonus = 0, steps = 0, rating, ...source }: CheckModifier, current: number): CheckModifier {
+  return {
+    ...source, ...(bonus < 0 && { bonus }), ...(steps > 0 && { steps }),
+    ...(rating !== undefined && rating < current && { rating }),
+  };
 }
 
-async function runCheck(args: CheckArgs, ctx: C) {
-  const { what, difficulty, kind, person, edge, helps, hinders } = args;
+async function evaluateWatches(ctx: C, args: CheckArgs, system: CheckSystem, mods: CheckModifier[], baseRating: number) {
+  const { what, kind, difficulty, person } = args;
+  let { helps } = args;
+  const rel = await ctx.use.watches[0]?.list({ scope: "player", ...(person ? { extra: [person] } : {}) });
+  if (!rel?.length) return { mods, helps, choice: "normal", reason: "" };
+  const held = mods.some(m => m.itemId) ? await ctx.use.items[0]?.list(null) ?? [] : [];
+  const equipped = new Map(held.filter(item => item.equipped).map(item => [item.id, item]));
+  const candidates = mods.filter(m => !m.itemId || equipped.has(m.itemId));
+  const evaluator = ctx.use.agents[0];
+  if (!evaluator) return { mods: candidates, helps, choice: "normal", reason: "" };
+
+  const lines = rel.map(formatWatchLine);
+  const context = clipText(lines.join("\n"), MAX_CONTEXT);
+  const edgeEnabled = system.kind === "pool" ? system.edge !== "off" : system.edge;
+  const questions = [{
+    id: "check_edge", question: clipText(ctx.t("watch_edge_q", { what, kind: kind || "-" }), MAX_QUESTION),
+    choices: edgeEnabled ? ["normal", "advantage", "disadvantage", "blocked"] : ["normal", "blocked"],
+  }];
+  const gear: Record<string, Json> = {};
+  for (const [i, mod] of candidates.entries()) {
+    if (!mod.itemId) continue;
+    const item = equipped.get(mod.itemId)!;
+    const id = `item_${i}`, name = clipText(item.name, 80);
+    gear[id] = { name, slot: item.slot ?? "", about: clipText(item.about, 160), modifier: { ...mod, reason: clipText(mod.reason, 120) } };
+    questions.push({ id, question: clipText(ctx.t("watch_item_q", { name }), MAX_QUESTION), choices: ["applicable", "inapplicable"] });
+  }
+  const verdicts = new Map<string, AgentVerdict>();
+  for (let i = 0; i < questions.length; i += MAX_QUESTIONS) {
+    const batch = questions.slice(i, i + MAX_QUESTIONS);
+    const items = Object.fromEntries(batch.filter(q => gear[q.id]).map(q => [q.id, gear[q.id]]));
+    const state = { check: { what, kind, difficulty, person }, activeStates: lines, items };
+    const replies = await evaluator.judge({ role: ctx.t("watch_role"), evidence: { state, context }, questions: batch });
+    for (const reply of replies) verdicts.set(reply.id, reply);
+  }
+  const action = verdicts.get("check_edge");
+  const choice = action?.choice ?? null;
+  const reason = action?.reason.trim() || clipText(rel.map(r => r.state).join("; "), 120);
+  const applied: CheckModifier[] = [];
+  let rating = baseRating;
+  for (const [i, mod] of candidates.entries()) {
+    const item = mod.itemId ? equipped.get(mod.itemId) : undefined;
+    const use = item ? verdicts.get(`item_${i}`)?.choice : "applicable";
+    if (item && use !== "applicable" && (helps === item.id || same(helps, item.name))) helps = "";
+    if (use === "inapplicable") continue;
+    const allowed = use === "applicable" ? mod : burdens(mod, rating);
+    rating = allowed.rating ?? rating;
+    applied.push(allowed);
+  }
+  return { mods: applied, helps, choice, reason };
+}
+
+async function attempt(args: CheckArgs, ctx: C) {
+  if (!(await ctx.state.get("open"))) throw fail("not_allowed", "Only what the player tries is rolled for, once");
+  await ctx.state.set("open", false);
+  const { what, difficulty, kind, person, edge, hinders } = args;
   const system = ctx.settings.system ?? DEFAULT_SYSTEM;
-  const [raised, mods] = await Promise.all([
+  const [raised, candidates] = await Promise.all([
     activeHarder(ctx, kind),
     Promise.all(ctx.use.modifiers.map((m) => m.forCheck({ kind, what, person, system: system.kind }))).then((xs) => xs.flat()),
   ]);
-  const watchEffect = await evaluateWatchEdge(ctx, args, system);
+  const baseRating = system.kind === "percentile" ? system.base : system.kind === "pool" ? system.dice : 0;
+  const { mods, helps, choice, reason } = await evaluateWatches(ctx, args, system, candidates, baseRating);
+  const title = { key: "title", values: { what } };
+  if (choice === "blocked") {
+    await ctx.show({ type: "card", title, rows: [{ name: { key: "blocked" }, value: reason }] });
+    await ctx.state.append("log", { entry: "blocked", by: "check", what, kind, blockedReason: reason });
+    await ctx.use.kernel.handoff({ data: { reason: "check", what, kind, outcome: "blocked", blockedReason: reason } });
+    return null;
+  }
   const modRating = mods.findLast((m) => m.rating !== undefined)?.rating;
   const modBonus = mods.reduce((sum, m) => sum + (m.bonus ?? 0), 0);
-  const baseRating = system.kind === "percentile" ? system.base : system.kind === "pool" ? system.dice : 0;
-  const rating = modRating !== undefined ? modRating + modBonus : modBonus !== 0 ? baseRating + modBonus : undefined;
+  const rating = (modRating ?? baseRating) + modBonus;
   const extraSteps = raised.reduce((sum, rule) => sum + rule.steps, 0) + mods.reduce((sum, m) => sum + (m.steps ?? 0), 0);
   const effective = stepDifficulty(difficulty, extraSteps);
   const reasons = [...raised.map((rule) => rule.reason), ...mods.filter((m) => (m.steps ?? 0) > 0).map((m) => m.reason)];
   const modReasons = mods.filter((m) => m.rating !== undefined || m.bonus !== undefined).map((m) => m.reason);
-  const helpsText = watchEffect?.edge === "advantage" ? mergeReason(helps, watchEffect.reason) : helps;
-  const hindersText = watchEffect?.edge === "disadvantage" ? mergeReason(hinders, watchEffect.reason) : hinders;
+  const helpsText = choice === "advantage" ? mergeReason(helps, reason) : helps;
+  const hindersText = choice === "disadvantage" ? mergeReason(hinders, reason) : hinders;
   const [adv, dis] = [Boolean(helpsText) || edge === "advantage", Boolean(hindersText) || edge === "disadvantage"];
   const netEdge = adv === dis ? "none" : adv ? "advantage" : "disadvantage";
   const result = resolveCheck(system, difficulty, effective, netEdge, ctx.random, rating);
@@ -186,6 +227,7 @@ async function runCheck(args: CheckArgs, ctx: C) {
   const hint: Text = result.edgeHint ? { key: result.edgeHint } : "";
   const rows = [
     row(difficulty, targetText(system, result.baseTarget)),
+    ...(choice === null ? [row("watch_uncertain", reason)] : []),
     ...(isHarder ? [row("harder", targetText(system, result.target), { reason: reasons.join(", ") })] : []),
     ...(modReasons.length > 0 ? [row("modifier", modReasons.join(", "))] : []),
     ...(helpsText ? [row("helps", hint, { helps: helpsText })] : []),
@@ -197,12 +239,20 @@ async function runCheck(args: CheckArgs, ctx: C) {
       : row("rolled", { key: result.outcome }, { dice: result.diceText }),
     ...(settled ? [row("price", settled.text)] : []),
   ];
-  await ctx.show({ type: "card", title: { key: "title", values: { what } }, rows });
+  await ctx.show({ type: "card", title, rows });
   await ctx.state.append("log", {
     entry: "check", by: "check", what, kind, difficulty: effective, outcome: result.outcome,
     dice: result.diceText, target: result.target, ...(settled && { cost: settled.text }),
   });
-  return { result, settled, reasons, modReasons, isHarder, watchReason: watchEffect?.reason };
+  await ctx.use.kernel.handoff({
+    data: {
+      reason: "check", tried: what, outcome: result.outcome,
+      ...(kind && { kind }), ...(modReasons.length > 0 && { modifiers: modReasons }),
+      ...(isHarder && { harder: reasons }), ...((choice === "advantage" || choice === "disadvantage") && { activeState: reason }),
+      ...(settled && { cost: settled.text }),
+    },
+  });
+  return null;
 }
 
 /** Dice for what may fail. The difficulty is set before the roll, so no model decides how it goes. */
@@ -225,19 +275,7 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
     check: async (_, ctx) => { const list = kindList(ctx); return list.length === 0 ? "" : { rules: [ctx.t("kinds"), ...list].join("\n"), current: "" }; },
   })
   .provide(check, {
-    async attempt(input, ctx) {
-      if (!(await ctx.state.get("open"))) throw fail("not_allowed", "Only what the player tries is rolled for, once");
-      await ctx.state.set("open", false);
-      const { result, settled, reasons, modReasons, isHarder, watchReason } = await runCheck(input, ctx);
-      await ctx.use.kernel.handoff({
-        data: {
-          reason: "check", tried: input.what, outcome: result.outcome,
-          ...(input.kind && { kind: input.kind }), ...(modReasons.length > 0 && { modifiers: modReasons }),
-          ...(isHarder && { harder: reasons }), ...(watchReason && { activeState: watchReason }), ...(settled && { cost: settled.text }),
-        },
-      });
-      return null;
-    },
+    attempt,
     async roll({ dice }, ctx) {
       const spec = parseDice(dice);
       if (!spec) throw fail("invalid_input", `Invalid dice notation: ${dice}`);
@@ -247,7 +285,7 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
   })
   .provide(view, {
     async show(_, ctx) {
-      const log = (await ctx.state.get("log")).filter((e) => e.entry === "check");
+      const log = (await ctx.state.get("log")).filter((e) => e.entry !== "roll");
       const { system, kinds } = ctx.settings;
       const raised = await activeHarder(ctx);
       if (log.length === 0 && raised.length === 0 && kinds.length === 0 && !system) return [];
@@ -256,7 +294,10 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
         for (let i = 0; i < rows.length; i += 100) blocks.push({ place: "panel", block: { type: "card", title, rows: rows.slice(i, i + 100) } });
       };
       if (log.length > 0)
-        pushCards({ key: "log_title", values: { count: log.length } }, log.slice(-LOG_VIEW_LIMIT).reverse().map((e) => ({ name: e.what, value: { key: "log_check", values: { dice: e.dice, outcome: e.outcome.replace("-", "_") } } })));
+        pushCards({ key: "log_title", values: { count: log.length } }, log.slice(-LOG_VIEW_LIMIT).reverse().map((e): { name: Text; value: Text } => ({
+          name: e.what, value: e.entry === "blocked" ? { key: "log_blocked", values: { reason: e.blockedReason } }
+            : { key: "log_check", values: { dice: e.dice, outcome: e.outcome.replace("-", "_") } },
+        })));
       if (raised.length > 0)
         pushCards({ key: "penalties_title" }, raised.map((r) => ({ name: r.reason, value: r.kinds.length > 0 ? r.kinds.map((id) => kinds.find((k) => same(k.id, id))?.label ?? id).join(", ") : { key: "all_checks" } })));
       pushCards({ key: "rules_title" }, [{ name: { key: "system_label" }, value: defaultDice(system ?? DEFAULT_SYSTEM) }, ...kinds.map((k) => ({ name: k.label || k.id, value: k.about.trim() || k.id }))]);
