@@ -10,7 +10,7 @@ import { MAX_DATA_FILE_BYTES } from "../plugins/world-author/index.ts";
 import { commitEditablePackDir, dirIdentity, pickFreePackSlug, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
 export { pickFreePackSlug };
 import { findPacks, parseJson, pluginManifest, themeManifest, themesFolder, validateThemeSettings, type Packs, type ThemeSettingSpec, type ThemeSettingValue } from "./packs.ts";
-import { consent, digestFileTable } from "./plugins.ts";
+import { consent, digestFileTable, providedSlot } from "./plugins.ts";
 import { limit } from "./sandbox/limits.ts";
 import { readTexts } from "./texts.ts";
 import { SENSITIVE_CONTRACTS } from "./trust.ts";
@@ -670,6 +670,15 @@ export async function runPluginDryRun(
         uses: actualUses,
         summary: "",
         problems: [`plugin.json uses must list: ${actualUses.join(", ") || "(none)"}`],
+      };
+    }
+    if (checked.manifest.slot && checked.manifest.slot !== providedSlot(plugin.provides)) {
+      return {
+        ok: false,
+        digest: snap.digest,
+        uses: actualUses,
+        summary: "",
+        problems: [`plugin.json slot "${checked.manifest.slot}" does not match provided contracts`],
       };
     }
 

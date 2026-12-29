@@ -159,6 +159,25 @@ test("web permissions API: auth, CSRF, TOCTOU 409, live SSE close on revoke, sta
   });
   assert.deepEqual([stalled.status, (JSON.parse(stalled.body) as { error: { code: string } }).error.code], [400, "missing_pack"]);
 
+  // Adding and later removing manifest slot on disk can be reviewed and granted over HTTP without restarting the server.
+  const manifestPath = join(packDir, "plugin.json");
+  const baseManifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
+  await writeFile(manifestPath, JSON.stringify({ ...baseManifest, slot: "combat" }));
+  assert.equal((await web.post("/permissions/grant", { id, digest: fresh.digest, uses: fresh.uses, slot: null }, auth)).status, 409);
+  const withSlot = (await web.get<{ permissions: ExternalPluginPermission[] }>("/permissions", auth)).body.permissions[0]!;
+  assert.deepEqual([withSlot.status, withSlot.slot], ["untrusted", "combat"]);
+  const grantedSlot = await web.post("/permissions/grant", { id, digest: withSlot.digest, uses: withSlot.uses, slot: withSlot.slot ?? null }, auth);
+  assert.equal(grantedSlot.status, 200);
+  assert.deepEqual([grantedSlot.body.permissions[0].status, grantedSlot.body.permissions[0].slot], ["trusted", "combat"]);
+
+  await writeFile(manifestPath, JSON.stringify(baseManifest));
+  assert.equal((await web.post("/permissions/grant", { id, digest: withSlot.digest, uses: withSlot.uses, slot: "combat" }, auth)).status, 409);
+  const noSlot = (await web.get<{ permissions: ExternalPluginPermission[] }>("/permissions", auth)).body.permissions[0]!;
+  assert.deepEqual([noSlot.status, noSlot.slot], ["changed", undefined]);
+  const grantedNoSlot = await web.post("/permissions/grant", { id, digest: noSlot.digest, uses: noSlot.uses, slot: noSlot.slot ?? null }, auth);
+  assert.equal(grantedNoSlot.status, 200);
+  assert.deepEqual([grantedNoSlot.body.permissions[0].status, grantedNoSlot.body.permissions[0].slot], ["trusted", undefined]);
+
   // :memory: disables permission mutations; dangling symlinks never leak host paths over HTTP.
   const memProg = await createProgram({ packs: packsDir, games: ":memory:" });
   clean.add(() => memProg.close());

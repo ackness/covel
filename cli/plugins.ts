@@ -60,6 +60,13 @@ export function trustHint({ id, folder }: { id: string; folder: string }, games:
 export const consent = (digest: string, uses: string[], slot?: PluginEntry["slot"]) =>
   digest + ":" + uses.toSorted().join(",") + (slot ? ":" + slot : "");
 
+/** Infers the gameplay replacement slot supported by a loaded plugin's provided contracts. */
+export function providedSlot(provides: { has(key: string): boolean }): PluginEntry["slot"] {
+  if (provides.has("combat@1")) return "combat";
+  if (provides.has("main@1") && !provides.has("character@1") && !provides.has("persona@1")) return "main";
+  return undefined;
+}
+
 async function external({ id, folder, uses, slot }: PluginEntry, trusted?: string) {
   if (!trusted) throw new Error("not trusted");
   const { files, digest } = snapshot(folder);
@@ -96,8 +103,7 @@ export async function loadPlugins(packs: Packs = findPacks(), games?: string) {
       if (plugin?.id !== id || plugin.scope !== "game") throw new Error(`Expected default export of game plugin ${id}`);
       createKernel({ plugins: [plugin] }); // Isolate installation errors before assembling the program.
       const { provides } = plugin;
-      const narrator = provides.has("main@1") && !provides.has("character@1") && !provides.has("persona@1");
-      const slot = provides.has("combat@1") ? "combat" : narrator ? "main" : undefined;
+      const slot = providedSlot(provides);
       if (entry.slot && entry.slot !== slot) throw new Error(`plugin.json slot "${entry.slot}" does not match provided contracts`);
       if (!entry.external) entry.slot = slot;
       entry.provides = [...provides.keys()];

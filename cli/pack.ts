@@ -141,13 +141,14 @@ async function run() {
     const { digest } = snapshot(p.folder);
     const texts = readTexts(resolve(import.meta.dirname, "texts"));
     console.log(`${p.id}  ${JSON.stringify(title)}\n${JSON.stringify(summary)}\n${JSON.stringify(p.folder)}`);
+    if (p.slot) console.log(translate(texts, language, "trust_slot", { slot: p.slot })!);
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
     try {
       if (await prompt.question(translate(texts, language, "trust_plugin", { names: p.uses.join(", ") || "-" })! + " ") !== "yes") return;
     } finally {
       prompt.close();
     }
-    grantPermission(packs, stateGames, { id: p.id, digest, uses: p.uses });
+    grantPermission(packs, stateGames, { id: p.id, digest, uses: p.uses, slot: p.slot ?? null });
     return;
   }
   throw new Error(help);

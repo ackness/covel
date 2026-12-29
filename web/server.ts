@@ -432,7 +432,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       : [];
     const defaultSources = [...DEFAULT_TRUSTED_SOURCES];
     return {
-      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}" })!])),
+      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}", slot: "{slot}" })!])),
       languages: Object.keys(texts), themes: describeThemes(language), plugins: describePlugins(packs, language),
       gameplayPacks: describeGameplayPacks(packs, texts, language),
       permissions: visitors ? [] : describePermissions(language), canEditPermissions,

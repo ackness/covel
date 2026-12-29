@@ -12,7 +12,7 @@ export const SENSITIVE_CONTRACTS = new Set(["model@1", "agent@1", "watch@1", "na
 const contractName = z.string().regex(/^[a-z][a-z0-9-]*@\d+$/);
 export const pluginIdSchema = z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/);
 export const grantPermissionSchema = z.object({
-  id: pluginIdSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), uses: z.array(contractName), slot: pluginManifest.shape.slot,
+  id: pluginIdSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), uses: z.array(contractName), slot: pluginManifest.shape.slot.nullable(),
 });
 export const revokePermissionSchema = z.object({ id: pluginIdSchema });
 
@@ -96,7 +96,8 @@ export function grantPermission(packs: Packs, gamesPath: string, rawInput: z.inf
   let fresh: ReturnType<typeof readStatic>;
   try { fresh = readStatic(entry.folder, entry.id); } catch (error) { throw fail("invalid_input", sanitizePathError(problem(error), entry.folder, gamesPath)); }
   const expectedToken = consent(fresh.digest, fresh.uses, fresh.manifest.slot);
-  if (expectedToken !== consent(input.digest, input.uses, input.slot ?? entry.slot))
+  const reviewedSlot = input.slot === undefined ? entry.slot : (input.slot ?? undefined);
+  if (expectedToken !== consent(input.digest, input.uses, reviewedSlot))
     throw fail("conflict", "Plugin files, requested contracts or slot changed since inspection");
   const { path, trusted } = loadTrust(gamesPath);
   writeTrust(path, { ...trusted, [entry.id]: expectedToken });

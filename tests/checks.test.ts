@@ -228,7 +228,7 @@ test("a blocked check commits without dice or cost and resumes once after a fail
   assert.deepEqual(card.rows, [{ name: "Action blocked", value: blockedReason }]);
   const copy = await h.roundTrip();
   assert.ok((await copy.resume())?.ok);
-  assert.deepEqual(copy.steps().at(-1)!.call.input, { data: { reason: "check", what, kind, outcome: "blocked", blockedReason } });
+  assert.deepEqual(copy.steps().at(-1)!.call.input, { data: { reason: "check", tried: what, kind, outcome: "blocked", blockedReason } });
   assert.equal(await copy.resume(), undefined);
   assert.deepEqual(h.queue, faces(20, 1));
   const panel = async () => (await h.viewsOf(copy)).find(v => v.plugin === "official.checks")!.block;
@@ -273,6 +273,40 @@ test("uncertain item rulings keep burdens, suppress upgrades and skip stale equi
   assert.equal(card.rows[2]!.value, "Skill, Curse, Ring 0 (-2), Ring 14 (+2)");
   assert.deepEqual(h.queue, faces(100, 10), "an unconfirmed item cannot also grant advantage via helps");
   assert.equal(card.rows.at(-1)!.value, "Failure");
+
+  // Even without active watches, unequipped itemId modifiers are skipped; inapplicable verdicts strip benefits but keep burdens.
+  const burdenPlugin = definePlugin({ id: "test.burden-gear" }).provide(modifiers, {
+    forCheck: async () => [
+      { reason: "Stowed Blade (+5)", itemId: "stowed", bonus: 5 },
+      { reason: "Cursed Blade (+3, +1 step)", itemId: "cursed", bonus: 3, steps: 1 },
+      { reason: "Lead Ring (-2)", itemId: "lead", bonus: -2 },
+    ],
+  });
+  const noWatch = await checkHarness({
+    "official.items": { start: [{ id: "stowed", name: "Stowed Blade", equipped: false }] },
+  }, { plugins: [burdenPlugin.id, ...CHECK_PLUGINS], extraPlugins: [burdenPlugin] });
+  const nw = await noWatch.attempt({ what: "shove", kind: "might", difficulty: "normal" }, ...faces(20, 7));
+  assert.equal(nw.card.rows.at(-1)?.value, "Failure", "unequipped itemId must be ignored even with 0 active watches");
+
+  const withWatch = await checkHarness({
+    "official.items": { start: [
+      { id: "cursed", name: "Cursed Blade", equipped: true },
+      { id: "lead", name: "Lead Ring", equipped: true },
+    ] },
+    "official.watch": { autoReview: false, initial: [{ target: "player", state: "Hands tied" }] },
+  }, {
+    plugins: [burdenPlugin.id, ...CHECK_PLUGINS, "official.watch", "official.agent"],
+    extraPlugins: [burdenPlugin],
+    onModel: ({ messages, tools }) => {
+      if (!tools.some(t => t.name === "submit_verdicts")) return undefined;
+      const batch: AgentQuestion[] = JSON.parse(messages.at(-1)!.text.split("[questions]\n")[1]!);
+      return Promise.resolve({ text: JSON.stringify({ verdicts: batch.map(q => ({ id: q.id, choice: q.id === "check_edge" ? "normal" : "inapplicable", reason: "Hands tied" })) }) });
+    },
+  });
+  const ww = await withWatch.attempt({ what: "shove", kind: "might", difficulty: "normal" }, ...faces(20, 15));
+  assert.equal(ww.card.rows[1]?.value, "needs 15", "inapplicable cursed blade retains steps: +1 burden");
+  assert.equal(ww.card.rows[2]?.value, "Lead Ring (-2)", "inapplicable lead ring retains bonus: -2 burden");
+  assert.equal(ww.card.rows.at(-1)?.value, "Success at a cost", "15 - 2 = 13 vs hard target 15 (partial 3)");
 });
 
 test("failure costs settle by specificity, advance clocks and stages, fall through on full/missing items, and honor harder caps and secrecy", async () => {

@@ -44,6 +44,7 @@ const state = {
       speaker: z.string(),
       text: z.string(),
       present: z.array(z.string()).optional(),
+      place: z.string().optional(),
     }),
   ),
   told: appendOnly(z.object({ kind: z.enum(["actor", "narrator"]).optional(), speaker: z.string(), changes: z.record(z.string(), z.string().nullable()) })),
@@ -127,13 +128,14 @@ const seedOpening = (ctx: C, chosen: Opening): Promise<null> => runNarration(ctx
   for (const keeper of ctx.use.plots) await keeper.settle(null);
   const news = '[event] {"reason":"start"}';
   const factGroups = await collectFacts(ctx, news, "");
+  const place = (await ctx.use.scenes[0]?.current(null))?.place ?? undefined;
   const { eligible, scoped } = await eligibleCast(ctx);
   const presentIds = scoped ? eligible.map((a) => a.id) : undefined;
   const entry = (kind: "news" | "narrator", text: string) =>
-    presentIds ? { kind, speaker: "", text, present: presentIds } : { kind, speaker: "", text };
+    ({ kind, speaker: "", text, ...(presentIds && { present: presentIds }), ...(place && { place }) });
   await ctx.state.append("log", entry("news", news));
   await ctx.state.append("log", entry("narrator", chosen.text));
-  await witnessFacts(ctx, factGroups, news, presentIds);
+  await witnessFacts(ctx, factGroups, news, [], presentIds, undefined, true);
   if (eligible.length === 0) {
     const { text: updates, changes } = factUpdates(ctx, [], factGroups);
     const user: Message = { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news };
@@ -308,12 +310,38 @@ function formatLine(name: string, raw: string): string {
 }
 
 /** Track each version separately, including silent witnesses. Null marks a shared starting fact. */
-async function witnessFacts(ctx: C, groups: [string, string][][], news: string, sceneIds?: string[], earlier?: string[]) {
+async function witnessFacts(
+  ctx: C,
+  groups: [string, string][][],
+  news: string,
+  allTold: readonly { kind?: string; speaker: string; changes: Record<string, string | null> }[],
+  sceneIds?: string[],
+  earlier?: string[],
+  samePlace = true,
+) {
   const known = new Map(Object.entries(await ctx.state.get("witnesses")));
   if (!sceneIds && !known.size) return;
   const present = sceneIds ?? ctx.settings.cast.map((a) => a.id);
   const shared = (ids: string[] | null) => !ids || present.every((who) => ids.includes(who));
   const pending = new Map(groups.flat());
+  // Seed witnesses once when upgrading saves recorded before per-fact tracking existed.
+  if (known.size === 0 && allTold.length > 0) {
+    const byActor = new Map<string, Map<string, string | null>>();
+    for (const row of allTold) {
+      if (isNarrator(row)) continue;
+      let seen = byActor.get(row.speaker);
+      if (!seen) byActor.set(row.speaker, seen = new Map());
+      for (const [id, val] of Object.entries(row.changes)) seen.set(id, val);
+    }
+    for (const [id, text] of pending) {
+      if (id === "time" || id === "scene/current" || id.startsWith("sheet/rule/")) continue;
+      const seenBy = [...byActor.entries()].filter(([, m]) => m.get(id) != null).map(([who]) => who);
+      if (seenBy.length > 0) {
+        known.set(id, { text, ids: seenBy });
+        await ctx.state.put("witnesses", id, { text, ids: seenBy });
+      }
+    }
+  }
   for (const id of known.keys()) if (!pending.has(id)) await ctx.state.del("witnesses", id);
   for (const [id, text] of pending) {
     const old = known.get(id);
@@ -332,14 +360,15 @@ async function witnessFacts(ctx: C, groups: [string, string][][], news: string, 
     for (const [id, text] of pending) {
       const old = known.get(id);
       const isLore = id.startsWith("lore/") && matchers.length > 0;
-      const reviewed = /^(lore\/dyn|memory|relations|plot|watch)\//.test(id);
+      const reviewed = /^(?:lore\/dyn|memory|relations|watch|sheet)\/|^items$|^plot(?:\/|$)/.test(id);
+      const locationTriggered = !samePlace && /^(?:plot|scene|atlas)\//.test(id);
       const retold = isLore ? mentioned.has(id) : text.length > 0 && line.includes(text);
       let ids: string[] | null = present;
       if (old?.text === text) {
         if (!retold || !old.ids) continue;
         ids = old.ids;
-      } else if (earlier && (reviewed || (isLore && !retold))) {
-        // The previous reply and its review can introduce facts first collected on return.
+      } else if (earlier && !locationTriggered && (reviewed || (isLore && !retold))) {
+        // Facts newly created or changed by the prior turn's review/after stay with its witnesses.
         ids = earlier;
       } else if (!earlier && !isLore && !id.startsWith("scene/")) ids = null;
       if (ids && retold && !shared(ids)) ids = [...new Set([...ids, ...present])];
@@ -367,11 +396,14 @@ const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, a
   const factGroups = await collectFacts(ctx, news, before);
   const turn = log.reduce((count, entry) => isNews(entry) ? count + 1 : count, 0);
   const spokenIds = new Set(allTalk.filter((t) => !isNarrator(t) && !isNews(t)).map((t) => norm(t.speaker)));
+  const place = (await ctx.use.scenes[0]?.current(null))?.place ?? undefined;
   const { eligible, scoped } = await eligibleCast(ctx, spokenIds);
   const present = scoped ? eligible.map((a) => a.id) : undefined;
-  const witnesses = await witnessFacts(ctx, factGroups, news, present, log.at(-1)?.present);
+  const lastLog = log.at(-1);
+  const samePlace = !place || !lastLog?.place || place === lastLog.place;
+  const witnesses = await witnessFacts(ctx, factGroups, news, allTold, present, lastLog?.present, samePlace);
   const appendLog = async (kind: "news" | "actor" | "narrator", speaker: string, text: string) => {
-    const entry = { kind, speaker, text, ...(present && { present }) };
+    const entry = { kind, speaker, text, ...(present && { present }), ...(place && { place }) };
     log.push(entry);
     await ctx.state.append("log", entry);
   };

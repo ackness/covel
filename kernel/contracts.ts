@@ -45,8 +45,13 @@ const choicesOf = <T extends z.ZodType>(text: T) =>
   }).refine(({ layout, options }) => {
     if (layout?.kind !== "spatial") return true;
     const { nodes, edges } = layout;
-    return nodes.every(({ option }) => option === undefined || option < options.length)
-      && (!edges || edges.every(([a, b]) => a !== b && a < nodes.length && b < nodes.length));
+    const bound = new Set<number>();
+    for (const { option } of nodes) {
+      if (option === undefined) continue;
+      if (option >= options.length || bound.has(option)) return false;
+      bound.add(option);
+    }
+    return !edges || edges.every(([a, b]) => a !== b && a < nodes.length && b < nodes.length);
   }, "invalid spatial choice reference");
 const formFieldOf = <T extends z.ZodType>(text: T) =>
   z.discriminatedUnion("kind", [

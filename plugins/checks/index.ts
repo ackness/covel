@@ -143,13 +143,13 @@ function burdens({ bonus = 0, steps = 0, rating, ...source }: CheckModifier, cur
 async function evaluateWatches(ctx: C, args: CheckArgs, system: CheckSystem, mods: CheckModifier[], baseRating: number) {
   const { what, kind, difficulty, person } = args;
   let { helps } = args;
-  const rel = await ctx.use.watches[0]?.list({ scope: "player", ...(person ? { extra: [person] } : {}) });
-  if (!rel?.length) return { mods, helps, choice: "normal", reason: "" };
-  const held = mods.some(m => m.itemId) ? await ctx.use.items[0]?.list(null) ?? [] : [];
+  const bag = ctx.use.items[0];
+  const held = bag && mods.some(m => m.itemId) ? await bag.list(null) : [];
   const equipped = new Map(held.filter(item => item.equipped).map(item => [item.id, item]));
-  const candidates = mods.filter(m => !m.itemId || equipped.has(m.itemId));
+  const candidates = bag ? mods.filter(m => !m.itemId || equipped.has(m.itemId)) : mods;
+  const rel = await ctx.use.watches[0]?.list({ scope: "player", ...(person ? { extra: [person] } : {}) });
   const evaluator = ctx.use.agents[0];
-  if (!evaluator) return { mods: candidates, helps, choice: "normal", reason: "" };
+  if (!rel?.length || !evaluator) return { mods: candidates, helps, choice: "normal", reason: "" };
 
   const lines = rel.map(formatWatchLine);
   const context = clipText(lines.join("\n"), MAX_CONTEXT);
@@ -160,8 +160,8 @@ async function evaluateWatches(ctx: C, args: CheckArgs, system: CheckSystem, mod
   }];
   const gear: Record<string, Json> = {};
   for (const [i, mod] of candidates.entries()) {
-    if (!mod.itemId) continue;
-    const item = equipped.get(mod.itemId)!;
+    const item = mod.itemId ? equipped.get(mod.itemId) : undefined;
+    if (!item) continue;
     const id = `item_${i}`, name = clipText(item.name, 80);
     gear[id] = { name, slot: item.slot ?? "", about: clipText(item.about, 160), modifier: { ...mod, reason: clipText(mod.reason, 120) } };
     questions.push({ id, question: clipText(ctx.t("watch_item_q", { name }), MAX_QUESTION), choices: ["applicable", "inapplicable"] });
@@ -177,16 +177,21 @@ async function evaluateWatches(ctx: C, args: CheckArgs, system: CheckSystem, mod
   const action = verdicts.get("check_edge");
   const choice = action?.choice ?? null;
   const reason = action?.reason.trim() || clipText(rel.map(r => r.state).join("; "), 120);
+  let confirmedRating = baseRating;
+  for (const [i, mod] of candidates.entries()) {
+    const item = mod.itemId ? equipped.get(mod.itemId) : undefined;
+    const use = item ? verdicts.get(`item_${i}`)?.choice : "applicable";
+    if (use === "applicable" && mod.rating !== undefined) confirmedRating = mod.rating;
+  }
   const applied: CheckModifier[] = [];
-  let rating = baseRating;
   for (const [i, mod] of candidates.entries()) {
     const item = mod.itemId ? equipped.get(mod.itemId) : undefined;
     const use = item ? verdicts.get(`item_${i}`)?.choice : "applicable";
     if (item && use !== "applicable" && (helps === item.id || same(helps, item.name))) helps = "";
-    if (use === "inapplicable") continue;
-    const allowed = use === "applicable" ? mod : burdens(mod, rating);
-    rating = allowed.rating ?? rating;
-    applied.push(allowed);
+    const allowed = use === "applicable" ? mod : burdens(mod, confirmedRating);
+    if (use === "applicable" || allowed.bonus !== undefined || allowed.steps !== undefined || allowed.rating !== undefined) {
+      applied.push(allowed);
+    }
   }
   return { mods: applied, helps, choice, reason };
 }
@@ -206,7 +211,7 @@ async function attempt(args: CheckArgs, ctx: C) {
   if (choice === "blocked") {
     await ctx.show({ type: "card", title, rows: [{ name: { key: "blocked" }, value: reason }] });
     await ctx.state.append("log", { entry: "blocked", by: "check", what, kind, blockedReason: reason });
-    await ctx.use.kernel.handoff({ data: { reason: "check", what, kind, outcome: "blocked", blockedReason: reason } });
+    await ctx.use.kernel.handoff({ data: { reason: "check", tried: what, ...(kind && { kind }), outcome: "blocked", blockedReason: reason } });
     return null;
   }
   const modRating = mods.findLast((m) => m.rating !== undefined)?.rating;

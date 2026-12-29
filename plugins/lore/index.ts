@@ -216,11 +216,11 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
         }));
     },
     async match(text, ctx) {
-      const { found, active, inScene, triggers } = await passageMatches(ctx, text);
+      const { active, inScene, triggers } = await passageMatches(ctx, text);
       const ids = ctx.settings.entries
-        .filter((e) => active(e) && ((!e.hidden && e.always) || inScene(e) || triggers(e)))
+        .filter((e) => active(e) && ((!e.hidden && (e.always || inScene(e))) || triggers(e)))
         .map((e) => `lore/${e.id}`);
-      for (const e of found) if (e.dynamic && triggers(e)) ids.push(`lore/dyn/${e.id}`);
+      for (const e of (await collect(ctx)).all) if (e.dynamic && triggers(e)) ids.push(`lore/dyn/${e.id}`);
       return ids;
     },
   })

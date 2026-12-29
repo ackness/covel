@@ -278,7 +278,15 @@ function ChoiceList({
           hand && "min-h-32 basis-36 shrink-0 snap-start motion-safe:hover:-translate-y-1 motion-safe:focus-visible:-translate-y-1",
         )}>
         {showKeyCaps && number <= 9 ? <KeyCap size="xs" className={hand ? undefined : "hidden sm:inline-flex"} aria-hidden="true">{number}</KeyCap> : null}
-        {cards && option.image ? <AssetImage assetRef={option.image} loadingLabel={loadingLabel} failedLabel={failedLabel} className="h-20 w-full rounded-sm object-cover" /> : null}
+        {cards && option.image ? (
+          <AssetImage
+            assetRef={option.image}
+            loadingLabel={loadingLabel}
+            failedLabel={failedLabel}
+            className="h-20 w-full rounded-sm object-cover"
+            fallback={<span className="flex h-20 w-full items-center justify-center rounded-sm border border-dashed border-border text-xs text-muted-foreground">{loadingLabel}</span>}
+          />
+        ) : null}
         <span>
           {nodeLabel && nodeLabel !== option.label ? <strong className="block">{nodeLabel}</strong> : null}
           {option.label}

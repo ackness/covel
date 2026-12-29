@@ -817,6 +817,7 @@ test("choice layouts can only reference existing options and nodes", () => {
   for (const layout of [
     { kind: "grid", columns: 1 }, { kind: "grid", columns: 5 }, { kind: "hand", call: option.call },
     { ...spatial, nodes: [] }, { ...spatial, nodes: Array(41).fill(node) },
+    { ...spatial, nodes: [node, { x: 50, y: 50, label: "Dup", option: 0 }] },
     ...[{ x: -1 }, { y: 101 }, { option: -1 }, { option: 1 }, { input: null }, { call: option.call }]
       .map((patch) => ({ ...spatial, nodes: [{ ...node, ...patch }] })),
     ...[[[0, 0]], [[0, 2]], [[2, 0]], [[-1, 0]], Array(81).fill([0, 1])].map((edges) => ({ ...spatial, edges })),

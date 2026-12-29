@@ -1058,3 +1058,97 @@ test("official.narrator-cast accepts narration@1/continue and blocks re-entrant 
   assert.equal(calls, 1);
   assert.match(reentrantError, /Narration is already in progress/);
 });
+
+test("official.narrator-cast prevents hidden lore/sheet/items/plot leaks on return, attributes cross-scene triggers locally, and seeds pre-M4 saves", async () => {
+  const seenPrompts: { speaker: string; text: string }[] = [];
+  let turnNum = 0;
+  const fakeModel = definePlugin({ id: "test.cast-sec-model", scope: "host" }).provide(model, {
+    async text({ purpose, messages }) {
+      const sys = messages[0]?.text ?? "";
+      const last = messages.at(-1)?.text ?? "";
+      if (purpose === "narrate" || purpose === "actor") {
+        const speaker = sys.includes("Ava") ? "ava" : sys.includes("Ben") ? "ben" : "narrator";
+        seenPrompts.push({ speaker, text: last });
+        return { model: "test", text: `${speaker === "ben" ? "Ben" : "Ava"}: "Noted."`, toolCalls: [], usage };
+      }
+      if (purpose === "judge") {
+        turnNum++;
+        if (turnNum === 1) {
+          return {
+            model: "test", text: "", usage,
+            toolCalls: [
+              { name: "lore@1/learn", input: { id: "ava", name: "Ava", category: "person", about: "Spy" } },
+              { name: "sheet@1/change", input: { id: "conspiracy", by: 7 } },
+              { name: "items@1/gain", input: { name: "Bloody Dagger", count: 1 } },
+              { name: "plot@1/add", input: { quest: "Secret Murder", goal: "Hide the dagger" } },
+            ],
+          };
+        }
+        return { model: "test", text: "none", toolCalls: [], usage };
+      }
+      return { model: "test", text: "ok", toolCalls: [], usage };
+    },
+  });
+  const k = createKernel({ plugins: [storageMemory(), fakeModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const g = await k.create({
+    id: "cast-sec", main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "official.bookkeeper", "official.scene", "official.lore", "official.sheet", "official.items", "official.plot"],
+    settings: {
+      "official.narrator-cast": {
+        world: "Harbor.",
+        openings: [{ id: "o1", text: "At the pier." }],
+        cast: [{ id: "ava", name: "Ava", voice: "Quiet." }, { id: "ben", name: "Ben", voice: "Blunt." }],
+      },
+      "official.scene": {
+        places: [{ id: "pier", name: "Pier" }, { id: "vault", name: "Vault" }],
+        cast: [{ id: "ava", name: "Ava" }, { id: "ben", name: "Ben" }],
+        start: { place: "pier", present: ["ava"] },
+      },
+      "official.lore": {
+        entries: [{ id: "ava", name: "Ava", person: true, hidden: true, text: "AVA_HIDDEN_SPY_SECRET" }],
+      },
+      "official.sheet": {
+        values: [{ id: "conspiracy", name: "Conspiracy", start: 0, min: 0, max: 10, hidden: true, rule: "Secret plot." }],
+      },
+      "official.plot": {
+        points: [{ id: "vault_gold", if: { place: ["vault"] }, tell: "VAULT_SECRET_GOLD" }],
+      },
+    },
+  });
+  await g.resume();
+  // Turn 1 at pier (Ava only): bookkeeper unlocks hidden Ava lore, raises hidden conspiracy to 7, gives Bloody Dagger, adds Secret Murder quest.
+  assert.ok((await g.call("main@1/respond", { text: "Ava, tell me." })).ok);
+  // Ben enters the pier; player greets Ben without mentioning Ava or any secrets -> NONE of the 4 pier secrets may leak to Ben.
+  assert.ok((await g.call("scene@1/move", { place: "pier", present: ["ava", "ben"] })).ok);
+  seenPrompts.length = 0;
+  assert.ok((await g.call("main@1/respond", { text: "Ben, nice weather today." })).ok);
+  const benPier = seenPrompts.find((p) => p.speaker === "ben")!;
+  assert.ok(benPier);
+  for (const secret of ["AVA_HIDDEN_SPY_SECRET", "Conspiracy", "Bloody Dagger", "Secret Murder"]) {
+    assert.equal(benPier.text.includes(secret), false, `Ben must not leak ${secret}: ${benPier.text}`);
+  }
+  // Cross-scene move pier -> vault (only Ben present) triggers plot/vault_gold -> Ben MUST see it, and Ava at pier must NOT!
+  assert.ok((await g.call("scene@1/move", { place: "vault", present: ["ben"] })).ok);
+  seenPrompts.length = 0;
+  assert.ok((await g.call("main@1/respond", { text: "Ben, look around." })).ok);
+  const benVault = seenPrompts.find((p) => p.speaker === "ben")!;
+  assert.ok(benVault && benVault.text.includes("VAULT_SECRET_GOLD"), `Ben in vault should see vault_gold: ${benVault?.text}`);
+  assert.ok((await g.call("scene@1/move", { place: "pier", present: ["ava"] })).ok);
+  seenPrompts.length = 0;
+  assert.ok((await g.call("main@1/respond", { text: "Ava, how is the pier?" })).ok);
+  const avaPier = seenPrompts.find((p) => p.speaker === "ava")!;
+  assert.ok(avaPier && !avaPier.text.includes("VAULT_SECRET_GOLD"), `Ava at pier must not leak vault_gold: ${avaPier?.text}`);
+
+  // Pre-M4 save upgrade: stripping `witnesses` changes from a save still seeds initial witnesses from `allTold` without retroactive leaks.
+  const saved = await k.save("cast-sec");
+  const preM4 = saved.map((step) => ({
+    ...step,
+    changes: step.changes.filter((c) => !(c.plugin === "official.narrator-cast" && c.key === "witnesses")),
+  }));
+  const upgraded = await k.restore("cast-sec-upgraded", preM4);
+  assert.ok((await upgraded.call("scene@1/move", { place: "pier", present: ["ava", "ben"] })).ok);
+  seenPrompts.length = 0;
+  assert.ok((await upgraded.call("main@1/respond", { text: "Ben, still quiet?" })).ok);
+  const benUpgraded = seenPrompts.find((p) => p.speaker === "ben")!;
+  assert.ok(benUpgraded && !benUpgraded.text.includes("AVA_HIDDEN_SPY_SECRET"), "Upgraded pre-M4 save must not leak Ava-only lore to Ben");
+});
