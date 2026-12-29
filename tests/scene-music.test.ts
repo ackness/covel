@@ -97,19 +97,26 @@ test("a character can enter after a time skip ends leave in the same passage", a
   assert.deepEqual((await currentScene(h.game)).present.map(p => p.id), ["mio"]);
 });
 
-test("a mid-game absence followed by rests cannot silently restore the old cast", async () => {
-  for (const [elapsed, rests] of [[1, ["long"]], [2, ["short", "long"]]] as const) {
+test("a mid-game absence followed by rests cannot silently restore the old cast (including upgraded saves)", async () => {
+  for (const [elapsed, rests, upgraded] of [[1, ["long"], false], [2, ["short", "long"], false], [1, ["long"], true]] as const) {
     const h = await createPluginHarness({
       "official.scene": sceneSettings,
       "official.sheet": { values: [{ id: "hp", name: "HP", start: 5, min: 0, max: 10, health: true, rule: "Health" }] },
       "official.combat-dnd": { shortRestParts: 1 },
     }, { plugins: ["official.narrator", "official.scene", "official.sheet", "official.time", "official.watch", "official.combat-dnd"] });
+    let target = h.game;
+    if (upgraded) {
+      // Simulate a pre-upgrade save with zero official.watch state changes (seededCount=0, no extra flag).
+      const saved = structuredClone(await h.kernel.save("g"));
+      for (const step of saved) step.changes = step.changes.filter((c) => c.plugin !== "official.watch");
+      target = await h.makeKernel().restore("upgraded", saved);
+    }
     const absence = { id: "leave", target: "mio", state: "At home", absentFrom: ["classroom"], expiresAt: { elapsed } };
-    assert.ok((await h.game.call("kernel@1/change", { add: { "official.watch": { initial: [absence] } } })).ok);
-    assert.deepEqual((await currentScene(h.game)).present, []);
-    for (const kind of rests) assert.ok((await h.game.call("encounter@1/rest", { kind })).ok);
-    assert.deepEqual((await currentScene(h.game)).present, []);
-    const list = await h.game.call("watch@1/list", {});
+    assert.ok((await target.call("kernel@1/change", { add: { "official.watch": { initial: [absence] } } })).ok);
+    assert.deepEqual((await currentScene(target)).present, []);
+    for (const kind of rests) assert.ok((await target.call("encounter@1/rest", { kind })).ok);
+    assert.deepEqual((await currentScene(target)).present, []);
+    const list = await target.call("watch@1/list", {});
     assert.ok(list.ok);
     assert.deepEqual(list.value, []);
   }

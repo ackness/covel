@@ -42,7 +42,6 @@ const uses = {
 
 const state = {
   items: keyed(watchRecordSchema),
-  initialized: z.boolean().default(false),
   seededCount: z.int().min(0).default(0),
   turns: z.int().nonnegative().default(0),
   reviewCursor: z.int().min(0).default(0),
@@ -87,8 +86,8 @@ async function notify(ctx: C, ev: WatchSignal): Promise<void> {
 
 const initialId = (index: number, raw?: string) => raw ?? `init-${index + 1}`;
 
-async function records(ctx: C, settle = false, reviewing?: ReadonlyMap<string, WatchRecord>) {
-  const [initialized, count, map] = await Promise.all([ctx.state.get("initialized"), ctx.state.get("seededCount"), ctx.state.get("items")]);
+async function records(ctx: C, settle = false, reviewing?: ReadonlyMap<string, WatchRecord>, startup = false) {
+  const [count, map] = await Promise.all([ctx.state.get("seededCount"), ctx.state.get("items")]);
   const { initial } = ctx.settings;
   if (count < initial.length) {
     const now = settle ? await ctx.use.time[0]?.now(null) : undefined;
@@ -100,7 +99,7 @@ async function records(ctx: C, settle = false, reviewing?: ReadonlyMap<string, W
       map[id] = record;
       if (settle) {
         await ctx.state.put("items", id, record);
-        if (initialized || count > 0) added.push(record);
+        if (!startup) added.push(record);
       }
     }
     if (settle) {
@@ -108,7 +107,6 @@ async function records(ctx: C, settle = false, reviewing?: ReadonlyMap<string, W
       for (const r of added) { assertNotDispatching(ctx); await notify(ctx, { kind: "published", record: r }); }
     }
   }
-  if (settle && !initialized) await ctx.state.set("initialized", true);
   const timed = Object.values(map).filter(r => r.expiresAt);
   if (timed.length) {
     const due = await deadlineCheck(ctx);
@@ -137,8 +135,8 @@ async function deadlineCheck(ctx: C) {
   return ({ expiresAt }: WatchRecord) => expiresAt && ("turn" in expiresAt ? turn >= expiresAt.turn : clock && clock.elapsed >= expiresAt.elapsed);
 }
 
-async function readActive(ctx: C, settle = false, reviewing?: ReadonlyMap<string, WatchRecord>) {
-  return Object.values(await records(ctx, settle, reviewing)).sort((a, b) => a.since - b.since || a.id.localeCompare(b.id));
+async function readActive(ctx: C, settle = false, reviewing?: ReadonlyMap<string, WatchRecord>, startup = false) {
+  return Object.values(await records(ctx, settle, reviewing, startup)).sort((a, b) => a.since - b.since || a.id.localeCompare(b.id));
 }
 
 /** Scope and evidence must use the same public snapshot, including after an item was consumed. */
@@ -402,7 +400,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
         const startup = isStartNews(payload.news);
         if (autoVerified(ctx) && input.context && (!startup || passage.pending.size))
           await runReview(ctx, input, passage, startup);
-        else await records(ctx, true);
+        else await records(ctx, true, undefined, startup);
         return null;
       } finally {
         passages.delete(ctx.signal);
@@ -411,8 +409,8 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
     },
   })
   .provide(facts, {
-    async tell(_, ctx) {
-      const active = await readActive(ctx, true);
+    async tell({ news }, ctx) {
+      const active = await readActive(ctx, true, undefined, isStartNews(news));
       return Object.fromEntries(active.map((r) => [`watch/${r.id}`, ctx.t("fact_line", { line: formatWatchLine(r) })]));
     },
     async check(_, ctx) {
