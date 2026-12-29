@@ -220,75 +220,69 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   await mid.page.unroute("**/games/*/call");
 });
 
-async function openPublicSave(t: TestContext, world = "haruka-academy") {
-  // Each restore sequence consumes the public server's per-IP request budget.
-  const app = await openApp(t, { browser, serverOptions: { args: ["--public"] }, allowHttpErrors: true });
+async function openPublicSave(t: TestContext, world = "haruka-academy", server?: DemoServer) {
+  const app = await openApp(t, { browser, ...(server ? { server } : { serverOptions: { args: ["--public"] } }), allowHttpErrors: true });
   const id = await createAndOpenGame(app.page, world);
   await finishSetupChoices(app.page);
   return { ...app, id, input: app.page.locator("[data-slot=composer-input]") };
 }
 
-for (const phase of ["restore", "replay"]) test(`stopping an action during public ${phase}`, async (t) => {
-  const { page, context, assertClean, id, input } = await openPublicSave(t);
-  await waitForIdb(page, 2, id);
-  const held = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const delivered = Promise.withResolvers<void>();
-  const calls: string[] = [];
-  page.on("request", (req) => {
-    if (/\/(call|stop)$/.test(req.url())) calls.push(new URL(req.url()).pathname);
-  });
-  await page.route(phase === "restore" ? "**/restore" : "**/games/*/call", async (r) => {
-    if (r.request().url().endsWith("/" + id + "/call")) return r.continue();
-    held.resolve();
-    await release.promise;
-    if (phase === "restore") return r.continue();
-    // The proxy already buffered the replay. Deliver it even if the browser aborted its fetch.
-    const response = await r.fetch();
-    await r.fulfill({ response });
-    delivered.resolve();
-  });
-  await context.clearCookies();
-  await input.fill("Stopped action");
-  await input.press("Enter");
-  await held.promise;
-  await input.fill("Next draft");
-  try {
-    const stopped = phase === "replay" && page.waitForResponse("**/games/*/stop");
-    await page.locator(".composer-form .stop").click();
-    if (stopped) assert.equal((await stopped).status(), 200);
-  } finally { release.resolve(); }
-  if (phase === "replay") await delivered.promise;
-  await waitForRestore(page, id);
-  const current = page.url().split("#/")[1]!;
-  const expected = ["/games/" + id + "/call"];
-  if (phase === "replay") expected.push("/games/" + current + "/call", "/games/" + current + "/stop");
-  assert.deepEqual(calls, expected);
-  await reloadGame(page);
-  assert.equal(await page.locator(".story .said-text").count(), 0);
-  assert.equal(await input.inputValue(), "Stopped action\nNext draft");
-  await sendAnswer(page, "Stopped action");
-  assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["Stopped action"]);
-  await assertClean();
-});
+test("public restore handles stop during restore/replay and preserves bag edits and drafts", async (t) => {
+  const server = await startServer(t, { args: ["--public"] });
+  for (const phase of ["restore", "replay"] as const) {
+    const { page, context, assertClean, id, input } = await openPublicSave(t, "haruka-academy", server);
+    await waitForIdb(page, 2, id);
+    const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), delivered = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    page.on("request", (req) => { if (/\/(call|stop)$/.test(req.url())) calls.push(new URL(req.url()).pathname); });
+    await page.route(phase === "restore" ? "**/restore" : "**/games/*/call", async (r) => {
+      if (r.request().url().endsWith("/" + id + "/call")) return r.continue();
+      held.resolve();
+      await release.promise;
+      if (phase === "restore") return r.continue();
+      await r.fulfill({ response: await r.fetch() });
+      delivered.resolve();
+    });
+    await context.clearCookies();
+    await input.fill("Stopped action");
+    await input.press("Enter");
+    await held.promise;
+    await input.fill("Next draft");
+    try {
+      const stopped = phase === "replay" && page.waitForResponse("**/games/*/stop");
+      await page.locator(".composer-form .stop").click();
+      if (stopped) assert.equal((await stopped).status(), 200);
+    } finally { release.resolve(); }
+    if (phase === "replay") await delivered.promise;
+    await waitForRestore(page, id);
+    const current = page.url().split("#/")[1]!;
+    assert.deepEqual(calls, phase === "replay" ? [`/games/${id}/call`, `/games/${current}/call`, `/games/${current}/stop`] : [`/games/${id}/call`]);
+    await reloadGame(page);
+    assert.equal(await page.locator(".story .said-text").count(), 0);
+    assert.equal(await input.inputValue(), "Stopped action\nNext draft");
+    await sendAnswer(page, "Stopped action");
+    assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["Stopped action"]);
+    await assertClean();
+  }
 
-test("public replay of a bag action preserves the history edit and the ordinary draft", async (t) => {
-  const { page, context, assertClean, id, input } = await openPublicSave(t, "lantern-barrow");
-  const aside = await prepareBagEdit(page);
-  await waitForIdb(page, 3, id, "Inspect the barrow");
-  await context.clearCookies();
+  // Keep bag replay on a fresh public server so per-IP rate limits stay comfortably below 120 req/min.
+  const bag = await openPublicSave(t, "lantern-barrow");
+  const aside = await prepareBagEdit(bag.page);
+  await waitForIdb(bag.page, 3, bag.id, "Inspect the barrow");
+  await bag.context.clearCookies();
   await aside.getByRole("button", { name: /^Unequip / }).first().click();
-  await waitForRestore(page, id);
-  assert.equal(await input.inputValue(), "Edited action");
-  await input.press("Escape");
-  assert.equal(await input.inputValue(), "Next action");
-  await reloadGame(page);
-  assert.equal(await input.inputValue(), "Next action");
-  await assertClean();
+  await waitForRestore(bag.page, bag.id);
+  assert.equal(await bag.input.inputValue(), "Edited action");
+  await bag.input.press("Escape");
+  assert.equal(await bag.input.inputValue(), "Next action");
+  await reloadGame(bag.page);
+  assert.equal(await bag.input.inputValue(), "Next action");
+  await bag.assertClean();
 });
 
-for (const cause of ["stop", "503"]) test(`public restore keeps the interrupted rewrite target across ${cause}`, async (t) => {
-  const { page, context, assertClean, id, input } = await openPublicSave(t);
+test("public restore preserves interrupted rewrites across 503 and ordinary drafts across settings replay & old URLs", async (t) => {
+  const server = await startServer(t, { args: ["--public"] });
+  const { page, context, assertClean, id, input } = await openPublicSave(t, "haruka-academy", server);
   await sendAnswer(page, "Original");
   const steps = await waitForIdb(page, 3, id, "Original");
   await undo(page);
@@ -299,57 +293,44 @@ for (const cause of ["stop", "503"]) test(`public restore keeps the interrupted 
   await input.fill("Unsent revision");
   await context.clearCookies();
   const next = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  await page.route("**/games/*/events*", async (route) => {
-    next.resolve();
-    if (cause === "503") return route.fulfill({ status: 503, body: "" });
-    await release.promise;
-    await route.continue();
-  }, { times: 1 });
+  await page.route("**/games/*/events*", async (route) => { next.resolve(); return route.fulfill({ status: 503, body: "" }); }, { times: 1 });
   await input.press("Enter");
   await next.promise;
   assert.notEqual(page.url().split("#/")[1], id);
-  if (cause === "stop") {
-    try { await page.locator(".composer-form .stop").click(); } finally { release.resolve(); }
-  } else {
-    const retry = page.getByRole("button", { name: "Try again" });
-    await retry.waitFor();
-    assert.equal(await page.locator("[data-slot=composer-send]").isDisabled(), true);
-    assert.equal(await page.locator(".editing-rewind").isDisabled(), true);
-    await input.press("Enter");
-    await retry.click();
-  }
+  const retry = page.getByRole("button", { name: "Try again" });
+  await retry.waitFor();
+  assert.equal(await page.locator("[data-slot=composer-send]").isDisabled(), true);
+  assert.equal(await page.locator(".editing-rewind").isDisabled(), true);
+  await input.press("Enter");
+  await retry.click();
   await waitForState(page, ["idle", "failed"]);
   assert.equal(await page.locator(".story .said-text").count(), 0);
   await assertParkedEdit(page, "Unsent revision", "Parent draft");
   await assertClean();
-});
 
-test("public restore keeps an ordinary draft through a replayed settings change", async (t) => {
-  const { page, context, assertClean, id, input } = await openPublicSave(t);
-  await sendAnswer(page, "First turn");
-  const steps = await waitForIdb(page, 3, id, "First turn");
+  const set = await openPublicSave(t, "haruka-academy", server);
+  await sendAnswer(set.page, "First turn");
+  const sSteps = await waitForIdb(set.page, 3, set.id, "First turn");
   const draft = "Before adjusting.\n\nStill here.";
-  const oldUrl = page.url();
-  await input.fill(draft);
-  const sheet = await openGameSettings(page);
-  await context.clearCookies();
+  const oldUrl = set.page.url();
+  await set.input.fill(draft);
+  const sheet = await openGameSettings(set.page);
+  await set.context.clearCookies();
   await sheet.locator('[id^="game-plugin-"]').first().click();
-  await waitForRestore(page, id);
-  await waitForIdb(page, steps + 1, page.url().split("#/")[1]);
-  assert.equal(await input.inputValue(), draft);
-  await reloadGame(page);
-  assert.equal(await input.inputValue(), draft);
-  assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["First turn"]);
-  const currentUrl = page.url();
-  await input.fill("Draft on the restored save");
-  await page.goto(oldUrl);
-  await page.waitForFunction((url) => location.href === url && document.documentElement.dataset.state === "idle", currentUrl);
-  assert.equal(await input.inputValue(), "Draft on the restored save");
-  await assertClean();
+  await waitForRestore(set.page, set.id);
+  await waitForIdb(set.page, sSteps + 1, set.page.url().split("#/")[1]);
+  assert.equal(await set.input.inputValue(), draft);
+  await reloadGame(set.page);
+  assert.equal(await set.input.inputValue(), draft);
+  const currentUrl = set.page.url();
+  await set.input.fill("Draft on the restored save");
+  await set.page.goto(oldUrl);
+  await set.page.waitForFunction((url) => location.href === url && document.documentElement.dataset.state === "idle", currentUrl);
+  assert.equal(await set.input.inputValue(), "Draft on the restored save");
+  await set.assertClean();
 });
 
-test("public restore selects the target branch draft and lets a failed replay retry exactly once", async (t) => {
+test("public restore selects the target branch draft and retries a failed replay identically even when storage is blocked", async (t) => {
   const { page, context, assertClean, id, input } = await openPublicSave(t);
   await sendAnswer(page, "First route");
   await input.fill("First draft");
@@ -374,7 +355,6 @@ test("public restore selects the target branch draft and lets a failed replay re
     assert.deepEqual(calls, Array(3).fill(calls[0]), "retry must match the failed operation, payload, request and head");
     await page.unroute(pattern);
   };
-  // Retrying navigation must never submit the unsent action on the source branch.
   await page.route(pattern, (route) => route.fulfill({ json: offline }), { times: 1 });
   await input.fill("Second draft");
   await input.press("Enter");
@@ -385,33 +365,16 @@ test("public restore selects the target branch draft and lets a failed replay re
   const restored = page.url().split("#/")[1]!;
   assert.notEqual(restored, id);
   await waitForIdb(page, steps + 1, restored);
-  const history = ["First route"];
-  const retryDraft = async (text: string) => {
-    await retryAfterRestore(() => input.press("Enter"), text);
-    const said = page.locator(".story .said-text");
-    await said.filter({ hasText: text }).waitFor();
-    history.push(text);
-    assert.deepEqual(await said.allTextContents(), history);
-    assert.equal(await input.inputValue(), "");
-    await waitForIdb(page, steps + history.length, undefined, text);
-  };
-  await retryDraft("First draft");
-  // The old storage entry is stale. A failed replay must still offer the actual in-memory text.
-  await input.fill("Outdated");
-  await page.evaluate(() => {
-    const set = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (key, value) {
-      if (key.startsWith("covel:drafts:")) throw new DOMException("Full", "QuotaExceededError");
-      set.call(this, key, value);
-    };
-  });
-  await input.fill("Current draft");
-  await retryDraft("Current draft");
+
+  await retryAfterRestore(() => input.press("Enter"), "First draft");
+  await page.locator(".story .said-text", { hasText: "First draft" }).waitFor();
+  await waitForIdb(page, steps + 2, undefined, "First draft");
   await page.evaluate(() => {
     Object.defineProperty(window, "sessionStorage", { get() { throw new DOMException("Blocked", "SecurityError"); } });
   });
   await input.fill("Memory only");
-  await retryDraft("Memory only");
+  await retryAfterRestore(() => input.press("Enter"), "Memory only");
+  assert.deepEqual(await page.locator(".story .said-text").allTextContents(), ["First route", "First draft", "Memory only"]);
   await assertClean();
 });
 

@@ -51,88 +51,87 @@ async function assertStageCast(page: Page, expected: number) {
   }
 }
 
-for (const language of ["zh", "ru"]) test(`short landscape keeps restored drafts and Stage suggestions usable (${language})`, async (t) => {
-  const { page, assertClean } = await openApp(t, {
-    browser, locale: language, hasTouch: true, viewport: { width: 568, height: 320 }, serverOptions: { args: ["--public"] },
-  });
-  await createAndOpenGame(page, "haruka-academy", { language, gameplay: "spectator" });
-  await waitForState(page, "idle");
-  const input = page.locator("[data-slot=composer-input]");
-  const send = page.locator("[data-slot=composer-send]");
-  const draft = Array.from({ length: 8 }, (_, i) => "Line " + i).join("\n");
-  await input.fill(draft);
-  await reloadGame(page);
-  assert.equal(await input.inputValue(), draft);
-  await assertExposed(input);
-  await assertExposed(send);
-  await page.locator(".view-toggle button").nth(1).tap();
-  const ideas = page.locator('.composer-form [aria-haspopup="dialog"]');
-  await assertExposed(ideas);
-  await ideas.tap();
-  await page.locator("[data-slot=ideas-bar] button").first().tap();
-  await page.locator("[data-slot=ideas-bar]").waitFor({ state: "hidden" });
-  await assertExposed(page.locator("[data-slot=draft-undo-bar] button").first());
-  await assertExposed(input);
-  await assertExposed(send);
-  const chosen = await input.inputValue();
-  assert.notEqual(chosen, draft);
-  await send.tap();
-  await page.locator(".story .said-text", { hasText: chosen }).waitFor({ state: "attached" });
-  await waitForState(page, "idle");
-  assert.deepEqual(await page.locator(".story .said-text").allTextContents(), [chosen]);
-  await assertNoOverflow(page);
-  await assertClean();
-});
-
-for (const language of ["zh", "ru"]) test(`public Stage keeps a full line readable in short landscape (${language})`, async (t) => {
-  const { page, assertClean } = await openApp(t, {
-    browser, locale: language, hasTouch: true, viewport: { width: 375, height: 667 }, serverOptions: { args: ["--public"] },
-  });
-  await createAndOpenGame(page, "haruka-academy", { language });
-  await waitForState(page, "idle");
-  await page.locator(".view-toggle button").nth(1).click();
-  await sendAnswer(page, "Look closer");
-  const line = page.locator(".stage-line-text");
-  const stage = page.locator(".stage-view");
-  if (language === "ru") {
-    await page.locator('[data-slot="stage-immersive-toggle"]').focus();
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
-    assert.ok(await line.evaluate((el) => el === document.activeElement && el.scrollHeight > el.clientHeight));
-    await line.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-    await page.keyboard.press("ArrowRight");
-    await page.locator(".stage-progress", { hasText: "2 /" }).waitFor();
-    assert.ok(await line.evaluate((el) => el === document.activeElement && el.scrollTop === 0));
-  } else {
-    await page.locator('[data-action="next"]').click();
-    await page.locator('[data-slot="public-notice-dismiss"]').click();
-  }
-  await page.locator('[data-slot="stage-speaker"]').waitFor();
-  const assertReadable = async (width: number, height: number) => {
-    const [visible, leading] = await line.evaluate((el) => {
-      const box = el.getBoundingClientRect(), clip = el.closest(".stage-view")!.getBoundingClientRect();
-      return [Math.min(box.bottom, clip.bottom - 1) - Math.max(box.top, clip.top + 1), parseFloat(getComputedStyle(el).lineHeight)] as const;
-    });
-    assert.ok(visible + 1 >= leading, `${width}x${height} shows ${visible}px of a ${leading}px line`);
-  };
-  const sizes: [number, number][] = language === "zh" ? [[568, 320]] : [[640, 360], [740, 360], [568, 320]];
-  for (const [width, height] of sizes) {
-    await page.setViewportSize({ width, height });
-    await stage.evaluate((el) => { el.scrollTop = 0; });
-    await assertReadable(width, height);
-    await assertExposed(page.locator('[data-slot="composer-input"]'));
-    await stage.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-    for (const action of ["prev", "next"]) await assertExposed(stage.locator(`[data-action="${action}"]`));
-    await stage.locator('[data-action="next"]').tap();
-    await page.locator(".stage-progress", { hasText: "3 /" }).waitFor();
-    await assertReadable(width, height);
-    await stage.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-    await assertExposed(stage.locator('[data-action="prev"]'));
-    await stage.locator('[data-action="prev"]').tap();
-    await page.locator(".stage-progress", { hasText: "2 /" }).waitFor();
+test("public short landscape keeps restored drafts, Stage suggestions, and full lines readable (zh & ru)", async (t) => {
+  const server = await startServer(t, { args: ["--public"] });
+  for (const language of ["zh", "ru"] as const) {
+    const { page, assertClean } = await openApp(t, { browser, server, locale: language, hasTouch: true, viewport: { width: 568, height: 320 } });
+    await createAndOpenGame(page, "haruka-academy", { language, gameplay: "spectator" });
+    await waitForState(page, "idle");
+    const input = page.locator("[data-slot=composer-input]");
+    const send = page.locator("[data-slot=composer-send]");
+    const draft = Array.from({ length: 8 }, (_, i) => "Line " + i).join("\n");
+    await input.fill(draft);
+    await reloadGame(page);
+    assert.equal(await input.inputValue(), draft);
+    await assertExposed(input);
+    await assertExposed(send);
+    await page.locator(".view-toggle button").nth(1).tap();
+    const ideas = page.locator('.composer-form [aria-haspopup="dialog"]');
+    await assertExposed(ideas);
+    await ideas.tap();
+    await page.locator("[data-slot=ideas-bar] button").first().tap();
+    await page.locator("[data-slot=ideas-bar]").waitFor({ state: "hidden" });
+    await assertExposed(page.locator("[data-slot=draft-undo-bar] button").first());
+    await assertExposed(input);
+    await assertExposed(send);
+    const chosen = await input.inputValue();
+    assert.notEqual(chosen, draft);
+    await send.tap();
+    await page.locator(".story .said-text", { hasText: chosen }).waitFor({ state: "attached" });
+    await waitForState(page, "idle");
+    assert.deepEqual(await page.locator(".story .said-text").allTextContents(), [chosen]);
     await assertNoOverflow(page);
+    await assertClean();
   }
-  await assertClean();
+
+  for (const language of ["zh", "ru"] as const) {
+    const { page, assertClean } = await openApp(t, { browser, server, locale: language, hasTouch: true, viewport: { width: 375, height: 667 } });
+    await createAndOpenGame(page, "haruka-academy", { language });
+    await waitForState(page, "idle");
+    await page.locator(".view-toggle button").nth(1).click();
+    await sendAnswer(page, "Look closer");
+    const line = page.locator(".stage-line-text");
+    const stage = page.locator(".stage-view");
+    if (language === "ru") {
+      await page.locator('[data-slot="stage-immersive-toggle"]').focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      assert.ok(await line.evaluate((el) => el === document.activeElement && el.scrollHeight > el.clientHeight));
+      await line.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await page.keyboard.press("ArrowRight");
+      await page.locator(".stage-progress", { hasText: "2 /" }).waitFor();
+      assert.ok(await line.evaluate((el) => el === document.activeElement && el.scrollTop === 0));
+    } else {
+      await page.locator('[data-action="next"]').click();
+      await page.locator('[data-slot="public-notice-dismiss"]').click();
+    }
+    await page.locator('[data-slot="stage-speaker"]').waitFor();
+    const assertReadable = async (width: number, height: number) => {
+      const [visible, leading] = await line.evaluate((el) => {
+        const box = el.getBoundingClientRect(), clip = el.closest(".stage-view")!.getBoundingClientRect();
+        return [Math.min(box.bottom, clip.bottom - 1) - Math.max(box.top, clip.top + 1), parseFloat(getComputedStyle(el).lineHeight)] as const;
+      });
+      assert.ok(visible + 1 >= leading, `${width}x${height} shows ${visible}px of a ${leading}px line`);
+    };
+    const sizes: [number, number][] = language === "zh" ? [[568, 320]] : [[640, 360], [740, 360], [568, 320]];
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await stage.evaluate((el) => { el.scrollTop = 0; });
+      await assertReadable(width, height);
+      await assertExposed(page.locator('[data-slot="composer-input"]'));
+      await stage.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      for (const action of ["prev", "next"]) await assertExposed(stage.locator(`[data-action="${action}"]`));
+      await stage.locator('[data-action="next"]').tap();
+      await page.locator(".stage-progress", { hasText: "3 /" }).waitFor();
+      await assertReadable(width, height);
+      await stage.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await assertExposed(stage.locator('[data-action="prev"]'));
+      await stage.locator('[data-action="prev"]').tap();
+      await page.locator(".stage-progress", { hasText: "2 /" }).waitFor();
+      await assertNoOverflow(page);
+    }
+    await assertClean();
+  }
 });
 
 test("Last Train: local demo separates guidance, keeps the cast visible and shows the deadline in Stage", async (t) => {
