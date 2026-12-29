@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { defineContract } from "#kernel";
-import { episodeSummarySchema, selectCoveringSummaries, stripFacts, type StoredSummary } from "./compaction.ts";
-import type { Message } from "./model.ts";
+import { appendOnly, defineContract, type Ctx } from "#kernel";
+import { episodeSummarySchema, selectCoveringSummaries, summarySchema, visibleInput, type StoredSummary } from "./compaction.ts";
+import { messageSchema, type Message } from "./model.ts";
 
 const MAX_EXPAND_SPAN = 20;
 const MAX_SNIPPET_CHARS = 240;
@@ -67,10 +67,7 @@ const WORD_RUN = /[\p{L}\p{N}]+/gu;
 
 /** Extracts player-visible prompt text, hiding narrator-only `[facts]` and internal `[event]` JSON payloads. */
 export function projectPlayerPrompt(raw: string): string | undefined {
-  const clean = stripFacts(raw).trim();
-  if (!clean || clean.startsWith("[event]")) return undefined;
-  const text = clean.replace(PLAYER_PREFIX, "").trim();
-  return text || undefined;
+  return visibleInput(raw).replace(PLAYER_PREFIX, "").trim() || undefined;
 }
 
 /** Projects a standard narrator `talk` array (system + user/assistant pairs) into player-visible turns. */
@@ -199,16 +196,11 @@ export function searchHistoryTurns(
   };
 }
 
-/** Shared `history@1` provider for all standard `talk` + `summary` narrators using O(range) `state.slice` for expand. */
+export const talkState = { talk: appendOnly(messageSchema), summary: appendOnly(summarySchema) };
+
+/** Shared `history@1` provider for all standard narrators using O(range) `state.slice` for expand. */
 export function talkHistoryMethods() {
-  type HistCtx = {
-    state: {
-      get(key: "talk"): Promise<Message[]>;
-      get(key: "summary"): Promise<StoredSummary[]>;
-      len(key: "talk"): Promise<number>;
-      slice(key: "talk", start?: number, end?: number): Promise<Message[]>;
-    };
-  };
+  type HistCtx = Pick<Ctx<{}, typeof talkState>, "state">;
   return {
     async search(input: { query: string; limit: number; cursor: number }, ctx: HistCtx) {
       const [talk, summaries] = await Promise.all([ctx.state.get("talk"), ctx.state.get("summary")]);

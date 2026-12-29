@@ -57,6 +57,9 @@ export default definePlugin({
 Key design rules:
 
 - **Await every call** and write only your own state. Never store mutable game data in module globals—each sandbox call starts from a fresh VM snapshot.
+- A custom narrator selected as the game's `main` can call `await ctx.emit("narration", "generating_story")` before generation and `await ctx.emit("narration", "settling")` before review. These signals carry no story text and create no saved step on their own.
+- `ctx.step.retry` is true when the next write retries a failed request ID or resumes the same failed handoff. This hint is local to the open game. Cancellation clears it, and saves omit it.
+- If you provide `model@1/text`, use `throw fail("unavailable", CONTEXT_LIMIT)` with `CONTEXT_LIMIT` from `#contracts/model` only when the prompt exceeds capacity and the model has produced no output. This lets the narrator resume a deferred summary and try again without duplicating output.
 - **`review@1` vs `after@1`**: provide `review@1` for independent parallel observers; provide `after@1` when your plugin mutates state or notifies `changes@1` after the bookkeeper so sequential execution avoids write conflicts (as `official.time` and `official.plot` planner do).
 - **Facts & languages**: send narrator context via `facts@1/tell` and bookkeeper rules via `facts@1/check`. Use `ctx.t(key, values)` for model text, and return `{ key, values }` for players so two players in one game can read different languages.
 - **Short IDs**: generate model-visible IDs with `ctx.id("quest")` (like `quest-k3f9`), never UUIDs.

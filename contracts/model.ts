@@ -1,13 +1,20 @@
 import { z } from "zod";
-import { defineContract, type Json } from "#kernel";
+import { CovelError, defineContract, type Json } from "#kernel";
 
 const json = z.json() as z.ZodType<Json>;
 
 export const messageSchema = z.object({ role: z.enum(["system", "user", "assistant"]), text: z.string() });
 export type Message = z.infer<typeof messageSchema>;
+export const messageChars = (messages: readonly Message[]) => messages.reduce((sum, m) => sum + m.text.length, 0);
+
+/** A prompt rejected before any output. The caller may safely try a shorter context. */
+export const CONTEXT_LIMIT = "context length exceeded";
+export const isContextLimit = (error: unknown) =>
+  error instanceof CovelError && error.code === "unavailable" && error.message === CONTEXT_LIMIT;
 
 export const model = defineContract("model@1", {
   methods: {
+    supportsParallelText: { input: z.null(), output: z.boolean(), effect: "read", optional: true },
     text: {
       description: "Continue a conversation. The caller runs the tool calls it gets back.",
       input: z.object({

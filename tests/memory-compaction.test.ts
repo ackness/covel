@@ -4,8 +4,9 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { definePlugin, kernel as kernelContract, main, type Json } from "#kernel";
-import { buildCompactedMessages, compactBacklog, normalizeSummaries } from "#contracts/compaction";
+import { definePlugin, fail, kernel as kernelContract, main, type Json } from "#kernel";
+import { buildCompactedMessages, compactBacklog, maybeCompactTalk, normalizeSummaries } from "#contracts/compaction";
+import { facts } from "#contracts/facts";
 import { searchHistoryTurns } from "#contracts/history";
 import type { Message } from "#contracts/model";
 import { forkGame } from "../cli/program.ts";
@@ -82,6 +83,290 @@ test("journal topics, structured blocks, retagging, and undo work cleanly", asyn
   await assert.rejects(compactHarness({ world: "Dup." }, { extra: { "official.journal": { blocks: [{ id: "a", name: "A" }, { id: "a", name: "B" }] } } }), { code: "invalid_input" });
 });
 
+test("failed and empty summaries back off with the active conversation, but rapid growth retries early", async () => {
+  const h = await compactHarness({ compactAt: 1000 }, { plugins: ["official.narrator"] });
+  const attempted = () => h.asked.some((r) => r.purpose === "compact");
+  for (let i = 1; i <= 5; i++) await h.turn(`Step ${i}`, "a".repeat(220));
+  const before = h.game.steps().at(-1)!.seq;
+  h.setCompactMode("empty");
+  const first = await h.turn("First failure");
+  assert.ok(attempted());
+  const restored = await h.roundTrip("waiting");
+  h.asked.length = 0;
+  assert.ok((await restored.call("main@1/respond", { text: "After restore" })).ok);
+  assert.equal(attempted(), false);
+  h.setCompactMode("fail");
+  const attempts = [];
+  for (let i = 7; i <= 20; i++) {
+    const turn = await h.turn(`Step ${i}`);
+    if (attempted()) attempts.push(i);
+    assert.deepEqual(turn.narrateMessages.slice(0, first.narrateMessages.length), first.narrateMessages);
+  }
+  assert.deepEqual(attempts, [8, 11, 16]);
+  h.setCompactMode("ok");
+  const recovered = await h.turn("Recover");
+  assert.match(recovered.narrateMessages[1]!.text, /Summary #1/);
+  assert.ok(recovered.added[0]!.changes.some((c) => c.key === "compactRetry" && c.op === "del"));
+  assert.ok((await h.game.call("kernel@1/goto", { step: before })).ok);
+  h.setCompactMode("fail");
+  await h.turn("Try another path", "b".repeat(1100));
+  assert.ok(attempted(), "a failure on the abandoned branch must not defer this one");
+  h.setCompactMode("ok");
+  assert.match((await h.turn("Large passage")).narrateMessages[1]!.text, /Summary #2/);
+});
+
+test("a deferred summary can recover from a context rejection without replaying facts or the turn", async () => {
+  let reads = 0;
+  const keeper = definePlugin({ id: "test.facts" }).provide(facts, {
+    async tell() { reads++; return { "test/debt": "Private debt" }; },
+    async check() { return ""; },
+  });
+  for (const cast of [undefined, [], [{ id: "ada", name: "Ada", voice: "Dry" }]]) {
+    const main = cast ? "official.narrator-cast" : "official.narrator";
+    const purpose = cast?.length ? "actor" : "narrate";
+    const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    let mode = "down";
+    const h = await createPluginHarness({ [main]: cast ? { cast } : {} }, {
+      main, plugins: [main, keeper.id], extraPlugins: [keeper],
+      onModel: async ({ purpose, messages }) => {
+        if (purpose === "compact") {
+          if (mode === "down") throw new Error("offline");
+          if (mode === "larger") return { text: "x".repeat(40_000) };
+          if (mode === "hold") { entered.resolve(); await finish.promise; }
+          return { text: "The harbor." };
+        }
+        if (promptChars(messages) > 30_000) throw fail("unavailable", mode === "other" ? "network error" : "context length exceeded");
+        return { text: messages.length === 2 ? "Beginning." : "x".repeat(5200) };
+      },
+    });
+    for (let i = 0; i < 6; i++) await h.turn("Go");
+    const before = h.game.steps().length;
+    const request = (id: string) => h.game.call("main@1/respond", { text: "Cross" }, id);
+    mode = "other";
+    h.asked.length = 0;
+    assert.equal((await request("opaque")).ok, false);
+    assert.deepEqual(h.asked.map((q) => q.purpose), [purpose]);
+    mode = "down";
+    h.asked.length = 0;
+    assert.equal((await request("fresh")).ok, false);
+    assert.deepEqual(h.asked.map((q) => q.purpose), [purpose, "compact"]);
+    mode = "larger";
+    h.asked.length = 0;
+    assert.equal((await request("longer")).ok, false);
+    assert.deepEqual(h.asked.map((q) => q.purpose), [purpose, "compact"], "do not resend a longer prompt");
+    mode = "hold";
+    h.asked.length = 0;
+    const pending = request("cross");
+    await entered.promise;
+    h.game.stop();
+    finish.resolve();
+    const stopped = await pending;
+    assert.ok(!stopped.ok && stopped.error.code === "cancelled");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(h.asked.map((q) => q.purpose), [purpose, "compact"]);
+    assert.equal(h.game.steps().length, before);
+    const restored = await h.roundTrip();
+    // A provider with an opaque refusal cannot trigger automatic recovery. An explicit retry can.
+    const manual = await h.roundTrip("manual");
+    mode = "other";
+    const retry = () => manual.call("main@1/respond", { text: "Cross" }, "same-request");
+    assert.equal((await retry()).ok, false);
+    h.asked.length = 0;
+    assert.ok((await retry()).ok);
+    assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", purpose]);
+    assert.equal(manual.steps().length, before + 1);
+    mode = "ok";
+    for (const game of [h.game, restored]) {
+      reads = 0;
+      h.asked.length = 0;
+      const result = await game.call("main@1/respond", { text: "Cross" }, "cross");
+      assert.ok(result.ok, JSON.stringify(result));
+      assert.deepEqual(h.asked.map((q) => q.purpose), [purpose, "compact", purpose]);
+      assert.equal(reads, 1);
+      assert.doesNotMatch(h.asked[1]!.last, /Private debt/);
+      assert.match(h.asked[2]!.last, /Private debt/);
+      assert.match(h.asked[2]!.messages[1]!.text, /The harbor/);
+      assert.equal(game.steps().length, before + 1);
+      const changes = game.steps().at(-1)!.changes;
+      assert.equal(changes.filter((c) => c.key === "talk").length, 2);
+      assert.equal(changes.filter((c) => c.key === "summary").length, 1);
+      assert.ok(changes.some((c) => c.key === "compactRetry" && c.op === "del"));
+    }
+  }
+});
+
+async function afterSummaryOutage(summaryLimit: number, storyLimit: number, turns: number, {
+  fourth = "Go", compactAt = 24_000, passage = (_turn: number): number => 5200,
+} = {}) {
+  let turn = 0, offline = false;
+  const h = await createPluginHarness({ "official.narrator": { compactAt } }, {
+    plugins: ["official.narrator"],
+    onModel: async ({ purpose, messages }) => {
+      const summary = purpose === "compact";
+      if (offline || (summary && turn <= turns)) throw fail("unavailable", "offline");
+      if (promptChars(messages) > (summary ? summaryLimit : storyLimit)) throw fail("unavailable", "context length exceeded");
+      return { text: summary ? "A shorter episode." : turn ? "x".repeat(passage(turn)) : "Opening." };
+    },
+  });
+  for (turn = 1; turn <= turns; turn++) await h.turn(turn === 4 ? fourth : "Go");
+  return { ...h, setOffline: (down: boolean) => { offline = down; } };
+}
+
+for (const [summaryLimit, storyLimit, fourth] of [[27_000, 58_000, "Go"], [6_500, 46_000, "Go"], [6_500, 46_000, "Go!"]] as const) {
+  test(`a ${summaryLimit} character summary model can catch up after an outage and restore (turn 4: ${fourth})`, async () => {
+    const h = await afterSummaryOutage(summaryLimit, storyLimit, 9, { fourth });
+    const restored = await h.roundTrip();
+    for (const game of [h.game, restored]) {
+      h.asked.length = 0;
+      const before = game.steps().length;
+      for (let turn = 10; turn <= 14; turn++) assert.ok((await game.call("main@1/respond", { text: "Go" })).ok);
+      const summary = h.asked.filter((q) => q.purpose === "compact");
+      const attempts = summary.findIndex((q) => promptChars(q.messages) <= summaryLimit) + 1;
+      assert.ok(attempts >= 2 && attempts <= 3);
+      assert.equal(game.steps().length, before + 5);
+      const changes = game.steps().slice(before).find((s) => s.changes.some((c) => c.key === "summary"))!.changes;
+      assert.equal(changes.filter((c) => c.key === "summary").length, 1);
+      assert.ok(changes.some((c) => c.key === "compactRetry" && c.op === "del"));
+    }
+  });
+}
+
+for (const [compactAt, last, first] of [[5500, 4800, "compact"], [8000, 5800, "narrate"]] as const) {
+  test(`the summary and the following story must both fit after a long turn (${first} first)`, async () => {
+    const h = await afterSummaryOutage(6800, 12_600, 10, { compactAt, passage: (n) => n === 10 ? last : 1200 });
+    const restored = await h.roundTrip();
+    const interrupted = first === "narrate" ? await h.roundTrip("interrupted") : undefined;
+    for (const game of [h.game, restored, interrupted]) {
+      if (!game) continue;
+      h.asked.length = 0;
+      const before = game.steps().length;
+      const send = () => game.call("main@1/respond", { text: "Go" }, "turn-11");
+      if (game === interrupted) {
+        h.setOffline(true);
+        assert.equal((await send()).ok, false);
+        assert.equal(game.steps().length, before);
+        h.setOffline(false);
+        h.asked.length = 0;
+      }
+      assert.ok((await send()).ok);
+      const requests = h.asked.length;
+      assert.ok((await send()).ok);
+      assert.equal(h.asked.length, requests);
+      assert.equal(game.steps().length, before + 1);
+      const summaries = game.steps().at(-1)!.changes.filter((c) => c.key === "summary");
+      assert.equal(summaries.length, 1);
+      assert.ok([5, 6].includes((summaries[0]!.value as { until: number }).until));
+      assert.equal(h.asked[0]!.purpose, game === interrupted ? "compact" : first);
+      assert.ok(h.asked.filter((q) => q.purpose === "compact").length <= 3);
+      assert.ok(h.asked.filter((q) => q.purpose === "narrate").length <= 2);
+    }
+  });
+}
+
+test("a summary of a tiny opening must not enlarge the first story prompt", async () => {
+  const h = await afterSummaryOutage(6500, 36_400, 5, { passage: () => 7000 });
+  const { narrations, narrateMessages, added } = await h.turn("Go");
+  assert.equal(narrations.length, 1);
+  assert.equal(narrateMessages[2]!.text, "Opening.");
+  assert.ok(!added[0]!.changes.some((c) => c.key === "summary"));
+});
+
+test("manual retry reaches the shortest whole excerpt when three automatic attempts were too large", async () => {
+  const h = await afterSummaryOutage(6_500, 64_500, 13);
+  const game = await h.roundTrip();
+  for (let turn = 14; turn <= 15; turn++) {
+    const request = () => game.call("main@1/respond", { text: "Go" }, String(turn));
+    const before = game.steps().length;
+    h.asked.length = 0;
+    assert.equal((await request()).ok, false);
+    assert.equal(game.steps().length, before);
+    assert.equal(h.asked.filter((q) => q.purpose === "compact").length, 3);
+    h.asked.length = 0;
+    assert.ok((await request()).ok);
+    const summaries = turn === 14 ? 2 : 3; // First a short opening plus one turn, then a single turn.
+    assert.deepEqual(h.asked.map((q) => q.purpose), [...Array(summaries).fill("compact"), "narrate"]);
+    assert.equal(game.steps().length, before + 1);
+  }
+});
+
+test("the excerpt ceiling does not disable backoff for long histories", async () => {
+  for (const compactAt of [220_000, 400_000]) {
+    const h = await compactHarness({ compactAt }, { plugins: ["official.narrator"] });
+    h.setCompactMode("fail");
+    const attempts = [];
+    for (let i = 1; i <= 16; i++) {
+      await h.turn("Go", i <= 5 ? "x".repeat(compactAt / 5) : "OK");
+      const summary = h.asked.find((q) => q.purpose === "compact");
+      if (summary) {
+        assert.ok(summary.last.length < 221_000);
+        attempts.push(i);
+      }
+    }
+    assert.deepEqual(attempts, [6, 8, 11, 16]);
+  }
+});
+
+test("one cast member's failed summary defers only that speaker", async () => {
+  const main = "official.narrator-cast";
+  let attempts = 0;
+  const h = await createPluginHarness({
+    [main]: { compactAt: 1000, cast: [{ id: "ada", name: "Ada", voice: "Dry" }, { id: "bob", name: "Bob", voice: "Warm" }] },
+  }, {
+    main, plugins: [main],
+    onModel: ({ purpose }) => {
+      if (purpose === "actor") return Promise.resolve({ text: "Rain. ".repeat(35) });
+      if (purpose === "compact") return Promise.resolve({ text: ++attempts === 1 ? "" : "The harbor." });
+    },
+  });
+  const summaries = async () => (await h.turn("Ada and Bob")).added[0]!.changes
+    .filter((c) => c.key === "summary").map((c) => (c.value as { speaker: string }).speaker);
+  for (let i = 0; i < 5; i++) assert.deepEqual(await summaries(), []);
+  assert.deepEqual(await summaries(), ["bob"]);
+  assert.equal(attempts, 2);
+  assert.deepEqual(await summaries(), []);
+  assert.equal(attempts, 2);
+  assert.deepEqual(await summaries(), ["ada"]);
+});
+
+test("a longer translation can shrink the summary excerpt without splitting pairs or leaking facts", async () => {
+  const talk: Message[] = [{ role: "system", text: "System" }];
+  for (let n = 1; n <= 6; n++) talk.push(
+    { role: "user", text: `Step ${n}\n\n[facts]\nPrivate` },
+    { role: "assistant", text: `Story ${n} ${"x".repeat(200)}` },
+  );
+  const prompts: string[] = [];
+  const summary = await maybeCompactTalk({
+    talk, compactAt: 1000, stored: [], signal: new AbortController().signal, language: "en",
+    t: (key, values) => {
+      const excerpt = String(values?.excerpt ?? "");
+      if (excerpt.length > 750) throw new Error("Message too long");
+      return excerpt || key;
+    },
+    compact: async (messages) => { prompts.push(messages[1]!.text); return "Short"; },
+  });
+  assert.deepEqual(summary, { depth: 1, from: 0, until: 3, text: "Short" });
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /Step 3\n\nStory: Story 3/);
+  assert.doesNotMatch(prompts[0]!, /Private|Step 4/);
+
+  const entries = Array.from({ length: 20 }, (_, i) => `Beat ${i + 1}` + (i < 6 ? "\n\n[facts]\nPrivate" : ""));
+  const attempts: string[] = [];
+  const params = {
+    entries, compactAt: 1, signal: new AbortController().signal, language: "en",
+    t: (key: string, values?: Record<string, string | number>) => String(values?.excerpt ?? values?.summary ?? key),
+    compact: async (messages: Message[]) => {
+      attempts.push(messages[1]!.text);
+      throw fail("unavailable", "context length exceeded");
+    },
+  };
+  assert.equal(await compactBacklog(params), entries.join("\n\n"));
+  assert.deepEqual(attempts.map((s) => s.split("\n\n").length), [12, 6, 3]);
+  assert.doesNotMatch(attempts.join(""), /Private/);
+  const shorter = await compactBacklog({ ...params, compact: async (messages) =>
+    messages[1]!.text.includes("Beat 7") ? params.compact(messages) : "Episode" });
+  assert.equal(shorter, ["Episode", ...entries.slice(6)].join("\n\n"));
+});
+
 test("chunked compaction shrinks prompts, preserves full talk and prefixes, strips hidden facts, handles oversized turns, and runs playtest", async (t) => {
   const h = await compactHarness(
     { world: "Mist hangs over the harbour.", compactAt: 1300, perspective: "first" },
@@ -100,11 +385,12 @@ test("chunked compaction shrinks prompts, preserves full talk and prefixes, stri
   for (let i = 2; i <= 5; i++) await h.turn(`Step ${i}`, longProse(i));
   assert.equal(h.asked.filter((r) => r.purpose === "compact").length, 0);
 
-  // Fail & empty compact degrade gracefully; drop rumor & reset perspective before successful compact.
+  // Keep the full prompt during the cooldown, drop rumor & reset perspective before successful compact.
   h.setCompactMode("fail");
   await h.turn("Fail compact", longProse(6));
-  h.setCompactMode("empty");
+  assert.ok(h.asked.some((r) => r.purpose === "compact"));
   const pre = await h.turn("Drop rumor", longProse(7), { name: "journal@1/note", input: { id: rumorId, text: null } });
+  assert.ok(!h.asked.some((r) => r.purpose === "compact"));
   const preSeq = h.game.steps().at(-1)!.seq;
   assert.ok((await h.game.call("kernel@1/change", { set: { "official.narrator": { perspective: "default" } } })).ok);
 
