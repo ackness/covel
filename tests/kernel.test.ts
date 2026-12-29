@@ -357,6 +357,15 @@ test("stop, forgotten child calls, follow-up retry, infinite handoff guard, and 
   assert.equal(tries, 2);
   assert.equal(!blind.ok && blind.error.code, "expired");
 
+  // Stop after the player step is durable, before its handoff starts.
+  const { game: paused } = await newGame([giver, guest]);
+  const leave = paused.subscribe((event) => { if (event.type === "step") paused.stop("give"); });
+  assert.ok((await paused.call("main@1/respond", { text: "go" }, "give")).ok);
+  leave();
+  assert.equal(tries, 2);
+  assert.ok((await paused.resume())?.ok);
+  assert.equal(tries, 3);
+
   // Unawaited child call dies with parent call.
   let release = () => {};
   const released = new Promise<void>((res) => (release = res));

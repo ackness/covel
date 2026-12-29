@@ -285,7 +285,6 @@ export function createWeb(options: WebOptions) {
   const { password, modelsPath, gamesPath, packsDir, reload, packFetch } = options;
   let kernel = options.kernel, packs = visitors ? visitors.packs : options.packs;
   const readers = new Map<ServerResponse, { id: string; game: Game }>(), openGames = new Map<string, Game>(), mediaJobs = new Map<AbortController, Promise<unknown>>();
-  const stopped = new WeakMap<Game, string>();
   const canEditPermissions = !visitors && Boolean(gamesPath && gamesPath !== ":memory:" && reload);
   const canInstallPacks = !visitors && Boolean(canEditPermissions && packsDir);
 const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
@@ -898,15 +897,12 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             }
           }
           if (!visitors) { await trustQueue; if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again"); }
-          // shortcut: remember the last stopped replay per game, track IDs separately if replays run in parallel.
-          if (stopped.get(game) === requestId && !game.allSteps().some((s) => s.call.request === requestId)) throw fail("cancelled", "The player stopped it");
           return sendJson(response, await callPlayer(game, method, payload, requestId, targetSeen));
         }
         if (action === "stop") {
           const requestId = await body(request, z.string().min(1).max(128).nullable());
           const game = visitors ? await (session = visitors.require(request)).kernel.open(name) : (await openGame(name)).game;
-          if (requestId) stopped.set(game, requestId);
-          game.stop();
+          game.stop(requestId ?? undefined);
           return sendJson(response, null);
         }
       }

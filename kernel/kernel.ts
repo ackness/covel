@@ -66,8 +66,8 @@ export type Game = {
    * `seen` is the newest step the player knew of; if the game has gone on since, the call is refused.
    */
   call(name: string, input: Json, request?: string, seen?: number): Promise<Result>;
-  /** Ends the step that is running, which then leaves nothing behind. */
-  stop(): void;
+  /** Stop the running step, or cancel only the named request, including while queued. */
+  stop(request?: string): void;
   canUndo(): boolean;
   /** Runs the step a handoff is still waiting for, if any. */
   resume(): Promise<Result | undefined>;
@@ -562,6 +562,8 @@ export function createKernel(options: {
     }
 
     let running: AbortController | undefined;
+    let activeRequest: string | undefined, lastStopped: string | undefined;
+    const pending = new Set<{ request?: string; cancelled: boolean }>();
     let stops = 0;
 
     /** One step: everything the call did is stored together, or not at all. */
@@ -599,20 +601,15 @@ export function createKernel(options: {
     }
 
     /** A handoff is stored as state, so this also continues after a crash or an undo. */
-    async function runWaiting(): Promise<Result | undefined> {
+    async function runWaiting(before = stops): Promise<Result | undefined> {
       let last: Result | undefined;
       for (let count = 0; ; count++) {
         const waiting = history.get(KERNEL, "waiting") as { data: Json } | null | undefined;
-        if (!waiting) return last;
+        if (!waiting || before !== stops) return last;
         if (count === 5) return { ok: false, error: toFailure(fail("internal", "Plugins keep handing over to each other")) };
         last = await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel");
         if (!last.ok) return last;
       }
-    }
-
-    async function followUp(): Promise<void> {
-      const result = await runWaiting();
-      if (result && !result.ok) publish({ type: "failed", error: result.error });
     }
 
     async function verifySettings(ids: readonly string[], settings: Settings, signal?: AbortSignal): Promise<void> {
@@ -732,51 +729,55 @@ export function createKernel(options: {
           const done = request === undefined ? undefined : history.steps.find((step) => step.call.request === request);
           if (!done) return undefined;
           if (done.call.name !== name || !same(done.call.input, input))
-            return { ok: false, error: toFailure(fail("conflict", `Request ${request} was another call`)) };
+            return refuse(fail("conflict", `Request ${request} was another call`));
           return { ok: true, value: done.result };
         };
-        const checkSeen = () => {
+        const turn = { request, cancelled: request !== undefined && request === lastStopped };
+        const checkCurrent = () => {
+          if (turn.cancelled) throw fail("cancelled", "The player stopped it", { retryable: true });
           if (seen !== undefined && seen !== history.steps.length - 1) throw fail("expired", "The game has gone on since; look again");
+        };
+        const read = async (target: Target): Promise<Result> => {
+          checkCurrent();
+          const startGen = commitGen;
+          const value = await run(target, input, rootFrame(false, "player", undefined, startGen), "player");
+          if (commitGen !== startGen) throw fail("expired", "The game has gone on since; look again");
+          return { ok: true, value };
         };
         if (!uncertain) {
           const done = checkDone();
           if (done) return Promise.resolve(done);
-          let target: ReturnType<typeof resolve> | undefined;
+          let target: Target | undefined;
           try { target = resolve(name, "player"); } catch { target = undefined; }
-          if (target && target.contract.methods[target.method]!.effect === "read") {
-            try {
-              checkSeen();
-              const startGen = commitGen;
-              return run(target, input, rootFrame(false, "player", undefined, startGen), "player").then(
-                (value) => (commitGen !== startGen ? refuse(fail("expired", "The game has gone on since; look again")) : { ok: true as const, value }),
-                refuse,
-              );
-            } catch (error) {
-              return Promise.resolve(refuse(error));
-            }
-          }
+          if (target && target.contract.methods[target.method]!.effect === "read") return read(target).catch(refuse);
         }
+        pending.add(turn);
         return enqueue(async (): Promise<Result> => {
           const done = checkDone();
           if (done) return done;
-          try {
-            checkSeen();
-            const target = resolve(name, "player");
-            if (target.contract.methods[target.method]!.effect === "read")
-              return { ok: true, value: await run(target, input, rootFrame(false, "player"), "player") };
-            // An unfinished handoff goes first.
-            const unfinished = isNavigationCall(name) ? undefined : await runWaiting();
-            if (unfinished && !unfinished.ok) return unfinished;
-            checkSeen(); // What was unfinished may have told something new.
-          } catch (error) {
-            return { ok: false, error: toFailure(error) };
-          }
+          checkCurrent();
+          const target = resolve(name, "player");
+          if (target.contract.methods[target.method]!.effect === "read") return read(target);
+          const unfinished = isNavigationCall(name) ? undefined : await runWaiting();
+          if (unfinished && !unfinished.ok) return unfinished;
+          checkCurrent(); // The handoff can advance the game or receive a stop.
+          activeRequest = request;
+          const before = stops;
           const result = await runStep(name, input, "player", request);
-          if (result.ok) await followUp();
+          const next = result.ok && await runWaiting(before);
+          if (next && !next.ok) publish({ type: "failed", error: next.error });
           return result;
+        }).finally(() => {
+          activeRequest = undefined;
+          pending.delete(turn);
         }).catch(refuse);
       },
-      stop: () => {
+      stop: (request) => {
+        if (request !== undefined) {
+          lastStopped = request;
+          for (const turn of pending) if (turn.request === request) turn.cancelled = true;
+          if (activeRequest !== request) return;
+        }
         stops++;
         running?.abort();
       },
@@ -784,7 +785,7 @@ export function createKernel(options: {
       canChange,
       resume: () => {
         const before = stops; // Whoever asked before the player stopped it does not start it again.
-        return enqueue(async () => (before === stops ? runWaiting() : undefined)).catch(refuse);
+        return enqueue(() => runWaiting(before)).catch(refuse);
       },
       views: () =>
         enqueue(async () => {

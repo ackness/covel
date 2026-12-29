@@ -69,7 +69,7 @@ Every committed step stores `{ v: 1, seq, parent, time, call, result, changes, s
 `web/serve.ts` exposes a small core protocol plus management endpoints (see `dev/spec.md` §4 for full specs):
 
 - **Play & stream** — Send `name`, `input`, `request` and `seen` to `POST /games/:id/call`. Stale clicks return `expired`. A successful response includes the latest `seen`. If it advanced, wait for `views` at that step or later before acting again. Subscribe via `POST /games/:id/events?language=...` (SSE over POST avoids GET buffering on free tunnels).
-- **Stop** — Send JSON `null` to `POST /games/:id/stop` to stop the running step. During recovery, send the replay's request ID as a JSON string (1–128 characters) to also reject a late delivery. Each live game remembers the most recently stopped ID. Committed steps stay intact.
+- **Stop** — Send JSON `null` to `POST /games/:id/stop` to stop the running step. During recovery, send the replay's request ID as a JSON string (1–128 characters) to cancel that queued or running request without interrupting another turn. Each live game also remembers the most recently stopped ID to reject late delivery. Committed steps stay intact.
 - **Discovery & saves**: `GET /start`, `POST /games`, `GET /games/:id/save`, `POST /games/:id/rename`, `POST /games/:id/fork`, `POST /games/:id/remove`, `POST /restore`.
 - **Assets & media**: `/worlds/:id/:file`, `/themes/:id/:file`, `/assets`, `/assets/:id`, `/assets/upload`, `POST /speech`, `POST /transcribe`, `POST /image`.
 - **Private management**: `/models`, `/models/test`, `/models/discover`, `/network`, `/packs`, `/permissions`, `/debug`, `GET/POST /update`, `/worlds/author/*`, `/worlds/editor/*`, `/studio/*`, plus unauthenticated `GET /healthz`.
