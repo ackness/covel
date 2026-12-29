@@ -15,7 +15,8 @@ import { cleanup } from "./cleanup.ts";
 import { mistHarbourFolder } from "./fixtures.ts";
 import { createPluginHarness } from "./plugin-harness.ts";
 
-const promptChars = (messages: Message[]) => messages.reduce((n, m) => n + m.text.length, 0);
+// The mock counts one character per newline, including in Markdown prompts checked out with CRLF.
+const promptChars = (messages: Message[]) => messages.reduce((n, m) => n + m.text.replaceAll("\r\n", "\n").length, 0);
 
 async function compactHarness(
   narratorSettings: Record<string, Json> = { world: "Mist hangs over the harbour." },
@@ -340,17 +341,18 @@ test("a wide excerpt search makes progress across several retries of one request
   assert.equal((summary.value as { until: number }).until, 17);
 });
 
-test("an actor can combine a previously accepted history length with a newly fitting backlog", async () => {
+test("actor retries combine the most useful history and missed-scene excerpts", async () => {
   const main = "official.narrator-cast";
   const cast = [{ id: "ada", name: "Ada", voice: "Dry" }, { id: "bob", name: "Bob", voice: "Warm" }];
   let turn = 0, summaryLimit = 2700, storyLimit = 8000;
+  let summarize = (_messages: Message[]): string => "A shorter episode.";
   const h = await createPluginHarness({ [main]: { compactAt: 1000, cast, maxSpeakers: 1 } }, {
     main, plugins: [main],
     onModel: async ({ purpose, messages }) => {
       const summary = purpose === "compact";
       if (turn < 18 && summary) throw fail("unavailable", "offline");
       if (turn >= 18 && promptChars(messages) > (summary ? summaryLimit : storyLimit)) throw fail("unavailable", "context length exceeded");
-      return { text: summary ? "A shorter episode." : "x".repeat(turn >= 12 && turn < 18 ? 400 : 500) };
+      return { text: summary ? summarize(messages) : "x".repeat(turn >= 12 && turn < 18 ? 400 : 500) };
     },
   });
   for (turn = 1; turn < 12; turn++) await h.turn("Ada");
@@ -361,6 +363,9 @@ test("an actor can combine a previously accepted history length with a newly fit
     assert.ok((await oversized.call("main@1/respond", { text })).ok);
   }
   const restored = await h.roundTrip();
+  const mixed = await h.roundTrip("mixed");
+  const earlier = await h.roundTrip("earlier");
+  const resized = await h.roundTrip("resized");
   const send = (game = h.game) => game.call("main@1/respond", { text: "Ada" }, "return");
   assert.equal((await send()).ok, false);
   h.asked.length = 0;
@@ -380,6 +385,44 @@ test("an actor can combine a previously accepted history length with a newly fit
     assert.ok((await send(game)).ok, "exhausted limits must not outlive a provider recovery");
     const calls = game === oversized ? ["compact", "compact", "compact", "actor"] : ["compact", "compact", "actor"];
     assert.deepEqual(h.asked.map((q) => q.purpose), calls);
+  }
+
+  // Only three dialogue turns plus five missed entries fit. Shortening both loses the fifth entry.
+  summaryLimit = 2700;
+  storyLimit = 9300;
+  summarize = (messages) => {
+    const long = promptChars(messages) > 2200;
+    return messages[1]!.text.includes("Ada:") ? "H".repeat(long ? 900 : 100) : "B".repeat(long ? 1000 : 800);
+  };
+  assert.equal((await send(mixed)).ok, false);
+  h.asked.length = 0;
+  assert.ok((await send(mixed)).ok);
+  const stories = h.asked.filter((q) => q.purpose === "actor");
+  assert.equal(stories.length, 1, "compare both summaries before resending the story");
+  const combined = stories[0]!.messages;
+  assert.ok(combined[1]!.text.endsWith("\n" + "H".repeat(100)));
+  assert.ok(combined.at(-1)!.text.includes("B".repeat(1000)));
+  const episode = mixed.steps().at(-1)!.changes.find((c) => c.key === "summary")!;
+  assert.equal((episode.value as { until: number }).until, 3);
+
+  // Four dialogue turns saved more than five. The next attempt discovers that seven missed entries fit.
+  summaryLimit = 3300;
+  storyLimit = 7200;
+  summarize = (messages) => "x".repeat(messages[1]!.text.includes("Ada:") && promptChars(messages) > 2800 ? 900 : 100);
+  assert.equal((await send(earlier)).ok, false);
+  assert.equal((await send(earlier)).ok, false);
+  h.asked.length = 0;
+  assert.ok((await send(earlier)).ok);
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", "compact", "actor"]);
+  const winner = earlier.steps().at(-1)!.changes.find((c) => c.key === "summary")!;
+  assert.equal((winner.value as { until: number }).until, 4);
+
+  // A capacity drop invalidates the previous winner. It must not block a fresh search on recovery.
+  storyLimit = 8500;
+  summarize = (messages) => "x".repeat(messages[1]!.text.includes("Ada:") ? 900 : 10);
+  for (const limit of [2700, 2450, 6000]) {
+    summaryLimit = limit;
+    assert.equal((await send(resized)).ok, limit === 6000);
   }
 });
 

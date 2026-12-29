@@ -74,7 +74,7 @@ export function buildCompactedMessages(
   return [talk[0]!, ...summaries, ...talk.slice(1 + covering.at(-1)!.until * 2)];
 }
 
-export type ExcerptBounds = Map<string, { accepted: number; high: number; shorter?: number; exhausted: boolean }>;
+export type ExcerptBounds = Map<string, { high: number; best: number; gains: number[]; exhausted: boolean }>;
 export type SummaryModelParams = Pick<Ctx, "signal" | "language" | "t"> & {
   compactAt: number;
   retry?: { state: RetryState; stream: string; turn: number; bounds: ExcerptBounds; paired: boolean; manual?: boolean; resume?: "deferred" | number };
@@ -101,71 +101,71 @@ async function runSummaryModel(
   }
   if (retry) delete retry.resume;
   const maxTake = Math.min(count - KEEP_RECENT_PAIRS, Math.ceil(count * 0.6));
-  const ends: number[] = [];
-  let excerpt = "";
+  const ends = [{ end: 0, raw: 0, until: from }];
+  let excerpt = "", raw = 0;
   for (let i = 0; i < maxTake; i++) {
     const item = entry(i);
     if (!item) break;
-    const part = excerpt && item.text ? `\n\n${item.text}` : item.text;
+    raw += item.chars;
+    if (!item.text) continue;
+    const part = excerpt ? `\n\n${item.text}` : item.text;
     if (excerpt.length + part.length > MAX_COMPACT_EXCERPT_CHARS) break;
     excerpt += part;
-    ends.push(excerpt.length);
+    ends.push({ end: excerpt.length, raw, until: from + i + 1 });
   }
   if (!excerpt) return;
 
   const language = new Intl.DisplayNames("en", { type: "language" }).of(params.language) ?? params.language;
-  const first = ends.findIndex(Boolean) + 1;
   const saved = retry?.bounds.get(retry.stream);
-  const pending = saved && saved.high >= first && (saved.accepted < saved.high || (retry?.paired && saved.accepted === saved.high));
-  let { accepted = 0, shorter } = pending ? saved : {};
-  // Two summaries must fit together. A retry may need the other stream's last success again.
-  const low = Math.max(first, retry?.paired && !resume ? accepted : accepted + 1);
-  let high = pending ? saved.high : saved?.shorter ?? ends.length;
-  let target = pending ? Math.ceil((low + high) / 2) : high;
-  let priorLength = Infinity;
-  for (let remaining = typeof resume === "number" ? resume : 3; remaining && low <= high; remaining--) {
+  const search = saved && (retry?.paired || !saved.exhausted) ? saved : { high: ends.length - 1, best: 0, gains: [0], exhausted: false };
+  retry?.bounds.set(retry.stream, search);
+  const { gains } = search;
+  // Sparse gains index whole excerpts. The array length is one past the largest accepted size.
+  const next = () => ends.findLastIndex(({ raw }, i) => i <= search.high && gains[i] === undefined && raw > gains[search.best]!);
+  const replay = (used = 0) => retry?.paired && search.best !== used && search.best <= search.high ? search.best : 0;
+  let target = next(), priorLength = Infinity;
+  if (target < gains.length && !resume) target = replay() || target;
+  else if (target >= gains.length && search.high < ends.length - 1) target = Math.ceil((gains.length + target) / 2);
+  let rules: Message | undefined;
+  for (let remaining = typeof resume === "number" ? resume : 3; remaining && target > 0; remaining--) {
     // Fit the translated template locally before asking the model.
-    let take = low - 1, n = target, prompt = "";
+    let take = 0, n = target, prompt = "";
     while (take < target) {
+      const { until, end } = ends[n]!;
       try {
-        prompt = t("compact_episode", { from: from + 1, until: from + n, excerpt: excerpt.slice(0, ends[n - 1]) });
+        prompt = t("compact_episode", { from: from + 1, until, excerpt: excerpt.slice(0, end) });
         take = n;
-      } catch { target = high = n - 1; }
+      } catch { target = search.high = n - 1; }
       n = Math.ceil((take + target) / 2);
     }
     if (!prompt || prompt.length >= priorLength) break;
     priorLength = prompt.length;
     let text: string;
     try {
-      text = (await params.compact([
-        { role: "system", text: t("compact_rules", { language }) },
-        { role: "user", text: prompt },
-      ])).trim();
+      rules ??= { role: "system", text: t("compact_rules", { language }) };
+      text = (await params.compact([rules, { role: "user", text: prompt }])).trim();
     } catch (error) {
       if (params.signal.aborted) throw error;
       if (!isContextLimit(error)) break;
-      high = ends.indexOf(ends[take - 1]!); // Hidden beats can share the same visible endpoint.
-      retry?.bounds.set(retry.stream, { accepted, high, shorter, exhausted: high < first });
-      if (retry?.manual && remaining > 1 && high < low && shorter) retry.resume = remaining - 1;
-      target = Math.ceil((low + high) / 2);
-      if (!accepted && take > 1) {
+      search.high = take - 1;
+      search.exhausted = next() < 1 && !replay(take);
+      target = search.high >= gains.length ? Math.ceil((gains.length + search.high) / 2) : resume ? 0 : replay();
+      if (!target && retry?.manual && remaining > 1 && next() > 0) retry.resume = remaining - 1;
+      if (gains.length === 1 && take > 1) {
         // Halve in whole turns, counting a short opening by its actual length.
-        const half = ends[take - 1]! * Math.floor(take / 2) / take;
-        const split = ends.findIndex((end) => end >= half);
-        const nearest = !ends[split - 1] || ends[split]! - half < half - ends[split - 1]! ? split + 1 : split;
-        target = Math.min(high, nearest);
+        const half = ends[take]!.end * Math.floor(take / 2) / take;
+        target = ends.findIndex(({ end }, i) => i > 0 && (i === search.high || (end + ends[i + 1]!.end) / 2 >= half));
       }
       continue;
     }
     if (!text) break;
-    // Compare with the raw turn the story would regain, excluding summary-only labels.
-    const covered = ends.lastIndexOf(ends[take - 1]!) + 1;
-    const previous = ends.indexOf(ends[take - 1]!);
-    if (previous !== accepted) shorter = previous >= first && text.length > entry(previous)!.chars ? previous : undefined;
-    retry?.bounds.set(retry.stream, { accepted: covered, high, shorter, exhausted: covered >= high });
-    if (retry && remaining > 1 && (covered < high || (retry.manual && shorter))) retry.resume = remaining - 1;
+    gains[take] = ends[take]!.raw - text.length;
+    if (gains[take]! > gains[search.best]!) search.best = take;
+    const more = next();
+    search.exhausted = more < 1 && !replay(take);
+    if (retry && remaining > 1 && (more > take || (retry.manual && more > 0))) retry.resume = remaining - 1;
     if (retry && prior) await retry.state.del("compactRetry", retry.stream);
-    return { depth: 1, from, until: from + take, text };
+    return { depth: 1, from, until: ends[take]!.until, text };
   }
   if (retry && !retry.resume && typeof resume !== "number") {
     const skip = prior ? Math.min(4, prior.skip * 2) : 1;

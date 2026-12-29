@@ -88,7 +88,7 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
       const current = prepare(prompt, best?.compacted);
       const candidate = episode && prepare(prompt, episode);
       best = candidate && candidate.size < current.size ? candidate : current;
-    } while (rejection && canResume());
+    } while ((rejection || paired) && canResume());
     if (best.size >= sent) throw rejection;
     const { messages, user, changes, compacted } = best;
     const { text } = await ctx.use.model.text({ purpose: actor ? "actor" : "narrate", messages, preview: !actor });
