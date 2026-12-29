@@ -123,7 +123,8 @@ async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin:
   }
   calls.set(id, { reject, receive });
   try {
-    send({ ...message, ...(ctx ? { api, caller: ctx.caller, step: ctx.step, language: ctx.language, settings: ctx.settings } : {}) }, pack);
+    const fields = ctx && { api, caller: ctx.caller, actor: ctx.actor, viewer: ctx.viewer, step: ctx.step, language: ctx.language, settings: ctx.settings };
+    send({ ...message, ...fields }, pack);
     return await promise;
   } finally {
     if (calls.delete(id)) post(id);
