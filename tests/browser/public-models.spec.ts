@@ -8,6 +8,7 @@ import { createPublicVisitors } from "../../web/visitors.ts";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
+  assertAllImagesLoaded,
   assertNoOverflow,
   launchBrowser,
   openApp,
@@ -620,6 +621,7 @@ test("public restarts isolate visitors, sync tabs and fail closed on model allow
   await restartLive(restart, a.page, b.page);
   await a.page.goto(server.url, { waitUntil: "domcontentloaded" });
   await a.page.locator('[data-slot="world-selector"] button', { hasText: "Haruka Academy" }).click();
+  await assertAllImagesLoaded(a.page, "Home before restart");
 
   // Restart on Home. Begin must use the saved model without a reload.
   const beforeR2Auths = auths.filter((h) => h === `Bearer ${a.apiKey}`).length;
@@ -652,6 +654,9 @@ test("public restarts isolate visitors, sync tabs and fail closed on model allow
   await sendAnswer(b.page, "Visitor B turn 2 after restarts");
   assert.match((await b.page.locator(".story .prose").last().textContent()) ?? "", /Mock prose from demo-b\./);
   assert.ok(auths.filter((h) => h === `Bearer ${b.apiKey}`).length > beforeBAuths, "Visitor B must use Visitor B's own key");
+  await waitForIdbText(b.page, "Visitor B turn 2 after restarts");
+  await b.assertClean();
+  await b.page.close();
 
   // An empty allowlist blocks the stored model but still lets the visitor clear it.
   await restart([]);
@@ -665,6 +670,7 @@ test("public restarts isolate visitors, sync tabs and fail closed on model allow
   await a.page.getByRole("button", { name: "New game" }).click();
   await a.page.waitForFunction(() => location.hash.startsWith("#/haruka-academy-") && document.documentElement.dataset.state === "idle");
   assert.match((await a.page.locator(".story").textContent()) ?? "", /Custom model keys are disabled/i);
+  await waitForIdbText(a.page);
 
   // Restore allowlist, verify auto-recovery, then verify two-tab Clear key sync (with Web Locks disabled on Tab A) + commit notice reappearing on new deploy.
   await restart();
@@ -681,6 +687,7 @@ test("public restarts isolate visitors, sync tabs and fail closed on model allow
   await tabClear.goto(server.url, { waitUntil: "domcontentloaded" });
   await tabClear.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   assert.equal(await tabClear.locator('[data-slot="no-model-banner"]').isVisible(), false);
+  await assertAllImagesLoaded(tabClear, "Second tab before restart");
 
   // A delayed restore must not undo Clear on another tab, even without Web Locks.
   await restart();
@@ -715,6 +722,5 @@ test("public restarts isolate visitors, sync tabs and fail closed on model allow
   assert.equal(await a.page.evaluate(() => localStorage.getItem("covel:publicModel")), null);
 
   await a.assertClean();
-  await b.assertClean();
 });
 });
