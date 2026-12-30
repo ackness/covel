@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { text as readText } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { fail, toFailure, translate, type Json } from "#kernel";
+import { fail, toFailure, translate, type Game, type Json } from "#kernel";
 import { readTexts } from "./texts.ts";
 import { cmdConfig, cmdInit, cmdSkills } from "./dev-cli.ts";
 import { describeModels, inspectModelsConfig } from "./models.ts";
@@ -99,6 +99,15 @@ Environment defaults (CLI flags always take precedence):
 function requireGame(id?: string): string {
   if (!id) throw fail("invalid_input", "Missing --game <id> (or set COVEL_GAME)");
   return id;
+}
+
+async function withGame(id: string, options: Parameters<typeof createProgram>[0], run: (game: Game, program: Program) => Promise<void>) {
+  const program = await createProgram(options);
+  try {
+    await run(await program.kernel.open(id), program);
+  } finally {
+    await program.close();
+  }
 }
 
 function resolveDisplay(program: Program, opts: { display?: string; safe?: boolean; packs?: string }): DisplayPack | undefined {
@@ -214,9 +223,7 @@ async function cmdScreen(argv: string[]): Promise<void> {
   }
   const tail = requireValidTail(parseOptionalInt(values.tail, "--tail"));
   const hasModel = !values.demo && Boolean(inspectModelsConfig(values.models).config);
-  const program = await createProgram({ ...values, demo: true });
-  try {
-    const game = await program.kernel.open(gameId);
+  return withGame(gameId, { ...values, demo: true }, async (game, program) => {
     const totalSteps = game.steps().length;
     const snapshot = await buildScreenSnapshot(game, program, { language: values.language, viewer: values.viewer, tail, hasModel });
     if (values.json) printJson({ ok: true, ...snapshot });
@@ -248,34 +255,26 @@ async function cmdScreen(argv: string[]): Promise<void> {
         });
       }
     }
-  } finally {
-    await program.close();
-  }
+  });
 }
 
 async function cmdView(argv: string[]): Promise<void> {
   const { values } = parseArgs({ args: argv, options: { ...cliCommonOptions(), viewer: { type: "string", default: "local" } } });
   if (values.help) return console.log("Usage: covel view --game <id> [--viewer <id>] [--display <id|path>] [--safe] [--language <tag>] [--json]");
   const gameId = requireGame(values.game);
-  const program = await createProgram({ ...values, demo: true });
-  try {
-    const game = await program.kernel.open(gameId);
+  return withGame(gameId, { ...values, demo: true }, async (game, program) => {
     const views = await renderViews(game, values.language, values.viewer);
     const seen = latestSeen(game);
     if (values.json) printJson({ ok: true, game: game.id, seen, views });
     else printTerminalViews(views, { showHeaders: true, display: resolveDisplay(program, values) });
-  } finally {
-    await program.close();
-  }
+  });
 }
 
 async function cmdInspect(argv: string[]): Promise<void> {
   const { values, positionals } = parseArgs({ args: argv, options: cliCommonOptions(), allowPositionals: true });
   if (values.help) return console.log("Usage: covel inspect [contract@1/method] --game <id> [--json]");
   const gameId = requireGame(values.game);
-  const program = await createProgram({ ...values, demo: true });
-  try {
-    const game = await program.kernel.open(gameId);
+  return withGame(gameId, { ...values, demo: true }, async (game) => {
     const filter = positionals[0];
     const methods = filter ? game.methods().filter((m) => m.name === filter) : game.methods();
     if (filter && methods.length === 0) throw fail("not_found", `No player method ${filter}`);
@@ -288,14 +287,12 @@ async function cmdInspect(argv: string[]): Promise<void> {
         if (filter) writeSanitized(`  input:  ${JSON.stringify(m.input)}\n  output: ${JSON.stringify(m.output)}\n`);
       }
     }
-  } finally {
-    await program.close();
-  }
+  });
 }
 
 async function runAndPrintTracked(
   program: Program,
-  game: Awaited<ReturnType<Program["kernel"]["open"]>>,
+  game: Game,
   opts: {
     json?: boolean;
     "with-views": boolean;
@@ -411,9 +408,7 @@ async function cmdCall(argv: string[], preset?: { name: string; input: Json; sho
   if (!name || !name.includes("/")) throw fail("invalid_input", "Expected <contract@1/method>");
   const extraArgs = preset ? [] : positionals.slice(1);
   const seen = parseOptionalInt(values.seen, "--seen");
-  const program = await createProgram(values);
-  try {
-    const game = await program.kernel.open(gameId);
+  return withGame(gameId, values, async (game, program) => {
     let input: Json;
     if (preset) input = preset.input;
     else if (extraArgs.length === 0) input = defaultCallInput(game, name);
@@ -434,9 +429,7 @@ async function cmdCall(argv: string[], preset?: { name: string; input: Json; sho
       },
       (cb) => runTrackedCall(game, program.packs, { name, input, language: values.language, request: values.request, seen, actor: values.actor, ...cb }),
     );
-  } finally {
-    await program.close();
-  }
+  });
 }
 
 async function cmdSay(argv: string[]): Promise<void> {
@@ -476,9 +469,7 @@ async function cmdPick(argv: string[]): Promise<void> {
   const n = parseOptionalInt(positionals[0], "<n>");
   if (!n || n < 1) throw fail("invalid_input", "Expected 1-based choice number");
   const seen = parseOptionalInt(values.seen, "--seen");
-  const program = await createProgram(values);
-  try {
-    const game = await program.kernel.open(gameId);
+  return withGame(gameId, values, async (game, program) => {
     const choices = pickableChoicesForTerminal(await renderViews(game, values.language, values.viewer));
     const picked = choices[n - 1];
     if (!picked) throw fail("not_found", `Choice ${n} not available (${choices.length} choices)`);
@@ -493,9 +484,7 @@ async function cmdPick(argv: string[]): Promise<void> {
       },
       (cb) => runTrackedCall(game, program.packs, { name: picked.call, input: picked.input, language: values.language, request: values.request, seen, actor: values.actor, ...cb }),
     );
-  } finally {
-    await program.close();
-  }
+  });
 }
 
 async function cmdResume(argv: string[]): Promise<void> {
@@ -512,18 +501,14 @@ async function cmdResume(argv: string[]): Promise<void> {
     return;
   }
   const gameId = requireGame(values.game);
-  const program = await createProgram(values);
-  try {
-    const game = await program.kernel.open(gameId);
+  return withGame(gameId, values, async (game, program) => {
     await runAndPrintTracked(
       program,
       game,
       values,
       (cb) => runTrackedResume(game, { language: values.language, ...cb }),
     );
-  } finally {
-    await program.close();
-  }
+  });
 }
 
 async function cmdSteps(argv: string[]): Promise<void> {
@@ -534,9 +519,7 @@ async function cmdSteps(argv: string[]): Promise<void> {
   if (values.help) return console.log("Usage: covel steps --game <id> [--tail <n>] [--all] [--json]");
   const gameId = requireGame(values.game);
   const tail = requireValidTail(parseOptionalInt(values.tail, "--tail"));
-  const program = await createProgram({ ...values, demo: true });
-  try {
-    const game = await program.kernel.open(gameId);
+  return withGame(gameId, { ...values, demo: true }, async (game) => {
     const source = values.all ? game.allSteps() : game.steps();
     const slice = tail === undefined ? source : tail === 0 ? [] : source.slice(-tail);
     const steps = slice.map((s) => ({
@@ -550,9 +533,7 @@ async function cmdSteps(argv: string[]): Promise<void> {
     else {
       for (const s of steps) writeSanitized(`#${s.seq} (parent ${s.parent ?? "-"}) ${s.call.name} [${s.call.from.type}:${s.call.from.id}]\n`);
     }
-  } finally {
-    await program.close();
-  }
+  });
 }
 
 async function cmdGames(argv: string[]): Promise<void> {
