@@ -82,6 +82,17 @@ const isStory = (s: Shown): s is Shown & { block: { type: "text"; text: string }
   s.block.type === "text" && typeof s.block.text === "string";
 const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
 
+function previewSettings(raw: string | null): Record<string, ThemeSettingValue> | undefined {
+  if (!raw || raw.length > 4096) return;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, ThemeSettingValue] => {
+    const value = entry[1];
+    return typeof value === "boolean" || typeof value === "number" || typeof value === "string";
+  }));
+}
+
 function installed(game: Game) {
   const steps = game.steps(), origin = originSchema.safeParse(steps[0]!.call.input).data;
   return { world: origin?.world, extensions: [...(origin?.extensions ?? []), ...steps.flatMap((step) => extensionOf(step) || [])] };
@@ -510,18 +521,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           const rawMode = url.searchParams.get("mode");
           const mode = rawMode === "dark" || rawMode === "light" ? rawMode : undefined;
           const safeMode = url.searchParams.get("safe") === "1" || url.searchParams.get("safe") === "true";
-          const rawSettings = url.searchParams.get("s");
-          let settings: Record<string, ThemeSettingValue> | undefined;
-          if (rawSettings && rawSettings.length <= 4096) {
-            try {
-              const parsed = JSON.parse(rawSettings);
-              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                settings = Object.fromEntries(
-                  Object.entries(parsed).filter(([, v]) => typeof v === "boolean" || typeof v === "number" || typeof v === "string"),
-                ) as Record<string, ThemeSettingValue>;
-              }
-            } catch {}
-          }
+          const settings = previewSettings(url.searchParams.get("s"));
           const theme = url.searchParams.get("theme")?.trim() || undefined;
           const html = await mgr.renderThemePreview(decode(id), { nonce, mode, safeMode, settings, language, theme });
           response.writeHead(200, {

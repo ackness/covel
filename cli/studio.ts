@@ -22,11 +22,11 @@ import { inspectStudioSchema, listStudioGuides, parseMarkdownSections, readMarkd
 import { buildDraftFilesBlock, buildWorldInspectorPanels, extractWorldPreviewSample, type StudioPanelItem } from "./studio-preview.ts";
 import {
   copyPluginSnapshot, copyThemeSnapshot, ensurePluginPackSlug, ensureThemeSlug, isAllowedPluginDraftPath,
-  isEditablePluginPack, isEditableThemePack, packFolderVersion, pickFreePackSlug, remixManifestTitle,
+  isEditablePluginPack, isEditableThemePack, packFolderVersion, remixManifestTitle,
   renderThemePreviewHtml, runPluginDryRun, slugifyTheme, stagePluginDraft, stageThemeDraft,
   validatePluginDraftStatic, validateThemeCss, validateThemeDraft, writeBlankPluginSnapshot, writeBlankThemeSnapshot,
 } from "./studio-packs.ts";
-import type { EditablePackCommitResult } from "./install.ts";
+import { pickFreePackSlug, type EditablePackCommitResult } from "./install.ts";
 import { readTexts } from "./texts.ts";
 import { assertRealPacksDir, ensureSlug, isEditableWorldPack, precheckPack, SAFE_STATIC, stageAndValidate, worldPackVersion } from "./world-author.ts";
 
@@ -790,8 +790,8 @@ export async function createStudioManager(options: StudioManagerOptions) {
         const parsed = parseWorldDraft(text);
         if (!parsed.pack) throw fail("invalid_input", parsed.problems.join("\n"));
         const res = await stageAndValidate(options.packsDir, hostMeta.targetSlug, parsed.pack, { ...commonOpts, extraStaticDir: baseDirOf(sessionId) });
-        if (res.problems.length > 0 || !res.commit) { res.cleanup(); throw fail("invalid_input", res.problems.join("\n")); }
-        staged = { commit: res.commit, cleanup: res.cleanup };
+        if (!res.ok) throw fail("invalid_input", res.problems.join("\n"));
+        staged = res;
       }
 
       let cleanupPending = staged.cleanup, title = "", reloadFailed = false, reloadError: string | undefined;

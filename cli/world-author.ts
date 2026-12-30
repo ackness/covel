@@ -11,7 +11,7 @@ import { DATA_FILE, WORLD_SLUG, worldAuthor, worldPackSchema, type BookSource, t
 import { checkPack } from "./check.ts";
 import { loadGameplayPacks, pluginSetConflict } from "./gameplay.ts";
 import { statNoFollow } from "./host-io.ts";
-import { commitEditablePackDir, dirIdentity, listInstalledPacks, pickFreePackSlug, removeInstalledPack, withPackLock, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
+import { commitEditablePackDir, dirIdentity, listInstalledPacks, pickFreePackSlug, removeInstalledPack, withPackLock, type CommitHooks, type EditablePackCommitResult, type EditablePackOptions } from "./install.ts";
 import { readLiveModelSource } from "./models.ts";
 import type { ProviderPluginManager } from "./provider-plugins.ts";
 import { findPacks, missing, parseJson, validateThemeSettings, worldsFolder, type Packs, type ThemeSettingValue } from "./packs.ts";
@@ -72,11 +72,11 @@ export function isEditableWorldPack(folder: string, packsDir?: string): boolean 
   } catch { return false; }
 }
 
-function openEditableFolder(root: string, slug: string, nonEditableCode: "not_allowed" | "conflict" = "not_allowed") {
+function openEditableFolder(root: string, slug: string) {
   const folder = join(root, slug);
   if (!statNoFollow(folder, `World pack "${slug}"`, "unavailable")) throw fail("not_found", `World pack "${slug}" not found`);
   const id = dirIdentity(folder);
-  if (!id || !isEditableWorldPack(folder, root)) throw fail(nonEditableCode, `World pack "${slug}" is not an editable pure-data pack`);
+  if (!id || !isEditableWorldPack(folder, root)) throw fail("not_allowed", `World pack "${slug}" is not an editable pure-data pack`);
   return { folder, id };
 }
 
@@ -143,11 +143,9 @@ export function precheckPack(data: WorldPackData, packs: Packs): string[] {
   return errs;
 }
 
-type SavedPack = EditablePackCommitResult;
-type StageResult = { problems: string[]; commit?: () => SavedPack; cleanup: () => void };
-type StageOpts = { mode: "create" | "update"; gamesFile?: string; expectedVersion?: string; prechecked?: boolean; hooks?: CommitHooks; beforeCommit?: () => void };
-
-export async function stageAndValidate(packsDir: string, slug: string, data: WorldPackData, opts: StageOpts & { extraStaticDir?: string }): Promise<StageResult> {
+type StagedWorld = { ok: true; problems: []; commit: () => EditablePackCommitResult; cleanup: () => void };
+type StageResult = StagedWorld | { ok: false; problems: string[] };
+export async function stageAndValidate(packsDir: string, slug: string, data: WorldPackData, opts: EditablePackOptions & { prechecked?: boolean; extraStaticDir?: string }): Promise<StageResult> {
   ensureSlug(slug);
   const parsed = worldPackSchema.parse(data), root = assertRealPacksDir(packsDir, opts.mode === "create"), target = join(root, slug);
   if (opts.mode === "create" && readdirSync(root).some((n) => n.toLowerCase() === slug.toLowerCase())) throw fail("conflict", `World pack "${slug}" already exists`);
@@ -156,7 +154,7 @@ export async function stageAndValidate(packsDir: string, slug: string, data: Wor
     if (opts.expectedVersion && hashEditableFolder(target, id) !== opts.expectedVersion) throw fail("conflict", `World pack "${slug}" changed while editing; reload and try again`);
   }
   const packs = findPacks({ packs: root }), preErrs = precheckPack(parsed, packs);
-  if (preErrs.length) return { problems: preErrs, cleanup: () => {} };
+  if (preErrs.length) return { ok: false, problems: preErrs };
 
   const tmpRoot = mkdtempSync(join(dirname(root), ".covel-author-")), staged = join(tmpRoot, slug);
   const cleanup = () => rmSync(tmpRoot, { recursive: true, force: true });
@@ -177,22 +175,21 @@ export async function stageAndValidate(packsDir: string, slug: string, data: Wor
     writeFileSync(join(staged, "world.json"), `${JSON.stringify(parsed.manifest, null, 2)}\n`, { flag: "wx" });
     for (const [name, content] of Object.entries(parsed.files)) writeFileSync(join(staged, name), content, { flag: "wx" });
     const gamesDir = opts.gamesFile && opts.gamesFile !== ":memory:" ? dirname(resolve(opts.gamesFile)) : undefined;
-    const single = findPacks({ packs: tmpRoot });
-    if (single.errors.size > 0 || !single.worlds.has(slug)) {
-      const problems = [...single.errors.values()].map((m) => sanitize(m, staged, tmpRoot, root, opts.gamesFile, gamesDir));
+    const rejectDraft = (problems: string[]): StageResult => {
       cleanup();
-      return { problems: problems.length ? problems : ["Invalid world manifest"], cleanup: () => {} };
-    }
-    const { problems } = await checkPack({ ...packs, worlds: new Map([...packs.worlds, [slug, single.worlds.get(slug)!]]) }, staged, opts.gamesFile);
+      return { ok: false, problems: problems.map((m) => sanitize(m, staged, tmpRoot, root, opts.gamesFile, gamesDir)) };
+    };
+    const single = findPacks({ packs: tmpRoot });
+    if (single.errors.size) return rejectDraft([...single.errors.values()]);
+    const world = single.worlds.get(slug);
+    if (!world) return rejectDraft(["Invalid world manifest"]);
+    const { problems } = await checkPack({ ...packs, worlds: new Map([...packs.worlds, [slug, world]]) }, staged, opts.gamesFile);
     // checkPack has now loaded the selected plugins, including those without a declared slot.
     const conflict = pluginSetConflict(parsed.manifest.plugins, packs);
     if (conflict) problems.push(conflict);
-    if (problems.length > 0) {
-      cleanup();
-      return { problems: problems.map((m) => sanitize(m, staged, tmpRoot, root, opts.gamesFile, gamesDir)), cleanup: () => {} };
-    }
+    if (problems.length) return rejectDraft(problems);
     return {
-      problems: [], cleanup,
+      ok: true, problems: [], cleanup,
       commit: () => commitEditablePackDir({
         root, slug, staged, tmpRoot, mode: opts.mode, title: parsed.manifest.title,
         gamesFile: opts.gamesFile, expectedVersion: opts.expectedVersion, hooks: opts.hooks,
@@ -203,15 +200,6 @@ export async function stageAndValidate(packsDir: string, slug: string, data: Wor
   } catch (error) { cleanup(); throw error; }
 }
 
-/** Validates a pure-data world pack via checkPack and writes/swaps it atomically (reusable by G3 world editor). */
-export async function saveWorldPackData(packsDir: string, slug: string, data: WorldPackData, opts: StageOpts) {
-  const res = await stageAndValidate(packsDir, slug, data, opts);
-  if (res.problems.length > 0 || !res.commit) throw fail("invalid_input", res.problems.join("\n"));
-  return res.commit();
-}
-
-export const pickFreeSlug = (packsDir: string, base: string): string => pickFreePackSlug(packsDir, base, builtinNames(), "world");
-
 export async function pluginSchemasFor(packsDir: string, ids: string[], gamesFile?: string): Promise<Record<string, Json>> {
   const packs = findPacks({ packs: existsSync(packsDir) ? packsDir : undefined });
   const { plugins } = await loadPlugins({ ...packs, plugins: new Map([...packs.plugins].filter(([k]) => ids.includes(k))) }, gamesFile);
@@ -221,21 +209,38 @@ export async function pluginSchemasFor(packsDir: string, ids: string[], gamesFil
 const resolveModel = (modelsPath?: string, modelPlugin?: Plugin, providerPlugins?: ProviderPluginManager): Plugin =>
   modelPlugin ?? models(readLiveModelSource(modelsPath, providerPlugins), { fallback: modelDemo() });
 
-export type CommitWrap = <R>(fn: () => Promise<R> | R) => Promise<R>;
+type CommitWrap = <R>(fn: () => Promise<R> | R) => Promise<R>;
 type AuthorBaseOpts = { packsDir: string; modelsPath?: string; gamesFile?: string; providerPlugins?: ProviderPluginManager; modelPlugin?: Plugin; commitWrap?: CommitWrap; hooks?: CommitHooks };
 
+async function commitStagedWorld(staged: StagedWorld, wrap?: CommitWrap) {
+  if (!wrap) return staged.commit();
+  let started = false;
+  try {
+    return await wrap(() => {
+      started = true;
+      return staged.commit();
+    });
+  } finally {
+    // Once started, commitEditablePackDir owns cleanup and may need to preserve a backup.
+    if (!started) staged.cleanup();
+  }
+}
+
 async function runAuthorCall(opts: AuthorBaseOpts & { mode: "create" | "update"; explicitSlug?: string; expectedVersion?: string; language: string; method: "create" | "revise" | "translate"; input: Json }) {
-  let pending: (() => SavedPack) | undefined, cleanupPending = () => {};
+  let pending: StagedWorld | undefined;
   try {
     const kernel = createKernel({
       plugins: [
         storageSqlite(":memory:"),
         resolveModel(opts.modelsPath, opts.modelPlugin, opts.providerPlugins),
         worldAuthor(async (candidate, pack) => {
-          cleanupPending();
-          const finalSlug = opts.mode === "create" && !opts.explicitSlug ? pickFreeSlug(opts.packsDir, candidate) : candidate;
+          pending?.cleanup();
+          pending = undefined;
+          const finalSlug = opts.mode === "create" && !opts.explicitSlug
+            ? pickFreePackSlug(opts.packsDir, candidate, builtinNames(), "world")
+            : candidate;
           const staged = await stageAndValidate(opts.packsDir, finalSlug, pack, { mode: opts.mode, gamesFile: opts.gamesFile, expectedVersion: opts.expectedVersion, hooks: opts.hooks });
-          if (staged.problems.length === 0 && staged.commit) { pending = staged.commit; cleanupPending = staged.cleanup; }
+          if (staged.ok) pending = staged;
           return { slug: finalSlug, problems: staged.problems };
         }),
         stubMain,
@@ -245,10 +250,11 @@ async function runAuthorCall(opts: AuthorBaseOpts & { mode: "create" | "update";
     const res = await game.call(`world-author@1/${opts.method}`, opts.input);
     if (!res.ok) throw fail(res.error.code, res.error.message, { retryable: res.error.retryable });
     if (!pending) throw fail("internal", "World pack was not staged");
-    const runCommit = () => { const doCommit = pending!; pending = undefined; cleanupPending = () => {}; return doCommit(); };
-    const committed = opts.commitWrap ? await opts.commitWrap(runCommit) : runCommit();
+    const staged = pending;
+    pending = undefined;
+    const committed = await commitStagedWorld(staged, opts.commitWrap);
     return { ...committed, title: pick(committed.title, opts.language) ?? Object.values(committed.title)[0] ?? committed.id };
-  } finally { cleanupPending(); }
+  } finally { pending?.cleanup(); }
 }
 
 export async function authorCreateWorld(opts: AuthorBaseOpts & { prompt?: string; book?: BookSource; language?: string; gameplay?: string; slug?: string }) {
@@ -461,8 +467,8 @@ export async function checkWorldEditorData(packsDir: string, slug: string, rawIn
   try { patched = applyEditorPatch(readWorldPackData(packsDir, slug), editorSubmitSchema.parse(rawInput)); }
   catch (err) { const failure = toFailure(err); if (failure.code === "conflict") return { ok: false, problems: [failure.message] }; throw err; }
   const staged = await stageAndValidate(packsDir, slug, patched, { mode: "update", gamesFile, prechecked: true });
-  staged.cleanup();
-  return { ok: staged.problems.length === 0, problems: staged.problems };
+  if (staged.ok) staged.cleanup();
+  return { ok: staged.ok, problems: staged.problems };
 }
 
 /** Validates via checkPack and saves world editor changes atomically (serialized inside commitWrap and pack lock). */
@@ -475,10 +481,6 @@ export async function saveWorldEditorData(packsDir: string, slug: string, rawInp
   const input = parsed.data, { version, data: existing } = readEditablePack(packsDir, slug);
   if (version !== input.version) throw fail("conflict", `World pack "${slug}" changed while editing; reload and try again`);
   const staged = await stageAndValidate(packsDir, slug, applyEditorPatch(existing, input), { mode: "update", gamesFile: opts.gamesFile, expectedVersion: input.version, prechecked: true, hooks: opts.hooks });
-  if (staged.problems.length > 0 || !staged.commit) { staged.cleanup(); throw fail("invalid_input", staged.problems.join("\n")); }
-  let cleanupPending = staged.cleanup;
-  try {
-    const runCommit = () => { const doCommit = staged.commit!; cleanupPending = () => {}; return doCommit(); };
-    return opts.commitWrap ? await opts.commitWrap(runCommit) : runCommit();
-  } finally { cleanupPending(); }
+  if (!staged.ok) throw fail("invalid_input", staged.problems.join("\n"));
+  return commitStagedWorld(staged, opts.commitWrap);
 }

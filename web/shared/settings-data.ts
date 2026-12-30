@@ -228,19 +228,25 @@ function validateSettingsBundle(raw: unknown, strict = false, schemas?: PluginSc
   return { ok: true, settings: out };
 }
 
-function collectSnapshot(store: StoreLike | undefined, schemas?: PluginSchemas, strictScopes = true): StorageResult<{ settings: SettingsBundle }> {
+/** Export and backup must reject overflow instead of silently dropping scoped preferences. */
+function collectSnapshot(store: StoreLike | undefined, schemas?: PluginSchemas): StorageResult<{ settings: SettingsBundle }> {
   if (!store) return { ok: true, settings: {} };
-  if (strictScopes) for (const k of listScopedAppearanceKeys(store)) if ((store.getItem(k)?.length ?? 0) > APPEARANCE_LIMITS.maxJsonChars) return { ok: false, reason: "invalid_size" };
-  const cap = strictScopes ? APPEARANCE_LIMITS.maxScopes + 1 : APPEARANCE_LIMITS.maxScopes;
-  const worlds = listScopedAppearances("world", store, cap), games = listScopedAppearances("game", store, cap);
-  if (strictScopes && (Object.keys(worlds).length > APPEARANCE_LIMITS.maxScopes || Object.keys(games).length > APPEARANCE_LIMITS.maxScopes)) return { ok: false, reason: "too_many_scopes" };
+  const { maxJsonChars, maxScopes } = APPEARANCE_LIMITS;
+  for (const key of listScopedAppearanceKeys(store)) {
+    if ((store.getItem(key)?.length ?? 0) > maxJsonChars) return { ok: false, reason: "invalid_size" };
+  }
+  const worlds = listScopedAppearances("world", store, maxScopes + 1);
+  const games = listScopedAppearances("game", store, maxScopes + 1);
+  if (Object.keys(worlds).length > maxScopes || Object.keys(games).length > maxScopes) return { ok: false, reason: "too_many_scopes" };
   const raw: Record<string, unknown> = {};
   for (const k of STR_KEYS) { const v = store.getItem(k); if (v) raw[k] = v; }
   for (const k of BOOL_KEYS) { const v = store.getItem(k); if (v === "1" || v === "0") raw[k] = v === "1"; }
   for (const k of JSON_KEYS) {
-    const rawStr = store.getItem(k), lim = k === "appearance" || k === THEME_SETTINGS_KEY ? APPEARANCE_LIMITS.maxJsonChars : MAX_SETTINGS_CHARS;
-    if (strictScopes && rawStr && (rawStr.length > lim || utf8Bytes(rawStr) > MAX_SETTINGS_CHARS)) return { ok: false, reason: "invalid_size" };
-    const v = readJson(store, k); if (v !== undefined) raw[k] = v;
+    const value = store.getItem(k);
+    if (!value) continue;
+    const limit = k === "appearance" || k === THEME_SETTINGS_KEY ? maxJsonChars : MAX_SETTINGS_CHARS;
+    if (value.length > limit || utf8Bytes(value) > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
+    try { raw[k] = JSON.parse(value); } catch { /* Ignore a corrupt preference without losing the others. */ }
   }
   if (Object.keys(worlds).length > 0) raw.worldAppearances = worlds;
   if (Object.keys(games).length > 0) raw.gameAppearances = games;
@@ -251,9 +257,6 @@ function collectSnapshot(store: StoreLike | undefined, schemas?: PluginSchemas, 
   return { ok: true, settings: checked.ok ? checked.settings : {} };
 }
 
-/** Collects ONLY allowlisted non-secret browser preferences; isolates any single corrupt key. */
-export const collectSettings = (store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): SettingsBundle => { const snap = collectSnapshot(store, schemas, false); return snap.ok ? snap.settings : {}; };
-
 export function prepareSettingsExport(store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): StorageResult<{ json: string }> {
   const snap = collectSnapshot(store, schemas);
   if (!snap.ok) return snap;
@@ -262,8 +265,6 @@ export function prepareSettingsExport(store: StoreLike | undefined = defStore(),
   const compact = JSON.stringify(env);
   return utf8Bytes(compact) <= MAX_SETTINGS_CHARS ? { ok: true, json: compact } : { ok: false, reason: "invalid_size" };
 }
-
-export const exportSettingsJson = (store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): string => { const res = prepareSettingsExport(store, schemas); if (!res.ok) throw new Error(res.reason); return res.json; };
 
 export function parseSettingsJson(raw: string, schemas?: PluginSchemas): { ok: true; settings: SettingsBundle } | { ok: false; reason: string } {
   if (typeof raw !== "string" || !raw.trim() || utf8Bytes(raw) > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
