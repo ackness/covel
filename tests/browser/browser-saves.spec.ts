@@ -35,11 +35,13 @@ import {
 
 const BROWSER_SAVES_JS = stripTypeScriptTypes(readFileSync(resolve(import.meta.dirname, "../../web/shared/browser-saves.ts"), "utf8"));
 const APPEARANCE_JS = stripTypeScriptTypes(readFileSync(resolve(import.meta.dirname, "../../web/shared/appearance.ts"), "utf8"));
+const CLI_SHARED_JS = stripTypeScriptTypes(readFileSync(resolve(import.meta.dirname, "../../cli/shared.ts"), "utf8"));
 
 
 async function mountSavesMod(context: BrowserContext): Promise<void> {
   await context.route("**/__test/browser-saves.js", (r) => r.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: BROWSER_SAVES_JS }));
   await context.route("**/__test/appearance.ts", (r) => r.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: APPEARANCE_JS }));
+  await context.route("**/cli/shared.ts", (r) => r.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: CLI_SHARED_JS }));
 }
 
 describe("browser-saves", { concurrency: BROWSER_CONCURRENCY }, () => {
