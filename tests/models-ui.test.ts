@@ -519,10 +519,17 @@ test("host provider plugin lifecycle: manifest-bound consent, 0600 vault, reques
   let fail401Once = false;
   let rateLimitAcc1 = false;
   let echoSecretErr = false;
-  let hold429Gate: Promise<void> | null = null;
-  let release429Gate: (() => void) | null = null;
-  let hold401Gate: Promise<void> | null = null;
-  let release401Gate: (() => void) | null = null;
+  let held: (() => Promise<Response>) | undefined;
+  function holdNextResponse(status: 401 | 429) {
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    held = async () => {
+      held = undefined;
+      entered.resolve();
+      await release.promise;
+      return new Response(status === 401 ? "unauthorized" : "rate limited", { status });
+    };
+    return { entered: entered.promise, release: release.resolve };
+  }
   const codexFetch: typeof fetch = async (input, init) => {
     const url = String(input);
     const h = new Headers(init?.headers);
@@ -543,20 +550,10 @@ test("host provider plugin lifecycle: manifest-bound consent, 0600 vault, reques
     if (echoSecretErr) {
       return new Response(JSON.stringify({ error: { message: `leaked ${auth}` } }), { status: 500, headers: { "content-type": "application/json" } });
     }
-    if (hold401Gate) {
-      const gate = hold401Gate;
-      hold401Gate = null;
-      await gate;
-      return new Response("unauthorized", { status: 401 });
-    }
+    if (held && account === "acc-1") return held();
     if (fail401Once) {
       fail401Once = false;
       return new Response("unauthorized", { status: 401 });
-    }
-    if (hold429Gate && account === "acc-1") {
-      await hold429Gate;
-      hold429Gate = null;
-      return new Response("rate limited", { status: 429 });
     }
     if (rateLimitAcc1 && account === "acc-1") {
       return new Response("rate limited", { status: 429 });
@@ -754,12 +751,12 @@ test("host provider plugin lifecycle: manifest-bound consent, 0600 vault, reques
   assert.match(upstreamCalls.at(-1)!.auth, /-refreshed-3$/);
 
   // 9b. A pre-reload request that receives 429 AFTER reload completed must NOT failover/resolveRequest on the disposed instance.
-  hold429Gate = new Promise<void>((r) => { release429Gate = r; });
+  const rateLimited = holdNextResponse(429);
   const callsBefore429Reload = upstreamCalls.length;
   const stale429Req = web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", model: "gpt-6.3-astra" });
-  await new Promise((r) => setTimeout(r, 15));
+  await rateLimited.entered;
   await web.prog.providerPlugins!.reload(findPacks({ packs: packsDir }));
-  release429Gate!();
+  rateLimited.release();
   const stale429Res = await stale429Req;
   assert.equal(stale429Res.body.ok, false);
   assert.equal(upstreamCalls.length, callsBefore429Reload + 1, "disposed instance must not attempt failover after 429");
@@ -792,14 +789,14 @@ test("host provider plugin lifecycle: manifest-bound consent, 0600 vault, reques
   assert.equal(discAborted.ok, false);
 
   // 9d. Pre-reload request hitting 401 while the NEW instance holds refreshLocks must NOT reuse the new instance's refresh.
-  hold401Gate = new Promise<void>((r) => { release401Gate = r; });
+  const unauthorized = holdNextResponse(401);
   const stale401Req = web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-1", model: "gpt-6.3-astra" });
-  await new Promise((r) => setTimeout(r, 15));
+  await unauthorized.entered;
   await web.prog.providerPlugins!.reload(findPacks({ packs: packsDir }));
   fail401Once = true;
   const new401Req = web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-1", model: "gpt-6.3-astra" });
   await new Promise((r) => setTimeout(r, 15));
-  release401Gate!();
+  unauthorized.release();
   const [stale401Res, new401Res] = await Promise.all([stale401Req, new401Req]);
   assert.equal(stale401Res.body.ok, false, "closing old instance must not piggyback on new instance refreshLocks");
   assert.deepEqual([new401Res.status, new401Res.body.ok], [200, true]);
