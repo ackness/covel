@@ -649,6 +649,7 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
       JSON.stringify({ id: "s1", op: "screen", v: 1, tail: 5 }),
       JSON.stringify({ id: "z0", op: "steps", tail: 0 }),
       JSON.stringify({ id: "c1", op: "call", name: "travel@1/go", input: { to: "dock" }, withViews: true }),
+      JSON.stringify({ id: "conflict", op: "call", name: "kernel@1/change", input: { on: ["official.combat", "official.combat-dnd"] } }),
       JSON.stringify({ id: "stale", op: "call", name: "travel@1/go", input: { to: "tower" }, seen: 0 }),
       JSON.stringify({ id: "st", op: "stop" }),
     ].join("\n") + "\n",
@@ -672,6 +673,10 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
   assert.equal(callRes.ok, true);
   assert.deepEqual(callRes.value, { at: "dock", steps: 1 });
   assert.ok(Array.isArray(callRes.views));
+  const conflict = events.find((e) => e.id === "conflict" && e.type === "result")!;
+  assert.equal(conflict.ok, false);
+  assert.match((conflict.error as { message: string }).message, /one combat/i);
+  assert.equal(conflict.seen, callRes.seen);
   const staleRes = events.find((e) => e.id === "stale" && e.type === "result")!;
   assert.equal(staleRes.ok, false);
   assert.equal((staleRes.error as { code: string; message: string }).code, "expired");

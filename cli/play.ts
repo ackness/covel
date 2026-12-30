@@ -12,6 +12,7 @@ import { describePlugins } from "./packs.ts";
 import {
   activePlayerSettings,
   buildScreenSnapshot,
+  checkGameChange,
   createGameFromOptions,
   createStreamSanitizer,
   defaultCallInput,
@@ -322,7 +323,14 @@ let pending: Proposal["add"] | undefined;
 /** The last failed call for /retry. A stored request is safe to repeat if only the answer was lost. */
 let failed: { name: string; input: Json; request: string } | undefined;
 async function call(name: string, input: Json, request: string = crypto.randomUUID()): Promise<Result> {
-  const result = await game.call(name, input, request);
+  let seen: number | undefined;
+  try { seen = checkGameChange(game, packs, name, input, request); }
+  catch (error) {
+    const result = { ok: false as const, error: toFailure(error) };
+    report(result);
+    return result;
+  }
+  const result = await game.call(name, input, request, seen);
   failed = result.ok ? undefined : { name, input, request };
   // A pending handoff can fail before the action and also be its return value.
   report(handoffFailure ?? result);

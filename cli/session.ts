@@ -13,7 +13,7 @@ import {
   type Result,
   type Shown,
 } from "#kernel";
-import { applyGameplaySelection, conflictsWithCharacter, shouldAutoEnablePersona } from "./gameplay.ts";
+import { applyGameplaySelection, conflictsWithCharacter, pluginSetConflict, shouldAutoEnablePersona } from "./gameplay.ts";
 import { hasPlayerMeta, problem, type Packs } from "./packs.ts";
 import { createProgram, freshId, loadWorld, programOptions, saidIn } from "./program.ts";
 import type { NarrationPhase } from "./shared.ts";
@@ -363,6 +363,32 @@ export function storedSettings(game: Game): Record<string, Record<string, Json>>
   return {};
 }
 
+/** Validate the resulting plugin set against the same log head that will accept the change. */
+export function checkGameChange(game: Game, packs: Packs, name: string, input: Json, request?: string, seen?: number, actor = "local") {
+  if (name !== "kernel@1/change" || !isPlainObject(input)) return seen;
+  // The kernel compares a retry with its stored payload, even after the set changes again.
+  if (request && game.allSteps().some(({ call }) => call.request === request && call.from.type === "player" && call.from.id === actor)) return seen;
+  const active = new Set(game.plugins().filter((p) => p.on).map((p) => p.id));
+  if (Array.isArray(input.off)) for (const id of input.off) if (typeof id === "string") active.delete(id);
+  if (Array.isArray(input.on)) for (const id of input.on) if (typeof id === "string") active.add(id);
+  const conflict = pluginSetConflict(active, packs);
+  if (conflict) throw fail("invalid_input", conflict);
+  const added = isPlainObject(input.add) && input.add["official.sheet"];
+  const values = isPlainObject(added) && added.values;
+  if (active.has("official.sheet")) {
+    const reserved = new Set([
+      ...(active.has("official.scene") ? ["place", "mood"] : []),
+      ...(active.has("official.time") ? ["day", "part", "days", "elapsed", "weekday", "month", "year"] : []),
+    ]);
+    for (const list of [storedSettings(game)["official.sheet"]?.values, values]) {
+      if (!Array.isArray(list)) continue;
+      for (const v of list) if (isPlainObject(v) && typeof v.id === "string" && reserved.has(v.id))
+        throw fail("conflict", `Several plugins provide value ${v.id}`);
+    }
+  }
+  return Array.isArray(input.on) && input.on.length ? seen ?? latestSeen(game) : seen;
+}
+
 /** Reads only player-editable settings of active plugins on the current branch, never exposing world secrets. */
 export function activePlayerSettings(
   game: Game,
@@ -512,7 +538,7 @@ async function trackOperation(
 }
 
 export async function runTrackedCall(
-  game: Game,
+  game: Game, packs: Packs,
   opts: OperationCallbacks & {
     name: string;
     input: Json;
@@ -522,7 +548,8 @@ export async function runTrackedCall(
     actor?: string;
   },
 ): Promise<CallOutcome> {
-  return trackOperation(game, opts.language, opts, () => game.call(opts.name, opts.input, opts.request, opts.seen, opts.actor));
+  const seen = checkGameChange(game, packs, opts.name, opts.input, opts.request, opts.seen, opts.actor);
+  return trackOperation(game, opts.language, opts, () => game.call(opts.name, opts.input, opts.request, seen, opts.actor));
 }
 
 export async function runTrackedResume(

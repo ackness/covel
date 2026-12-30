@@ -167,7 +167,7 @@ export async function runStdio(game: Game, program: Program, defaultLanguage: st
           send({ ...withId, type: "result", ok: false, error: plainFailure(fail("invalid_input", 'Expected "name": "<contract@1/method>"')), seen: latestSeen(game) });
           return;
         }
-        const outcome = await runTrackedCall(game, {
+        const outcome = await runTrackedCall(game, program.packs, {
           name: req.name,
           input: req.input === undefined ? defaultCallInput(game, req.name) : req.input,
           language: lang,

@@ -441,7 +441,7 @@ async function cmdCall(argv: string[], preset?: { name: string; input: Json; sho
         safe: values.safe,
         packs: values.packs,
       },
-      (cb) => runTrackedCall(game, { name, input, language: values.language, request: values.request, seen, actor: values.actor, ...cb }),
+      (cb) => runTrackedCall(game, program.packs, { name, input, language: values.language, request: values.request, seen, actor: values.actor, ...cb }),
     );
   } finally {
     await program.close();
@@ -506,7 +506,7 @@ async function cmdPick(argv: string[]): Promise<void> {
         safe: values.safe,
         packs: values.packs,
       },
-      (cb) => runTrackedCall(game, { name: picked.call, input: picked.input, language: values.language, request: values.request, seen, actor: values.actor, ...cb }),
+      (cb) => runTrackedCall(game, program.packs, { name: picked.call, input: picked.input, language: values.language, request: values.request, seen, actor: values.actor, ...cb }),
     );
   } finally {
     await program.close();
