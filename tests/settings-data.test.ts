@@ -6,8 +6,6 @@ import {
   MAX_SETTINGS_CHARS,
   applySettings,
   backupSettings,
-  collectSettings,
-  exportSettingsJson,
   formatBytes,
   parseSettingsJson,
   prepareSettingsExport,
@@ -31,6 +29,14 @@ const NARRATOR_SCHEMAS: PluginSchemas = {
   },
 };
 
+function roundTripSettings(store: StoreLike, schemas = NARRATOR_SCHEMAS) {
+  const exported = prepareSettingsExport(store, schemas);
+  assert.ok(exported.ok);
+  const parsed = parseSettingsJson(exported.json, schemas);
+  assert.ok(parsed.ok);
+  return parsed.settings;
+}
+
 test("export allowlists preferences, strips secrets, validates schemas, and rejects malicious imports", () => {
   const store = memStore({
     language: "zh-CN", theme: "paper", mode: "light", readingWidth: "wide",
@@ -46,9 +52,10 @@ test("export allowlists preferences, strips secrets, validates schemas, and reje
   setReadingPref("updatesOpen", true, store);
   setReadingPref("visibleMessages", 10, store);
 
-  const exported = exportSettingsJson(store, NARRATOR_SCHEMAS);
-  assert.doesNotMatch(exported, /sk-|ak-secret|author-only|unrecognized|server-password|top-secret-keys|user:pass|Bearer|proxyAuth|apiKey|accessKey|password|token|unrelated|nested|unknown\.plugin/);
-  const parsed = parseSettingsJson(exported, NARRATOR_SCHEMAS);
+  const exported = prepareSettingsExport(store, NARRATOR_SCHEMAS);
+  assert.ok(exported.ok);
+  assert.doesNotMatch(exported.json, /sk-|ak-secret|author-only|unrecognized|server-password|top-secret-keys|user:pass|Bearer|proxyAuth|apiKey|accessKey|password|token|unrelated|nested|unknown\.plugin/);
+  const parsed = parseSettingsJson(exported.json, NARRATOR_SCHEMAS);
   assert.ok(parsed.ok);
   assert.deepEqual(parsed.settings, {
     language: "zh-CN", theme: "paper", mode: "light", readingWidth: "wide",
@@ -129,12 +136,12 @@ test("export allowlists preferences, strips secrets, validates schemas, and reje
       { id: "bad", name: "Bad", base: "panel", overrides: { accent: "url(foo)" } },
     ]),
   });
-  assert.deepEqual(collectSettings(themeStore, extSchemas).customThemes?.map((t) => t.id), ["calm"]);
+  assert.deepEqual(roundTripSettings(themeStore, extSchemas).customThemes?.map((t) => t.id), ["calm"]);
 });
 
 test("corrupt prefs, atomic storage rollbacks, backup/reset/restore, reading prefs, selective applySettings, and formatBytes work cleanly", () => {
-  const store = memStore({ language: "ja", appearance: "[]", theme: "aurora" });
-  assert.deepEqual(collectSettings(store, NARRATOR_SCHEMAS), { language: "ja", theme: "aurora" });
+  const store = memStore({ language: "ja", appearance: "[]", customThemes: "{", theme: "aurora" });
+  assert.deepEqual(roundTripSettings(store), { language: "ja", theme: "aurora" });
   store.setItem(BACKUP_KEY, JSON.stringify({ covelSettings: 1, savedAt: "2026-04-08T08:00:00.000Z", settings: { appearance: [] } }));
   assert.equal(readSettingsBackup(store, NARRATOR_SCHEMAS), undefined);
   assert.equal(restoreSettingsBackup(store, NARRATOR_SCHEMAS).ok, false);
@@ -178,7 +185,7 @@ test("corrupt prefs, atomic storage rollbacks, backup/reset/restore, reading pre
   assert.equal(applySettings({ theme: "modern", mode: "light", streamText: true, updatesOpen: false, visibleMessages: 50 }, live).ok, true);
   assert.deepEqual(readReadingPrefs(live), { streamText: true, updatesOpen: false, visibleMessages: 50 });
   assert.equal(resetSettings(live).ok, true);
-  assert.deepEqual(collectSettings(live, NARRATOR_SCHEMAS), {});
+  assert.deepEqual(roundTripSettings(live), {});
   assert.ok(live.getItem("unrelated") === "keep" && live.getItem(BACKUP_KEY) === oldRaw);
   assert.equal(restoreSettingsBackup(live, NARRATOR_SCHEMAS).ok, true);
   assert.ok(live.getItem("theme") === "aurora" && live.getItem("readingWidth") === "narrow" && live.getItem("soundVolume") === "0.4");
@@ -218,11 +225,10 @@ test("scoped appearances, >64 overflow, UTF-8/compact byte caps, and >16,384 sin
     "appearanceGame:mistport-1": JSON.stringify({ overrides: { lineHeight: 1.85 }, themeSettings: { "ink-mist": { proseIndent: false } } }),
     unrelated: "keep-me",
   });
-  const parsed = parseSettingsJson(exportSettingsJson(store, NARRATOR_SCHEMAS), NARRATOR_SCHEMAS);
-  assert.ok(parsed.ok);
-  assert.deepEqual(parsed.settings.themeSettings, { default: { accent: "ocean", density: "compact" } });
-  assert.equal(parsed.settings.worldAppearances?.mistport?.theme, "ink-mist");
-  assert.equal(parsed.settings.gameAppearances?.["mistport-1"]?.overrides?.lineHeight, 1.85);
+  const settings = roundTripSettings(store);
+  assert.deepEqual(settings.themeSettings, { default: { accent: "ocean", density: "compact" } });
+  assert.equal(settings.worldAppearances?.mistport?.theme, "ink-mist");
+  assert.equal(settings.gameAppearances?.["mistport-1"]?.overrides?.lineHeight, 1.85);
 
   for (const bad of [
     { themeSettings: { default: { accent: "url(https://evil.example/x)" } } },
@@ -241,15 +247,16 @@ test("scoped appearances, >64 overflow, UTF-8/compact byte caps, and >16,384 sin
   assert.equal(backupSettings(slugStore, new Date("2026-05-02T00:00:00.000Z"), NARRATOR_SCHEMAS).ok, true);
   assert.equal(resetSettings(slugStore).ok, true);
   assert.equal(restoreSettingsBackup(slugStore, NARRATOR_SCHEMAS).ok, true);
-  assert.equal(collectSettings(slugStore, NARRATOR_SCHEMAS).worldAppearances?.["secret-garden"]?.theme, "ink-mist");
-  assert.deepEqual(collectSettings(slugStore, NARRATOR_SCHEMAS).gameAppearances?.["skeleton-key-ab12"]?.overrides, { fontSize: 19 });
+  const restored = roundTripSettings(slugStore);
+  assert.equal(restored.worldAppearances?.["secret-garden"]?.theme, "ink-mist");
+  assert.deepEqual(restored.gameAppearances?.["skeleton-key-ab12"]?.overrides, { fontSize: 19 });
 
   // Backup -> reset clears themeSettings & scoped keys -> restore recovers them.
   assert.equal(backupSettings(store, new Date("2026-05-01T00:00:00.000Z"), NARRATOR_SCHEMAS).ok, true);
   assert.equal(resetSettings(store).ok, true);
   assert.ok(store.getItem("themeSettings") === null && store.getItem("appearanceWorld:mistport") === null && store.getItem("unrelated") === "keep-me");
   assert.equal(restoreSettingsBackup(store, NARRATOR_SCHEMAS).ok, true);
-  assert.equal(collectSettings(store, NARRATOR_SCHEMAS).worldAppearances?.mistport?.theme, "ink-mist");
+  assert.equal(roundTripSettings(store).worldAppearances?.mistport?.theme, "ink-mist");
 
   // >64 scopes fail backup & export loudly while preserving prior backup; 64 scopes round-trip.
   const gameStore = memStore({ theme: "ink-mist" });
@@ -259,7 +266,6 @@ test("scoped appearances, >64 overflow, UTF-8/compact byte caps, and >16,384 sin
   assert.deepEqual(backupSettings(gameStore, new Date("2026-05-03T01:00:00.000Z"), NARRATOR_SCHEMAS), { ok: false, reason: "too_many_scopes" });
   assert.equal(gameStore.getItem(BACKUP_KEY), prior);
   assert.deepEqual(prepareSettingsExport(gameStore, NARRATOR_SCHEMAS), { ok: false, reason: "too_many_scopes" });
-  assert.throws(() => exportSettingsJson(gameStore, NARRATOR_SCHEMAS), /too_many_scopes/);
   gameStore.removeItem("appearanceGame:g164");
   const ok64 = prepareSettingsExport(gameStore, NARRATOR_SCHEMAS);
   assert.ok(ok64.ok);
@@ -284,7 +290,6 @@ test("scoped appearances, >64 overflow, UTF-8/compact byte caps, and >16,384 sin
   const dense = Object.fromEntries(Array.from({ length: 32 }, (_, j) => [`setting${j}`, "a".repeat(20)]));
   for (let i = 0; i < 64; i++) hugeStore.setItem(`appearanceGame:h${100 + i}`, JSON.stringify({ themeSettings: { default: dense } }));
   assert.deepEqual(prepareSettingsExport(hugeStore, NARRATOR_SCHEMAS), { ok: false, reason: "invalid_size" });
-  assert.throws(() => exportSettingsJson(hugeStore, NARRATOR_SCHEMAS), /invalid_size/);
 
   const cjkSchemas: PluginSchemas = { "ann.cjk": { type: "object", properties: { notes: { type: "array", items: { type: "string" } } } } };
   const cjkNotes = Array.from({ length: 30 }, () => "\u6d77".repeat(800));
