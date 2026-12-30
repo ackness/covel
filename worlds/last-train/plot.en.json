@@ -34,7 +34,7 @@
     "giver": "The Carriage",
     "reward": "A plan forty passengers can actually follow",
     "about": "Control says help is coming from Wharf Street; Kit's photo shows black water at the ticket gates.",
-    "if": { "messages_state": ["Control reached", "Truth told"] },
+    "when": "Control gave a clear answer over the cab radio about where rescue is coming from or why it is delayed.",
     "deadline": {
       "if": { "elapsed": { "min": 10 } },
       "label": "Before water reaches the battery boxes (02:36)",
@@ -60,7 +60,7 @@
     "goal": "Get word to Theo's group on the walkway",
     "giver": "Dara Quinn",
     "reward": "Theo's tunnel knowledge and three people accounted for",
-    "about": "Theo and two students walked ahead toward the crossover ten minutes ago with one portable lamp.",
+    "about": "Theo and two students walked ahead toward the crossover shortly after the 23:56 stop—ten minutes before the opening—with one portable lamp.",
     "if": { "walkers": ["Contact made", "At crossover", "Reunited"] },
     "deadline": {
       "if": { "elapsed": { "min": 3 } },

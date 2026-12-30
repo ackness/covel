@@ -33,6 +33,7 @@
   "lower": "取较低的骰子",
   "plus_die": "+1 颗骰子",
   "minus_die": "-1 颗骰子",
+  "cancelled": "已抵消",
   "rolled": "掷出 {dice}",
   "rolled_pool": "掷出 {dice}（{hits} 个成功）",
   "critical-success": "大成功",

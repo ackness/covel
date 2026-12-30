@@ -193,7 +193,7 @@ export type StandardNarratorCtx<G extends StandardSettingsSpec> = Ctx<typeof sta
 export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
   id: string;
   settings: G;
-  promptPrefix?: string;
+  promptPrefix?: string; hookPrefix?: string;
   compactLabels?: { user?: string; assistant?: string };
   styleDefaults?: Record<string, string>;
   buildSystem?: (ctx: StandardNarratorCtx<G>, language: string) => { role: "system"; text: string };
@@ -315,12 +315,12 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
     const speculative = await prepareSpeculativeCompact(ctx, nextTalk, nextStored, compactAt);
     return finishPassage(ctx, { before, news: hookNews, story: text }, speculative);
   });
-  const promptPrefix = spec.promptPrefix ?? "[player]";
+  const promptPrefix = spec.promptPrefix ?? "[player]", hookPrefix = spec.hookPrefix ?? "[player]";
   const openCtx = (ctx: StandardNarratorCtx<G>) => ({ state: ctx.state, show: ctx.show, settings: ctx.settings as BaseSettings });
   return definePlugin({ id: spec.id, uses: standardNarratorUses, state: standardNarratorState, settings: spec.settings })
     .provide(narration, narrationMethods(spec.id))
     .provide(main, {
-      respond: ({ text }, ctx) => handleOpeningRespond(openCtx(ctx), () => tell(ctx, `${promptPrefix} ${text}`, `[player] ${text}`)),
+      respond: ({ text }, ctx) => handleOpeningRespond(openCtx(ctx), () => tell(ctx, `${promptPrefix} ${text}`, `${hookPrefix} ${text}`)),
       takeOver: async ({ data }, ctx) =>
         handleOpeningTakeOver(
           openCtx(ctx), data, (await ctx.state.len("talk")) === 0,

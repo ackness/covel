@@ -35,6 +35,13 @@
     "mood": "quiet"
   },
   {
+    "id": "stilltide-asylum",
+    "name": "Stilltide Asylum",
+    "aliases": ["asylum", "sanatorium", "lower ward", "isolation ward"],
+    "about": "Three-story stone sanatorium on the eastern Upper City cliff, guarded at night by Council watchmen over a locked lower-floor ward.",
+    "mood": "guarded"
+  },
+  {
     "id": "tide-seal-gate",
     "name": "Tide-Seal Gate & Drawdown Steps",
     "aliases": ["Tide-Seal Gate", "Drawdown Steps", "checkpoint", "gate"],

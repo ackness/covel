@@ -4,8 +4,8 @@
     "zh": "遥风学园：海风文化祭"
   },
   "summary": {
-    "en": "April sea breeze drifts through Class 2-B at Haruka Academy, overlooking the harbor of Seireki Town. Twenty-one days remain before the Sea Breeze Culture Festival—and the Literature Club's merger notice just reached Mio Kamishiro's desk, while an unfinished closing song, a campus rumor wall, and a seven-year-old founding issue wait behind closed doors.",
-    "zh": "四月的海风吹进俯瞰青砾町港湾的遥风学园二年 B 组。距离海风文化祭还有二十一天——文学部的并部审查通知刚刚送到神代澪桌上，一首尚未写完的压轴新歌、一面不断升温的流言墙，以及七年前的创刊旧稿，正等你在春风里一一推开门。"
+    "en": "April sea breeze drifts through Class 2-B at Haruka Academy, overlooking the harbor of Seireki Town. Twenty days of preparation remain before the Sea Breeze Culture Festival on April 28—and the Literature Club's merger notice just reached Mio Kamishiro's desk, while an unfinished closing song, a campus rumor wall, and a seven-year-old founding issue wait behind closed doors.",
+    "zh": "四月的海风吹进俯瞰青砾町港湾的遥风学园二年 B 组。距离 4 月 28 日海风文化祭还有二十天筹备期——文学部的并部审查通知刚刚送到神代澪桌上，一首尚未写完的压轴新歌、一面不断升温的流言墙，以及七年前的创刊旧稿，正等你在春风里一一推开门。"
   },
   "cover": "cover.webp",
   "cast": [
@@ -13,7 +13,7 @@
     { "name": { "en": "Rin Asakura", "zh": "朝仓凛" }, "image": "asakura-rin.webp" },
     { "name": { "en": "Kaho Shiina", "zh": "椎名果穗" }, "image": "shiina-kaho.webp" },
     { "name": { "en": "Akane Toujou", "zh": "东条茜" }, "image": "toujou-akane.webp" },
-    { "name": { "en": "Souta Morikawa", "zh": "森川苍太" }, "image": "morikawa-souta.webp" }
+    { "name": { "en": "Souta Morikawa", "zh": "森川奏太" }, "image": "morikawa-souta.webp" }
   ],
   "theme": "breeze-stage",
   "style": "style.css",

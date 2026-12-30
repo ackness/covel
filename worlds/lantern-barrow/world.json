@@ -12,7 +12,7 @@
     { "name": { "en": "Sister Wren", "zh": "雷恩修女" }, "image": "sister-wren.webp" },
     { "name": { "en": "Brannoc Hale", "zh": "布兰诺克" }, "image": "brannoc-hale.webp" },
     { "name": { "en": "Mirelle Voss", "zh": "梅瑞尔" }, "image": "mirelle-voss.webp" },
-    { "name": { "en": "Aldous Penn", "zh": "潘恩村长" }, "image": "aldous-penn.webp" },
+    { "name": { "en": "Aldous Penn", "zh": "村长阿尔多斯·潘恩" }, "image": "aldous-penn.webp" },
     { "name": { "en": "Keeper Ysolde", "zh": "守灯人伊索德" }, "image": "keeper-ysolde.webp" }
   ],
   "theme": "lantern-chronicle",
@@ -60,7 +60,7 @@
     },
     "official.items": {
       "start": { "file": { "en": "items.en.json", "zh": "items.zh.json" } },
-      "currency": { "value": "silver" },
+      "currency": { "file": { "en": "currency.en.json", "zh": "currency.zh.json" } },
       "shop": { "file": { "en": "shop.en.json", "zh": "shop.zh.json" } },
       "shopPlaces": ["crooked-antler"]
     },

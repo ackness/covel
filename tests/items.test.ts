@@ -76,6 +76,7 @@ test("equip/unequip, use, drop, validation, missing providers, and undo work ato
   const t = await eq.turn("Ready axe", "Hefted.", { name: "items@1/gain", input: { name: "Iron helm", slot: "head" } });
   assert.match(t.narrator, /Iron axe \[equipped: weapon\] \(Heavy\)/);
   assert.match(t.judge, /- sword: Short sword \[slot: weapon\]/);
+  assert.match(t.judge, /Trading is disabled/);
   const helm = (await eq.list()).find((i) => i.name === "Iron helm")!;
   await eq.turn("Wear helm", "Fits.", { name: "items@1/equip", input: { id: helm.id } });
   assert.equal((await eq.list()).find((i) => i.id === helm.id)?.equipped, true);
@@ -201,6 +202,12 @@ test("trading enforces currency bounds, secrecy, price integrity, id reuse, item
   assert.equal(tr.game.steps().length, before);
   assert.ok((await tr.game.call("items@1/buy", { name: "Healing draught", price: 8, count: 1 })).ok);
   assert.equal((await tr.list()).find((i) => i.name === "Healing draught")?.usable, true);
+  const afterBuyTurn = await tr.turn("Check pack", "The draught sits in your pack.");
+  assert.match(afterBuyTurn.judge, /Already applied by direct player UI\/CLI actions[\s\S]*- bought Healing draught x1 \(-8\)/);
+  const nextTurn = await tr.turn("Walk on", "You head down the lane.");
+  assert.doesNotMatch(nextTurn.judge, /bought Healing draught/);
+  assert.ok((await tr.game.call("kernel@1/undo", null)).ok);
+  assert.ok((await tr.game.call("kernel@1/undo", null)).ok);
   assert.ok((await tr.game.call("items@1/sell", { id: "gem", count: 2 })).ok);
   assert.match(JSON.stringify(await tr.status()), /"14\/100"/);
   assert.ok((await tr.game.call("kernel@1/undo", null)).ok);
@@ -261,6 +268,7 @@ test("trading enforces currency bounds, secrecy, price integrity, id reuse, item
   assert.ok((await loc.panel()).some((b) => b.type === "card" && b.title === "Shop"));
   const shopTurn = await loc.turn("Ask prices", "Innkeeper nods.");
   assert.match(shopTurn.narrator, /Available to buy here \(use these exact prices\): Rope \(3\)/);
+  assert.doesNotMatch(shopTurn.judge, /Trading is disabled/);
   assert.equal((await loc.game.call("items@1/sell", { id: "key", price: 5 })).ok, false);
   assert.ok((await loc.game.call("items@1/buy", { name: "Rope", price: 3 })).ok);
   await loc.turn("Fight!", "Guard draws steel!", { name: "combat@1/start", input: { enemy: "Guard", hp: 8, attack: 2 } });

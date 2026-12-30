@@ -327,7 +327,7 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
   .provide(review, {
     async review(passage, ctx) {
       const { enabled, every: interval, maxPlanned } = ctx.settings.planner;
-      if (!enabled || !passage.news.startsWith("[player]")) return null;
+      if (!enabled || (!passage.news.startsWith("[player]") && !passage.news.startsWith("[gm]"))) return null;
       const turns = (await ctx.state.get("plannerTurns")) + 1;
       await ctx.state.set("plannerTurns", turns);
       const llm = ctx.use.models[0], room = maxPlanned - (await ctx.state.get("planned")).length;
@@ -344,9 +344,9 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       return readPlotFacts(ctx);
     },
     async check(_, ctx) {
-      const quests = new Set((await goals(ctx)).map(({ quest }) => quest));
-      const points = ctx.use.agents[0] ? [] : (await open(ctx)).filter(({ when }) => when);
-      return [...(quests.size > 0 ? [ctx.t("quests"), ...[...quests].map((q) => `- ${q}`)] : []), ...(points.length > 0 ? [ctx.t("list"), ...points.map(({ id, when }) => `- ${id}: ${when}`)] : [])].join("\n");
+      const quests = new Set((await goals(ctx)).map(({ quest }) => quest)), auto = Boolean(ctx.use.agents[0]);
+      const points = auto ? [] : (await open(ctx)).filter(({ when }) => when);
+      return [...(auto ? [ctx.t("auto_note")] : []), ...(quests.size > 0 ? [ctx.t("quests"), ...[...quests].map((q) => `- ${q}`)] : []), ...(points.length > 0 ? [ctx.t("list"), ...points.map(({ id, when }) => `- ${id}: ${when}`)] : [])].join("\n");
     },
   })
   .provide(view, {

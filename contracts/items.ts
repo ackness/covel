@@ -65,7 +65,7 @@ export const items = defineContract("items@1", {
     },
     gain: {
       description:
-        "In this passage something has just come into the player's own hands to keep: given, bought, found and taken, or made. Money counts too, and so does a thing of their own that shows up for the first time. Not what is only seen, offered, shown or lent for a moment, not what others hold, and not what the list of belongings already has, unless there is now more of it.",
+        "In this passage something has just come into the player's own hands to keep: given, found and taken, or made. Money counts too, and so does a thing of their own that shows up for the first time. Do not call this for purchases handled by items@1/buy or sale proceeds handled by items@1/sell. Not what is only seen, offered, shown or lent for a moment, not what others hold, and not what the list of belongings already has, unless there is now more of it.",
       input: z.object({
         name: z.string().trim().min(1).max(60).describe("Its short name in the language of the passage; for more of something in the list, exactly the name there"),
         about: z.string().max(120).default("").describe("What it is or is good for, a few words the player already knows; may be empty"),
@@ -79,7 +79,7 @@ export const items = defineContract("items@1", {
     },
     lose: {
       description:
-        "An item was given away, paid, lost, broken or stolen in this passage. For consuming a usable item call items@1/use alone. Ignore temporary use, display or placement.",
+        "An item was given away, paid, lost, broken or stolen in this passage. Do not call this for consumed items handled by items@1/use, sales handled by items@1/sell, or purchase payments handled by items@1/buy. Ignore temporary use, display or placement.",
       input: z.object({
         id: z.string().describe("Its id from the list"),
         count: z.int().min(1).max(9999).default(1).describe("How many are gone"),
@@ -131,7 +131,7 @@ export const items = defineContract("items@1", {
       callers: ["plugin", "player"],
     },
     buy: {
-      description: "The player buys an item and pays its price in currency; refused without any change when it costs more than they have.",
+      description: "The player buys an item and pays its price in currency; automatically updates both currency and inventory (never also call items@1/gain, items@1/lose, or sheet@1/change for the same purchase). Refused without any change when it costs more than they have.",
       input: z.object({
         name: z.string().trim().min(1).max(60).describe("Short name of the item bought"),
         price: z.int().min(1).max(1_000_000).optional().describe("Price for one item; must match the world's catalog price when listed"),
@@ -146,7 +146,7 @@ export const items = defineContract("items@1", {
       callers: ["plugin", "player", "model"],
     },
     sell: {
-      description: "The player sells an item from their belongings in exchange for currency.",
+      description: "The player sells an item from their belongings in exchange for currency; automatically updates both inventory and currency (never also call items@1/gain, items@1/lose, or sheet@1/change for the same sale).",
       input: z.object({
         id: z.string().describe("Its id from the list"),
         price: z.int().min(1).max(1_000_000).optional().describe("Price received for one item; uses the item's value when omitted"),

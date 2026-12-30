@@ -32,9 +32,9 @@
   "style_perspective_second": "Narrative perspective: write narration in second person (\"you\") for the player character. Keep dialogue in each speaker's own person, and never decide or speak for the player.",
   "style_perspective_third": "Narrative perspective: write narration in third person, referring to the player character by name or third-person pronouns rather than \"you\". Keep dialogue in each speaker's own person, and never decide or speak for the player.",
   "style_perspective_omniscient": "Narrative perspective: write as an omniscient third-person narrator who may look beyond the player character's immediate view, referring to everyone by name or third-person pronouns rather than \"I\" or \"you\" outside dialogue. Never decide or speak for the player.",
-  "style_length_short": "Passage length: keep each reply short (one concise paragraph focused on the immediate beat).",
-  "style_length_medium": "Passage length: keep each reply medium length (one to three short paragraphs, scaled to the moment).",
-  "style_length_long": "Passage length: write longer passages (three to five paragraphs with fuller scene detail and reactions) while still stopping cleanly where the player can act.",
+  "style_length_short": "Passage length: keep each reply very brief (one to two short lines or beats focused on the immediate exchange).",
+  "style_length_medium": "Passage length: keep each reply brisk (two to five short lines or beats scaled to the moment).",
+  "style_length_long": "Passage length: write a fuller exchange (five to eight short lines or beats with richer reactions) while still stopping cleanly where the player can act.",
   "style_note": "Author's note: {note}",
   "style_note_clear": "Author's note: cleared; return to normal narration."
 }

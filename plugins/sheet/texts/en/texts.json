@@ -35,7 +35,7 @@
   "level_4": "Close",
   "level_5": "Devoted",
   "now": "Current values by id:",
-  "list": "Values, each with the rule for when it changes. A number is changed; what has stages in brackets is moved:",
+  "list": "Values, each with the rule for when it changes. A number is changed; what has stages in square brackets [...] is moved:",
   "hidden": "the player does not know this",
   "apply": "Apply"
 }

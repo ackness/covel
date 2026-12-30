@@ -174,7 +174,7 @@ export default definePlugin({ id: "official.time", uses, state, settings })
         await ctx.state.set("moved", false);
         return null;
       }
-      if (news.startsWith("[player]")) {
+      if (news.startsWith("[player]") || news.startsWith("[gm]")) {
         const pace = ctx.settings.clock.turnsPerPart;
         const ticks = (await ctx.state.get("ticks")) + 1;
         if (ticks >= pace) {

@@ -9,5 +9,7 @@
   "hit": "You hit {enemy} for {damage}.",
   "taken": "{enemy} hits you for {damage}.",
   "escaped": "You get away.",
-  "stuck": "You cannot get away."
+  "stuck": "You cannot get away.",
+  "combat@1/start": "Start a fight as soon as somebody or some creature and the player come to blows (pass enemy, hp, and attack). Not for danger that cannot be hit, such as water, and not for a fight that [event] reports: that one is over and its wounds are counted. The combat system then plays it with the player and reports the result. Never decide the outcome of a fight yourself.",
+  "combat@1/start.attack": "Maximum damage of one hit (not an attack bonus); a common enemy has about 4"
 }

@@ -42,7 +42,7 @@ export default definePlugin({
   .provide(review, {
     async review({ news, story }, ctx) {
       // What the game reported may hold more than the narrator told of it.
-      const said = news.startsWith("[player]") ? `${news}\n\n` : "";
+      const said = news.startsWith("[player]") || news.startsWith("[gm]") ? `${news}\n\n` : "";
       const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
       // Without new ideas the old ones have to go, they belong to another moment.
       let text = "";

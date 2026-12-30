@@ -225,6 +225,7 @@ test("sheet@1/set validation, world rules/values panels, and main-line stages wo
   assert.match(openingTalk, /\[Survival\] Silence: Loud noise draws fog beasts\./);
   const t0 = await h.turn("Look", "Fog rolls.", { name: "sheet@1/change", input: { id: "rot", by: 15 } });
   assert.ok(!t0.tools.includes("sheet@1/set"));
+  assert.match(t0.judge, /tide: Tide \[low > rising > flood\]/);
   assert.doesNotMatch(t0.judge, /Loud noise draws fog beasts/);
   assert.doesNotMatch((await h.turn("Walk", "Quiet.")).narrator, /Loud noise draws fog beasts/);
 

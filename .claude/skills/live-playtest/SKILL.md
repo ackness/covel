@@ -22,7 +22,7 @@ Play Covel end-to-end through [`cli/play.ts`](../../../cli/play.ts) with a live 
      node cli/pack.ts check <temp-dir>/<world>
      ```
    - Point `<temp-dir>/models.json` at the target provider/model using an environment variable name for `"key"` (never hardcode secrets).
-   - Keep `official.narrator.compactAt` at default (`24000`) for normal runs, or lower it (for example `4000`) when intentionally stress-testing repeated compactions and episode growth. Record the exact commit SHA, world, model ref, language, plugins, and `compactAt`.
+   - Keep `official.narrator.compactAt` at default (`null`, auto context-budget based with a `96000`-character fallback) for normal runs, or set an explicit lower number (for example `4000`) when intentionally stress-testing repeated compactions and episode growth. Record the exact commit SHA, world, model ref, language, plugins, and `compactAt`.
    - When extending an earlier checkpoint (e.g., continuing from turn 20 to 120+), copy `<checkpoint>.db` (plus any `-wal` and `-shm` sidecars) to a fresh `<temp-dir>/longrun.db` before reopening `--game <id>` so the baseline save remains intact.
    - *Done when*: the world passes `pack.ts check`, the DB path and debug log live outside the repo, and the baseline parameters are recorded.
 
@@ -40,7 +40,7 @@ Play Covel end-to-end through [`cli/play.ts`](../../../cli/play.ts) with a live 
      - *Unrelated scene control*: play an ordinary unrelated moment and confirm the narrator does not awkwardly force-recite old memories.
    - **Long-horizon checks (multi-compaction / 50–100+ turns)**:
      - Periodically inspect `/status`, `/search`, `/search <keyword>`, `/expand`, and `/time` as episodes accumulate (4 → 10 → 20+ episodes) to verify episode growth, summary readability, calendar rollover, watch accumulation/clearance, and turn latency.
-     - Explicitly look for slow-burn failure modes that only surface past 40–100 turns: standing house rules/SOPs misfiled into `watch` (crossing `BATCH_SIZE = 8` and doubling per-turn watch-review calls), cross-turn compound `endWhen` deadlocks, `watch` vs. `journal` drift on time-skip turns, `absentFrom` return-turn conflicts (`scene@1/cast` failing before `watch` `after@1` clears absence), and summary meta-words (such as `"the player"` / `"玩家"` / `"主角"`) leaking back into second-person narration.
+     - Explicitly look for slow-burn failure modes that only surface past 40–100 turns: standing house rules/SOPs misfiled into `watch` (crossing `BATCH_SIZE = 16` and doubling per-turn watch-review calls), cross-turn compound `endWhen` deadlocks, `watch` vs. `journal` drift on time-skip turns, `absentFrom` return-turn conflicts (confirm `watch@1/verifyAbsence` runs on scene cast changes before rejecting a returning character), and summary meta-words (such as `"the player"` / `"玩家"` / `"主角"`) leaking back into second-person narration.
    - **CLI lifecycle & ergonomics**:
      - Test `/help`, an unknown `/command`, bare `/set` and `/set <plugin> <key> <val>`, `/fork`, `/undo` (if appropriate on a fork), `/quit` (confirm clean exit code `0` even with an open stdin pipe), reopening `--game <id>` (history truncation and card folding), and `--save` / `--restore` (including missing-pack diagnostics).
    - *Done when*: every planned behavioral probe and CLI command has real observed output in the transcript.
@@ -58,7 +58,7 @@ Play Covel end-to-end through [`cli/play.ts`](../../../cli/play.ts) with a live 
    - Tabulate concrete metrics (split by quarter on 50–100+ turn runs, and compare apples-to-apples before vs. after any fix):
      - `narrate`: call count, median/p95/max latency, input tokens, cached tokens & hit rate, expected vs. unexpected cache prefix breaks, and meta-word leakage (`"player"` / `"玩家"` / `"主角"`).
      - `compact`: episode count, input vs. output character compression ratio, latency, output tokens, and causal fidelity of episode text.
-     - `bookkeeper` vs. `watch` review: call counts (flagging batch splits when active watches > 8), total/median/max latency, output tokens, `kernel@1/useTool` error counts and exact failure messages (e.g., `scene@1/cast` dynamic-NPC or `absentFrom` ordering errors).
+     - `bookkeeper` vs. `watch` review: call counts (flagging batch splits when active watches > 16), total/median/max latency, output tokens, `kernel@1/useTool` error counts and exact failure messages (e.g., `scene@1/cast` dynamic-NPC or `absentFrom` / `watch@1/verifyAbsence` errors).
      - Partial-failure notices (`review@1` / `after@1` returning `{ ok: false }`): separate harmless `official.guide` (`suggest`) timeouts from genuine `official.bookkeeper` write failures.
      - State hygiene: `watch` created vs. cleared vs. permanent-SOP bloat vs. stale zombies, `journal` vs. `watch` duplication or contradiction, `lore` false positives, and `relations` cross-list ID errors or staleness.
    - **Diagnose before editing**: for every observed failure, check the exact request payload in `trace.jsonl` to distinguish:

@@ -96,9 +96,9 @@ function inspector(report: (message: string) => void) {
     })
     .provide(debug, {
       async record({ plugin, name, result }) {
-        // A failed review does not undo a passage in normal play.
+        // A failed review or after hook does not undo a passage in normal play.
         const outcome = result as Result;
-        if (!outcome.ok && (name === "review@1/review" || name === "facts@1/check")) report(`${plugin} ${name}: ${outcome.error.message}`);
+        if (!outcome.ok && (name === "review@1/review" || name === "after@1/after" || name === "facts@1/check")) report(`${plugin} ${name}: ${outcome.error.message}`);
         return null;
       },
     });

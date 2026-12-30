@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { z } from "zod";
 import { createKernel, defineContract, definePlugin, view, type Json } from "#kernel";
 import { after } from "#contracts/after";
+import { passageEvidence } from "#contracts/agent";
 import { decision, type DecisionAnswer } from "#contracts/decision";
 import { facts } from "#contracts/facts";
 import { lore } from "#contracts/lore";
@@ -433,6 +434,13 @@ test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/share
   const gmTurn = await gm.turn("A cold draft whistles.", "Mira tests the lock.", { name: "check@1/attempt", input: { what: "Pick lock", difficulty: "normal" } });
   assert.deepEqual(gmTurn.narrateMessages.slice(0, gm0.length), gm0);
   assert.match(gmTurn.narrateMessages.at(-1)!.text, /^\[gm\] A cold draft whistles/);
+  assert.match(gmTurn.judge, /\[passage\]\n\[gm\] A cold draft whistles\.\n\n\[party\] Mira tests the lock\./);
+  assert.deepEqual(passageEvidence({ before: "Earlier.", news: "[gm] Rain falls.", story: "Mira opens the gate." }), {
+    context: "[before]\nEarlier.\n\n[gm]\nRain falls.", input: "[party]\nMira opens the gate.",
+  });
+  assert.deepEqual(passageEvidence({ before: "Earlier.", news: "[player] Open gate.", story: "Gate opens." }), {
+    context: "[before]\nEarlier.\n\n[narrator]\nGate opens.", input: "Open gate.",
+  });
   assert.match(gm.asked.findLast((r) => r.purpose === "narrate")!.last, /^\[event\] .*"reason":"check".*"Pick lock"/);
   assert.match(JSON.stringify(await gm.viewsOf(gm.game, "en", "status")), /Afternoon/);
 

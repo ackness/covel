@@ -5,7 +5,7 @@ export const time = defineContract("time@1", {
   methods: {
     skip: {
       description:
-        "Move the world clock further ahead when the passage clearly skips time, such as sleeping until morning, waiting for a later part of the day, or travelling for whole days. The clock advances automatically on player turns per the world's pacing rule, so do not call this for ordinary actions, plans, or memories.",
+        "Move the world clock further ahead when the passage clearly skips time, such as sleeping until morning, waiting for a later part of the day, or travelling for whole days. The clock advances automatically on player turns per the world's pacing rule, so do not call this for ordinary actions, plans, memories, or a rest already handled by encounter@1/rest.",
       input: z.object({
         to: z.string().trim().min(1).optional().describe("Part of the day reached, exactly as listed"),
         parts: z.int().min(1).max(1000).optional().describe("Advance by this many clock parts instead of specifying a destination or days"),

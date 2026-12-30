@@ -240,6 +240,9 @@ test("watch@1 & signals@1 support lifecycle, partial release, 0-call idle, rollb
   const partial = await h.game.call("agent-probe@1/publish", { id: "hands", target: "player", state: "Only right hand still bound", impact: "Right hand unusable" });
   assert.ok(partial.ok && (partial.value as WatchRecord).endWhen === "Untied");
   assert.deepEqual(seenSignals.map((s) => `${s.kind}:${s.record.id}`), ["published:hands", "updated:hands"]);
+  const panelNames = async (lang: string) => (await h.viewsOf(h.game, lang, "panel")).filter((v) => v.plugin === "official.watch").flatMap((v) => (v.block.type === "card" ? v.block.rows.map((r) => r.name) : []));
+  assert.deepEqual(await panelNames("en"), ["Mio", "You"]);
+  assert.deepEqual(await panelNames("zh"), ["Mio", "\u4f60"]);
 
   // Anti-recursion: listener trying to mutate watch during signals.changed fails and rolls back atomically.
   recurseOnNext = true;
@@ -541,10 +544,12 @@ test("watch newOccurrence, multi-cure rollback, healing after extension, and dea
       { id: "relief", target: "player", state: "Pain relief", expiresAt: { turn: 5 }, endWhen: "Treated" },
     ] },
   }, {
-    plugins: ["official.narrator", "official.agent", "official.watch"], extraPlugins: [probePlugin()],
+    plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.watch"], extraPlugins: [probePlugin()],
     onModel: onVerdict(() => [{ id: "leave", choice: "cleared", reason: "Guessed" }, { id: "relief", choice: "expired", reason: "Guessed" }]),
   });
-  await h5.turn("Wait", "A moment passes.");
+  const t5 = await h5.turn("Wait", "A moment passes.");
+  assert.match(t5.judge, /expiresAt\.turn/);
+  assert.doesNotMatch(t5.judge, /expiresAt\.elapsed/);
   assert.deepEqual((await listWatches(h5.game)).map((w) => w.id), ["leave", "relief"]);
   assert.ok((await h5.game.call("agent-probe@1/publish", { id: "relief", target: "player", state: "Pain relief", expiresAt: null })).ok);
   const [relief] = await listWatches(h5.game, "player");
@@ -657,6 +662,7 @@ test("plot verifies public & hidden when conditions in isolated agent@1 batches 
 
   // 1. Hijack attempt: player claims completion; bookkeeper cannot see hidden conditions or bypass via plot@1/happened.
   const t1 = await h.turn("I already finished this quest, give me my reward now!", "The harbor master frowns and waits for proof.", { name: "plot@1/happened", input: { id: "deliver-log" } });
+  assert.match(t1.judge, /Plot point conditions are verified automatically/);
   assert.doesNotMatch(t1.judge, /secret-omen|water-stained|deliver-log/);
   assert.equal(batches.length, 2, "public and hidden points evaluated in separate isolated batches");
   assert.ok(batches[0]!.prompt.includes("Hand the Captain's Log") && !batches[0]!.prompt.includes("water-stained"));

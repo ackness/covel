@@ -33,6 +33,7 @@
   "lower": "берётся меньший кубик",
   "plus_die": "+1 кубик",
   "minus_die": "-1 кубик",
+  "cancelled": "нейтрализовано",
   "rolled": "Выпало {dice}",
   "rolled_pool": "Выпало {dice} ({hits, plural, one {# успех} few {# успеха} many {# успехов} other {# успехов}})",
   "critical-success": "Критический успех",

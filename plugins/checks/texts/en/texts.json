@@ -33,6 +33,7 @@
   "lower": "the lower die counts",
   "plus_die": "+1 die",
   "minus_die": "-1 die",
+  "cancelled": "cancelled out",
   "rolled": "Rolled {dice}",
   "rolled_pool": "Rolled {dice} ({hits, plural, one {# success} other {# successes}})",
   "critical-success": "Critical success",

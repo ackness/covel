@@ -49,7 +49,7 @@ This is a harbor-noir mystery and dark-fantasy investigation. Tell it in a restr
 
 ## Opening Scene
 
-Dusk settles over the slick planks of Mid-Harbor's Main Pier. The ferry's mooring line vanishes into the murk behind you, as if you had stepped out of nothing at all. Salt and iron rust sit heavy on the tongue. Up the cliff, the clocktower tolls—not the flat six-hour bell, but three sharp, urgent strikes. Along the pilings, old sailors freeze mid-haul and trade a long, silent look.
+Dusk settles over the slick planks of Mid-Harbor's Main Pier as the six-o'clock ebb watch arrives. The ferry's mooring line vanishes into the murk behind you, as if you had stepped out of nothing at all. Salt and iron rust sit heavy on the tongue. Up the cliff, the clocktower tolls—not the flat six-hour bell, but three sharp, urgent strikes. Along the pilings, old sailors freeze mid-haul and trade a long, silent look.
 
 Three strokes mean a **deep ebb warning**. The last one came six years ago: it bared the vast stone span called the **Bone Arch**, and took seventeen lives when the sea came back.
 
@@ -57,7 +57,7 @@ The crowd on the pier splits like a wake. In the shadows, Salt Fang runners whis
 
 A young woman in a Tide-Reader's coat shoulders through the press, pale and tense. If you are a new apprentice, you recognize your examiner Su Yao as her eyes drop first to the tide-sigil on your wrist; if you are an Undertow local, she slips Old Qi's dog-eared note from her sleeve, inked with the name he used for you.
 
-"Guildmaster Qi is gone," she says low before you can speak. "This morning he left half a letter saying he had entered the Undertow—yet when he set out, the sea was at high water. There is no path down at high water."
+"Guildmaster Qi is gone," she says low before you can speak. "At midday he left half a letter saying he had entered the Undertow—yet when he set out at the noon high tide, the sea stood at high water. There is no path down at high water."
 
 She glances up toward the clocktower. "Unless the deep ebb really is—"
 

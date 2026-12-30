@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { definePlugin, every, view } from "#kernel";
+import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
-import { review } from "#contracts/review";
 import { values } from "#contracts/values";
 
 export default definePlugin({
@@ -12,8 +12,8 @@ export default definePlugin({
   .provide(values, {
     values: async (_, ctx) => ({ day: await ctx.state.get("day") }),
   })
-  .provide(review, {
-    async review({ news }, ctx) {
+  .provide(after, {
+    async after({ news }, ctx) {
       if (!news.startsWith("[player]")) return null;
       const before = await ctx.state.get("day");
       const now = before + 1;

@@ -1,9 +1,14 @@
 [
   { "from": "upper-council", "to": "salt-fangs", "label": "Tide-Seal crackdown", "attitude": "hostile", "mutual": true },
+  { "from": "upper-council", "to": "congregation-of-the-mist", "label": "Cult ban", "attitude": "hostile", "mutual": true },
   { "from": "upper-council", "to": "tide-guild", "label": "Tense oversight", "attitude": "tense", "mutual": true },
   { "from": "mid-dockhands", "to": "salt-fangs", "label": "Quiet pier trade", "attitude": "neutral", "mutual": true },
-  { "from": "su-yao", "to": "tide-guild", "label": "Senior examiner", "attitude": "ally", "mutual": true },
+  { "from": "guildmaster-qi", "to": "tide-guild", "label": "Missing Guildmaster", "attitude": "ally", "mutual": true },
+  { "from": "su-yao", "to": "tide-guild", "label": "Full Tide-Reader", "attitude": "ally", "mutual": true },
+  { "from": "su-yao", "to": "guildmaster-qi", "label": "Trusted assistant", "attitude": "ally", "mutual": true },
+  { "from": "lin-yuanzhou", "to": "tide-guild", "label": "New apprentice", "attitude": "ally", "mutual": true },
   { "from": "iron-meg", "to": "salt-fangs", "label": "Second-in-command", "attitude": "ally", "mutual": true },
+  { "from": "xiao-shuang", "to": "congregation-of-the-mist", "label": "Youngest Mist-Speaker", "attitude": "ally", "mutual": true },
   { "from": "chen-yuanshan", "to": "upper-council", "label": "Council Chair", "attitude": "ally", "mutual": true },
   { "from": "grey-falcon", "to": "chen-yuanshan", "label": "Private enforcer", "attitude": "tense", "mutual": false }
 ]

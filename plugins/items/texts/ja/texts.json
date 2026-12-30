@@ -32,10 +32,12 @@
   "tag_usable": "使用可",
   "tag_price": "価格 {price}",
   "currency_note": "取引通貨：{name}",
+  "no_trading": "取引は無効です（通貨が未設定）。items@1/buy や items@1/sell は呼ばないでください。",
   "shop_list": "購入できる品：",
   "shop_tell": "この場で購入できる品（この正確な価格を使うこと）：{list}",
   "carries": "これまでに記録されたプレイヤーの持ち物：{list}",
   "list": "プレイヤーの持ち物：",
+  "recent_player_actions": "前回のターン以降、プレイヤーのUI/CLI操作で既に適用済みのアイテム行動（items@1/buy・items@1/sell・items@1/use・items@1/drop・items@1/gain・items@1/lose・sheet@1/change で二重記録しないでください）：",
   "nothing": "なし",
   "field_item": "アイテム",
   "field_count": "数量",
@@ -49,6 +51,12 @@
   "sell_option_named": "{name} ×{count}（{price} {currency}）",
   "watch_used": "プレイヤーは「{name}」を {count} 個使った（{about}）。",
   "watch_used_healed": "プレイヤーは「{name}」を {count} 個使い（{about}）、HPを {healed} 回復した。",
-  "items@1/lose": "この場面で譲渡、支払い、紛失、破損、盗難によって失った物品を記録します。消耗品を使った場合は items@1/use だけを呼んでください。一時的な使用や提示、置いただけの場合は除きます。",
-  "items@1/use": "プレイヤーが薬や食料などを消費しました。同じ場面でその後に行う判定や戦闘より先に呼んでください。所持数も減ります。"
+  "items@1/gain": "この場面でプレイヤーが新しく手に入れて所持する品（譲り受けた、見つけて取った、作ったなど）を記録します。お金や初登場の所持品も含みますが、items@1/buy で処理する購入品や items@1/sell で得る売却代金には呼ばないでください。見かけただけ・提示されただけ・一時的に借りただけの品、他人の所持品、個数が増えた場合以外の既存所持品は除きます。",
+  "items@1/lose": "この場面で譲渡、支払い、紛失、破損、盗難によって失った物品を記録します。items@1/use で処理する消耗、items@1/sell で処理する売却、items@1/buy で処理する支払いには呼ばないでください。一時的な使用や提示、置いただけの場合は除きます。",
+  "items@1/use": "プレイヤーが薬や食料などを消費しました。同じ場面でその後に行う判定や戦闘より先に呼んでください。所持数も減ります。",
+  "items@1/buy": "プレイヤーが通貨でアイテムを購入します。通貨と所持品の両方を自動で更新するため、同じ購入について items@1/gain・items@1/lose・sheet@1/change を重ねて呼ばないでください。残高不足なら変更せず拒否されます。",
+  "items@1/buy.price": "1個あたりの価格。店の品目にある場合は一覧の価格と一致させてください",
+  "items@1/buy.currency": "世界に設定された取引通貨を確認するための任意指定",
+  "items@1/sell": "プレイヤーが所持品を売って通貨を得ます。所持品と通貨の両方を自動で更新するため、同じ売却について items@1/gain・items@1/lose・sheet@1/change を重ねて呼ばないでください。",
+  "items@1/sell.currency": "世界に設定された取引通貨を確認するための任意指定"
 }

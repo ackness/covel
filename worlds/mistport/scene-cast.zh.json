@@ -1,9 +1,9 @@
 [
-  { "id": "su-yao", "name": "苏窈", "aliases": ["苏鉴潮官", "考官"], "about": "正式鉴潮官，齐老严谨克制的助手", "image": { "image": "su-yao-sprite.webp" } },
-  { "id": "lin-yuanzhou", "name": "林远舟", "aliases": ["远舟", "林学徒"], "about": "新晋鉴潮官学徒", "image": { "image": "lin-yuanzhou-sprite.webp" } },
-  { "id": "iron-meg", "name": "铁姑", "aliases": ["盐牙二当家"], "about": "盐牙帮二当家", "image": { "image": "iron-meg-sprite.webp" } },
-  { "id": "chen-yuanshan", "name": "陈远山", "aliases": ["陈议长"], "about": "上城议会议长", "image": { "image": "chen-yuanshan-sprite.webp" } },
-  { "id": "guildmaster-qi", "name": "齐老", "aliases": ["齐公会长", "齐会长"], "about": "失踪的鉴潮公会老会长", "image": { "image": "guildmaster-qi-sprite.webp" } },
-  { "id": "xiao-shuang", "name": "小霜", "aliases": ["唤雾者小霜", "唤雾者"], "about": "雾教最年轻的唤雾者", "image": { "image": "xiao-shuang-sprite.webp" } },
-  { "id": "grey-falcon", "name": "灰隼", "aliases": ["灰队长"], "about": "封潮令私队队长", "image": { "image": "grey-falcon-sprite.webp" } }
+  { "id": "su-yao", "name": "苏窈", "aliases": ["苏验潮师", "监考官", "苏鉴潮官", "考官"], "about": "正式女验潮师，齐老严谨克制的助手", "image": { "image": "su-yao-sprite.webp" } },
+  { "id": "lin-yuanzhou", "name": "林远舟", "aliases": ["远舟", "林学徒"], "about": "新晋青年男验潮师学徒", "image": { "image": "lin-yuanzhou-sprite.webp" } },
+  { "id": "iron-meg", "name": "铁姑", "aliases": ["铁二当家", "盐牙会二当家", "盐牙二当家"], "about": "盐牙会女二当家", "image": { "image": "iron-meg-sprite.webp" } },
+  { "id": "chen-yuanshan", "name": "陈远山", "aliases": ["陈议长"], "about": "雾港议会男议长", "image": { "image": "chen-yuanshan-sprite.webp" } },
+  { "id": "guildmaster-qi", "name": "齐老", "aliases": ["齐公会长", "齐会长"], "about": "失踪的验潮师公会老会长（老翁）", "image": { "image": "guildmaster-qi-sprite.webp" } },
+  { "id": "xiao-shuang", "name": "小霜", "aliases": ["雾使小霜", "雾使", "唤雾者小霜", "唤雾者"], "about": "雾中教会最年轻的女雾使", "image": { "image": "xiao-shuang-sprite.webp" } },
+  { "id": "grey-falcon", "name": "灰隼", "aliases": ["隼队长", "灰队长"], "about": "封潮令私队男领队", "image": { "image": "grey-falcon-sprite.webp" } }
 ]

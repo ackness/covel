@@ -293,7 +293,7 @@ export default definePlugin({ id: "official.scene", uses, state, settings })
     },
     async check(_, ctx) {
       const { places, cast } = ctx.settings;
-      const { state: curr } = await resolveScene(ctx);
+      const { state: curr, fromClock } = await resolveScene(ctx);
       if (!places.length && !cast.length && !curr.place && !curr.present.length) return "";
       const fmtExpr = (e: { id: string; name?: string }) => (e.name && e.name !== e.id ? `${e.id}:${e.name}` : e.id);
       const rules = [
@@ -302,7 +302,7 @@ export default definePlugin({ id: "official.scene", uses, state, settings })
         cast.length && ctx.t("cast_list", { list: cast.map((p) => (p.expressions.length ? `${p.id} (${p.name}; ${p.expressions.map(fmtExpr).join("/")})` : `${p.id} (${p.name})`)).join(", ") }),
         cast.length && ctx.t("cast_only"),
       ].filter(Boolean).join("\n");
-      return { rules, current: summarize(ctx, curr, true, true) };
+      return { rules, current: summarize(ctx, curr, true, !fromClock) };
     },
   })
   .provide(view, {

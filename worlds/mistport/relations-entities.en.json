@@ -1,10 +1,14 @@
 [
-  { "id": "upper-council", "name": "Upper City Council", "kind": "faction", "aliases": ["Council"], "about": "Governing council pushing the Tide-Seal Decree over harbor salvage." },
-  { "id": "tide-guild", "name": "Tide-Reader Guild", "kind": "faction", "aliases": ["Guild"], "about": "Appraisers and archivists who catalog relics and ring the tide bells." },
+  { "id": "upper-council", "name": "Mistport Council", "kind": "faction", "aliases": ["Council", "Upper City Council"], "about": "Governing council pushing the Tide-Seal Decree over harbor salvage." },
+  { "id": "tide-guild", "name": "Tide-Reader Guild", "kind": "faction", "aliases": ["Guild"], "about": "Appraisers and archivists who catalog relics and tend the tide records." },
   { "id": "mid-dockhands", "name": "Mid-Harbor Dockhands", "kind": "faction", "aliases": ["dockhands", "sailors"], "about": "Pier workers, boatmen, and Soundless Inn regulars watching the tide lines." },
-  { "id": "salt-fangs", "name": "Salt Fangs", "kind": "faction", "aliases": ["smugglers"], "about": "Undertow smugglers running the Salt Market and hidden pier hatches." },
-  { "id": "su-yao", "name": "Su Yao", "kind": "person", "aliases": ["Examiner Su"], "about": "Full Tide-Reader holding Old Qi's half-letter." },
-  { "id": "iron-meg", "name": "Iron Meg", "kind": "person", "aliases": ["Meg"], "about": "Second-in-command of the Salt Fangs." },
-  { "id": "chen-yuanshan", "name": "Chen Yuanshan", "kind": "person", "aliases": ["Speaker Chen"], "about": "Council Chair orchestrating the Tide-Seal Decree." },
-  { "id": "grey-falcon", "name": "Grey Falcon", "kind": "person", "aliases": ["Captain Grey"], "about": "Enforcer captain patrolling the Tide-Seal Gate." }
+  { "id": "salt-fangs", "name": "Salt Fangs", "kind": "faction", "aliases": ["smugglers"], "about": "Undertow syndicate running the Salt Market and hidden pier hatches." },
+  { "id": "congregation-of-the-mist", "name": "Congregation of the Mist", "kind": "faction", "aliases": ["Congregation", "Mist sect"], "about": "Fast-growing lower-city sect worshipping the Mist Lord and sheltering the fog-rotted." },
+  { "id": "su-yao", "name": "Su Yao", "kind": "person", "aliases": ["Tide-Reader Su", "Examiner Su"], "about": "Full Tide-Reader holding Old Qi's half-letter." },
+  { "id": "lin-yuanzhou", "name": "Lin Yuanzhou", "kind": "person", "aliases": ["Yuanzhou", "Apprentice Lin"], "about": "Newly admitted Tide-Reader apprentice troubled since his exam." },
+  { "id": "iron-meg", "name": "Iron Meg", "kind": "person", "aliases": ["Meg", "Second of the Salt Fangs"], "about": "Second-in-command of the Salt Fangs." },
+  { "id": "chen-yuanshan", "name": "Chen Yuanshan", "kind": "person", "aliases": ["Speaker Chen", "Chair Chen"], "about": "Mistport Council Chair orchestrating the Tide-Seal Decree." },
+  { "id": "guildmaster-qi", "name": "Old Qi", "kind": "person", "aliases": ["Guildmaster Qi", "Master Qi"], "about": "White-haired head of the Tide-Reader Guild who vanished after leaving half a letter." },
+  { "id": "xiao-shuang", "name": "Frost", "kind": "person", "aliases": ["Mist-Speaker Frost", "Mist-Speaker"], "about": "Youngest Mist-Speaker of the Congregation of the Mist." },
+  { "id": "grey-falcon", "name": "Grey Falcon", "kind": "person", "aliases": ["Captain Grey", "Falcon"], "about": "Enforcer captain patrolling the Tide-Seal Gate." }
 ]

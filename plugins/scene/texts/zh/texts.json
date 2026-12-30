@@ -32,7 +32,7 @@
   "places_list": "可选场景地点：{list}",
   "cast_list": "可选登场人物：{list}",
   "cast_only": "scene@1/cast（enter、leave、expressions）与 scene@1/move（present）只接受上方可选登场人物列表中的人物 ID；切勿传入动态 lore NPC 或未列出的姓名。",
-  "rules": "保持当前场景与在场人物准确：角色确实抵达列表中的另一处地点时调用 scene@1/move；人物进出场景或明显改变神情与氛围时调用 scene@1/cast。",
+  "rules": "保持当前场景与在场人物准确：角色确实抵达列表中的另一处地点时调用 scene@1/move（启用世界时钟时不要传 timeOfDay）；人物进出场景或明显改变神情与氛围时调用 scene@1/cast。",
   "scene@1/move": "当角色在本段中确实抵达另一处地点时切换当前场景，可同时更新氛围、时段或在场人物。仅提及或计划前往的地点不要调用。当世界定义了登场人物列表时，present 只填列表中的人物 ID，忽略动态 lore NPC 或未列出的人物。",
   "scene@1/move.place": "列表中的地点 ID 或名称",
   "scene@1/move.mood": "可选场景氛围；传空字符串清除当前氛围",

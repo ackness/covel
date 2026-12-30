@@ -70,7 +70,7 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   const dir = await tempDir(clean, "covel-haruka-");
   const harukaDir = join(worldsFolder, "haruka-academy");
 
-  // Full English playthrough to Festival Day (120 turns = 20 days).
+  // Full English playthrough to Festival Day (360 turns = 20 days).
   const db = join(dir, "haruka-en.db");
   const prog = await createProgram({ games: db });
   clean.add(() => prog.close());
@@ -97,7 +97,7 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
 
   assert.ok((await game.call("main@1/respond", { text: "Talk to Mio Kamishiro and Rin Asakura about Spring Mint and Class 2-B." })).ok);
   assert.equal((await readScene(game)).timeOfDay, "Morning");
-  for (let i = 0; i < 7; i++) assert.ok((await game.call("main@1/respond", { text: `Prepare step ${i + 1}` })).ok);
+  for (let i = 0; i < 11; i++) assert.ok((await game.call("main@1/respond", { text: `Prepare step ${i + 1}` })).ok);
   const dusk = await readScene(game);
   assert.equal(dusk.timeOfDay, "Dusk");
   assert.equal(dusk.backdrop, "haruka-academy/classroom-2b-night.webp");
@@ -129,7 +129,7 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   assert.equal((await game.views()).filter((v) => v.block.type === "card").map((v) => JSON.stringify(game.render(v, "en"))).join("\n").includes("Preserved"), false);
   assert.ok((await game.call("sheet@1/set", { id: "club_review", value: "Preserved" })).ok);
 
-  for (let i = 0; i < 232; i++) {
+  for (let i = 0; i < 348; i++) {
     assert.ok((await game.call("main@1/respond", { text: `Festival prep ${i + 1}` })).ok);
     // Let the concurrent template tests process file and child-process events between turns.
     await setImmediate();
@@ -156,7 +156,7 @@ test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity
   assert.ok((await viewJson(zhGame, "zh")).includes("\u7b2c\u4e00\u5468\uff1a\u7b79\u5907\u542f\u52a8"));
   assert.ok((await zhGame.call("main@1/respond", { text: "\u548c\u795e\u4ee3\u6faa\u3001\u671d\u4ed3\u51db\u5728\u4e8c\u5e74 B \u7ec4\u804a\u8d77\u300a\u6625\u98ce\u8584\u8377\u300b\u3002" })).ok);
   assert.equal((await readScene(zhGame)).timeOfDay, "\u65e9\u8bfb");
-  for (let i = 0; i < 7; i++) assert.ok((await zhGame.call("main@1/respond", { text: `step ${i}` })).ok);
+  for (let i = 0; i < 11; i++) assert.ok((await zhGame.call("main@1/respond", { text: `step ${i}` })).ok);
   const zhDusk = await readScene(zhGame);
   assert.equal(zhDusk.timeOfDay, "\u9ec4\u660f");
   assert.equal(zhDusk.backdrop, "haruka-academy/classroom-2b-night.webp");
@@ -270,8 +270,8 @@ test("Last Train plays through point-buy, deadlines, ending, undo/restart/restor
     assert.ok(tInit.includes(needle), `missing ${needle}`);
   }
   assert.ok((await tg.call("items@1/equip", { id: "track-chalk" })).ok);
-  for (const text of ["Check Kit's screenshot timestamp.", "Listen at the cab radio.", "Look down the rear steps."]) {
-    assert.ok((await tg.call("main@1/respond", { text })).ok);
+  for (let i = 0; i < 9; i++) {
+    assert.ok((await tg.call("main@1/respond", { text: `Check the carriage and tunnel step ${i + 1}.` })).ok);
   }
   assert.match(await viewJson(tg), /00:51/);
   assert.match(JSON.stringify(tg.steps().at(-1)!.shows.map((s) => tg.render(s))), /missed|Get word to Theo/i);
@@ -296,7 +296,7 @@ test("Last Train plays through point-buy, deadlines, ending, undo/restart/restor
   assert.match(await viewJson(await kTrain2.open("train-en")), /The Last Exit/);
   assert.match(await viewJson(await kTrain2.restore("train-copy", tSaved)), /The Last Exit/);
 
-  // zh ending + turn 10 -> turn 11 smooth rollover (02:36 -> 02:51 on Nov 16, no 21h30m jump).
+  // zh ending + slot 10 -> slot 11 smooth rollover (02:36 -> 02:51 on Nov 16, no 21h30m jump).
   const tZh = await kTrain.create({ id: "train-zh", ...(await loadWorld(trainDir, "zh")).start });
   await tZh.resume();
   assert.ok((await tZh.call("character@1/choose", { option: "late-cover" })).ok);
@@ -307,12 +307,12 @@ test("Last Train plays through point-buy, deadlines, ending, undo/restart/restor
   assert.ok((await tZh.call("sheet@1/set", { id: "walkers", value: "\u62b5\u8fbe\u6e21\u7ebf\u5ba4" })).ok);
   assert.ok((await tZh.call("plot@1/choose", { id: "force-chain-bar" })).ok);
   assert.match(await viewJson(tZh), /\u6700\u540e\u7684\u51fa\u53e3/);
-  for (let i = 0; i < 10; i++) assert.ok((await tZh.call("main@1/respond", { text: `\u7b2c ${i + 1} \u56de\u5408\u3002` })).ok);
-  const turn10 = await viewJson(tZh);
-  assert.ok(turn10.includes("02:36") && turn10.includes("16"));
-  assert.ok((await tZh.call("main@1/respond", { text: "\u7b2c 11 \u56de\u5408\u3002" })).ok);
-  const turn11 = await viewJson(tZh);
-  assert.ok(turn11.includes("02:51") && !turn11.includes("00:06") && turn11.includes("16"));
+  for (let i = 0; i < 30; i++) assert.ok((await tZh.call("main@1/respond", { text: `\u7b2c ${i + 1} \u56de\u5408\u3002` })).ok);
+  const slot10 = await viewJson(tZh);
+  assert.ok(slot10.includes("02:36") && slot10.includes("16"));
+  for (let i = 0; i < 3; i++) assert.ok((await tZh.call("main@1/respond", { text: `\u7b2c ${31 + i} \u56de\u5408\u3002` })).ok);
+  const slot11 = await viewJson(tZh);
+  assert.ok(slot11.includes("02:51") && !slot11.includes("00:06") && slot11.includes("16"));
 });
 
 describe("hidden choices", { concurrency: true }, () => {

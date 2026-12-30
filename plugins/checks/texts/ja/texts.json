@@ -33,6 +33,7 @@
   "lower": "低い方の出目を使う",
   "plus_die": "+1 ダイス",
   "minus_die": "-1 ダイス",
+  "cancelled": "相殺",
   "rolled": "出目 {dice}",
   "rolled_pool": "出目 {dice}（成功 {hits}）",
   "critical-success": "大成功",

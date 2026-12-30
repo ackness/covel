@@ -201,7 +201,7 @@ export default definePlugin({ id: "ann.weather", uses: { facts: every(facts) }, 
   assert.match((await checkPack(findPacks({ packs: tplRoot }), extraW, tplGames)).problems.join("\n"), /Several plugins provide value day/);
   const fault = async (code: string) => { await writeFile(join(watch, "index.ts"), code); await trustWatch(); return (await checkPack(findPacks({ packs: tplRoot }), watch, tplGames)).problems.join("\n"); };
   assert.match(await fault(tplSrc.replace('"today"', '"absent"')), /ann.clock has no text "absent"/);
-  assert.match(await fault(tplSrc.replace("before + 1", 'ctx.t("broken")')), /ann.clock review@1\/review: .*broken/);
+  assert.match(await fault(tplSrc.replace("before + 1", 'ctx.t("broken")')), /ann.clock after@1\/after: .*broken/);
   assert.match(await fault('import { facts } from "#contracts/facts";\n' + tplSrc.replace(".provide(view", '.provide(facts, { tell: async () => ({}), check: async () => { throw Error("failed check"); } }).provide(view')), /ann.clock facts@1\/check: failed check/);
   await writeFile(join(watch, "texts/zh/texts.json"), '{"today":"{day, date}"}');
   const cross = 'ctx.language === "en" ? "no date" : 1';

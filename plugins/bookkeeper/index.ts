@@ -15,7 +15,7 @@ export default definePlugin({ id: "official.bookkeeper", uses: { model, kernel, 
     if (tools.length === 0) return null;
     // A price is often named in one passage and paid in the next.
     const earlier = before && `[before]\n${before}`;
-    const passage = `[passage]\n${news}\n\n[narrator] ${story}`;
+    const passage = `[passage]\n${news}\n\n${news.startsWith("[gm]") ? "[party]" : "[narrator]"} ${story}`;
     const ask = async (correction = "") => {
       const known = await Promise.all(ctx.use.facts.map((keeper) => keeper.check(null)));
       const rules = known.flatMap((fact) => typeof fact === "string" ? [] : [fact.rules]);

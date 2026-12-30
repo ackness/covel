@@ -14,7 +14,7 @@ const settings = z.strictObject({
 export default defineStandardNarrator({
   id: "official.narrator-gm",
   settings,
-  promptPrefix: "[gm]",
+  promptPrefix: "[gm]", hookPrefix: "[gm]",
   compactLabels: { user: "GM", assistant: "Party" },
   buildSystem(ctx, language) {
     const { world, party } = ctx.settings;

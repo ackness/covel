@@ -64,8 +64,8 @@ export const encounter = defineContract("encounter@1", {
     reassess: action("Retry unresolved attack and weapon judgements without spending a combat round."),
     parley: action("Try to talk the fight to a stop."),
     rest: {
-      description: "Apply a completed short or long rest before any later check or fight. Recovery and time passage follow the world's rules. Do not skip the same time again.",
-      input: z.object({ kind: z.enum(["short", "long"]) }),
+      description: "Apply a completed short or long rest before any later check or fight. Recovery and time passage follow the world's rules; do not duplicate time via time@1/skip or HP/resource recovery via items@1/use or sheet@1/change.",
+      input: z.object({ kind: z.enum(["short", "long"]).describe("Rest type: short or long") }),
       output: z.null(),
       effect: "write",
       callers: ["player", "model", "plugin"],

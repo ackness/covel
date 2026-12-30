@@ -126,6 +126,10 @@ test("d20, 2d6, percentile, and pool systems enforce targets, edge, criticals, h
   ]);
 
   const cancel = await d20.attempt({ what: "climb", difficulty: "normal", helps: "Rope", edge: "disadvantage" }, ...faces(20, 16));
+  assert.deepEqual(cancel.card.rows.slice(1, 3), [
+    { name: "Helps: Rope", value: "cancelled out" },
+    { name: "Disadvantage", value: "cancelled out" },
+  ]);
   assert.equal(cancel.card.rows.at(-1)?.name, "Rolled 16");
 
   const critFail = await d20.attempt({ what: "reach the ledge", difficulty: "easy", edge: "disadvantage" }, ...faces(20, 18, 1));

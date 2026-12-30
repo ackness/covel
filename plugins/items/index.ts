@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { definePlugin, every, fail, view, type Block, type BlockInput, type Ctx, type Text } from "#kernel";
 import { activity, requireUnlocked } from "#contracts/activity";
+import { after } from "#contracts/after";
 import { clipText, MAX_CONTEXT } from "#contracts/agent";
 import { character } from "#contracts/character";
 import { facts } from "#contracts/facts";
@@ -65,8 +66,9 @@ const settings = z
 
 const uses = { providers: every(values), sheet: every(sheet), health: every(health), character: every(character), activities: every(activity), watches: every(watch) };
 /** Null until something changes. */
-const state = { held: z.array(heldSchema).nullable().default(null) };
+const state = { held: z.array(heldSchema).nullable().default(null), recent: z.array(z.string()).default([]) };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
+const noteDirect = async (ctx: C, entry: string) => { if (ctx.caller === "player") await ctx.state.set("recent", [...(await ctx.state.get("recent")), entry].slice(-12)); };
 
 const isUsable = (i: Item) => i.usable || !!(i.effects?.heal || i.effects?.change || i.effects?.move || i.effects?.clears);
 const isEquippable = (i: Item) => Boolean(i.equippable || i.equipped || i.slot || i.effects?.damage !== undefined || i.effects?.armor !== undefined || i.effects?.check !== undefined);
@@ -328,6 +330,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
         );
         await watchSvc.review({ context, auto: true, scope: "player", extra });
       }
+      await noteDirect(ctx, `used ${item.name} x${count}`);
       return { name: item.name, ...(healed !== undefined ? { healed } : {}) };
     },
     async drop({ id, count }, ctx) {
@@ -338,6 +341,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (item.count < count) throw fail("not_allowed", `Only ${item.count} of ${item.name} left`);
       await ctx.state.set("held", removeCount(list, item, count));
       await ctx.show({ type: "text", text: { key: "dropped", values: { name: item.name, count } } });
+      await noteDirect(ctx, `dropped ${item.name} x${count}`);
       return null;
     },
     async buy({ currency: override, price, ...input }, ctx) {
@@ -368,6 +372,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       const added = addItem(ctx, list, { ...buyInput, price: unitPrice }, found);
       await ctx.state.set("held", added.list);
       await ctx.show({ type: "text", text: { key: "bought", values: { name: added.item.name, count: buyInput.count, cost: total } } });
+      await noteDirect(ctx, `bought ${added.item.name} x${buyInput.count} (-${total})`);
       return null;
     },
     async sell({ id, price, count, currency: override }, ctx) {
@@ -396,6 +401,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
         await ctx.state.set("held", next);
       }
       await ctx.show({ type: "text", text: { key: "sold", values: { name: item.name, count, gain: total } } });
+      await noteDirect(ctx, `sold ${item.name} x${count} (+${total})`);
       return null;
     },
   })
@@ -420,10 +426,18 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (ctx.settings.currency) {
         const name = currencyName(ctx, list) ?? ("value" in ctx.settings.currency ? ctx.settings.currency.value : ctx.settings.currency.item);
         lines.push(ctx.t("currency_note", { name }));
-      }
+      } else lines.push(ctx.t("no_trading"));
       if (ctx.settings.shop.length > 0 && (await shopOpen(ctx)))
         lines.push(ctx.t("shop_list"), ...ctx.settings.shop.map((g) => `- ${g.name} (${ctx.t("tag_price", { price: g.price })})${g.about ? `: ${g.about}` : ""}`));
+      const recent = await ctx.state.get("recent");
+      if (recent.length) lines.push(ctx.t("recent_player_actions"), ...recent.map((e) => `- ${e}`));
       return lines.join("\n");
+    },
+  })
+  .provide(after, {
+    async after(_, ctx) {
+      if ((await ctx.state.get("recent")).length) await ctx.state.set("recent", []);
+      return null;
     },
   })
   .provide(view, {

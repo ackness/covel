@@ -432,7 +432,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
     async after(payload, ctx) {
       const passage = passageFor(ctx);
       const input = passage.evidence ?? passageEvidence(payload);
-      if (payload.news.startsWith("[player]")) await ctx.state.set("turns", (await ctx.state.get("turns")) + 1);
+      if (payload.news.startsWith("[player]") || payload.news.startsWith("[gm]")) await ctx.state.set("turns", (await ctx.state.get("turns")) + 1);
       try {
         const startup = isStartNews(payload.news);
         if (autoVerified(ctx) && input.context && (!startup || passage.pending.size))
@@ -455,7 +455,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       const auto = autoVerified(ctx);
       const [turn, clock] = await Promise.all([ctx.state.get("turns"), ctx.use.time[0]?.now(null)]);
       const current = [
-        ctx.t("clock", { turn, elapsed: clock?.elapsed ?? "-", parts: clock?.parts.length ?? "-" }),
+        clock ? ctx.t("clock", { turn, elapsed: clock.elapsed, parts: clock.parts.length }) : ctx.t("clock_turns_only", { turn }),
         ...(active.length ? [ctx.t(auto ? "active_list_auto" : "active_list")] : []),
         ...active.map(r => `- ${formatWatchLine(r)}`),
       ].join("\n");
@@ -468,7 +468,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       const rows: { name: Text; value: Text }[] = [];
       for (const { target, state, impact, endWhen, expiresAt, absentFrom } of active) {
         const key = impact && endWhen ? "row_both" : impact ? "row_impact" : "row_end";
-        rows.push({ name: target, value: impact || endWhen ? { key, values: { state, impact: impact ?? "", endWhen: endWhen ?? "" } } : state });
+        rows.push({ name: target === "player" ? { key: "target_player" } : target, value: impact || endWhen ? { key, values: { state, impact: impact ?? "", endWhen: endWhen ?? "" } } : state });
         if (expiresAt) rows.push({ name: { key: "turn" in expiresAt ? "until_turn" : "until_part" }, value: String("turn" in expiresAt ? expiresAt.turn : expiresAt.elapsed) });
         if (absentFrom) rows.push({ name: { key: "absent_from" }, value: absentFrom.join(", ") });
       }

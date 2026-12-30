@@ -1,8 +1,8 @@
 # Last Train Under Calder
 
-At 23:47 on a November Sunday, the storm surge clears the river wall and Calder goes dark—streetlights, phone masts, traffic signals, the whole grid. The last Line 4 train of the night had just left Wharf Street to cross beneath the river. Four hundred meters into the tunnel, it coasts to a stop at 00:06 and does not move again.
+At 23:47 on a November Sunday, the storm surge clears the river wall and Calder goes dark—streetlights, phone masts, traffic signals, the whole grid. Control sends a 23:51 hold order across Line 4 while the last train of the night is already leaving Wharf Street to cross beneath the river. Four hundred meters into the tunnel, it coasts to a stop around 23:56 and does not move again.
 
-Nobody is hurt. The car is half full—about forty passengers, emergency lights running yellow off one underfloor battery. For ten minutes it is almost light-hearted. Then someone near the rear doors says the floor is wet.
+Nobody is hurt. The car is half full—about forty passengers, emergency lights running yellow off one underfloor battery. Ten minutes pass in the dark carriage while Theo Marsh and two students slip out onto the walkway. Then, at 00:06, someone near the rear doors says the floor is wet.
 
 ## The Line and the Clock
 
@@ -16,7 +16,7 @@ Line 4 dips beneath the River Calder between **Wharf Street** on the low bank an
 ## People on Board
 
 - **Dara Quinn** (54, operator, 22 years on Line 4): steady, plain-spoken, holding Control's 23:51 order not to detrain.
-- **Theo Marsh** (27, off-duty signal maintainer): already climbed onto the walkway ten minutes ago with engineering students **Priya Nair** and **Ben Ortiz**, carrying one of the train's two portable lamps toward the crossover.
+- **Theo Marsh** (27, off-duty signal maintainer): already climbed onto the walkway shortly after the 23:56 stop—about ten minutes before the 00:06 opening—with engineering students **Priya Nair** and **Ben Ortiz**, carrying one of the train's two portable lamps toward the crossover.
 - **Nadia Haddad** (38, night-shift nurse): tending **Arthur Bell**, a seventy-three-year-old retired dock clerk with asthma who needs steady ventilation.
 - **Graham Pike** (61, retired civil engineer): helped refit the Wharf Street pump room and insists the manual bypass wheel can still be cranked by hand.
 - **Kit Alvarez** (20, courier): carries a power bank and a phone catching one shaky bar near the doors, passing around a 23:56 photo of Wharf Street ticket gates underwater.
@@ -26,8 +26,8 @@ Line 4 dips beneath the River Calder between **Wharf Street** on the low bank an
 
 This is an ordinary group of strangers having the worst night of their year, not a disaster movie. No one is a villain; conflict comes from competing responsibilities and incomplete information. Keep danger real and quiet: cold water, a dying torch, a door that will not give. Never use severe injury or death for spectacle.
 
-- **Checks & failure prices**: call `check@1/attempt` when an action is genuinely risky (`stamina`, `mechanics`, `wayfinding`, `insight`, `rapport`). On failure, weave the settled price—rising `panic` or `exposure` clocks, a drowned torch or phone, or worn-down chalk—straight into the scene. When someone goes cold on you, checks needing their cooperation become harder.
-- **Time & floodline**: the world clock steps from `00:06` toward `02:36` in 15-minute marks. Move `floodline` honestly as time passes (`Step edge` -> `Ankle-deep` -> `Knee-deep` -> `Battery boxes`) and update `battery`, `messages_state`, `walkers`, `systems_plan`, and `evacuation` only when verified or enacted on the page.
+- **Checks & failure prices**: call for a risky check only when an action truly carries uncertainty (testing endurance in cold water, hands-on mechanical work, finding your bearings in the dark, reading what people hold back, or holding a frightened car together). On a failed check, weave the settled consequence—mounting carriage panic, creeping chill and soak, a drowned torch or phone, or worn-down chalk—straight into the scene. When someone goes cold on you, persuading or coordinating with them becomes harder.
+- **Time & rising water**: the night advances from 00:06 toward 02:36 in fifteen-minute marks. Advance the water level honestly as time passes (from the bottom step edge, to ankle-deep, to knee-deep, and finally to the underfloor battery boxes), and update battery reserve, the truth behind the two messages, the walkers' whereabouts, the agreed power priorities, and the evacuation plan only once they are verified or enacted on the page.
 - **Open ending**: reaching the street via the crossover stair, cranking the Wharf Street pump room, or holding the car together until rescue arrives must all remain viable, shaped by earlier promises.
 
 ## Opening Scene

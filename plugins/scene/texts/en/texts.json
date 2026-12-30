@@ -32,5 +32,5 @@
   "places_list": "Scene places: {list}",
   "cast_list": "Scene cast: {list}",
   "cast_only": "Only pass IDs from the Scene cast list above to scene@1/cast (enter, leave, expressions) and scene@1/move (present); never pass dynamic lore NPCs or unlisted names.",
-  "rules": "Keep the current scene and cast accurate: call scene@1/move when characters clearly arrive at a listed place, and scene@1/cast when characters enter, leave, or change expression or mood."
+  "rules": "Keep the current scene and cast accurate: call scene@1/move when characters clearly arrive at a listed place (omit timeOfDay when a world clock is active), and scene@1/cast when characters enter, leave, or change expression or mood."
 }
