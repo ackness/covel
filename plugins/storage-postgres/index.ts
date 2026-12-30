@@ -74,6 +74,9 @@ const APPEND_STEP = `
   WHERE $2::integer = (SELECT coalesce(max(seq) + 1, 0) FROM steps WHERE game = $1)
     AND ($2 = 0 OR $5::text IS NOT DISTINCT FROM (SELECT step ->> 'generation' FROM steps WHERE game = $1 AND seq = 0))`;
 const READ_STEPS = "SELECT step FROM steps WHERE game = $1 ORDER BY seq";
+const READ_HEAD = `
+  SELECT step ->> 'generation' AS generation, (SELECT max(seq) + 1 FROM steps WHERE game = $1) AS length
+  FROM steps WHERE game = $1 AND seq = 0`;
 const GAME_EXISTS = "SELECT 1 FROM steps WHERE game = $1 LIMIT 1";
 const SET_TITLE = "INSERT INTO titles (game, title) VALUES ($1, $2) ON CONFLICT (game) DO UPDATE SET title = excluded.title";
 const CLEAR_TITLE = "DELETE FROM titles WHERE game = $1";
@@ -208,6 +211,13 @@ export function storagePostgres(url: string, options: StoragePostgresOptions = {
         }
         return null;
       }, game);
+    },
+    async head({ game }) {
+      await ensureReady();
+      try {
+        const { rows } = await pool.query(READ_HEAD, [game]);
+        return rows[0] as { generation: string | null; length: number } | undefined ?? null;
+      } catch (error) { translateError(error, game); }
     },
     async read({ game }) {
       await ensureReady();

@@ -305,6 +305,12 @@ export const storage = defineContract("storage@1", {
       output: z.null(),
       effect: "write",
     },
+    head: {
+      description: "Current generation and step count in one snapshot, or null if absent.",
+      input: z.object({ game: z.string() }),
+      output: z.object({ generation: z.string().nullable(), length: z.int().positive() }).nullable(),
+      effect: "read",
+    },
     list: {
       description: "Every stored game, its origin and when it last changed, newest first.",
       input: z.null(),

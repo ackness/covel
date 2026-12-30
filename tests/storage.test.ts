@@ -77,6 +77,7 @@ test("kernel.create propagates step-0 rejection, recovers post-commit drops, and
   const m = base.plugin.provides.get(storage.name)!.methods;
   let failedOnce = false;
   const flaky = definePlugin({ id: "test.storage-flaky", scope: "host" }).provide(storage, {
+    head: (i, c) => m.head!(i, c) as Promise<{ length: number; generation: string | null } | null>,
     read: (i, c) => m.read!(i, c) as Promise<{ steps: Step[]; generation: string | null }>,
     list: (i, c) => m.list!(i, c) as Promise<{ game: string; time: string; origin: never; title?: string }[]>,
     rename: (i, c) => m.rename!(i, c) as Promise<null>,

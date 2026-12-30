@@ -83,6 +83,9 @@ export function storageSqlite(path: string) {
       AND (:expected = 0 OR :generation IS (SELECT step ->> '$.generation' FROM steps WHERE game = :game AND seq = 0))
   `);
   const read = db.prepare("SELECT step FROM steps WHERE game = ? ORDER BY seq");
+  const head = db.prepare(`
+    SELECT step ->> '$.generation' AS generation, (SELECT max(seq) + 1 FROM steps WHERE game = :game) AS length
+    FROM steps WHERE game = :game AND seq = 0`);
   const exists = db.prepare("SELECT 1 FROM steps WHERE game = ? LIMIT 1");
   const setTitle = db.prepare("INSERT INTO titles (game, title) VALUES (?, ?) ON CONFLICT(game) DO UPDATE SET title = excluded.title");
   const clearTitle = db.prepare("DELETE FROM titles WHERE game = ?");
@@ -122,6 +125,7 @@ export function storageSqlite(path: string) {
       }
     },
     read: async ({ game }) => decodeLog(read.all(game)),
+    head: async ({ game }) => head.get({ game }) as { generation: string | null; length: number } | undefined ?? null,
     async rename({ game, title }) {
       if (!exists.get(game)) throw fail("not_found", `No game ${game}`);
       const trimmed = title.trim();

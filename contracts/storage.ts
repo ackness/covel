@@ -2,7 +2,7 @@ import type { Step } from "#kernel";
 
 // Only the first SQL row carries the generation. Keep it out of portable saves.
 export function encodeStep(step: Step, generation: string | null) {
-  return JSON.stringify(step.seq === 0 ? { ...step, generation } : step);
+  return JSON.stringify(step.seq === 0 && generation !== null ? { ...step, generation } : step);
 }
 
 export function decodeLog(rows: Record<string, unknown>[]) {

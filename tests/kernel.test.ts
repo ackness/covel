@@ -480,6 +480,7 @@ test("request deduplication, flaky storage recovery, every(), missing plugin, no
   const inner = flakyGames.plugin.provides.get(storage.name)!.methods;
   let trouble: "none" | "lost" | "down" = "none";
   const flaky = definePlugin({ id: "test.flaky", scope: "host" }).provide(storage, {
+    head: (input, ctx) => inner.head!(input, ctx) as Promise<z.output<typeof storage.methods.head.output>>,
     append: async (input, ctx) => { await inner.append!(input, ctx); if (trouble !== "none") throw fail("unavailable", "no answer", { retryable: true }); return null; },
     read: async (input, ctx) => { if (trouble === "down") throw fail("unavailable", "no answer", { retryable: true }); return (await inner.read!(input, ctx)) as z.output<typeof storage.methods.read.output>; },
     list: async () => [], rename: async () => null, remove: async () => null,

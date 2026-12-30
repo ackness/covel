@@ -139,24 +139,27 @@ export function createKernel(options: {
   const host = options.plugins.filter((p) => p.scope === "host");
   for (const { name } of [storage, debug])
     if (host.filter((p) => p.provides.has(name)).length > 1) throw new Error(`Several plugins provide ${name}`);
-  const open = new Map<string, Promise<Game>>();
+  type CachedGame = { game: Game; refresh(): Promise<boolean> };
+  const open = new Map<string, Promise<CachedGame>>();
 
   async function openGame(id: string, create?: NewGame, saved?: Step[]): Promise<Game> {
     const existing = open.get(id);
     if (existing) {
+      const cached = await existing;
+      if (!await cached.refresh()) return openGame(id, create, saved);
       if (create || saved) throw fail("conflict", `Game ${id} already exists`);
-      return existing;
+      return cached.game;
     }
-    const current = (): boolean => open.get(id) === game;
-    const game = loadGame(id, current, create, saved);
-    open.set(id, game);
-    game.catch(() => { if (current()) open.delete(id); });
-    return game;
+    const current = (): boolean => open.get(id) === entry;
+    const entry = loadGame(id, current, create, saved);
+    open.set(id, entry);
+    entry.catch(() => { if (current()) open.delete(id); });
+    return (await entry).game;
   }
 
   const readLog = (game: string) => hostCall(storage, "read", { game }) as Promise<z.output<typeof storage.methods.read.output>>;
 
-  async function loadGame(gameId: string, current: () => boolean, create?: NewGame, saved?: Step[]): Promise<Game> {
+  async function loadGame(gameId: string, current: () => boolean, create?: NewGame, saved?: Step[]): Promise<CachedGame> {
     const stored = await readLog(gameId);
     if ((create || saved) && stored.steps.length) throw fail("conflict", `Game ${gameId} already exists`);
     if (!create && !saved && !stored.steps.length) throw fail("not_found", `No game ${gameId}`);
@@ -522,75 +525,62 @@ export function createKernel(options: {
     const beforeLast = () => history.line(history.steps.length - 1).findLast(({ call }) => call.from.type === "player" && !isNavigationCall(call.name))?.parent ?? null;
 
     /** The kernel's own contract. Its methods get the frame itself, which no plugin ever sees. */
+    const methods = {
+      goto: async ({ step }: { step: number }, frame: Frame) => goBack(frame, step),
+      undo: async (_: null, frame: Frame) => {
+        const step = beforeLast();
+        if (step === null) throw fail("not_found", "Nothing to undo");
+        return goBack(frame, step);
+      },
+      change: async (input: Update, frame: Frame) => {
+        if (!canChange()) throw fail("conflict", `${holder()} has to finish first`);
+        const next = await checkedChange(input, frame.signal);
+        for (const [key, value] of Object.entries(next)) frame.draft.changes.push({ plugin: KERNEL, key, op: "set", value });
+        return null;
+      },
+      additions: async (add: Update["add"] | null, frame: Frame) => {
+        if (add) await checkedChange({ on: [], off: [], add, set: {} }, frame.signal);
+        return active().flatMap((p) => {
+          if (p.scope !== "game" || !p.settings) return [];
+          const settings = settingsOf(p, frame) as Record<string, Json[]>;
+          return Object.entries<z.ZodType>(p.settings.shape).flatMap(([list, field]) => {
+            if (!hasMeta(field, "grows")) return [];
+            const { description = "", items } = z.toJSONSchema(field, { io: "input" });
+            const known = (settings[list] ?? []).filter((item) => item && typeof item === "object" && ("id" in item || "name" in item));
+            return [{ plugin: p.id, list, description, schema: items, known }];
+          });
+        });
+      },
+      handoff: async ({ to, data }: { to?: string; data: Json }, frame: Frame) => {
+        const current = frame.draft.get(KERNEL, "holder") as string;
+        if (!frame.chain.includes(current))
+          throw fail("not_allowed", `Only ${current} can hand over now`);
+        if (frame.draft.get(KERNEL, "waiting")) throw fail("conflict", "This step hands over already"); // Or what waits would be lost.
+        const next = to ?? (history.get(KERNEL, "main") as string);
+        if (!active().some((p) => p.id === next && p.provides.has(main.name)))
+          throw fail("unavailable", `${next} cannot answer the player in this game`);
+        frame.draft.changes.push(
+          { plugin: KERNEL, key: "holder", op: "set", value: next },
+          { plugin: KERNEL, key: "waiting", op: "set", value: frame.actor ? { data, actor: frame.actor } : { data } },
+        );
+        return null;
+      },
+      tools: async () => {
+        const tools = [];
+        for (const p of active()) for (const { contract } of p.provides.values()) {
+          for (const [name, method] of Object.entries(contract.methods))
+            if (method.callers?.includes("model")) tools.push(describeTool(p.id, `${contract.name}/${name}`, method));
+        }
+        return tools.sort((a, b) => (a.name < b.name ? -1 : 1)); // Fixed order preserves prompt caching.
+      },
+      useTool: async ({ name, input }: { name: string; input: Json }, frame: Frame) => {
+        const target = resolve(name, "model");
+        return run(target, takesNothing(target.contract.methods[target.method]!) ? null : input, frame, "model");
+      },
+    };
     const builtin: Plugin = {
-      id: KERNEL,
-      scope: "host",
-      uses: {},
-      state: {},
-      provides: new Map([
-        [
-          kernelContract.name,
-          {
-            contract: kernelContract,
-            methods: {
-              goto: async ({ step }: { step: number }, frame: Frame) => goBack(frame, step),
-              undo: async (_: null, frame: Frame) => {
-                const step = beforeLast();
-                if (step === null) throw fail("not_found", "Nothing to undo");
-                return goBack(frame, step);
-              },
-              change: async (input: Update, frame: Frame) => {
-                if (!canChange()) throw fail("conflict", `${holder()} has to finish first`);
-                const next = await checkedChange(input, frame.signal);
-                for (const [key, value] of Object.entries(next)) frame.draft.changes.push({ plugin: KERNEL, key, op: "set", value });
-                return null;
-              },
-              additions: async (add: Update["add"] | null, frame: Frame) => {
-                if (add) await checkedChange({ on: [], off: [], add, set: {} }, frame.signal);
-                return active().flatMap((p) => {
-                  if (p.scope !== "game" || !p.settings) return [];
-                  const settings = settingsOf(p, frame) as Record<string, Json[]>;
-                  return Object.entries<z.ZodType>(p.settings.shape).flatMap(([list, field]) => {
-                    if (!hasMeta(field, "grows")) return [];
-                    const { description = "", items } = z.toJSONSchema(field, { io: "input" });
-                    const known = (settings[list] ?? []).filter((item) => item && typeof item === "object" && ("id" in item || "name" in item));
-                    return [{ plugin: p.id, list, description, schema: items, known }];
-                  });
-                });
-              },
-              handoff: async ({ to, data }: { to?: string; data: Json }, frame: Frame) => {
-                const current = frame.draft.get(KERNEL, "holder") as string;
-                if (!frame.chain.includes(current))
-                  throw fail("not_allowed", `Only ${current} can hand over now`);
-                if (frame.draft.get(KERNEL, "waiting")) throw fail("conflict", "This step hands over already"); // Or what waits would be lost.
-                const next = to ?? (history.get(KERNEL, "main") as string);
-                if (!active().some((p) => p.id === next && p.provides.has(main.name)))
-                  throw fail("unavailable", `${next} cannot answer the player in this game`);
-                frame.draft.changes.push(
-                  { plugin: KERNEL, key: "holder", op: "set", value: next },
-                  { plugin: KERNEL, key: "waiting", op: "set", value: frame.actor ? { data, actor: frame.actor } : { data } },
-                );
-                return null;
-              },
-              tools: async () =>
-                active()
-                  .flatMap((p) =>
-                    [...p.provides.values()].flatMap(({ contract }) =>
-                      Object.entries(contract.methods)
-                        .filter(([, method]) => method.callers?.includes("model"))
-                        .map(([name, method]) => describeTool(p.id, `${contract.name}/${name}`, method)),
-                    ),
-                  )
-                  // A fixed order keeps the provider's cache valid.
-                  .sort((a, b) => (a.name < b.name ? -1 : 1)),
-              useTool: async ({ name, input }: { name: string; input: Json }, frame: Frame) => {
-                const target = resolve(name, "model");
-                return run(target, takesNothing(target.contract.methods[target.method]!) ? null : input, frame, "model");
-              },
-            },
-          },
-        ],
-      ]),
+      id: KERNEL, scope: "host", uses: {}, state: {},
+      provides: new Map([[kernelContract.name, { contract: kernelContract, methods }]]),
     };
 
     function rootFrame(writable: boolean, caller: Caller, context: Pick<Frame, "actor" | "viewer" | "readGen">, signal = new AbortController().signal): Frame {
@@ -759,7 +749,7 @@ export function createKernel(options: {
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
       const next = queue.then(async () => {
-        await reload(); // Only after a step that may or may not be stored.
+        await reload(); // Reconcile an uncertain commit or an external append.
         return task();
       }).finally(() => { activeTurn = undefined; });
       queue = next.catch(() => undefined);
@@ -775,7 +765,7 @@ export function createKernel(options: {
         shows: [],
       });
 
-    return {
+    const game: Game = {
       id: gameId,
       call: (name, given, request, seen, actor = "local") => {
         if (!current()) return Promise.resolve(refuse(deleted()));
@@ -884,6 +874,22 @@ export function createKernel(options: {
         return () => listeners.delete(listener);
       },
     };
+    async function refresh() {
+      const head = await hostCall(storage, "head", { game: gameId }) as z.output<typeof storage.methods.head.output>;
+      if (!current()) return false;
+      if (!head || head.generation !== generation) {
+        open.delete(gameId);
+        game.stop();
+        return false;
+      }
+      if (head.length > history.steps.length) {
+        uncertain = true;
+        // A stop request must be able to reach a running turn without waiting for it.
+        if (!running && !pending.size) await enqueue(async () => {});
+      }
+      return current();
+    }
+    return { game, refresh };
   }
 
   function find(id: string): Plugin {
@@ -928,10 +934,10 @@ export function createKernel(options: {
     },
     async remove(id) {
       const pending = open.get(id);
-      const game = await pending?.catch(() => undefined);
+      const cached = await pending?.catch(() => undefined);
       await hostCall(storage, "remove", { game: id });
       if (open.get(id) === pending) open.delete(id);
-      game?.stop();
+      cached?.game.stop();
     },
   };
 }

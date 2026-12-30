@@ -63,6 +63,10 @@ export function createMemoryStorage(limits: StorageMemoryLimits = {}) {
   const plugin = definePlugin({ id: "official.storage-memory", scope: "host" }).provide(storage, {
     append: async ({ game, generation, expected, step }) => write(game, generation, [step], expected),
     restore: async ({ game, generation, steps }) => write(game, generation, steps, null),
+    async head({ game }) {
+      const entry = games.get(game);
+      return entry ? { generation: entry.generation, length: entry.steps.length } : null;
+    },
     async read({ game }) {
       const entry = games.get(game);
       return { generation: entry?.generation ?? null, steps: (entry?.steps ?? []).map((raw) => JSON.parse(raw) as Step) };

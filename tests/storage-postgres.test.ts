@@ -19,7 +19,7 @@ import { fixtureWorlds, mistHarbourFolder } from "./fixtures.ts";
 import { tempDir } from "./http-harness.ts";
 import { runStorageSuite, sampleStep } from "./storage-suite.ts";
 
-type Row = { game: string; seq: number; time: string; step: Step };
+type Row = { game: string; seq: number; time: string; step: Step & { generation?: string | null } };
 
 /** Deterministic in-memory PostgreSQL pool enforcing transactions, advisory locks, and parameterization. */
 function createMockPgPool(onQuery?: (sql: string, values: unknown[]) => void) {
@@ -37,9 +37,14 @@ function createMockPgPool(onQuery?: (sql: string, values: unknown[]) => void) {
       const [game, expected, time, stepJson, generation] = values as [string, number, string, string, string | null];
       const existing = dSteps.filter((r) => r.game === game);
       const nextSeq = existing.length === 0 ? 0 : Math.max(...existing.map((r) => r.seq)) + 1;
-      const first = existing[0]?.step as (Step & { generation?: string }) | undefined;
-      if (expected !== nextSeq || (expected && generation !== first?.generation)) return { result: { rows: [], rowCount: 0 }, nextSteps: dSteps, nextTitles: dTitles };
+      const stored = existing[0]?.step.generation ?? null;
+      if (expected !== nextSeq || (expected && generation !== stored)) return { result: { rows: [], rowCount: 0 }, nextSteps: dSteps, nextTitles: dTitles };
       return { result: { rows: [], rowCount: 1 }, nextSteps: [...dSteps, { game, seq: expected, time, step: JSON.parse(stepJson) as Step }], nextTitles: dTitles };
+    }
+    if (trimmed.startsWith("SELECT step ->> 'generation'")) {
+      const existing = dSteps.filter((r) => r.game === values[0]);
+      const rows = existing.length ? [{ generation: existing[0]!.step.generation ?? null, length: existing.length }] : [];
+      return { result: { rows, rowCount: rows.length }, nextSteps: dSteps, nextTitles: dTitles };
     }
     if (trimmed.startsWith("SELECT step FROM steps")) {
       const rows = dSteps.filter((r) => r.game === values[0]).sort((a, b) => a.seq - b.seq).map((r) => ({ step: structuredClone(r.step) }));
@@ -276,6 +281,7 @@ test("atomic restore across postgres/sqlite/memory/legacy, concurrent race, and 
   // 4. Legacy store lacking restore rejects before writing or removing.
   let legacyAppends = 0, legacyRemoves = 0;
   const legacyStore = definePlugin({ id: "test.legacy", scope: "host" }).provide(storage, {
+    head: async () => null,
     append: async () => { legacyAppends++; return null; }, read: async () => ({ steps: [], generation: null }), rename: async () => null,
     remove: async () => { legacyRemoves++; return null; }, list: async () => [],
   });
