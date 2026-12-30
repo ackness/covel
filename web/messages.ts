@@ -1,74 +1,7 @@
 import type { Failure, Json, ReadableBlock } from "#kernel";
 
-import type {
-  CacheMode,
-  ConnectionDiagnosticsView,
-  DirectProviderType,
-  DiscoveredModelDetailView,
-  ExternalPluginPermission,
-  HostPluginHttpPermission,
-  HostPluginPermissionsView,
-  HostPluginProviderView,
-  ModelCatalogHintView,
-  ModelParamsView,
-  ModelPriceView,
-  ModelProviderView,
-  ModelSpecView,
-  ModelsView,
-  NarrationPhase,
-  PermissionStatus,
-  PluginSlot,
-  PriceTierView,
-  ProviderAccountView,
-  ProviderAuthMethodView,
-  ProviderCapability,
-  ProviderPluginProtocol,
-  ProviderPluginView,
-  ProviderType,
-  ProviderUsageView,
-  ProviderUsageWindowView,
-  ReasoningEffort,
-  SchemaNode,
-  ThemeSettingMeta,
-  ThemeSettingTarget,
-  ThemeSettingUnit,
-  WorldEditorState,
-} from "../cli/shared.ts";
-
-export type {
-  CacheMode,
-  ConnectionDiagnosticsView,
-  DirectProviderType,
-  DiscoveredModelDetailView,
-  ExternalPluginPermission,
-  HostPluginHttpPermission,
-  HostPluginPermissionsView,
-  HostPluginProviderView,
-  ModelCatalogHintView,
-  ModelParamsView,
-  ModelPriceView,
-  ModelProviderView,
-  ModelSpecView,
-  ModelsView,
-  NarrationPhase,
-  PermissionStatus,
-  PluginSlot,
-  PriceTierView,
-  ProviderAccountView,
-  ProviderAuthMethodView,
-  ProviderCapability,
-  ProviderPluginProtocol,
-  ProviderPluginView,
-  ProviderType,
-  ProviderUsageView,
-  ProviderUsageWindowView,
-  ReasoningEffort,
-  SchemaNode,
-  ThemeSettingMeta,
-  ThemeSettingTarget,
-  ThemeSettingUnit,
-  WorldEditorState,
-};
+import type { DirectProviderType, ExternalPluginPermission, ModelParamsView, ModelsView, NarrationPhase, PluginSlot, ProviderPluginView, SchemaNode, ThemeSettingMeta } from "../cli/shared.ts";
+export type * from "../cli/shared.ts";
 
 /** What the server and the page say to each other. Everything is already in the reader's language. */
 
@@ -80,6 +13,8 @@ export type InstalledPackView = {
   title: string;
   kinds: ("world" | "extension" | "theme" | "plugin")[];
   pluginId?: string;
+  bundledPlugins?: string[];
+  missingPlugins?: { id: string; spec: string; required: boolean }[];
   source: { kind: "zip" | "github" | "catalog"; name?: string; owner?: string; repo?: string; ref?: string; subpath?: string; catalogUrl?: string; entryId?: string };
   installedAt: string;
   updatedAt: string;

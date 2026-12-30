@@ -61,8 +61,42 @@ cp -R templates/world ~/.covel/packs/pass
 | `main` | 独立世界 | 初始负责回应玩家的 `main@1` 叙述者 ID；仅在使用 `extends` 时省略。 |
 | `first` | 否 | 在 `main` 之前运行的开局前置插件（通常是 `official.character`）。 |
 | `plugins` | 独立世界 | 按序排列的启用插件 ID。使用语义核验时推荐 `official.plot` → `official.time` → `official.watch` → `official.actors`。 |
+| `pluginSources` | 否 | 最多列出 32 个外部游戏插件 ID 及其 GitHub 来源，每次下载都需要玩家确认。 |
 | `extends` | 扩展包 | 作为扩展层叠在哪个基础世界目录 ID 之上（见下文）。 |
 | `settings` | 否 | `<plugin-id>` → 对应插件的校验配置对象。 |
+
+## 随世界打包多个插件
+
+世界和扩展包可以在 `plugins/` 下放置最多 32 个游戏插件。每个子目录必须包含自己的 `plugin.json` 和 `index.ts`，翻译文件放在各自的 `texts/` 下。`plugins/` 中只允许插件目录，不接受符号链接、散放的文件、嵌套的世界、主题或插件包。宿主插件（`scope: "host"`）必须独立安装。
+
+```text
+harbor/
+  world.json
+  plugins/
+    forecast/
+      plugin.json
+      index.ts
+      texts/
+    routing/
+      plugin.json
+      index.ts
+```
+
+Covel 按目录名顺序把子插件加入世界的开局列表，跳过 `plugins` 中已有的 ID。根目录也可以放一个游戏插件，如需启用，请在 `plugins` 中明确列出。各包的插件 ID 必须唯一。每个插件单独在沙箱中运行，分别授权。更新一个子插件时，其他未改动的插件保留授权。
+
+要推荐单独下载的插件，可在 `world.json` 中添加以下字段。请使用非 `official.` 开头的插件 ID 和可信的 GitHub 来源。每条来源最多 512 个可见 ASCII 字符。建议将版本固定到具体的提交。
+
+```json
+{
+  "plugins": ["official.narrator", "ann.mail"],
+  "pluginSources": {
+    "ann.mail": "example/mail@v1#mail",
+    "ann.tools": "https://github.com/example/tools/tree/v1/workshop"
+  }
+}
+```
+
+`ann.mail` 在开局列表中，属于必需插件。玩家可以跳过 `ann.tools`，或在开局时将它选为附加插件。列出来源不会触发下载。玩家可在「设置 → 安装扩展包」里确认下载，也可以运行 `covel pack fetch-plugin harbor ann.mail`，核对来源后输入 `yes`。下载的包必须只包含与指定 ID 匹配的独立游戏插件。运行前还要在「权限」中单独授权，或运行 `covel pack trust ann.mail`。
 
 ## 文件拆分、素材与多语言
 

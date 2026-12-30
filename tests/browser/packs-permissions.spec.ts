@@ -31,10 +31,11 @@ function makeTestZip(entries: { name: string; data: string; deflate?: boolean }[
   return Buffer.concat([...locals, cdBuf, eocd]);
 }
 
+const forecastSpec = "covel-ai/weather@" + "a".repeat(40) + "#examples/forecast";
 function v3Zip(tag: string) {
   return makeTestZip([
     {
-      name: "pack/plugin.json",
+      name: "pack/plugins/lantern/plugin.json",
       data: JSON.stringify({
         id: "ann.lantern",
         title: { en: `Lantern ${tag}`, zh: `\u706f\u7b3c ${tag}` },
@@ -43,10 +44,10 @@ function v3Zip(tag: string) {
       }),
       deflate: true,
     },
-    { name: "pack/texts/en/texts.json", data: JSON.stringify({ title: "Lantern", glow: "Glow" }), deflate: true },
-    { name: "pack/texts/zh/texts.json", data: JSON.stringify({ title: "\u706f\u7b3c", glow: "\u5149\u8292" }), deflate: true },
+    { name: "pack/plugins/lantern/texts/en/texts.json", data: JSON.stringify({ title: "Lantern", glow: "Glow" }), deflate: true },
+    { name: "pack/plugins/lantern/texts/zh/texts.json", data: JSON.stringify({ title: "\u706f\u7b3c", glow: "\u5149\u8292" }), deflate: true },
     {
-      name: "pack/index.ts",
+      name: "pack/plugins/lantern/index.ts",
       data: `import { definePlugin, view, every } from "#kernel";
 import { facts } from "#contracts/facts";
 import { model } from "#contracts/model";
@@ -62,6 +63,7 @@ export default definePlugin({ id: "ann.lantern", uses: { facts: every(facts), mo
         summary: { en: "Cove installed from ZIP." },
         main: "official.narrator",
         plugins: ["official.narrator", "ann.lantern"],
+        pluginSources: { "ann.forecast": forecastSpec },
         settings: { "official.narrator": { world: "Lanterns line the sea wall." } },
       }),
       deflate: true,
@@ -109,6 +111,7 @@ test("desktop: V1 ZIP refusal, pack ZIP install, A7 permissions/digest/changed-c
   const installed = dialog.locator("section", { hasText: "Installed packs" });
   await installed.locator('[data-slot="surface-card"]', { hasText: "Lantern Cove v1" }).waitFor({ state: "visible" });
 
+  await installed.getByText(/Plugins.*ann\.lantern/).waitFor();
   await dialog.getByRole("tab", { name: "Permissions" }).click();
   const permCard = dialog.locator('[data-slot="surface-card"]', { hasText: "Lantern v1" });
   await permCard.getByText("Untrusted", { exact: true }).waitFor({ state: "visible" });
@@ -218,6 +221,26 @@ test("phone 390px zh-CN: localized pack installer, permissions digest, trusted s
   await dialog.locator('input[type="file"][aria-label="\u5b89\u88c5 ZIP"]').setInputFiles(v3Path);
   const installed = dialog.locator("section", { hasText: "\u5df2\u5b89\u88c5\u7684\u6269\u5c55\u5305" });
   await installed.locator('[data-slot="surface-card"]', { hasText: "\u706f\u7b3c\u6e7e v1" }).waitFor({ state: "visible" });
+  const download = installed.getByRole("button", { name: "\u4e0b\u8f7d ann.forecast" });
+  const confirmDownload = page.locator('[data-slot="confirm-dialog"]');
+  const sent: unknown[] = [];
+  await page.route("**/packs/install?*", async (route) => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true } });
+  });
+  await download.click();
+  await confirmDownload.getByText(new RegExp(forecastSpec)).waitFor({ state: "visible" });
+  await confirmDownload.getByText(/\u9644\u52a0\u63d2\u4ef6/).waitFor();
+  await assertNoOverflow(page, "phone zh-CN external plugin confirmation");
+  await page.setViewportSize({ width: 568, height: 260 });
+  await assertNoOverflow(page, "landscape external plugin confirmation");
+  await confirmDownload.getByRole("button", { name: "\u53d6\u6d88" }).click();
+  assert.deepEqual(sent, []);
+  await page.setViewportSize(VIEWPORTS.phone);
+  await download.click();
+  await confirmDownload.getByRole("button", { name: "\u4e0b\u8f7d" }).click();
+  await dialog.getByText(/\u5df2\u5b89\u88c5 ann.forecast/).first().waitFor({ state: "visible" });
+  assert.deepEqual(sent, [{ kind: "dependency", world: "lantern", expectedPluginId: "ann.forecast", spec: forecastSpec, confirmed: true }]);
   await dialog.getByRole("tab", { name: "\u6743\u9650" }).click();
   const card = dialog.locator('[data-slot="surface-card"]', { hasText: "\u706f\u7b3c v1" });
   await card.getByText("\u672a\u4fe1\u4efb", { exact: true }).waitFor({ state: "visible" });

@@ -61,8 +61,42 @@ Every standalone world requires `title`, `main`, and `plugins`. Put each plugin'
 | `main` | Standalone | Starting `main@1` narrator ID (e.g. `official.narrator`). Omit only when using `extends`. |
 | `first` | No | Optional setup plugin run before `main` (typically `official.character`). |
 | `plugins` | Standalone | Ordered list of enabled plugin IDs. For semantic review, order `official.plot` → `official.time` → `official.watch` → `official.actors`. |
+| `pluginSources` | No | Up to 32 external game plugin IDs and their GitHub sources. Players confirm each download. |
 | `extends` | Extension | Base world folder ID when creating an add-on pack (see below). |
 | `settings` | No | Map of `<plugin-id>` → validated plugin settings object. |
+
+## Bundling plugins with a world
+
+A world or extension can include up to 32 game plugins under `plugins/`. Each child folder needs its own `plugin.json` and `index.ts`. Keep translations in each plugin’s `texts/` folder. Only plugin directories are allowed here. Symlinks, loose files, nested worlds, themes and further bundles are rejected. Host plugins (`scope: "host"`) must be installed separately.
+
+```text
+harbor/
+  world.json
+  plugins/
+    forecast/
+      plugin.json
+      index.ts
+      texts/
+    routing/
+      plugin.json
+      index.ts
+```
+
+Covel appends children to the starting selection in folder order, skipping IDs already in `plugins`. To enable an optional root game plugin, list it explicitly in `plugins`. Use unique IDs across packs. Each plugin runs in its own sandbox and needs separate consent. Updating one child preserves consent for unchanged siblings.
+
+To offer separate downloads, include these fields in `world.json`. Use plugin IDs outside the reserved `official.` namespace and trusted GitHub sources of up to 512 printable ASCII characters without spaces. Pin a commit for reproducible downloads.
+
+```json
+{
+  "plugins": ["official.narrator", "ann.mail"],
+  "pluginSources": {
+    "ann.mail": "example/mail@v1#mail",
+    "ann.tools": "https://github.com/example/tools/tree/v1/workshop"
+  }
+}
+```
+
+Here `ann.mail` is required because the starting selection includes it. Players may skip `ann.tools` or select it as an additional plugin when starting a game. Listing a source never triggers a download. Players can confirm in **Settings → Install packs** or run `covel pack fetch-plugin harbor ann.mail`, review the source and type `yes`. The download must contain a single standalone game plugin with the requested ID. Authorize execution separately in **Permissions** or with `covel pack trust ann.mail`.
 
 ## Files, assets & localization
 

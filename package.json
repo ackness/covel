@@ -17,6 +17,7 @@
   "scripts": {
     "play": "node cli/play.ts",
     "web": "node web/serve.ts",
+    "build:engine": "node scripts/build-engine.ts",
     "build:ui": "pnpm --dir web-ui run build",
     "check:ui": "pnpm --dir web-ui run check",
     "check:site": "pnpm --dir site run check",

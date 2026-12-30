@@ -2,7 +2,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import type { Contract } from "#kernel";
+import root from "../package.json" with { type: "json" };
+import engine from "../packages/engine/package.json" with { type: "json" };
 import { findModuleSpecifiers, tokenizeSource, validateThemeCss } from "../cli/studio-packs.ts";
 import { checkTexts, readTexts } from "../cli/texts.ts";
 
@@ -111,6 +114,12 @@ async function main(): Promise<void> {
     if (count > ref) alarms.push(`${name} at ${count} lines (above ${ref} reference; justify growth or simplify)`);
   };
 
+  const { zod, "intl-messageformat": intl } = root.dependencies;
+  if (engine.version !== root.version || !isDeepStrictEqual(engine.dependencies, { zod, "intl-messageformat": intl }))
+    problems.push("packages/engine/package.json must match the root version and portable dependencies");
+  for (const path of globSync("{kernel,contracts,plugins/storage-memory,packages/engine/src}/**/*.ts"))
+    if (/\bnode:|\bBuffer\b|\bprocess\./.test(read(path))) problems.push(`${path} uses Node APIs in the portable engine`);
+
   const kernel = globSync("kernel/**/*.ts");
   limit("kernel", kernel, 1800);
   for (const path of kernel) for (const name of imports(path))
@@ -133,16 +142,16 @@ async function main(): Promise<void> {
   }
   console.log(`plugins: ${pluginEntries.length} checked, max ${maxPlugin.name} (${maxPlugin.count}/500 lines)`);
 
-  for (const path of globSync("{kernel,contracts,plugins,cli,web,scripts,tests}/**/*.ts"))
+  for (const path of globSync("{kernel,contracts,plugins,packages/engine/src,cli,web,scripts,tests}/**/*.ts"))
     if (!norm(path).startsWith("plugins/models/") && !norm(path).startsWith("plugins/media-models/"))
       for (const name of imports(path)) if (isAiSdkSpecifier(name)) problems.push(`${path} may not import ${name}; only plugins/models and plugins/media-models may use the AI SDK`);
 
-  const allCode = globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,js,css}");
+  const allCode = globSync("{kernel,contracts,plugins,packages/engine/src,cli,web,scripts,themes}/**/*.{ts,js,css}");
   const webUiFiles = globSync("web-ui/src/**/*.{ts,tsx,css}");
   const unitTests = globSync("tests/*.ts");
   const browserTests = globSync("tests/browser/*.ts");
   const browserSpecs = globSync("tests/browser/*.spec.ts");
-  limit("all code", allCode, 32690);
+  limit("all code", allCode, 32900);
   limit("web-ui", webUiFiles, 23580);
   advise("unit tests", unitTests, 14000, ` (${unitTests.length} files, ref 48)`);
   if (unitTests.length > 48) alarms.push(`unit tests have ${unitTests.length} files (ref 48; justify new file or fold into existing domain test)`);
@@ -162,7 +171,7 @@ async function main(): Promise<void> {
   alarms.push(...testHygiene.alarms);
   for (const alarm of alarms) console.log(`alarm: ${alarm}`);
 
-  for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts")])
+  for (const path of [...kernel, ...globSync("{plugins,contracts,packages/engine/src,cli,web}/**/*.ts")])
     if (/[^\x00-\x7F]/.test(read(path))) problems.push(`${path} has text that belongs in a texts folder`);
   const htmlSink = /\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b/;
   for (const path of globSync("web/shared/**/*.ts"))
