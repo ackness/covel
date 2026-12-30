@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   fail,
   pick,
+  toFailure,
   type Failure,
   type Game,
   type Json,
@@ -13,10 +14,10 @@ import {
   type Shown,
 } from "#kernel";
 import { applyGameplaySelection, conflictsWithCharacter, shouldAutoEnablePersona } from "./gameplay.ts";
-import { hasPlayerMeta, type Packs } from "./packs.ts";
-import { createProgram, freshId, loadWorld, saidIn } from "./program.ts";
+import { hasPlayerMeta, problem, type Packs } from "./packs.ts";
+import { createProgram, freshId, loadWorld, programOptions, saidIn } from "./program.ts";
 import type { NarrationPhase } from "./shared.ts";
-import { type RenderedView } from "./terminal.ts";
+import { printJson, sanitizeTerminalText, type RenderedView } from "./terminal.ts";
 
 export {
   createStreamSanitizer,
@@ -68,14 +69,13 @@ export type ScreenSnapshot = {
 
 export type CreateGameOptions = {
   world: string;
-  game: string;
-  new?: boolean;
+  game?: string;
   language: string;
   with?: string[];
   gameplay?: string;
   plugins?: string[];
   without?: string[];
-  personaName?: string;
+  "persona-name"?: string;
   persona?: string;
 };
 
@@ -83,6 +83,71 @@ export type PlainFailure = { code: string; message: string; retryable: boolean }
 
 export function plainFailure(err: Failure): PlainFailure {
   return { code: err.code, message: err.message, retryable: err.retryable };
+}
+
+function normalizeCliFailure(error: unknown): PlainFailure {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (typeof code === "string" && code.startsWith("ERR_PARSE_ARGS_")) {
+    return { code: "invalid_input", message: error instanceof Error ? error.message : String(error), retryable: false };
+  }
+  if (error instanceof z.ZodError) {
+    return { code: "invalid_input", message: problem(error), retryable: false };
+  }
+  return plainFailure(toFailure(error));
+}
+
+export function reportCliFailure(error: unknown, json = false): void {
+  const failure = normalizeCliFailure(error);
+  if (json) printJson({ ok: false, error: failure });
+  else console.error(sanitizeTerminalText(failure.message));
+  process.exitCode = 1;
+}
+
+export function cliEnvDefaults() {
+  return {
+    game: process.env.COVEL_GAME?.trim() || undefined,
+    language: process.env.COVEL_LANGUAGE?.trim() || Intl.DateTimeFormat().resolvedOptions().locale,
+    display: process.env.COVEL_DISPLAY?.trim() || undefined,
+    safe: process.env.COVEL_SAFE === "1" || process.env.COVEL_SAFE === "true",
+  };
+}
+
+export function cliCommonOptions() {
+  const env = cliEnvDefaults();
+  return {
+    ...programOptions,
+    help: { type: "boolean", short: "h" },
+    demo: { type: "boolean" },
+    json: { type: "boolean" },
+    "with-views": { type: "boolean", default: false },
+    safe: { type: "boolean", default: env.safe },
+    display: { type: "string", ...(env.display ? { default: env.display } : {}) },
+    game: { type: "string", ...(env.game ? { default: env.game } : {}) },
+    language: { type: "string", default: env.language },
+  } as const;
+}
+
+export const newGameOptions = {
+  // A new game uses only an explicit ID. An environment default is for reopening.
+  game: { type: "string" },
+  world: { type: "string", default: "mistport" },
+  new: { type: "boolean", default: false },
+  with: { type: "string", multiple: true },
+  gameplay: { type: "string" },
+  plugins: { type: "string", multiple: true },
+  without: { type: "string", multiple: true },
+  "persona-name": { type: "string" },
+  persona: { type: "string" },
+} as const;
+
+export function playCliOptions() {
+  return {
+    ...cliCommonOptions(),
+    ...newGameOptions,
+    stdio: { type: "boolean", default: false },
+    save: { type: "string" },
+    restore: { type: "string" },
+  } as const;
 }
 
 export type CallOutcome = {
@@ -260,7 +325,7 @@ export async function createGameFromOptions(program: Program, opts: CreateGameOp
     plugins: splitList(opts.plugins),
     without: splitList(opts.without),
   });
-  const personaName = opts.personaName?.trim() ?? "";
+  const personaName = opts["persona-name"]?.trim() ?? "";
   const personaText = opts.persona?.trim() ?? "";
   const persona = personaName || personaText ? { name: personaName, text: personaText } : undefined;
   const active = new Set([...start.plugins, ...start.with.flatMap((w) => w.on)]);
@@ -269,7 +334,7 @@ export async function createGameFromOptions(program: Program, opts: CreateGameOp
     persona && (autoPersona || (active.has("official.persona") && !conflictsWithCharacter("official.persona", active)))
       ? [...start.with, { on: autoPersona ? ["official.persona"] : [], add: {}, set: { "official.persona": persona } }]
       : start.with;
-  const id = opts.new ? await freshId(kernel, basename(opts.world)) : opts.game;
+  const id = opts.game?.trim() || await freshId(kernel, basename(opts.world));
   const game = await kernel.create({ id, ...start, with: withEntries });
   return { game, title };
 }

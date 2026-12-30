@@ -771,5 +771,51 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
   const badFlag = await runCovel(["pack", "list", "--bogus-flag", "--json"]);
   assert.equal(badFlag.status, 1);
   assert.equal(JSON.parse(badFlag.stdout).error.code, "invalid_input");
+
+  const env = { ...process.env, COVEL_GAME: "", COVEL_HOME: root, COVEL_MODELS: "", COVEL_GAMES: "", COVEL_PACKS: "" };
+  for (const [command, message] of [["view", /Missing --game/], ["no-such-cmd", /Unknown command/]] as const) {
+    const result = await runNodeStdin(["cli/covel.ts", command], "", undefined, env);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+    assert.doesNotMatch(result.stderr, /\[object Object\]/);
+  }
+  await writeFile(modelsFile, "{broken json");
+  for (const command of [["models", "check"], ["config"]]) {
+    const plain = await runNodeStdin(["cli/covel.ts", ...command], "", undefined, env);
+    assert.equal(plain.status, 1);
+    assert.match(plain.stdout + plain.stderr, /Models config file is invalid/);
+    const json = await runNodeStdin(["cli/covel.ts", ...command, "--json"], "", undefined, env);
+    assert.equal(json.status, 1);
+    const data = JSON.parse(json.stdout);
+    const models = data.models ?? data;
+    assert.deepEqual([data.ok, models.path, models.configured, models.providers], [false, modelsFile, false, []]);
+    assert.match(models.error, /Models config file is invalid/);
+  }
+
+  // Both entry points distinguish an explicit new save ID from the environment's current game.
+  env.COVEL_GAME = "g1";
+  for (const [entry, args, expected] of [
+    ["covel", ["play", "--stdio", "--new"], null],
+    ["play", ["--stdio", "--new", "--game", "named-stdio"], "named-stdio"],
+    ["play", ["--stdio"], "g1"],
+    ["covel", ["new", "--json"], null],
+  ] as const) {
+    const result = await runNodeStdin(
+      [`cli/${entry}.ts`, "--demo", "--games", gamesDb, "--packs", packsDir, "--world", "travel", ...args],
+      '{"id":"s1","op":"screen","v":1}\n', undefined, env,
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.ok(output.ok && output.game);
+    if (expected) assert.equal(output.game, expected);
+    else assert.notEqual(output.game, "g1");
+  }
+  const pickHelp = await runCovel(["pick", "--help"]);
+  assert.match(pickHelp.stdout, /current view[\s\S]*covel call/i);
+  const retry = () => runCovel(["call", "travel@1/go", "to=dock", "--game", "named-stdio", "--request", "retry-go-1", "--json"]);
+  const firstCall = await retry(), retryCall = await retry();
+  assert.equal(firstCall.status, 0, firstCall.stderr);
+  assert.equal(retryCall.status, 0, retryCall.stderr);
+  assert.equal(JSON.parse(retryCall.stdout).seen, JSON.parse(firstCall.stdout).seen);
 });
 });

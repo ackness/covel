@@ -1,11 +1,11 @@
 import { realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { toFailure, translate, type Game, type Json, type Place, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, forkGame, formPayload, packHelp, programOptions, restore, saidIn, save, trySolveForm, type ReadableForm } from "./program.ts";
+import { fail, toFailure, translate, type Game, type Json, type Place, type ReadableBlock, type Result, type Shown } from "#kernel";
+import { createProgram, forkGame, formPayload, packHelp, restore, saidIn, save, trySolveForm, type ReadableForm } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
 import { proposalCards } from "./shared.ts";
 import { describePlugins } from "./packs.ts";
@@ -22,43 +22,21 @@ import {
   loadDisplayPack,
   orderViewsForTerminal,
   parseKeyValueInput,
+  playCliOptions,
   printTerminalViews,
   renderViews,
+  reportCliFailure,
   resolveBlockStyle,
+  cliEnvDefaults,
   sanitizeTerminalText,
   splitShellLikeArgs,
   type DisplayPack,
 } from "./session.ts";
+import { runStdio } from "./stdio.ts";
 import { readTexts } from "./texts.ts";
 
-const defaultGame = process.env.COVEL_GAME?.trim() || "default";
-const defaultLanguage = process.env.COVEL_LANGUAGE?.trim() || Intl.DateTimeFormat().resolvedOptions().locale;
-const defaultDisplay = process.env.COVEL_DISPLAY?.trim() || undefined;
-const defaultSafe = process.env.COVEL_SAFE === "1" || process.env.COVEL_SAFE === "true";
-
 export async function runPlay(argv = process.argv.slice(2)): Promise<void> {
-const { values: args } = parseArgs({
-  args: argv,
-  options: {
-    ...programOptions,
-    game: { type: "string", default: defaultGame },
-    save: { type: "string" },
-    restore: { type: "string" },
-    help: { type: "boolean", short: "h" },
-    demo: { type: "boolean" },
-    safe: { type: "boolean", default: defaultSafe },
-    display: { type: "string", ...(defaultDisplay ? { default: defaultDisplay } : {}) },
-    new: { type: "boolean", default: false },
-    with: { type: "string", multiple: true },
-    gameplay: { type: "string" },
-    plugins: { type: "string", multiple: true },
-    without: { type: "string", multiple: true },
-    "persona-name": { type: "string" },
-    persona: { type: "string" },
-    world: { type: "string", default: "mistport" },
-    language: { type: "string", default: defaultLanguage },
-  },
-});
+const { values: args } = parseArgs({ args: argv, options: playCliOptions() });
 const texts = readTexts(join(import.meta.dirname, "texts"));
 const t = (key: string, values?: Record<string, string | number>) => translate(texts, args.language, key, values) ?? key;
 const replCollapseLabel = (count: number) => t("cli.collapsed_repl", { count });
@@ -75,7 +53,7 @@ if (args.help) {
   --game <name>        Open or create a named game (default: $COVEL_GAME or "default")
   --save <file>        Write this game to a new file and exit
   --restore <file>     Play a new copy of a saved game
-  --new                Start a fresh game with a generated name
+  --new                Start a fresh game (generates a name unless --game is passed)
   --language <tag>     Choose the reader's language and the language of a new game (default: $COVEL_LANGUAGE or locale)
   --demo               Use fixed answers and ignore model configuration
   --models <file>      Read model configuration from this file
@@ -89,12 +67,32 @@ ${t("cli.help")}
 
 NDJSON --stdio examples (one JSON object per line on stdin):
   {"id":"s1","op":"screen","v":1,"tail":20}
-  {"id":"1","op":"view"}
+  {"id":"1","op":"view","viewer":"local"}
   {"id":"2","op":"inspect","name":"check@1/roll"}
-  {"id":"3","op":"call","name":"main@1/respond","input":{"text":"Look around"},"withViews":true}
-  {"id":"4","op":"stop","request":"turn-3"}`);
-  process.exit(0);
+  {"id":"3","op":"call","name":"main@1/respond","input":{"text":"Look around"},"request":"r1","seen":1,"withViews":true}
+  {"id":"4","op":"resume","withViews":true}
+  {"id":"5","op":"steps","tail":5,"all":false}
+  {"id":"6","op":"stop","request":"turn-3"}`);
+  return;
 }
+
+const selectedGame = args.game ?? cliEnvDefaults().game;
+if (args.stdio) {
+  if (args.save || args.restore) throw fail("invalid_input", "--stdio cannot be combined with --save or --restore");
+  if (!selectedGame && !args.new) throw fail("invalid_input", "Specify --game <id> (existing) or --new [--world <id>] for --stdio");
+  const program = await createProgram(args);
+  try {
+    const game = args.new
+      ? (await createGameFromOptions(program, args)).game
+      : await program.kernel.open(selectedGame!);
+    await runStdio(game, program, args.language);
+  } finally {
+    await program.close();
+  }
+  return;
+}
+
+const targetGame = selectedGame ?? "default";
 
 const out = (text: string) => process.stdout.write(sanitizeTerminalText(text));
 let displayPack: DisplayPack | undefined;
@@ -220,7 +218,7 @@ function report(result: Result | undefined): void {
 
 let program: Awaited<ReturnType<typeof createProgram>>;
 try {
-  program = await createProgram({ ...args, models: args.demo || args.save ? undefined : args.models });
+  program = await createProgram({ ...args, demo: args.demo || Boolean(args.save) });
 } catch (error) {
   if (toFailure(error).code === "v1_save") {
     console.error(t("v1_save"));
@@ -235,19 +233,20 @@ if (!args.safe && args.display) {
   else displayPack = loaded.pack;
 }
 
+try {
 if (args.save) {
   try {
-    const data = await save(kernel, args.game);
+    const data = await save(kernel, targetGame);
     await writeFile(args.save, JSON.stringify(data), { flag: "wx", mode: 0o600 });
     console.log(t("save_warning"));
   } catch (error) {
     console.error(t(toFailure(error).code === "not_found" ? "not_found" : "save_failed"));
-    process.exit(1);
+    process.exitCode = 1;
   }
-  process.exit(0);
+  return;
 }
 
-async function start(): Promise<Game> {
+async function start(): Promise<Game | undefined> {
   if (args.restore) {
     try {
       const game = await restore(kernel, packs, JSON.parse(await readFile(args.restore, "utf8")));
@@ -256,34 +255,25 @@ async function start(): Promise<Game> {
     } catch (error) {
       const { code } = toFailure(error);
       console.error(t(code === "internal" ? "invalid_save" : code));
-      process.exit(1);
+      process.exitCode = 1;
+      return undefined;
     }
   }
   if (!args.new) {
     try {
-      return await kernel.open(args.game);
+      return await kernel.open(targetGame);
     } catch (error) {
       if (toFailure(error).code !== "not_found") throw error;
     }
   }
-  const { title, game: created } = await createGameFromOptions(program, {
-    world: args.world,
-    game: args.game,
-    new: args.new,
-    language: args.language,
-    with: args.with,
-    gameplay: args.gameplay,
-    plugins: args.plugins,
-    without: args.without,
-    personaName: args["persona-name"],
-    persona: args.persona,
-  });
+  const { title, game: created } = await createGameFromOptions(program, { ...args, game: args.new ? args.game : targetGame });
   out(`${title} (--game ${created.id})\n`);
   return created;
 }
 
-try {
-const game = await start();
+const started = await start();
+if (!started) return;
+const game = started;
 if (modelConfigError) out(`! ${modelConfigError}\n`);
 else if (!hasModel && !args.demo) out(`${t(process.env.COVEL_CLI_INVOKED === "covel" ? "cli.no_model" : "no_model")}\n`);
 function printStory(): void {
@@ -609,8 +599,5 @@ for await (const raw of rl) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  runPlay().catch((error) => {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  });
+  runPlay().catch((error) => reportCliFailure(error, process.argv.includes("--json")));
 }

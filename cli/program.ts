@@ -67,8 +67,10 @@ export function resolveTrustGames(options: { games?: string; models?: string; pa
   return ":memory:";
 }
 
-export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string; safe?: boolean }, demo: (packs: Packs) => Plugin = () => modelDemo()) {
+export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string; safe?: boolean; demo?: boolean }, demo: (packs: Packs) => Plugin = () => modelDemo()) {
   const target = resolveStorageTarget(options.games);
+  // Demo and read-only commands still share the model directory's trust and asset store.
+  const modelsPath = options.demo ? undefined : options.models;
   const trustGames = resolveTrustGames(options);
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
   const assets = createAssetStore(trustGames === ":memory:" ? ":memory:" : join(dirname(trustGames), "assets"));
@@ -86,8 +88,8 @@ export async function createProgram(options: { games: string; models?: string; d
     while (bgJobs.size > 0) await Promise.allSettled([...bgJobs]);
   };
   let closePromise: Promise<void> | undefined;
-  const providerPlugins = !options.safe && trustGames !== ":memory:" ? createProviderPluginManager({ gamesPath: trustGames, modelsPath: options.models }) : undefined;
-  const readModelSource = readLiveModelSource(options.models, providerPlugins);
+  const providerPlugins = !options.safe && trustGames !== ":memory:" ? createProviderPluginManager({ gamesPath: trustGames, modelsPath }) : undefined;
+  const readModelSource = readLiveModelSource(modelsPath, providerPlugins);
   const mediaPlugin = mediaModels(readModelSource, { assets, shutdownSignal: shutdown.signal, trackJob });
   const assemble = async () => {
     const packs = findPacks(options);
@@ -104,7 +106,7 @@ export async function createProgram(options: { games: string; models?: string; d
     return { kernel, packs };
   };
   const { kernel, packs } = await assemble();
-  const { config, error: modelError } = inspectModelsConfig(options.models);
+  const { config, error: modelError } = inspectModelsConfig(modelsPath);
   if (modelError) console.error(modelError);
   return {
     kernel,
@@ -118,7 +120,7 @@ export async function createProgram(options: { games: string; models?: string; d
     hasModel: config !== undefined,
     models: config?.text ?? {},
     ...(modelError ? { modelConfigError: modelError } : {}),
-    modelsPath: options.models,
+    modelsPath,
     cancelBackground,
     close: () =>
       (closePromise ??= (async () => {

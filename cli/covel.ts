@@ -9,13 +9,13 @@ import { readTexts } from "./texts.ts";
 import { cmdConfig, cmdInit, cmdSkills } from "./dev-cli.ts";
 import { describeModels, inspectModelsConfig } from "./models.ts";
 import { runPack } from "./pack.ts";
-import { problem } from "./packs.ts";
 import { runPlay } from "./play.ts";
 import { cmdPlugin } from "./plugin-cli.ts";
-import { createProgram, forkGame, programOptions, restore, save } from "./program.ts";
+import { createProgram, forkGame, restore, save } from "./program.ts";
 import {
   assertValidViewer,
   buildScreenSnapshot,
+  cliCommonOptions,
   createGameFromOptions,
   createStreamSanitizer,
   defaultCallInput,
@@ -23,6 +23,7 @@ import {
   formatBlockForTerminal,
   latestSeen,
   loadDisplayPack,
+  newGameOptions,
   parseKeyValueInput,
   pickableChoicesForTerminal,
   plainFailure,
@@ -31,9 +32,11 @@ import {
   readCliVersion,
   renderShows,
   renderViews,
+  reportCliFailure,
   requireValidTail,
   runTrackedCall,
   runTrackedResume,
+  sanitizeTerminalText,
   writeSanitized,
   type CallOutcome,
   type DisplayPack,
@@ -42,7 +45,6 @@ import {
   type Program,
   type RenderedView,
 } from "./session.ts";
-import { runStdio } from "./stdio.ts";
 
 const cliTexts = readTexts(join(import.meta.dirname, "texts"));
 const tCli = (language: string, key: string, values?: Record<string, string | number>) =>
@@ -91,10 +93,10 @@ Global options:
 Environment defaults (CLI flags always take precedence):
   COVEL_HOME, COVEL_GAMES, COVEL_MODELS, COVEL_PACKS, COVEL_DEBUG, COVEL_GAME, COVEL_LANGUAGE, COVEL_DISPLAY, COVEL_SAFE`;
 
-const envGame = process.env.COVEL_GAME?.trim() || undefined;
-const envLanguage = process.env.COVEL_LANGUAGE?.trim() || Intl.DateTimeFormat().resolvedOptions().locale;
-const envDisplay = process.env.COVEL_DISPLAY?.trim() || undefined;
-const envSafe = process.env.COVEL_SAFE === "1" || process.env.COVEL_SAFE === "true";
+function requireGame(id?: string): string {
+  if (!id) throw fail("invalid_input", "Missing --game <id> (or set COVEL_GAME)");
+  return id;
+}
 
 function resolveDisplay(program: Program, opts: { display?: string; safe?: boolean; packs?: string }): DisplayPack | undefined {
   if (opts.safe || !opts.display) return undefined;
@@ -138,38 +140,16 @@ function parseOptionalInt(raw: string | undefined, label: string): number | unde
   return Number(raw);
 }
 
-const commonOptions = {
-  ...programOptions,
-  help: { type: "boolean", short: "h" },
-  demo: { type: "boolean" },
-  json: { type: "boolean" },
-  "with-views": { type: "boolean", default: false },
-  safe: { type: "boolean", default: envSafe },
-  display: { type: "string", ...(envDisplay ? { default: envDisplay } : {}) },
-  game: { type: "string", ...(envGame ? { default: envGame } : {}) },
-  language: { type: "string", default: envLanguage },
-} as const;
-
 async function cmdNew(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
-    options: {
-      ...commonOptions,
-      world: { type: "string", default: "mistport" },
-      new: { type: "boolean", default: false },
-      with: { type: "string", multiple: true },
-      gameplay: { type: "string" },
-      plugins: { type: "string", multiple: true },
-      without: { type: "string", multiple: true },
-      "persona-name": { type: "string" },
-      persona: { type: "string" },
-    },
+    options: { ...cliCommonOptions(), ...newGameOptions },
   });
   if (values.help) {
     console.log(`Usage: covel new [options]
   --world <id|folder>    Starting world (default: mistport)
   --game <id>            Save ID (or omit / pass --new to generate a fresh ID)
-  --new                  Force generating a fresh save ID even if COVEL_GAME is set
+  --new                  Force generating a fresh save ID (COVEL_GAME is ignored by new)
   --with <id|folder>     Layer an extension pack (repeatable)
   --gameplay <pack>      Override gameplay preset (story, tabletop-rpg, chronicle, etc.)
   --plugins <ids>        Override enabled plugins (comma-separated or repeatable)
@@ -180,20 +160,9 @@ async function cmdNew(argv: string[]): Promise<void> {
   --games / --models / --packs / --debug / --with-views / --demo / --json`);
     return;
   }
-  const program = await createProgram({ ...values, models: values.demo ? undefined : values.models });
+  const program = await createProgram(values);
   try {
-    const { game, title } = await createGameFromOptions(program, {
-      world: values.world,
-      game: values.game ?? "default",
-      new: values.new || !values.game,
-      language: values.language,
-      with: values.with,
-      gameplay: values.gameplay,
-      plugins: values.plugins,
-      without: values.without,
-      personaName: values["persona-name"],
-      persona: values.persona,
-    });
+    const { game, title } = await createGameFromOptions(program, { ...values, game: values.new ? undefined : values.game });
     const outcome = await runTrackedResume(game, { language: values.language });
     const views = await renderViews(game, values.language);
     if (values.json) {
@@ -224,7 +193,7 @@ async function cmdScreen(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
     options: {
-      ...commonOptions,
+      ...cliCommonOptions(),
       viewer: { type: "string", default: "local" },
       tail: { type: "string" },
       section: { type: "string" },
@@ -240,7 +209,7 @@ async function cmdScreen(argv: string[]): Promise<void> {
   --display / --safe / --language / --games / --packs / --json`);
     return;
   }
-  if (!values.game) throw fail("invalid_input", "Missing --game <id> (or set COVEL_GAME)");
+  const gameId = requireGame(values.game);
   const section = values.section?.trim();
   const validSections = new Set(["story", "views", "status", "panel", "focus", "ideas", "scene"]);
   if (section && !validSections.has(section)) {
@@ -248,9 +217,9 @@ async function cmdScreen(argv: string[]): Promise<void> {
   }
   const tail = requireValidTail(parseOptionalInt(values.tail, "--tail"));
   const hasModel = !values.demo && Boolean(inspectModelsConfig(values.models).config);
-  const program = await createProgram({ ...values, models: undefined });
+  const program = await createProgram({ ...values, demo: true });
   try {
-    const game = await program.kernel.open(values.game);
+    const game = await program.kernel.open(gameId);
     const totalSteps = game.steps().length;
     const snapshot = await buildScreenSnapshot(game, program, { language: values.language, viewer: values.viewer, tail, hasModel });
     if (values.json) printJson({ ok: true, ...snapshot });
@@ -288,12 +257,12 @@ async function cmdScreen(argv: string[]): Promise<void> {
 }
 
 async function cmdView(argv: string[]): Promise<void> {
-  const { values } = parseArgs({ args: argv, options: { ...commonOptions, viewer: { type: "string", default: "local" } } });
+  const { values } = parseArgs({ args: argv, options: { ...cliCommonOptions(), viewer: { type: "string", default: "local" } } });
   if (values.help) return console.log("Usage: covel view --game <id> [--viewer <id>] [--display <id|path>] [--safe] [--language <tag>] [--json]");
-  if (!values.game) throw fail("invalid_input", "Missing --game <id> (or set COVEL_GAME)");
-  const program = await createProgram({ ...values, models: undefined });
+  const gameId = requireGame(values.game);
+  const program = await createProgram({ ...values, demo: true });
   try {
-    const game = await program.kernel.open(values.game);
+    const game = await program.kernel.open(gameId);
     const views = await renderViews(game, values.language, values.viewer);
     const seen = latestSeen(game);
     if (values.json) printJson({ ok: true, game: game.id, seen, views });
@@ -304,12 +273,12 @@ async function cmdView(argv: string[]): Promise<void> {
 }
 
 async function cmdInspect(argv: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({ args: argv, options: commonOptions, allowPositionals: true });
+  const { values, positionals } = parseArgs({ args: argv, options: cliCommonOptions(), allowPositionals: true });
   if (values.help) return console.log("Usage: covel inspect [contract@1/method] --game <id> [--json]");
-  if (!values.game) throw fail("invalid_input", "Missing --game <id>");
-  const program = await createProgram({ ...values, models: undefined });
+  const gameId = requireGame(values.game);
+  const program = await createProgram({ ...values, demo: true });
   try {
-    const game = await program.kernel.open(values.game);
+    const game = await program.kernel.open(gameId);
     const filter = positionals[0];
     const methods = filter ? game.methods().filter((m) => m.name === filter) : game.methods();
     if (filter && methods.length === 0) throw fail("not_found", `No player method ${filter}`);
@@ -414,18 +383,18 @@ async function runAndPrintTracked(
   if (!outcome.ok || outcome.handoffError) process.exitCode = 1;
 }
 
-const callOptions = {
-  ...commonOptions,
+const callOptions = () => ({
+  ...cliCommonOptions(),
   request: { type: "string" as const },
   seen: { type: "string" as const },
   actor: { type: "string" as const, default: "local" },
   viewer: { type: "string" as const, default: "local" },
-};
+});
 
 async function cmdCall(argv: string[], preset?: { name: string; input: Json; showViewsByDefault?: boolean }): Promise<void> {
   const { values, positionals } = parseArgs({
     args: argv,
-    options: callOptions,
+    options: callOptions(),
     allowPositionals: true,
   });
   if (values.help) {
@@ -440,14 +409,14 @@ async function cmdCall(argv: string[], preset?: { name: string; input: Json; sho
   --display / --safe / --games / --models / --packs / --debug / --language / --demo / --json`);
     return;
   }
-  if (!values.game) throw fail("invalid_input", "Missing --game <id> (or set COVEL_GAME)");
+  const gameId = requireGame(values.game);
   const name = preset?.name ?? positionals[0];
   if (!name || !name.includes("/")) throw fail("invalid_input", "Expected <contract@1/method>");
   const extraArgs = preset ? [] : positionals.slice(1);
   const seen = parseOptionalInt(values.seen, "--seen");
-  const program = await createProgram({ ...values, models: values.demo ? undefined : values.models });
+  const program = await createProgram(values);
   try {
-    const game = await program.kernel.open(values.game);
+    const game = await program.kernel.open(gameId);
     let input: Json;
     if (preset) input = preset.input;
     else if (extraArgs.length === 0) input = defaultCallInput(game, name);
@@ -480,7 +449,7 @@ async function cmdCall(argv: string[], preset?: { name: string; input: Json; sho
 }
 
 async function cmdSay(argv: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({ args: argv, options: callOptions, allowPositionals: true });
+  const { values, positionals } = parseArgs({ args: argv, options: callOptions(), allowPositionals: true });
   if (values.help) {
     console.log(`Usage: covel say <text> --game <id> [options]
   Shortcut for: covel call main@1/respond '{"text":...}'
@@ -498,36 +467,27 @@ async function cmdSay(argv: string[]): Promise<void> {
 }
 
 async function cmdPick(argv: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    options: {
-      ...commonOptions,
-      viewer: { type: "string", default: "local" },
-      request: { type: "string" },
-      seen: { type: "string" },
-      actor: { type: "string", default: "local" },
-    },
-    allowPositionals: true,
-  });
+  const { values, positionals } = parseArgs({ args: argv, options: callOptions(), allowPositionals: true });
   if (values.help) {
     console.log(`Usage: covel pick <n> --game <id> [options]
-  <n>               1-based choice number from current views
+  <n>               1-based choice number resolved against the current view at call time
   --game <id>       Save ID (default: $COVEL_GAME)
   --viewer <id>     Viewer identity (default: local)
-  --request <id>    Idempotent request ID
+  --request <id>    Idempotent request ID; <n> is only valid for the current view, so retryable
+                    clients should save and replay the original call + input via "covel call"
   --seen <n>        Expected global head step seq
   --actor <id>      Actor identity (default: local)
   --with-views      Include updated views in JSON output (terminal mode prints next choices automatically)
   --games / --models / --packs / --debug / --language / --demo / --json`);
     return;
   }
-  if (!values.game) throw fail("invalid_input", "Missing --game <id> (or set COVEL_GAME)");
+  const gameId = requireGame(values.game);
   const n = parseOptionalInt(positionals[0], "<n>");
   if (!n || n < 1) throw fail("invalid_input", "Expected 1-based choice number");
   const seen = parseOptionalInt(values.seen, "--seen");
-  const program = await createProgram({ ...values, models: values.demo ? undefined : values.models });
+  const program = await createProgram(values);
   try {
-    const game = await program.kernel.open(values.game);
+    const game = await program.kernel.open(gameId);
     const choices = pickableChoicesForTerminal(await renderViews(game, values.language, values.viewer));
     const picked = choices[n - 1];
     if (!picked) throw fail("not_found", `Choice ${n} not available (${choices.length} choices)`);
@@ -556,7 +516,7 @@ async function cmdPick(argv: string[]): Promise<void> {
 async function cmdResume(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
-    options: { ...commonOptions, viewer: { type: "string", default: "local" } },
+    options: { ...cliCommonOptions(), viewer: { type: "string", default: "local" } },
   });
   if (values.help) {
     console.log(`Usage: covel resume --game <id> [options]
@@ -566,10 +526,10 @@ async function cmdResume(argv: string[]): Promise<void> {
   --games / --models / --packs / --debug / --language / --demo / --json`);
     return;
   }
-  if (!values.game) throw fail("invalid_input", "Missing --game <id> (or set COVEL_GAME)");
-  const program = await createProgram({ ...values, models: values.demo ? undefined : values.models });
+  const gameId = requireGame(values.game);
+  const program = await createProgram(values);
   try {
-    const game = await program.kernel.open(values.game);
+    const game = await program.kernel.open(gameId);
     await runAndPrintTracked(
       program,
       game,
@@ -592,14 +552,14 @@ async function cmdResume(argv: string[]): Promise<void> {
 async function cmdSteps(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
-    options: { ...commonOptions, tail: { type: "string" }, all: { type: "boolean", default: false } },
+    options: { ...cliCommonOptions(), tail: { type: "string" }, all: { type: "boolean", default: false } },
   });
   if (values.help) return console.log("Usage: covel steps --game <id> [--tail <n>] [--all] [--json]");
-  if (!values.game) throw fail("invalid_input", "Missing --game <id>");
+  const gameId = requireGame(values.game);
   const tail = requireValidTail(parseOptionalInt(values.tail, "--tail"));
-  const program = await createProgram({ ...values, models: undefined });
+  const program = await createProgram({ ...values, demo: true });
   try {
-    const game = await program.kernel.open(values.game);
+    const game = await program.kernel.open(gameId);
     const source = values.all ? game.allSteps() : game.steps();
     const slice = tail === undefined ? source : tail === 0 ? [] : source.slice(-tail);
     const steps = slice.map((s) => ({
@@ -621,7 +581,7 @@ async function cmdSteps(argv: string[]): Promise<void> {
 async function cmdGames(argv: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: argv,
-    options: { ...commonOptions, step: { type: "string" } },
+    options: { ...cliCommonOptions(), step: { type: "string" } },
     allowPositionals: true,
   });
   const [action, a, b] = positionals;
@@ -637,7 +597,7 @@ async function cmdGames(argv: string[]): Promise<void> {
 Note: when [id] is omitted for save/fork/rename/remove, --game or $COVEL_GAME is used.`);
     return;
   }
-  const program = await createProgram({ ...values, models: undefined });
+  const program = await createProgram({ ...values, demo: true });
   try {
     if (action === "list") {
       const rows = await program.kernel.list();
@@ -706,74 +666,21 @@ Note: when [id] is omitted for save/fork/rename/remove, --game or $COVEL_GAME is
 }
 
 async function cmdModels(argv: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({ args: argv, options: commonOptions, allowPositionals: true });
+  const { values, positionals } = parseArgs({ args: argv, options: cliCommonOptions(), allowPositionals: true });
   const action = positionals[0] ?? "list";
   if (values.help) return console.log("Usage: covel models [list|check] [--models <file>] [--json]");
   if (action !== "list" && action !== "check") throw fail("invalid_input", `Unknown models action: ${action}`);
   const inspected = inspectModelsConfig(values.models);
-  const view = describeModels(values.models);
+  const view = inspected.config ? describeModels(values.models) : { providers: [], text: {} };
   if (values.json) {
     printJson({ ok: !inspected.error, path: values.models, configured: inspected.config !== undefined, ...(inspected.error ? { error: inspected.error } : {}), ...view });
   } else {
-    if (inspected.error) console.error(`! ${values.models}: ${inspected.error}`);
+    if (inspected.error) console.error(sanitizeTerminalText(`! ${values.models}: ${inspected.error}`));
     writeSanitized(`Models file: ${values.models} (${inspected.config ? "configured" : "demo/unconfigured"})\n`);
     for (const p of view.providers) writeSanitized(`  provider ${p.name} (${p.type}) url=${p.url || "-"} key=${p.keySource}\n`);
     for (const [task, ref] of Object.entries(view.text)) writeSanitized(`  task ${task} -> ${ref}\n`);
   }
   if (inspected.error) process.exitCode = 1;
-}
-
-async function cmdPlay(argv: string[]): Promise<void> {
-  if (!argv.includes("--stdio")) return runPlay(argv);
-  const { values } = parseArgs({
-    args: argv,
-    options: {
-      ...commonOptions,
-      stdio: { type: "boolean", default: false },
-      world: { type: "string", default: "mistport" },
-      new: { type: "boolean", default: false },
-      with: { type: "string", multiple: true },
-      gameplay: { type: "string" },
-      plugins: { type: "string", multiple: true },
-      without: { type: "string", multiple: true },
-      "persona-name": { type: "string" },
-      persona: { type: "string" },
-    },
-  });
-  if (values.help) {
-    console.log(`Usage: covel play --stdio --game <id> [--new --world <id|folder>] [options]
-
-NDJSON v1 stdin/stdout protocol (one JSON object per line on stdin; stdout emits JSON events only):
-  {"id":"s1","op":"screen","v":1,"tail":20}
-  {"id":"1","op":"view","viewer":"local"}
-  {"id":"2","op":"inspect","name":"check@1/roll"}
-  {"id":"3","op":"call","name":"main@1/respond","input":{"text":"..."},"request":"r1","seen":1,"withViews":true}
-  {"id":"4","op":"resume","withViews":true}
-  {"id":"5","op":"steps","tail":5,"all":false}
-  {"id":"6","op":"stop","request":"r1"}   (bypasses queue to cancel an active/queued call; close stdin / EOF to exit)`);
-    return;
-  }
-  if (!values.game && !values.new) throw fail("invalid_input", "Specify --game <id> (existing) or --new [--world <id>] for --stdio");
-  const program = await createProgram({ ...values, models: values.demo ? undefined : values.models });
-  try {
-    const game = values.new
-      ? (await createGameFromOptions(program, {
-          world: values.world,
-          game: values.game ?? "default",
-          new: !values.game,
-          language: values.language,
-          with: values.with,
-          gameplay: values.gameplay,
-          plugins: values.plugins,
-          without: values.without,
-          personaName: values["persona-name"],
-          persona: values.persona,
-        })).game
-      : await program.kernel.open(values.game!);
-    await runStdio(game, program, values.language);
-  } finally {
-    await program.close();
-  }
 }
 
 const COMMANDS = new Set(["play", "new", "screen", "view", "inspect", "call", "say", "pick", "resume", "steps", "games", "plugin", "init", "skills", "config", "models", "pack"]);
@@ -838,10 +745,10 @@ export async function runCovel(rawArgv: string[]): Promise<void> {
   if (rawArgv.length === 1 && (rawArgv[0] === "--help" || rawArgv[0] === "-h")) return console.log(HELP);
   const { argv, homeDir } = applyHomeFlag(rawArgv);
   const { cmd, rest } = extractSubcommand(argv);
-  if (!cmd) return cmdPlay(argv);
+  if (!cmd) return runPlay(argv);
   if (!COMMANDS.has(cmd)) throw fail("invalid_input", `Unknown command "${cmd}". Run "covel --help".`);
   switch (cmd) {
-    case "play": return cmdPlay(rest);
+    case "play": return runPlay(rest);
     case "new": return cmdNew(rest);
     case "screen": return cmdScreen(rest);
     case "view": return cmdView(rest);
@@ -867,14 +774,5 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     if (err.code === "EPIPE") process.exit(0);
     throw err;
   });
-  runCovel(process.argv.slice(2)).catch((error) => {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    const normalized = typeof code === "string" && code.startsWith("ERR_PARSE_ARGS_")
-      ? fail("invalid_input", error instanceof Error ? error.message : String(error))
-      : toFailure(error);
-    const failure = plainFailure(normalized);
-    if (process.argv.includes("--json")) printJson({ ok: false, error: failure });
-    else console.error(problem(normalized));
-    process.exitCode = 1;
-  });
+  runCovel(process.argv.slice(2)).catch((error) => reportCliFailure(error, process.argv.includes("--json")));
 }
