@@ -35,15 +35,8 @@ import { canAct, useGameSession } from "./session.ts";
 import { HistoryDialog } from "./HistoryDialog.tsx";
 import { SessionNoticeAlert } from "./SessionNoticeAlert.tsx";
 import { formatStoryMarkdown, markdownFilename } from "../../../../web/shared/export-markdown.ts";
+import { useVoiceInput } from "./use-voice-input.ts";
 
-/**
- * Complete Covel Game Workspace:
- * - Authoritative POST fetch SSE session (`useGameSession`)
- * - Read (StoryView) & Stage (StageView) toggle with scoped `<ErrorBoundary>`s
- * - Collapsible desktop Side Panel + mobile Sheet (`SidePanel`) + Relations SVG Graph
- * - Focus cards / choices, Idea quick-chips, Spectator auto-advance, Edit-rewrite banner,
- *   auto-growing Composer, Public-mode E2/E3 recovery banners, and keyboard shortcuts gated by `openOverlays`.
- */
 export default function GameView({ encodedId, isStudio = false }: { encodedId: string; isStudio?: boolean }) {
   const {
     info, language, activeWorld, gameId: routeGameId, modelLost, openOverlays,
@@ -70,11 +63,6 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const [musicOpen, setMusicOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [musicMenu, setMusicMenu] = useState<{ mode: "auto" | "manual" | "muted"; track: string | null; tracks: { id: string; title?: string; loop: boolean }[] } | null>(null);
-  const [voiceState, setVoiceState] = useState<"idle" | "requesting" | "recording" | "transcribing">("idle");
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const voiceStreamRef = useRef<MediaStream | null>(null);
-  const voiceAbortRef = useRef<AbortController | null>(null);
-  const voiceSessionRef = useRef<{ target: string; text?: string } | null>(null);
   const stoppingRef = useRef(false);
   const forkingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -85,28 +73,10 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const activeEncodedRef = useRef(encodedId);
   activeEncodedRef.current = encodedId;
 
-  const cancelVoiceInput = useCallback(() => {
-    voiceSessionRef.current = null;
-    const rec = recorderRef.current;
-    recorderRef.current = null;
-    if (rec) {
-      rec.onstop = rec.ondataavailable = null;
-      if (rec.state === "recording") try { rec.stop(); } catch {}
-    }
-    voiceStreamRef.current?.getTracks().forEach((tr) => tr.stop());
-    voiceStreamRef.current = null;
-    voiceAbortRef.current?.abort();
-    voiceAbortRef.current = null;
-    if (mountedRef.current) setVoiceState("idle");
-  }, []);
-
   useEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      cancelVoiceInput();
-    };
-  }, [cancelVoiceInput]);
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useLayoutEffect(() => {
     infoRef.current = info;
@@ -120,7 +90,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     void refreshStart();
   }, [info, gameMeta, gameId, refreshStart]);
 
-  /* Cancel any recording and pending studio actions when leaving a game. */
+  /* Cancel pending studio actions when leaving a game. */
   const prevEncodedRef = useRef(encodedId);
   useEffect(() => {
     if (prevEncodedRef.current === encodedId) return;
@@ -129,9 +99,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     studioWorkbenchDraftRef.current = null;
     setStudioAction(null);
     setStudioSavedBanner(null);
-    cancelVoiceInput();
     setIdeaUndoDraft(null);
-  }, [encodedId, cancelVoiceInput]);
+  }, [encodedId]);
 
   const [viewPref, setViewPref] = useState<"read" | "stage">(() =>
     localStorage.getItem("viewMode") === "stage" ? "stage" : "read",
@@ -177,6 +146,9 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     isRemoving: () => removingRef.current,
     t,
   });
+  const { voiceState, toggleVoiceInput } = useVoiceInput(encodedId, session, snap, inputRef);
+  const voiceBusy = voiceState === "transcribing" || voiceState === "requesting";
+  const VoiceIcon = voiceState === "recording" ? Square : Mic;
   const { draft } = snap;
   const updateDraft = session.setDraft;
   const canSubmit = canAct(snap);
@@ -306,87 +278,6 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     void session.stopAuto(false);
     void session.rewrite(parent);
   }, [canSubmit, session]);
-
-  // A language switch replaces the session, but keeps the same turn and edit target.
-  const voiceTarget = JSON.stringify([encodedId, snap.seen, snap.editing?.seq]);
-  useLayoutEffect(() => {
-    const recording = voiceSessionRef.current;
-    if (!recording || !snap.views || busy) return;
-    if (recording.target !== voiceTarget) return cancelVoiceInput();
-    if (!recording.text) return;
-    voiceSessionRef.current = null;
-    session.setDraft([session.getSnapshot().draft.trim(), recording.text].filter(Boolean).join(" "));
-    inputRef.current?.focus();
-  }, [voiceTarget, voiceState, snap.views, busy, session, cancelVoiceInput]);
-
-  const toggleVoiceInput = useCallback(async () => {
-    if (voiceState === "transcribing" || voiceState === "requesting") return;
-    if (voiceState === "recording") { recorderRef.current?.stop(); return; }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      toast({ title: t("voice_mic_denied"), variant: "warning" });
-      return;
-    }
-    const recording: NonNullable<typeof voiceSessionRef.current> = { target: voiceTarget };
-    voiceSessionRef.current = recording;
-    const current = () => voiceSessionRef.current === recording;
-    setVoiceState("requesting");
-    let stream: MediaStream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch {
-      if (!current()) return;
-      setVoiceState("idle");
-      toast({ title: t("voice_mic_denied"), variant: "warning" });
-      return;
-    }
-    if (!current()) {
-      stream.getTracks().forEach((tr) => tr.stop());
-      return;
-    }
-    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/ogg", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
-    const chunks: Blob[] = [];
-    let rec: MediaRecorder;
-    try {
-      rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      voiceStreamRef.current = stream;
-      recorderRef.current = rec;
-      rec.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
-      rec.onstop = () => {
-        stream.getTracks().forEach((tr) => tr.stop());
-        if (voiceStreamRef.current === stream) voiceStreamRef.current = null;
-        if (recorderRef.current === rec) recorderRef.current = null;
-        if (!current()) return;
-        const blob = new Blob(chunks, { type: rec.mimeType || mime || "application/octet-stream" });
-        if (blob.size === 0) { setVoiceState("idle"); return; }
-        const ac = new AbortController();
-        voiceAbortRef.current = ac;
-        setVoiceState("transcribing");
-        void fetch(withLanguage("/transcribe", language), { method: "POST", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob, signal: ac.signal })
-          .then(async (res) => {
-            const data = (await res.json()) as { ok?: boolean; text?: string; error?: { message?: string } };
-            if (!current()) return;
-            if (!res.ok || !data.ok) { toast({ title: t("voice_failed"), description: data.error?.message, variant: "destructive" }); return; }
-            recording.text = data.text?.trim();
-          })
-          .catch(() => {
-            if (current()) toast({ title: t("voice_failed"), variant: "destructive" });
-          })
-          .finally(() => {
-            if (voiceAbortRef.current === ac) voiceAbortRef.current = null;
-            if (current()) setVoiceState("idle");
-          });
-      };
-      setVoiceState("recording");
-      rec.start();
-    } catch {
-      stream.getTracks().forEach((tr) => tr.stop());
-      if (voiceStreamRef.current === stream) voiceStreamRef.current = null;
-      recorderRef.current = null;
-      if (current()) {
-        setVoiceState("idle");
-        toast({ title: t("voice_failed"), variant: "destructive" });
-      }
-    }
-  }, [language, t, toast, voiceState, voiceTarget]);
 
   const handleStop = useCallback(() => {
     if (stoppingRef.current) return;
@@ -1168,13 +1059,13 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                         type="button"
                         variant={voiceState === "recording" ? "destructive" : "ghost"}
                         size="icon-sm"
-                        disabled={voiceState === "transcribing" || voiceState === "requesting"}
+                        disabled={voiceBusy}
                         aria-pressed={voiceState === "recording"}
-                        aria-label={t(voiceState === "recording" ? "voice_input_stop" : voiceState === "transcribing" || voiceState === "requesting" ? "voice_transcribing" : "voice_input")}
+                        aria-label={voiceBusy ? t("voice_transcribing") : t(voiceState === "recording" ? "voice_input_stop" : "voice_input")}
                         onClick={() => void toggleVoiceInput()}
                         className={cn("voice-input-btn mb-0.5 shrink-0", voiceState === "recording" && "animate-pulse")}
                       >
-                        {voiceState === "transcribing" || voiceState === "requesting" ? <Loader2 className="animate-spin" aria-hidden="true" /> : voiceState === "recording" ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
+                        {voiceBusy ? <Loader2 className="animate-spin" aria-hidden="true" /> : <VoiceIcon aria-hidden="true" />}
                       </IconButton>
                     ) : null}
                     {busy && !showAutoBar ? (
@@ -1235,8 +1126,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
             trends={snap.trends}
             busy={!canSubmit}
             pendingChoiceKey={pendingChoiceKey}
-            desktopOpen={isDesktop && desktopSideOpen && !stageImmersive}
-            mobileOpen={mobileSideOpen && !stageImmersive}
+            desktopOpen={isDesktop && sideVisible}
+            mobileOpen={!isDesktop && sideVisible}
             onMobileOpenChange={setMobileSideOpen}
             onChoose={handleChoose}
             callDirect={session.callDirect}
