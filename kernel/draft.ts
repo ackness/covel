@@ -29,10 +29,19 @@ export function resolveParents(steps: readonly Pick<Step, "parent" | "call">[]):
 
 export type Lookup = (plugin: string, key: string) => Json | undefined;
 
-function apply(value: Json | undefined, change: Change): Json {
+function apply(value: Json | undefined, change: Change, owned = false): Json {
   if (change.op === "set") return change.value;
-  if (change.op === "append") return [...((value as Json[] | undefined) ?? []), change.value];
-  const next: Record<string, Json> = { ...((value as Record<string, Json> | undefined) ?? {}) };
+  // A set value belongs to the frozen log, even when a later plugin version uses deltas.
+  const reuse = owned && !Object.isFrozen(value);
+  if (change.op === "append") {
+    if (value !== undefined && !Array.isArray(value)) throw fail("invalid_input", "Expected a list to append to");
+    if (!value || !reuse) return [...(value ?? []), change.value];
+    value.push(change.value);
+    return value;
+  }
+  if (value !== undefined && (!value || typeof value !== "object" || Array.isArray(value)))
+    throw fail("invalid_input", "Expected a keyed map");
+  const next = reuse && value ? value : { ...value };
   if (change.op === "put") next[change.entry] = change.value;
   else delete next[change.entry];
   return next;
@@ -148,12 +157,7 @@ export class History {
 function applyStep(state: Map<string, Json>, step: Step): void {
   for (const change of step.changes) {
     const key = `${change.plugin}/${change.key}`;
-    const prev = state.get(key);
-    // These containers belong to this state alone; copying them at every step would take ever longer.
-    if (change.op === "append" && Array.isArray(prev)) prev.push(change.value);
-    else if (change.op === "put" && prev && typeof prev === "object" && !Array.isArray(prev)) (prev as Record<string, Json>)[change.entry] = change.value;
-    else if (change.op === "del" && prev && typeof prev === "object" && !Array.isArray(prev)) delete (prev as Record<string, Json>)[change.entry];
-    else state.set(key, apply(prev, change));
+    state.set(key, apply(state.get(key), change, true));
   }
 }
 

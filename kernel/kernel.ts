@@ -1,31 +1,8 @@
 import { z } from "zod";
+import { fail, toFailure, type Caller, type Contract, type Failure, type Json, type Method, type Result } from "./contract.ts";
 import {
-  fail,
-  toFailure,
-  type Caller,
-  type Contract,
-  type Failure,
-  type Json,
-  type Method,
-  type Result,
-} from "./contract.ts";
-import {
-  blockSchema,
-  debug,
-  renderBlock,
-  safeProp,
-  kernel as kernelContract,
-  main,
-  stepSchema,
-  storage,
-  view,
-  type Block,
-  type BlockInput,
-  type Place,
-  type ReadableBlock,
-  type Shown,
-  type Step,
-  type Text,
+  blockSchema, debug, renderBlock, safeProp, kernel as kernelContract, main, stepSchema, storage, view,
+  type Block, type BlockInput, type Place, type ReadableBlock, type Shown, type Step, type Text,
 } from "./contracts.ts";
 import { Draft, History, isNavigationCall, type Lookup } from "./draft.ts";
 import type { Ctx, Plugin } from "./plugin.ts";
@@ -319,6 +296,11 @@ export function createKernel(options: {
       const fieldSpec = (key: string) => {
         const spec = plugin.state[key];
         if (!spec) throw fail("not_found", `${plugin.id} has no state "${key}"`);
+        if (!("appendOnly" in spec || "keyed" in spec)) return spec;
+        const value = history.get(plugin.id, key);
+        if (value !== undefined &&
+            (!value || typeof value !== "object" || Array.isArray(value) !== ("appendOnly" in spec)))
+          throw fail("invalid_input", `Incompatible saved state for ${plugin.id}/${key}`);
         return spec;
       };
       const checkEntry = (key: string, entry: unknown): string => {

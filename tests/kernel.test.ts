@@ -1136,7 +1136,8 @@ test("ctx.caller, ctx.step, appendOnly len/slice, and keyed map put/del/entry/co
         return [];
       },
     });
-  const k = createKernel({ plugins: [memoryStorage(), p] });
+  const options = { plugins: [memoryStorage(), p] };
+  const k = createKernel(options);
   const g = await k.create({ id: "k1", plugins: [p.id], main: p.id });
   await g.resume();
   assert.deepEqual((await g.call("probe@1/who", null)), { ok: true, value: { caller: "player", seq: 1, depth: 1 } });
@@ -1178,6 +1179,32 @@ test("ctx.caller, ctx.step, appendOnly len/slice, and keyed map put/del/entry/co
     ok: true,
     value: { len: 6, slice: ["kernel@1:1", "player:one@2:2"], all: { hp: 10, m: 7, p: 3, x: 1, y: 2 }, entry: 7 },
   });
+
+  // A prior plugin version stored whole containers. The first delta must leave that step intact.
+  for (const [id, input, all] of [
+    ["put", { entry: "mp", val: 4 }, { hp: 10, mp: 4 }],
+    ["del", { del: "hp" }, {}],
+    ["invalid", { del: "hp" }, {}],
+  ] as const) {
+    const saved = (await k.save("k1")).slice(0, 2);
+    saved[1]!.changes.push(
+      { plugin: p.id, key: "log", op: "set", value: ["old"] },
+      { plugin: p.id, key: "bag", op: "set", value: id === "invalid" ? [] : { hp: 10 } },
+    );
+    const upgraded = await k.restore(id, saved);
+    const result = await upgraded.call("probe@1/act", { tag: "new", ...input });
+    const reopened = await createKernel(options).open(id);
+    assert.deepEqual(reopened.allSteps().slice(0, 2), saved);
+    if (id === "invalid") {
+      assert.equal(!result.ok && result.error.code, "invalid_input");
+      assert.deepEqual(await k.save(id), saved);
+    } else {
+      assert.ok(result.ok);
+      assert.deepEqual(await reopened.call("probe@1/query", {}), {
+        ok: true, value: { len: 2, slice: ["old", "player:new@2:2"], all },
+      });
+    }
+  }
 
   // Non-blocking snapshot reads complete while a write step is paused in flight, detect concurrent commits, and emit typed events.
   const hold = Promise.withResolvers<void>();
