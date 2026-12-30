@@ -728,6 +728,7 @@
   "price_tier_above": "Свыше токенов",
   "price_tier_input": "Ввод (тариф)",
   "price_tier_cached": "Кэш (тариф)",
+  "price_tier_cache_write": "Запись кэша (тариф)",
   "price_tier_output": "Вывод (тариф)",
   "model_customize_fill": "Настроить / Заполнить",
   "model_source_catalog": "Каталог",

@@ -9,7 +9,7 @@ import { definePlugin, fail, toFailure, type Json, type Plugin } from "#kernel";
 import { decision } from "#contracts/decision";
 import { CONTEXT_LIMIT, model } from "#contracts/model";
 import {
-  cleanParams, cleanWith, computeAutoCompactAtChars, describeUpstreamError, effectiveProviderUrl, errorChain,
+  cleanParams, cleanWith, computeAutoCompactAtChars, describeUpstreamError, effectiveCacheMode, effectiveProviderUrl, errorChain,
   findCovelError, formatUpstream, inferCatalogProvider, keyNeedles, lookupCatalogModel, readSource, resolveModelSpec,
   resolveOrFail, resolveParams, resolveProviderSpec, temporary,
   type CacheMode, type DirectProviderType, type ModelsConfig, type ModelsSource, type ResolvePluginProvider, type SavedKey,
@@ -87,13 +87,6 @@ function extractUsage(usage: SdkUsageLike): TextOutput["usage"] {
   const sdkWrite = firstNum(details?.cacheWriteTokens);
   const cacheReported = sdkRead !== undefined || sdkWrite !== undefined;
   return { input, cached: sdkRead ?? 0, ...(sdkWrite && sdkWrite > 0 ? { cacheWrite: sdkWrite } : {}), output, cacheReported };
-}
-
-function effectiveCacheMode(type: DirectProviderType, specMode?: CacheMode): Exclude<CacheMode, "auto"> {
-  if (specMode && specMode !== "auto") return specMode;
-  if (type === "anthropic") return "anthropic";
-  if (type === "openai" || type === "google") return "implicit";
-  return "none";
 }
 
 // Validation errors can quote player text after the diagnostic.

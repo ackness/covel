@@ -20,6 +20,14 @@ export const effectiveProviderUrl = (provider: { type?: ProviderType; url?: stri
   if (type === "plugin") return undefined;
   return provider.url || defaultProviderUrls[type];
 };
+/** Normalizes cache mode to what the active wire protocol can actually send/use. */
+export function effectiveCacheMode(type: DirectProviderType, specMode?: CacheMode): Exclude<CacheMode, "auto"> {
+  if (specMode === "none") return "none";
+  if (type === "anthropic") return specMode === "implicit" ? "implicit" : "anthropic";
+  if (specMode === "anthropic" || specMode === "implicit") return "implicit";
+  if (type === "openai" || type === "google") return "implicit";
+  return "none";
+}
 export const isSafeProviderUrl = (raw: string): boolean => {
   const u = URL.parse(raw);
   return Boolean(u && (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.search && !u.hash && !raw.includes("?") && !raw.includes("#"));

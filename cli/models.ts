@@ -21,6 +21,7 @@ import {
   computeAutoCompactAtChars,
   describeUpstreamError,
   directProviderTypes,
+  effectiveCacheMode,
   effectiveProviderUrl,
   inferCatalogProvider,
   lookupCatalogModel,
@@ -174,9 +175,16 @@ export function describeModels(modelsPath?: string, providerPlugins?: ProviderPl
     const autoCompactAtChars = computeAutoCompactAtChars({ ...config, text: { default: ref } }, "default", language);
     if (!spec && !price && autoCompactAtChars === null) continue;
     const { source: specSource, ...specFields } = spec ?? {};
+    const parsedRef = parseModelRef(ref, config.providers);
+    const prov = parsedRef ? config.providers[parsedRef.providerName] : undefined;
+    const wireType = prov && prov.type !== "plugin" ? (prov.type ?? "openai-compatible") : undefined;
+    const normalizedCacheMode = spec?.cacheMode && wireType
+      ? effectiveCacheMode(wireType, spec.cacheMode)
+      : spec?.cacheMode;
     const { source: priceSource, ...priceFields } = price ?? {};
     catalogHints[ref] = {
       ...specFields,
+      ...(normalizedCacheMode ? { cacheMode: normalizedCacheMode } : {}),
       ...(autoCompactAtChars !== null ? { autoCompactAtChars } : {}),
       ...(price ? { price: priceFields as ModelPrice } : {}),
       ...(specSource ? { specSource } : {}),

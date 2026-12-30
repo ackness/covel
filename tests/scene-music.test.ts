@@ -536,8 +536,9 @@ test("absentFrom return-turn verification unblocks cast.enter and move.present i
   assert.equal(hijackJudgeCalls, 1, "same-turn retry and after@1 do not double-call judge");
   assert.deepEqual((await listWatches(hijack.game)).map((w) => w.id), ["leave"]);
 
-  // 3. Overlapping absences: 2 watches block (mio, classroom), only 1 clears -> still blocked on both cast.enter and move.present!
+  // 3. Overlapping absences: 2 watches block (mio, classroom), only 1 clears -> still blocked on both cast.enter and move.present, with 1 total judge call!
   for (const mode of ["cast", "move"] as const) {
+    let overlapJudgeCalls = 0;
     const overlap = await createPluginHarness(
       {
         "official.scene": { ...sceneSettings, start: { place: mode === "cast" ? "classroom" : "library", present: [] } },
@@ -552,6 +553,7 @@ test("absentFrom return-turn verification unblocks cast.enter and move.present i
         plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.scene", "official.watch"],
         onModel: ({ purpose, messages, tools }) => {
           if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+          overlapJudgeCalls++;
           return submit(parseQs(messages.at(-1)!.text).map((q): Json => (
             q.id === "leave" ? { id: q.id, choice: "cleared", reason: "Leave ended" } : { id: q.id, choice: "keep" }
           )));
@@ -564,6 +566,7 @@ test("absentFrom return-turn verification unblocks cast.enter and move.present i
     await overlap.turn("Check class", "Mio's leave ended, but her suspension still bars her from class.", call);
     assert.deepEqual((await currentScene(overlap.game)).present.map((p) => p.id), mode === "cast" ? [] : ["rin"]);
     assert.deepEqual((await listWatches(overlap.game)).map((w) => w.id), ["ban"], "cleared watch ends while remaining suspension stays active");
+    assert.equal(overlapJudgeCalls, 1, `${mode}: cached clear verdict replays after rollback with 0 duplicate judge calls`);
   }
 
   // 4. autoReview: false or managed: true stays blocked with 0 judge calls.

@@ -728,6 +728,7 @@
   "price_tier_above": "超过 token 数",
   "price_tier_input": "阶梯输入",
   "price_tier_cached": "阶梯缓存",
+  "price_tier_cache_write": "阶梯缓存写入",
   "price_tier_output": "阶梯输出",
   "model_customize_fill": "自定义 / 填入",
   "model_source_catalog": "内置目录",

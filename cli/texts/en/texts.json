@@ -728,6 +728,7 @@
   "price_tier_above": "Above tokens",
   "price_tier_input": "Tier input",
   "price_tier_cached": "Tier cached",
+  "price_tier_cache_write": "Tier cache write",
   "price_tier_output": "Tier output",
   "model_customize_fill": "Customize / Fill",
   "model_source_catalog": "Catalog",

@@ -43,7 +43,8 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 const dispatching = new WeakSet<AbortSignal>();
 type Passage = {
   evidence?: ReviewInput; startup?: boolean; verified: number;
-  touched: Set<string>; kept: Set<string>; pending: Map<string, WatchRecord>; ended: Map<string, WatchSignal>;
+  touched: Set<string>; kept: Set<string>; cleared: Map<string, { outcome: z.output<typeof watchOutcomeSchema>; reason?: string }>;
+  pending: Map<string, WatchRecord>; ended: Map<string, WatchSignal>;
 };
 const passages = new WeakMap<AbortSignal, Passage>();
 
@@ -62,7 +63,7 @@ function assertNotDispatching(ctx: C): void {
 }
 
 function passageFor(ctx: C): Passage {
-  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), kept: new Set(), pending: new Map(), ended: new Map() };
+  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), kept: new Set(), cleared: new Map(), pending: new Map(), ended: new Map() };
   passages.set(ctx.signal, passage);
   return passage;
 }
@@ -192,13 +193,21 @@ async function runReview(ctx: C, input: ReviewInput, passage?: Passage, stagedOn
   if (input.auto && !ctx.settings.autoReview) return { checked: 0, changed: [] };
   assertNotDispatching(ctx);
   const staged = passage?.pending;
+  const replayed: WatchSignal[] = [];
+  if (passage?.cleared.size && !stagedOnly) {
+    for (const [id, cached] of passage.cleared) {
+      if (staged?.has(id)) continue;
+      const live = await ctx.state.entry("items", id);
+      if (live && !live.managed) replayed.push(await end(ctx, live, cached.outcome, cached.reason));
+    }
+  }
   let all = (await readActive(ctx, true, staged)).filter(r => !r.managed && (
     staged?.has(r.id) || (!stagedOnly && !passage?.touched.has(r.id) && (!r.expiresAt || r.endWhen))
   ));
-  if (!ctx.use.agents.length || !all.length) return { checked: 0, changed: [] };
+  if (!ctx.use.agents.length || !all.length) return { checked: replayed.length, changed: replayed };
   const current = input.scope ? await snapshot(ctx) : undefined;
   if (current) all = playerScope(ctx, all, current, input.extra);
-  if (!all.length) return { checked: 0, changed: [] };
+  if (!all.length) return { checked: replayed.length, changed: replayed };
 
   // Always review staged model updates first, then rotate remaining records (prioritizing endWhen) with a persisted cursor.
   const stagedList = all.filter(r => staged?.has(r.id));
@@ -210,7 +219,8 @@ async function runReview(ctx: C, input: ReviewInput, passage?: Passage, stagedOn
     await ctx.state.set("reviewCursor", rest.length > room ? (cursor + room) % rest.length : 0);
   }
 
-  return judgeRecords(ctx, input, [...stagedList, ...rest.slice(0, room)], staged, current);
+  const judged = await judgeRecords(ctx, input, [...stagedList, ...rest.slice(0, room)], staged, current);
+  return { checked: replayed.length + judged.checked, changed: [...replayed, ...judged.changed] };
 }
 
 async function judgeRecords(ctx: C, input: ReviewInput, ordered: WatchRecord[], staged?: ReadonlyMap<string, WatchRecord>, current?: Snapshot) {
@@ -383,12 +393,27 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       const passage = passageFor(ctx);
       if (!autoVerified(ctx) || !passage.evidence || passage.startup) return false;
       if (blocking.some((w) => w.managed || (w.expiresAt && !w.endWhen) || passage.kept.has(w.id))) return false;
-      if (blocking.length > MAX_REVIEW_PER_CALL - passage.pending.size - passage.verified) return false;
-      const { changed } = await judgeRecords(ctx, passage.evidence, blocking, undefined);
-      passage.verified += blocking.length;
-      const cleared = new Set(changed.map((ev) => ev.record.id));
-      for (const w of blocking) if (!cleared.has(w.id)) { passage.kept.add(w.id); passage.touched.add(w.id); }
-      return cleared.size === blocking.length;
+      const unjudged = blocking.filter((w) => !passage.cleared.has(w.id));
+      if (unjudged.length > MAX_REVIEW_PER_CALL - passage.pending.size - passage.verified) return false;
+      let clearedCount = 0;
+      for (const w of blocking) {
+        const cached = passage.cleared.get(w.id);
+        if (cached) { await end(ctx, w, cached.outcome, cached.reason); clearedCount++; }
+      }
+      if (unjudged.length) {
+        const { changed } = await judgeRecords(ctx, passage.evidence, unjudged, undefined);
+        passage.verified += unjudged.length;
+        const cleared = new Set<string>();
+        for (const ev of changed) {
+          if (ev.kind === "updated" || ev.kind === "published") continue;
+          cleared.add(ev.record.id);
+          passage.cleared.set(ev.record.id, { outcome: ev.kind, ...(ev.reason ? { reason: ev.reason } : {}) });
+          passage.touched.add(ev.record.id);
+        }
+        clearedCount += cleared.size;
+        for (const w of unjudged) if (!cleared.has(w.id)) { passage.kept.add(w.id); passage.touched.add(w.id); }
+      }
+      return clearedCount === blocking.length;
     },
   })
   .provide(changes, {

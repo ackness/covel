@@ -245,6 +245,12 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await priceCard.getByRole("spinbutton", { name: "Input" }).fill("0.5");
   await priceCard.getByRole("spinbutton", { name: "Cached" }).fill("0.1");
   await priceCard.getByRole("spinbutton", { name: "Output" }).fill("1.5");
+  await priceCard.getByRole("button", { name: "Add tier" }).click();
+  await priceCard.getByRole("spinbutton", { name: "Above tokens" }).fill("256000");
+  await priceCard.getByRole("spinbutton", { name: "Tier input" }).fill("1");
+  await priceCard.getByRole("spinbutton", { name: "Tier cached" }).fill("0.2");
+  await priceCard.getByRole("spinbutton", { name: "Tier cache write" }).fill("0.25");
+  await priceCard.getByRole("spinbutton", { name: "Tier output" }).fill("3");
   await dialog.locator('[data-slot="action-bar"]').getByRole("button", { name: "Test connection" }).click();
   await dialog.getByText("Connected").waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Save" }).click();
@@ -271,7 +277,12 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   assert.equal(savedModelsJson.params?.default?.reasoningEffort, "low");
   assert.equal(savedModelsJson.params?.default?.temperature, 0.7);
   assert.deepEqual(savedModelsJson.params?.default?.stopSequences, ["\n\n", "E,N,D"]);
-  assert.deepEqual(savedModelsJson.prices?.["deepseek/demo-chat"], { input: 0.5, cached: 0.1, output: 1.5 });
+  assert.deepEqual(savedModelsJson.prices?.["deepseek/demo-chat"], {
+    input: 0.5,
+    cached: 0.1,
+    output: 1.5,
+    tiers: [{ aboveTokens: 256000, input: 1, cached: 0.2, cacheWrite: 0.25, output: 3 }],
+  });
 
   // 5b. Network tab: save proxy with credentials, verify scrubbing + 0o600 keys file, then clear (folded from network.spec.ts).
   await clickTab("Network");

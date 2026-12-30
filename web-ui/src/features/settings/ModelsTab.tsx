@@ -129,7 +129,7 @@ type DraftProvider = {
 type DraftParams = Record<string, string>;
 type DraftStop = { uid: number; value: string };
 type DraftTask = { uid: number; key: string; origKey?: string; labelKey?: string; model: string; params: DraftParams; stops: DraftStop[] };
-type DraftTier = { uid: number; aboveTokens: string; input: string; cached: string; output: string };
+type DraftTier = { uid: number; aboveTokens: string; input: string; cached: string; cacheWrite: string; output: string };
 type DraftModelEntry = {
   uid: number;
   model: string;
@@ -233,6 +233,7 @@ function buildModelEntries(config: Start["modelConfig"]): DraftModelEntry[] {
         aboveTokens: String(tier.aboveTokens),
         input: String(tier.input),
         cached: tier.cached !== undefined ? String(tier.cached) : "",
+        cacheWrite: tier.cacheWrite !== undefined ? String(tier.cacheWrite) : "",
         output: String(tier.output),
       })),
     };
@@ -256,7 +257,7 @@ function snapshotModels(
     c: entries.map(({ model, contextTokens, maxOutputTokens, compactCapTokens, cacheMode, input, cached, cacheWrite, output, tiers }) => [
       model.trim(), contextTokens.trim(), maxOutputTokens.trim(), compactCapTokens.trim(), cacheMode,
       input.trim(), cached.trim(), cacheWrite.trim(), output.trim(),
-      tiers.map((tier) => [tier.aboveTokens.trim(), tier.input.trim(), tier.cached.trim(), tier.output.trim()]),
+      tiers.map((tier) => [tier.aboveTokens.trim(), tier.input.trim(), tier.cached.trim(), tier.cacheWrite.trim(), tier.output.trim()]),
     ]),
   });
 }
@@ -787,7 +788,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
     for (const e of entries) {
       const model = e.model.trim();
       const hasSpecInput = Boolean(e.contextTokens.trim() || e.maxOutputTokens.trim() || e.compactCapTokens.trim() || e.cacheMode);
-      const activeTiers = e.tiers.filter((tier) => tier.aboveTokens.trim() || tier.input.trim() || tier.cached.trim() || tier.output.trim());
+      const activeTiers = e.tiers.filter((tier) => tier.aboveTokens.trim() || tier.input.trim() || tier.cached.trim() || tier.cacheWrite.trim() || tier.output.trim());
       const hasPriceInput = Boolean(e.input.trim() || e.cached.trim() || e.cacheWrite.trim() || e.output.trim() || activeTiers.length > 0);
       if (!model && !hasSpecInput && !hasPriceInput) continue;
       if (!model) return setSaveError(`${t("invalid_input")} (${t("model_specs_pricing")})`);
@@ -819,10 +820,17 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
           const tIn = parseNumOpt(tier.input);
           const tOut = parseNumOpt(tier.output);
           const tCached = parseNumOpt(tier.cached);
-          if (!aboveTokens || tIn === undefined || tIn === null || tOut === undefined || tOut === null || tCached === null) {
+          const tCacheWrite = parseNumOpt(tier.cacheWrite);
+          if (!aboveTokens || tIn === undefined || tIn === null || tOut === undefined || tOut === null || tCached === null || tCacheWrite === null) {
             return setSaveError(`${t("invalid_input")} (${model})`);
           }
-          tiers.push({ aboveTokens, input: tIn, output: tOut, ...(tCached !== undefined ? { cached: tCached } : {}) });
+          tiers.push({
+            aboveTokens,
+            input: tIn,
+            output: tOut,
+            ...(tCached !== undefined ? { cached: tCached } : {}),
+            ...(tCacheWrite !== undefined ? { cacheWrite: tCacheWrite } : {}),
+          });
         }
         cleanPrices[model] = {
           input,
@@ -960,6 +968,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
         aboveTokens: String(tier.aboveTokens),
         input: String(tier.input),
         cached: tier.cached !== undefined ? String(tier.cached) : "",
+        cacheWrite: tier.cacheWrite !== undefined ? String(tier.cacheWrite) : "",
         output: String(tier.output),
       })),
     };
@@ -1388,17 +1397,26 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
       <Separator />
 
       {(() => {
+        const savedByName = new Map(info.modelConfig.providers.map((p) => [p.name, p]));
         const activeRefs = new Set<string>([
           ...Object.keys(info.modelConfig.catalogHints ?? {}),
           ...tasks.map((tk) => tk.model.trim()).filter(Boolean),
         ]);
         const hintRows: { ref: string; hint: ModelCatalogHintView; sourceKey: string }[] = [];
         for (const ref of activeRefs) {
-          const fromServer = info.modelConfig.catalogHints?.[ref];
           const slash = ref.indexOf("/");
           const provName = slash > 0 ? ref.slice(0, slash) : "";
           const modelId = slash > 0 ? ref.slice(slash + 1) : "";
           const provDraft = provName ? providers.find((p) => p.name.trim() === provName) : undefined;
+          const savedProv = provName ? savedByName.get(provName) : undefined;
+          const unchangedTarget = Boolean(
+            savedProv && provDraft &&
+            (savedProv.type ?? "openai-compatible") === provDraft.type &&
+            savedProv.url.trim() === provDraft.url.trim() &&
+            (savedProv.plugin ?? "") === (provDraft.plugin ?? "") &&
+            (savedProv.account ?? "") === (provDraft.account ?? ""),
+          );
+          const fromServer = unchangedTarget ? info.modelConfig.catalogHints?.[ref] : undefined;
           const discDetail = provDraft && modelId ? discovered[provDraft.uid]?.modelDetails?.[modelId] : undefined;
           const merged: ModelCatalogHintView | undefined = fromServer || discDetail
             ? {
@@ -1529,7 +1547,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                         variant="outline"
                         size="xs"
                         disabled={p.tiers.length >= 6}
-                        onClick={() => patchEntry(p.uid, { tiers: [...p.tiers, { uid: nextUid(), aboveTokens: "", input: "", cached: "", output: "" }] })}
+                        onClick={() => patchEntry(p.uid, { tiers: [...p.tiers, { uid: nextUid(), aboveTokens: "", input: "", cached: "", cacheWrite: "", output: "" }] })}
                       >
                         <Plus aria-hidden="true" />
                         {t("add_price_tier")}
@@ -1540,7 +1558,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                         patchEntry(p.uid, { tiers: p.tiers.map((item) => (item.uid === tier.uid ? { ...item, ...patch } : item)) });
                       return (
                         <div key={tier.uid} className="flex items-end gap-1.5">
-                          <div className="grid flex-1 grid-cols-2 gap-1.5 sm:grid-cols-4">
+                          <div className="grid flex-1 grid-cols-2 gap-1.5 sm:grid-cols-5">
                             <div className="space-y-1">
                               <span className="text-[11px] text-muted-foreground">{t("price_tier_above")}</span>
                               <Input type="number" min={1000} step="1000" className="covel-tabular h-8 text-xs" value={tier.aboveTokens} placeholder="200000" aria-label={t("price_tier_above")} onChange={(e) => patchTier({ aboveTokens: e.target.value })} />
@@ -1552,6 +1570,10 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                             <div className="space-y-1">
                               <span className="text-[11px] text-muted-foreground">{t("price_tier_cached")}</span>
                               <Input type="number" min={0} step="0.01" className="covel-tabular h-8 text-xs" value={tier.cached} placeholder="-" aria-label={t("price_tier_cached")} onChange={(e) => patchTier({ cached: e.target.value })} />
+                            </div>
+                            <div className="space-y-1">
+                              <span className="text-[11px] text-muted-foreground">{t("price_tier_cache_write")}</span>
+                              <Input type="number" min={0} step="0.01" className="covel-tabular h-8 text-xs" value={tier.cacheWrite} placeholder="-" aria-label={t("price_tier_cache_write")} onChange={(e) => patchTier({ cacheWrite: e.target.value })} />
                             </div>
                             <div className="space-y-1">
                               <span className="text-[11px] text-muted-foreground">{t("price_tier_output")}</span>

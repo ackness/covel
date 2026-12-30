@@ -8,7 +8,7 @@ import { model } from "#contracts/model";
 import { readTexts } from "../cli/texts.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import {
-  computeAutoCompactAtChars, defaultProviderUrls, estimateCost, inferCatalogProvider, lookupCatalogModel,
+  computeAutoCompactAtChars, defaultProviderUrls, effectiveCacheMode, estimateCost, inferCatalogProvider, lookupCatalogModel,
   models, modelsSchema, resolveModelPrice, resolveModelSpec, resolvePrice, testConnection,
 } from "../plugins/models/index.ts";
 import { pruneLitellmCatalog } from "../scripts/update-model-catalog.ts";
@@ -651,4 +651,19 @@ test("offline catalog, LiteLLM pruning, tiered/cacheWrite pricing, contextBudget
   assert.deepEqual((await dsAsk()).usage, { input: 1000, cached: 800, output: 50, cacheReported: true });
   assert.deepEqual((await dsAsk()).usage, { input: 500, cached: 300, output: 20, cacheReported: true });
   assert.deepEqual((await dsAsk()).usage, { input: 400, cached: 0, output: 10, cacheReported: false });
+
+  // 7. Wire-protocol cacheMode normalization: OpenRouter Claude fallback normalizes "anthropic" -> "implicit" on openai-compatible wire.
+  assert.equal(effectiveCacheMode("openai-compatible", "anthropic"), "implicit");
+  assert.equal(effectiveCacheMode("anthropic", "auto"), "anthropic");
+  assert.equal(effectiveCacheMode("anthropic", "none"), "none");
+  const orTest = await testConnection({
+    provider: "or",
+    type: "openai-compatible",
+    url: "https://openrouter.ai/api/v1",
+    model: "anthropic/claude-sonnet-4.5",
+    apiKey: "sk-test",
+    fetch: async () => new Response(JSON.stringify({ id: "1", object: "chat.completion", created: 0, model: "anthropic/claude-sonnet-4.5", choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2, prompt_tokens_details: { cached_tokens: 4 } } }), { status: 200, headers: { "content-type": "application/json" } }),
+  });
+  assert.equal(orTest.ok, true);
+  if (orTest.ok) assert.equal(orTest.diagnostics?.cacheMode, "implicit");
 });

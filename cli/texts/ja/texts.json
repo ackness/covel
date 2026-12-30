@@ -728,6 +728,7 @@
   "price_tier_above": "基準トークン数",
   "price_tier_input": "段階入力",
   "price_tier_cached": "段階キャッシュ",
+  "price_tier_cache_write": "段階キャッシュ書込",
   "price_tier_output": "段階出力",
   "model_customize_fill": "調整 / 入力",
   "model_source_catalog": "カタログ",
