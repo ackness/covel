@@ -13,7 +13,7 @@ import type {
   ProviderPluginProtocol,
   ProviderPluginView,
   ProviderUsageView,
-} from "../web/messages.ts";
+} from "./shared.ts";
 import { commitFilePair, readBodyBuffer, readRegularJson, readRequestBodyBuffer } from "./host-io.ts";
 import { keyNeedles, protocolToWireType, type PluginProviderTransport } from "./model-shared.ts";
 import { parseJson, pluginManifest, type Packs, type PluginEntry } from "./packs.ts";

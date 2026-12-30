@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
 import { z } from "zod";
 import { fail, pick } from "#kernel";
-import type { ExternalPluginPermission } from "../web/messages.ts";
+import type { ExternalPluginPermission } from "./shared.ts";
 import { commitFilePair } from "./host-io.ts";
 import { describe, pluginManifest, problem, readPluginManifest, type Packs, type PluginEntry } from "./packs.ts";
 import { consent, snapshot, trustFile } from "./plugins.ts";

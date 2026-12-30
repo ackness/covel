@@ -18,9 +18,15 @@ import { isPostgresUrl, storagePostgres } from "../plugins/storage-postgres/inde
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 const defaultHome = process.env.COVEL_HOME?.trim() ? resolve(process.env.COVEL_HOME.trim()) : join(homedir(), ".covel");
-const defaultGames = join(defaultHome, "games.db");
-const defaultPacks = join(defaultHome, "packs");
-const defaultModels = join(defaultHome, "models.json");
+const envPath = (name: string) => {
+  const raw = process.env[name]?.trim();
+  return raw ? (isPostgresUrl(raw) ? raw : resolve(raw)) : undefined;
+};
+const defaultSqliteGames = join(defaultHome, "games.db");
+const defaultGames = envPath("COVEL_GAMES") ?? defaultSqliteGames;
+const defaultPacks = envPath("COVEL_PACKS") ?? join(defaultHome, "packs");
+const defaultModels = envPath("COVEL_MODELS") ?? join(defaultHome, "models.json");
+const defaultDebug = envPath("COVEL_DEBUG");
 
 export const packHelp = `  --packs <folder>  Look here for additional packs
   --games <file>    Use this games database (SQLite path or PostgreSQL URL) and trusted.json beside it
@@ -34,22 +40,22 @@ export const programOptions = {
   /** Which models to use, see README.md. Without this file the answers are fixed. */
   models: { type: "string", default: defaultModels },
   /** Writes every call to this file, to look for problems. */
-  debug: { type: "string" },
+  debug: { type: "string", ...(defaultDebug ? { default: defaultDebug } : {}) },
 } as const satisfies ParseArgsOptionsConfig;
 
 export type StorageTarget = { kind: "sqlite"; path: string } | { kind: "postgres"; url: string };
 
-/** Picks SQLite or PostgreSQL from --games (or COVEL_DATABASE_URL when --games stays at default). */
+/** Picks SQLite or PostgreSQL from --games / COVEL_GAMES (or COVEL_DATABASE_URL when --games stays at default). */
 export function resolveStorageTarget(games?: string, databaseUrl = process.env.COVEL_DATABASE_URL): StorageTarget {
   const given = games?.trim();
-  if (given && given !== defaultGames)
-    return isPostgresUrl(given) ? { kind: "postgres", url: given } : { kind: "sqlite", path: given };
+  if (given && isPostgresUrl(given)) return { kind: "postgres", url: given };
+  if (given && given !== defaultSqliteGames) return { kind: "sqlite", path: given };
   const fromEnv = databaseUrl?.trim();
   if (fromEnv) {
     if (!isPostgresUrl(fromEnv)) throw new Error("COVEL_DATABASE_URL must start with postgres:// or postgresql://");
     return { kind: "postgres", url: fromEnv };
   }
-  return { kind: "sqlite", path: given || defaultGames };
+  return { kind: "sqlite", path: given || defaultSqliteGames };
 }
 
 /** Resolves the local state anchor beside SQLite (or beside models/packs when using PostgreSQL). */
@@ -61,7 +67,7 @@ export function resolveTrustGames(options: { games?: string; models?: string; pa
   return ":memory:";
 }
 
-export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string }, demo: (packs: Packs) => Plugin = () => modelDemo()) {
+export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string; safe?: boolean }, demo: (packs: Packs) => Plugin = () => modelDemo()) {
   const target = resolveStorageTarget(options.games);
   const trustGames = resolveTrustGames(options);
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
@@ -80,7 +86,7 @@ export async function createProgram(options: { games: string; models?: string; d
     while (bgJobs.size > 0) await Promise.allSettled([...bgJobs]);
   };
   let closePromise: Promise<void> | undefined;
-  const providerPlugins = trustGames !== ":memory:" ? createProviderPluginManager({ gamesPath: trustGames, modelsPath: options.models }) : undefined;
+  const providerPlugins = !options.safe && trustGames !== ":memory:" ? createProviderPluginManager({ gamesPath: trustGames, modelsPath: options.models }) : undefined;
   const readModelSource = readLiveModelSource(options.models, providerPlugins);
   const mediaPlugin = mediaModels(readModelSource, { assets, shutdownSignal: shutdown.signal, trackJob });
   const assemble = async () => {
@@ -88,8 +94,12 @@ export async function createProgram(options: { games: string; models?: string; d
     await providerPlugins?.reload(packs);
     const modelPlugin = models(readModelSource, { fallback: demo(packs) });
     const { plugins, texts } = await loadPlugins(packs, trustGames);
-    for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
-    for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
+    for (const [folder, error] of packs.errors) {
+      if (error !== "Expected world.json, theme.json or plugin.json") console.error(`${folder}: ${error}`);
+    }
+    for (const { id, problem } of packs.plugins.values()) {
+      if (problem && !problem.startsWith("not trusted")) console.error(`${id}: ${problem}`);
+    }
     const kernel = createKernel({ texts, plugins: [store, assetsHost, debugHost, modelPlugin, mediaPlugin, ...plugins] });
     return { kernel, packs };
   };
@@ -124,7 +134,12 @@ const imageSetting = z.strictObject({ image: imageName });
 
 export const forkedFromSchema = z.strictObject({ game: z.string().min(1), step: z.int().min(0) });
 export type ForkedFrom = z.infer<typeof forkedFromSchema>;
-export const originSchema = z.object({ world: z.string(), extensions: z.array(z.string()).default([]), forkedFrom: forkedFromSchema.optional() });
+export const originSchema = z.object({
+  world: z.string(),
+  extensions: z.array(z.string()).default([]),
+  forkedFrom: forkedFromSchema.optional(),
+  worldTitle: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
+});
 export const extensionOf = ({ call }: Step) => call.name === "kernel@1/change" && (call.input as { extension?: string }).extension;
 export const save = async (kernel: Kernel, id: string) => ({ covel: 1, steps: await kernel.save(id) });
 export async function freshId(kernel: Kernel, world: string) {
@@ -181,14 +196,17 @@ async function restoreGame(kernel: Kernel, packs: Packs, file: unknown, opts?: {
         if (plugin !== "kernel") plugins.push(plugin);
         else if (key === "plugins") plugins.push(...z.array(z.string()).parse(value));
       }
-      if (missing(packs, plugins)) throw fail("not_found", "Missing plugin");
+      const missingPlugins = missing(packs, plugins);
+      if (missingPlugins) throw fail("not_found", missingPlugins);
     }
     const pack = !opts?.allowMissingWorld ? packs.worlds.get(world) : undefined;
-    if (!opts?.allowMissingWorld && (!pack || pack.extends || extensions.some((ext) => packs.worlds.get(ext)?.extends !== world)))
-      throw fail("not_found", "Missing world or extension");
+    if (!opts?.allowMissingWorld && (!pack || pack.extends))
+      throw fail("not_found", `Missing world "${world}" (pass --packs <folder> if stored locally)`);
+    const badExt = !opts?.allowMissingWorld ? extensions.find((ext) => packs.worlds.get(ext)?.extends !== world) : undefined;
+    if (badExt) throw fail("not_found", `Missing extension "${badExt}" for world "${world}"`);
   } catch (error) {
-    const { code } = toFailure(error);
-    if (code === "not_found" || code === "unavailable") throw fail("missing_pack", "Missing world, extension or plugin");
+    const { code, message } = toFailure(error);
+    if (code === "not_found" || code === "unavailable") throw fail("missing_pack", message || "Missing world, extension or plugin");
     throw fail("invalid_save", "Invalid saved game");
   }
   const gameId = opts?.id ?? await freshId(kernel, world);
@@ -468,6 +486,10 @@ export async function loadWorld(folder: string, language: string, extensions: st
     const problem = missing(packs, [...plugins, ...additions.flatMap(({ on }) => on)]);
     if (problem) throw fail("not_allowed", problem);
   }
-  const origin = { world, extensions: extensions.map((path) => basename(path)) };
+  const origin = {
+    world,
+    extensions: extensions.map((path) => basename(path)),
+    ...(!packs?.worlds.has(world) ? { worldTitle: title } : {}),
+  };
   return { title: pick(title, language) ?? Object.values(title)[0] ?? world, start: { main, first, plugins, language, settings, with: additions, origin } };
 }

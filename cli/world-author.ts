@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSyn
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, createKernel, definePlugin, fail, main as mainContract, pick, toFailure, type Json, type Plugin } from "#kernel";
-import type { SchemaNode, WorldEditorState } from "../web/messages.ts";
+import type { SchemaNode, WorldEditorState } from "./shared.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";

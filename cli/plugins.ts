@@ -55,7 +55,8 @@ export function snapshot(folder: string, includeManifest = false) {
 
 export function trustHint({ id, folder }: { id: string; folder: string }, games: string) {
   const quote = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
-  return `Review the code first, then run: node cli/pack.ts trust ${id} --packs ${quote(dirname(folder))} --games ${quote(games)}`;
+  const cmd = process.env.COVEL_CLI_INVOKED ? "covel pack" : "node cli/pack.ts";
+  return `Review the code first, then run: ${cmd} trust ${id} --packs ${quote(dirname(folder))} --games ${quote(games)}`;
 }
 
 export const consent = (digest: string, uses: string[], slot?: PluginEntry["slot"], scope: "game" | "host" = "game") =>
