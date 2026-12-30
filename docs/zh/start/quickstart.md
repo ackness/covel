@@ -33,13 +33,16 @@ node web/serve.ts
 
 浏览器打开 `http://localhost:3300`。未配置模型时会以固定演示回复直接进入游玩。要接入真实模型，打开**设置 → 模型**添加提供方（支持 OpenAI、Anthropic、Google、OpenRouter、DeepSeek、通义千问、Vercel AI Gateway、Ollama 或任意 OpenAI 兼容接口）。
 
-### 从终端启动（CLI）
+### 从终端启动（独立无前端 CLI）
+
+在 Linux 或 macOS 上一键安装不含前端的独立 `covel` CLI（缺失 Node 26 时自动安装私有隔离版本）：
 
 ```sh
-node cli/play.ts --demo --new --world mistport --language zh
+curl -fsSL https://raw.githubusercontent.com/ackness/covel/main/install.sh | bash
+covel --demo --new --world mistport --language zh
 ```
 
-在 `~/.covel/models.json` 配好模型后去掉 `--demo` 即可。完整参数请运行 `node cli/play.ts --help`。
+在源码目录中只需 `export PATH="$PWD/bin:$PATH"` 即可直接运行 `covel`（同时兼容 `node cli/play.ts` 与 `node cli/pack.ts`）。在 `~/.covel/models.json` 配好模型后去掉 `--demo`（可用 `covel models check` 校验）。完整子命令（含 `inspect`、`call`、`--stdio`）请运行 `covel --help`。
 
 ### 桌面端与在线试玩
 
@@ -58,15 +61,21 @@ node cli/play.ts --demo --new --world mistport --language zh
 
 | 任务 | 命令 |
 | --- | --- |
-| 用演示模式试玩内置世界 | `node cli/play.ts --demo --new --world lantern-barrow` |
-| 切换玩法预设或自选插件 | `node cli/play.ts --world mistport --gameplay ensemble` |
-| 列出已发现的资源包（不执行代码） | `node cli/pack.ts list` |
-| 校验世界、主题或插件包 | `node cli/pack.ts check ~/.covel/packs/my-world` |
-| 授权外部插件运行 | `node cli/pack.ts trust ann.clock` |
-| 对话生成纯数据世界包 | `node cli/pack.ts create "冬日里的迷雾灯塔镇" --id frost-light --language zh` |
-| 从 GitHub 安装社区资源包 | `node cli/pack.ts install covel-ai/example-pack@main` |
+| 用演示模式试玩内置世界 | `covel play --demo --new --world lantern-barrow` |
+| 切换玩法预设或自选插件 | `covel play --world mistport --gameplay ensemble` |
+| 查看当前生效配置、模型与 Skills 状态 | `covel config` |
+| 创建示例世界包或插件包（附带 Agent Skills） | `covel init world ./my-world` / `covel init plugin ./timer --id demo.timer` |
+| 同步最新 `.agents/skills/` 到项目目录 | `covel skills sync .` |
+| 安装官方或社区插件 | `covel plugin add atlas` / `covel plugin add owner/repo/name` |
+| 发现当前局所有玩家可调用插件方法 | `covel inspect --game smoke --json` |
+| 直接调用任意契约方法（脚本/测试） | `covel call check@1/roll dice=2d6 --game smoke --json` |
+| 启动常驻 NDJSON 会话（Agent/长测） | `covel play --game smoke --demo --stdio` |
+| 列出已发现的资源包（不执行代码） | `covel pack list` |
+| 校验世界、主题或插件包 | `covel pack check ~/.covel/packs/my-world` |
+| 授权外部插件运行 | `covel plugin trust ann.clock` |
+| 对话生成纯数据世界包 | `covel pack create "冬日里的迷雾灯塔镇" --id frost-light --language zh` |
 
-全部启动参数与游戏内斜杠命令见[CLI、模型配置与存档](../reference/cli-and-models.md)。
+独立安装、NDJSON `--stdio` 协议、全部子命令与游戏内斜杠命令见[CLI、模型配置与存档](../reference/cli-and-models.md)。
 
 ## 下一步去哪看
 

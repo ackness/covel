@@ -9,7 +9,8 @@ Covel 开箱即可零配置本地运行，也支持通过 Node 26（`mise.toml` 
 - `games.db`：仅追加的 SQLite 步骤树存档（Web、CLI 与桌面端共享）
 - `studio.db`：创作工坊（Pack Studio）草稿与会话
 - `models.json`：模型提供方地址与任务分配（API 密钥按环境变量名存放，或保存在 `models.json` 旁受权限保护的侧车文件中）
-- `packs/`：已安装或自建的世界包、主题包与插件
+- `packs/`：已安装或自建的世界包、主题包与插件（CLI、桌面端与本地 Web 默认共享；可通过 `covel --home <dir> config` 或 `covel --home <dir> plugin add ...` 指向其他目录）
+- `.agents/skills/`：标准 Agent Skills（`create-world`、`create-plugin`），由 `install.sh` 与 `covel skills sync` 自动同步
 - `assets/`：本地生成或上传的媒体资产
 - `backups/`：更新前的自动 SQLite 快照（桌面端）
 - `update.json`：更新渠道偏好（`github` 或 `custom` 自定义 CDN / Cloudflare R2）
@@ -102,11 +103,23 @@ node --env-file=.env web/serve.ts
 docker run --rm --env-file .env -p 127.0.0.1:3300:3300 covel
 ```
 
-## 模型配置与终端游玩
+## 独立无前端 CLI 与模型配置
 
-在私有网页或桌面端接入真实模型时，打开**设置 → 模型**，选择提供方（OpenAI、Anthropic、Google、OpenRouter、DeepSeek、通义千问、Vercel AI Gateway、Ollama 或任意 OpenAI 兼容接口）并填入 API 密钥。通过界面填写的密钥会存入 `models.json` 旁受权限限制的侧车文件，而非直接明文写入 `models.json`。如果希望引用环境变量（例如 `OPENAI_API_KEY`），可在 `models.json` 中将对应提供方的 `"key"` 字段直接设为环境变量名。
+在 Linux 或 macOS（`x64` / `arm64`）上安装不含前端的独立 `covel` CLI 包（`covel-cli-<version>.tar.gz`，排除 `web/`、`web-ui/`、主题 CSS/字体与 `desktop/`）：
 
-命令行游玩请运行 `node cli/play.ts`（通过 `node cli/play.ts --help` 查看 `--world`、`--gameplay`、`--language`、`--restore`、`--demo` 等参数），资源包管理请查看 `node cli/pack.ts --help`。
+```sh
+curl -fsSL https://raw.githubusercontent.com/ackness/covel/main/install.sh | bash
+```
+
+- 程序安装在 `${PREFIX:-$HOME/.local}/lib/covel/`（`versions/<version>/` 与原子切换的 `current` 软链），入口 shim 位于 `${PREFIX:-$HOME/.local}/bin/covel`；存档、模型配置、资源包与已同步的 Agent Skills 独立保存在 `${COVEL_HOME:-$HOME/.covel}`（默认与桌面端和本地 Web 共享）。
+- 每次安装或升级会自动将随版本打包的 Agent Skills（`create-world`、`create-plugin`）同步到 `${COVEL_HOME:-$HOME/.covel}/.agents/skills/`。可通过 `covel --home <dir> ...` 查看配置（`covel config`）或为 Docker 挂载卷 / 便携目录安装插件（`covel plugin add ...`）。
+- 若本机 `PATH` 中缺少 `node >= 26`，`install.sh` 会自动下载并校验私有 Node 26 到 `$PREFIX/lib/covel/node/`，不修改系统 Node。
+- 安装器支持的环境变量：`PREFIX`、`COVEL_VERSION`、`COVEL_RELEASE_BASE_URL`、`COVEL_NODE_VERSION`、`COVEL_NODE_BASE_URL`、`COVEL_NODE`。执行 `bash install.sh --uninstall` 可仅卸载受管程序文件并完整保留 `${COVEL_HOME:-$HOME/.covel}`。
+- 从源码构建无前端 CLI 发行包：`node scripts/pack-cli.ts --out <dir>`。
+
+在私有网页或桌面端接入真实模型时，打开**设置 → 模型**，选择提供方并填入 API 密钥（密钥存入 `models.json` 旁受权限限制的侧车文件）。纯 CLI 环境下可直接编辑 `~/.covel/models.json`（将 `"key"` 字段设为环境变量名，如 `OPENAI_API_KEY`），再用 `covel models check` 校验配置。
+
+完整 `covel` 命令树（`play`、`new`、`screen`、`view`、`inspect`、`call`、`say`、`pick`、`resume`、`steps`、`games`、`models`、`plugin`、`init`、`skills`、`config`、`pack`）与 NDJSON `--stdio` 协议见[CLI、模型配置与存档](reference/cli-and-models.md)。
 
 ## 命令行参数与环境变量（Web 服务）
 
@@ -139,6 +152,6 @@ pnpm --dir desktop run runtime:keygen
 
 ## 安全说明
 
-- 外部插件必须经过明确授权（`node cli/pack.ts trust <id>` 或**设置 → 权限**），且在 QuickJS 沙箱中执行，无法访问 Node、文件系统或网络 API。
+- 外部插件必须经过明确授权（`covel pack trust <id>` 或**设置 → 权限**），且在 QuickJS 沙箱中执行，无法访问 Node、文件系统或网络 API。
 - 外部与自定义主题仅包含纯 CSS 与 JSON（不含任何脚本），并由四层安全模式兜底（`?safe=1`、连按 5 次 `Escape`、15 秒试用倒计时与 DOM 可见性哨兵）。
 - 面向公网部署时，请始终将 `--public` 与容器/系统隔离及反向代理配合使用。

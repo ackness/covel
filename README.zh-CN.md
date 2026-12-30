@@ -25,7 +25,7 @@ Covel 把极简的三概念内核（`plugin` · `contract` · `step`）与开箱
 | **原子化步骤与分支** | 每个提交的 **step** 都把状态变更与剧情输出一并落盘（一次玩家操作若触发接棒，可能产生多个分别提交的 step）。撤销、改写、并排对比回复和派生新存档时，骰子检定、背包与任务状态都能同步还原。 |
 | **前缀缓存友好架构** | 系统设定、世界书与工具在开局固定，动态事实仅以 `[facts]` 增量追加到最新回合，直到触发章节压缩才更新前缀。开启开发者模式后，在**设置 → 开发者**打开或刷新即可查看汇总与单次模型调用的缓存命中占比和费用（取决于模型商返回的 usage）。 |
 | **双模视图与安全主题** | 启用了场景卡片的世界可在局内切换**舞台模式（VN）**与**阅读模式（RPG）**。主题包仅含 **纯 CSS 与 JSON（零脚本）**，配四层安全模式（`?safe=1`、2 秒内连按 5 次 `Escape`、外部主题 15 秒试用确认、300ms 可见性哨兵）。 |
-| **极简插件与 Agent 友好** | 世界清单与插件设置均由 Zod / JSON Schema 校验。可在应用内通过**创作工坊（Pack Studio）**对话生成，也可把 `docs/zh/authors.md`、`docs/zh/plugins.md` 及仓库内置的 `create-world` / `create-plugin` 技能交给 Coding Agent，用 `node cli/pack.ts check <目录>` 离线验证。 |
+| **极简插件与 Agent 友好** | 世界清单与插件设置均由 Zod / JSON Schema 校验。可在应用内通过**创作工坊（Pack Studio）**对话生成，也可把 `docs/zh/authors.md`、`docs/zh/plugins.md` 及仓库内置的 `create-world` / `create-plugin` 技能交给 Coding Agent，用 `covel pack check <目录>` 离线验证。 |
 | **原生多语言架构** | 界面内置**简体中文、英文、日语、俄语**（ICU MessageFormat），故事语言与阅读界面语言相互独立；新增界面语言只需补充数据文件。 |
 
 ## 两种游玩视图
@@ -75,7 +75,7 @@ export default definePlugin({
 ```
 
 - **默认不信任外部代码**：列出资源包时只读数据，未授权前绝不加载代码；确认所申请契约、可选槽位并记录 SHA-256 摘要后，代码才在无文件系统、无外网权限的 QuickJS 沙箱中执行。
-- **Agent 原生工作流**：你可以直接在应用内用**创作工坊（Pack Studio）**对话生成，也可以把[世界包指南](docs/zh/authors.md)、[插件指南](docs/zh/plugins.md)或仓库自带的 `.claude/skills/{create-world,create-plugin}` 交给你的 Coding Agent，再用 `node cli/pack.ts check <目录>` 离线跑通全部语言的开场校验。
+- **Agent 原生工作流**：你可以直接在应用内用**创作工坊（Pack Studio）**对话生成，也可以把[世界包指南](docs/zh/authors.md)、[插件指南](docs/zh/plugins.md)或仓库自带的 `.claude/skills/{create-world,create-plugin}` 交给你的 Coding Agent，再用 `covel pack check <目录>` 离线跑通全部语言的开场校验。
 
 ## 四个世界，四种美术语言
 
@@ -95,7 +95,7 @@ export default definePlugin({
 - **非线性剧情树** —— 支持撤销已提交步骤、原地改写发言、并排对比多版回复、回溯到任意节点、从任意步骤派生独立新存档，以及跨压缩章节的全文历史检索。
 - **面向前缀缓存的叙事与模型分流** —— 叙述者默认做一次不带工具的长文本流式输出，再由短上下文的记账员（`review@1`）事后更新状态；叙述、裁决、语音、转写和配图可分别指定不同模型，开启开发者模式后可在**设置 → 开发者**查看汇总与单次调用的缓存命中占比、耗时与估算费用。
 - **免费自托管，接入任意模型** —— 不配密钥也能离线试玩，或随时在**设置 → 模型**中接入 OpenAI、Anthropic、Google、OpenRouter、DeepSeek、通义千问、Vercel AI Gateway、本地 Ollama 及任意 OpenAI 兼容接口（第三方模型服务按各供应商标准计费）。个人存档默认保存在 `~/.covel/` 的本地 SQLite，自托管可选 PostgreSQL，公开试玩模式（`--public`）保存在浏览器本地 IndexedDB。
-- **多端运行，原生四语支持** —— 提供 macOS（Apple Silicon）与 Windows x64 桌面版（内置启动闪屏、便携模式，支持在 GitHub 与自定义 CDN 间切换更新源）、命令行终端（`node cli/play.ts`）与 Docker 镜像，界面内置简中、英文、日语与俄语。
+- **多端运行，原生四语支持** —— 提供 macOS（Apple Silicon）与 Windows x64 桌面版（内置启动闪屏、便携模式，支持在 GitHub 与自定义 CDN 间切换更新源）、独立无前端 `covel` CLI（交互终端、单步 `--json` 命令、常驻 NDJSON `--stdio` 协议，以及覆盖全部插件的 `inspect`/`call` 契约直调）与 Docker 镜像，界面内置简中、英文、日语与俄语。
 
 ## 内置世界
 
@@ -113,6 +113,27 @@ export default definePlugin({
 ### 下载桌面版
 
 前往 **[GitHub Releases](https://github.com/ackness/covel/releases)** 下载 macOS（Apple Silicon）或 Windows x64 安装包与便携版。个人存档、模型配置与扩展包统一保存在 `~/.covel/`（Windows 便携版旁存在 `covel-data/` 目录时自动启用随身模式）。
+
+### 独立安装无前端 CLI
+
+在 Linux 或 macOS 上一键安装不含前端的纯核心 `covel` CLI（本机缺 Node 26 时自动安装隔离版本，存档统一保存在 `~/.covel/`）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ackness/covel/main/install.sh | bash
+covel --demo --new --world mistport --language zh
+```
+
+不依赖浏览器或代理脚本，即可在终端或自动化脚本里直接发现并调用任意官方或外部沙箱插件契约，也可用同一套 `~/.covel/`（或 `--home <dir>`）为桌面版、本地网页版和 Docker 管理插件与标准 Agent Skills：
+
+```sh
+covel config                                       # 查看生效路径、模型、来源与 Agent Skills 状态
+covel plugin add atlas && covel plugin trust covel.atlas
+covel init world ./my-world                        # 创建示例世界包并附带 .agents/skills/
+covel new --world mistport --game smoke --demo --json
+covel inspect --game smoke --json
+covel call check@1/roll dice=2d6 --game smoke --json
+covel play --game smoke --demo --stdio             # 面向 Agent 与外部 TUI 的常驻 NDJSON v1 模式
+```
 
 ### 源码运行或 Docker 自部署
 
@@ -133,7 +154,7 @@ docker run --rm -p 127.0.0.1:3300:3300 -e COVEL_PUBLIC_MODEL_ORIGINS=default cov
 
 公开模式下，`default` 提供 DeepSeek、OpenAI、Anthropic、Google、OpenRouter、Groq 以及千问、GLM、MiniMax 的订阅入口。请先核对[套餐限制和授权要求](docs/zh/deployment.md)。改为 `custom,relay` 后，访客可自定义公网 HTTPS 地址，也可通过浏览器连接本机和局域网模型。
 
-打开后可立即试玩，或在**设置 → 模型**中填入你的模型接口。偏好终端体验？运行 `node cli/play.ts`（查看世界、玩法预设与恢复存档参数请运行 `node cli/play.ts --help`）。服务端参数、密码保护、`.env.example`、PostgreSQL 存储、私有容器部署、反向代理与更新源说明，见 **[部署与配置文档](docs/zh/deployment.md)**。
+打开后可立即试玩，或在**设置 → 模型**中填入你的模型接口。在源码目录偏好终端体验？执行 `export PATH="$PWD/bin:$PATH"` 后直接运行 `covel`（通过 `covel --help` 查看 REPL、`--stdio`、`inspect`、`call` 与 `pack` 子命令；也兼容 `node cli/play.ts`）。服务端参数、密码保护、`.env.example`、PostgreSQL 存储、私有容器部署、反向代理与更新源说明，见 **[部署与配置文档](docs/zh/deployment.md)**。
 
 ## 创作与扩展
 

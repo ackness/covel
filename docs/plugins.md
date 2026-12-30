@@ -100,23 +100,31 @@ Key design rules:
 
 External plugins execute in a restricted child running QuickJS (WASM), with no Node APIs, filesystem, or network access.
 
-- **Explicit consent**: `node cli/pack.ts trust <id>` records `uses` and one SHA-256 digest covering all modules and `texts/` files (`.json`/`.md`) in `trusted.json`. Any edit invalidates consent until re-reviewed.
+- **Explicit consent**: `covel pack trust <id>` records `uses` and one SHA-256 digest covering all modules and `texts/` files (`.json`/`.md`) in `trusted.json`. Any edit invalidates consent until re-reviewed.
 - **`kernel@1` access**: external plugins may call **only** `kernel@1/handoff` (`to` your own ID or omitted to return the baton). Five consecutive handoffs stop the turn.
 - **Sensitive contracts**: `model@1`, `agent@1`, and `watch@1` are flagged as cost-bearing; `facts@1` and `values@1` can expose story secrets.
 - **Hard runtime limits** (from `dev/spec.md` §5): modules + texts ≤ **1 MB**; **1 s** uninterrupted CPU / **10 s** total CPU / **10 min** wall time including host waits; **16 MB** snapshot / **64 MB** VM linear memory; **1 MB** per message; JSON depth ≤ **24**; **256** requests (**32** outstanding); **16** concurrent VMs; translation strings ≤ **20,000** chars. Avoid reserved method names (`then`, `toJSON`, `constructor`) and recursive schemas.
 
-## Type-checking, checking & debugging
+## Type-checking, checking & CLI debugging
 
-Authorize, validate, and play from the repository root:
+Authorize, validate, inspect, and play directly with `covel` (from a standalone install, or with `export PATH="$PWD/bin:$PATH"` in a source checkout):
 
 ```sh
-node cli/pack.ts list
-node cli/pack.ts trust ann.clock
-node cli/pack.ts check ~/.covel/packs/watch
-node cli/play.ts --demo --new --world watch --language zh
+covel pack list
+covel pack trust ann.clock
+covel pack check ~/.covel/packs/watch
+covel play --demo --new --world watch --language zh
 ```
 
-Expect `Day 2` (`第 2 天`) and the completed goal after one action; test `/undo` and `/quit`. Note that `check` only runs the opening plus one demo turn—play through later transitions yourself.
+Any custom contract method your plugin defines with `callers: ["player"]` is automatically discovered via `game.methods()`—no CLI changes required:
+
+```sh
+covel new --world watch --game smoke --demo --json
+covel inspect --game smoke --json          # lists your plugin's player-callable methods & schemas
+covel call <contract@1/method> '<json>' --game smoke --demo --json
+```
+
+Expect `Day 2` (`第 2 天`) and the completed goal after one action; test `/inspect`, `/call`, `/undo`, and `/quit`. Note that `check` only runs the opening plus one demo turn—play through later transitions yourself.
 
 Node strips types directly. To type-check separately, place this `tsconfig.json` inside your plugin folder (replacing `/path/to/covel` with the repo path) and run `pnpm exec tsc -p ~/.covel/packs/watch`:
 

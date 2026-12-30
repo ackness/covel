@@ -4,16 +4,16 @@ Covel 将世界、主题与插件统一视为存放在 `~/.covel/packs/` 下的�
 
 ## 安装、更新与卸载
 
-通过**设置 → 安装资源包**或 `cli/pack.ts` 管理资源包：
+通过**设置 → 安装资源包**或 `covel pack`（源码目录也兼容 `node cli/pack.ts`）管理资源包：
 
 ```sh
-node cli/pack.ts install ./my-world.zip --id my-world
-node cli/pack.ts install covel-ai/example-pack@main --subpath packs/example
-node cli/pack.ts install "https://api.covel.cc/v1/catalog?kind=worlds&status=indexed&limit=24" --entry example-world
-node cli/pack.ts update my-world
-node cli/pack.ts update my-world --zip ./my-world-next.zip
-node cli/pack.ts remove my-world
-node cli/pack.ts sources add github:author/*
+covel pack install ./my-world.zip --id my-world
+covel pack install covel-ai/example-pack@main --subpath packs/example
+covel pack install "https://api.covel.cc/v1/catalog?kind=worlds&status=indexed&limit=24" --entry example-world
+covel pack update my-world
+covel pack update my-world --zip ./my-world-next.zip
+covel pack remove my-world
+covel pack sources add github:author/*
 ```
 
 默认受信任源包括 `github:covel-ai/*`、`https://api.covel.cc`、`https://plugins.covel.cc` 与 `https://worlds.covel.cc`。第三方 GitHub 仓库或目录源需先通过 `sources add` 加入白名单（写入 `trusted.json` 旁的 `sources.json`）。
@@ -22,7 +22,7 @@ node cli/pack.ts sources add github:author/*
 
 - **归档上限**：ZIP 压缩包上限 **20 MiB**、单文件上限 **10 MiB**、解压总计上限 **25 MiB**；先解包到独立临时目录，拦截路径穿越、符号链接、加密条目与解压炸弹。
 - **V1 包识别拒绝**：静态检测并拒绝旧版 Covel V1 资源包（`world.yaml`、`world.yml`、`WORLD.md`、`PLUGIN.md` 或 V1 `manifest.json` 键）。
-- **执行前授权**：安装或更新绝不会自动执行插件代码。带代码插件在经 `node cli/pack.ts trust <id>` 或**设置 → 权限**确认前保持未信任（代码更新后状态变为 `changed`）；卸载时同步撤销授权。
+- **执行前授权**：安装或更新绝不会自动执行插件代码。带代码插件在经 `covel pack trust <id>` 或**设置 → 权限**确认前保持未信任（代码更新后状态变为 `changed`）；卸载时同步撤销授权。
 
 ## 目录 JSON 格式
 
@@ -56,15 +56,15 @@ node cli/pack.ts sources add github:author/*
 宿主插件 `official.world-author` 支持通过对话、导入你有权使用的本地书籍（`.epub`、UTF-8 `.txt` 或 `.md`/`.markdown`），或两者结合来直接生成纯数据世界包（仅限私有模式且已配置资源包目录；`--public` 模式下禁用）：
 
 ```sh
-node cli/pack.ts create "云海峡谷上的黄铜天文台" --id cloud-lens --gameplay chronicle --language zh
-node cli/pack.ts create "从第二章以流亡炼金术士身份切入" --book ./island.epub --id island --gameplay chronicle --chapters 24
-node cli/pack.ts revise cloud-lens "在北侧增加一架裂开的青铜望远镜"
-node cli/pack.ts translate cloud-lens en
-node cli/pack.ts check ~/.covel/packs/cloud-lens
+covel pack create "云海峡谷上的黄铜天文台" --id cloud-lens --gameplay chronicle --language zh
+covel pack create "从第二章以流亡炼金术士身份切入" --book ./island.epub --id island --gameplay chronicle --chapters 24
+covel pack revise cloud-lens "在北侧增加一架裂开的青铜望远镜"
+covel pack translate cloud-lens en
+covel pack check ~/.covel/packs/cloud-lens
 ```
 
 - **纯数据约束**：只生成 `world.json`、`.md` 与 `.json` 数据文件，绝不写入 `.ts` 或 `.js` 代码。
-- **零依赖书籍解析**：在网页**创作新世界**弹窗中附带书籍文件，或通过 `cli/pack.ts create --book <file>` 导入（最大 **20 MiB**，支持 **1–60 章**，默认 `24` 章），全程在本地解析且不修改原文件。未加密的 UTF-8 EPUB 按阅读顺序与目录标签提取；`.txt` 支持中文章回、带编号英文标题及 `Prologue`/`Epilogue`；`.md`/`.markdown` 按代码块外的 `#`/`##` 标题和单行 YAML 前置字段（`title`、`author`、`language`/`lang`、`summary`）分章。语言依次取 `--language`、书籍元数据或中英文推断。
+- **零依赖书籍解析**：在网页**创作新世界**弹窗中附带书籍文件，或通过 `covel pack create --book <file>` 导入（最大 **20 MiB**，支持 **1–60 章**，默认 `24` 章），全程在本地解析且不修改原文件。未加密的 UTF-8 EPUB 按阅读顺序与目录标签提取；`.txt` 支持中文章回、带编号英文标题及 `Prologue`/`Epilogue`；`.md`/`.markdown` 按代码块外的 `#`/`##` 标题和单行 YAML 前置字段（`title`、`author`、`language`/`lang`、`summary`）分章。语言依次取 `--language`、书籍元数据或中英文推断。
 - **原生复用世界机制**：导入的书籍直接走所选玩法包的现有插件体系（`world.md`、多开场选择 `openings`、`official.lore`、`official.plot`、`official.scene`、`official.relations`、`official.sheet` 等）并经 `checkPack` 校验，无需额外伴生插件。配置在线模型执行 `create` 时，书籍元数据、全部已提取章节的开头摘要（每章最多 320 字）与最多六段抽样正文摘录（每段最多 1,200 字）会发送给该模型；离线演示模式完全在本地完成。在网页端附带书籍后也可点击**在工坊中细化**进入 Pack Studio：原书摘录仅保存在 `base/` 目录之外的只读 `book` 指南中，初始 `world.md` 只写入书名、可选作者、简介与你的指导（绝不会将原书摘录复制进初始草稿或导出到最终世界包）；在工坊对话使用在线模型时，调用 `read_guide({ topic: "book" })` 会按需将对应章节摘录（对于总长不超过 8,000 字符的短书，无参读取会一次返回全部章节摘录）发送给该模型。
 - **原子提交**：每次草稿都会在临时目录通过 `checkPack` 全量校验（含双语结构与引用一致性、开场与一轮演示回合），通过后才落盘替换；失败不会修改现有文件。
 - **受保护目标**：内置 `worlds/` 目录、符号链接、路径穿越与含代码插件包均禁止覆盖。

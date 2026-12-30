@@ -30,10 +30,10 @@ When you switch between official narrators, the server and CLI automatically car
 
 ```sh
 # Start Mistport as a multi-character ensemble without a time clock
-node cli/play.ts --world mistport --gameplay ensemble --without official.watch
+covel play --world mistport --gameplay ensemble --without official.watch
 
 # Start Lantern Barrow with an explicit plugin list (comma-separated or repeatable)
-node cli/play.ts --world lantern-barrow --plugins official.narrator,official.bookkeeper,official.sheet
+covel play --world lantern-barrow --plugins official.narrator,official.bookkeeper,official.sheet
 ```
 
 Conflicting slots, untrusted external plugins, or empty plugin sets are rejected before creating a save.
