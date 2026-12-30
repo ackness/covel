@@ -33,6 +33,7 @@ export default definePlugin({ id: "official.adjudicate", uses: { model } }).prov
         toolChoice: "required",
       });
       // The host aborts the upstream request. Also bound the wait for custom model providers.
+      void request.catch(() => {});
       const reply = await Promise.race([request, deadline.promise]);
       if (!reply) return null;
       const call = reply.toolCalls.find((c) => c.name === "submit_ruling");

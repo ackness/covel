@@ -152,16 +152,19 @@ test("a slow or failed judge yields to narration, but cancellation aborts the st
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const entered = Promise.withResolvers<void>();
   let failure: Error | undefined;
+  let rejectLate: ((error: Error) => void) | undefined;
   const h = await createPluginHarness({}, { plugins, onModel: ({ purpose }) => {
     if (purpose !== "judge") return;
     if (failure) return Promise.reject(failure);
     entered.resolve();
-    return new Promise(() => {});
+    return new Promise((_, reject) => { rejectLate = reject; });
   } });
   const pending = h.turn("Jump.");
   await entered.promise;
   t.mock.timers.tick(12_000);
   assert.doesNotMatch((await pending).narrator, /\[ruling\]/);
+  rejectLate?.(new Error("late upstream abort"));
+  await new Promise((resolve) => setImmediate(resolve));
   failure = new Error("offline");
   assert.deepEqual((await h.turn("Go.")).messages, []);
   const length = h.game.steps().length;
