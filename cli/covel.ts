@@ -2,6 +2,7 @@
 import { realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { text as readText } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { fail, toFailure, translate, type Json } from "#kernel";
@@ -17,18 +18,11 @@ import {
   buildScreenSnapshot,
   cliCommonOptions,
   createGameFromOptions,
-  createStreamSanitizer,
   defaultCallInput,
-  focusedActionViews,
-  formatBlockForTerminal,
   latestSeen,
-  loadDisplayPack,
   newGameOptions,
   parseKeyValueInput,
-  pickableChoicesForTerminal,
   plainFailure,
-  printJson,
-  printTerminalViews,
   readCliVersion,
   renderShows,
   renderViews,
@@ -36,15 +30,24 @@ import {
   requireValidTail,
   runTrackedCall,
   runTrackedResume,
-  sanitizeTerminalText,
-  writeSanitized,
   type CallOutcome,
-  type DisplayPack,
   type OperationCallbacks,
   type PlainFailure,
   type Program,
-  type RenderedView,
 } from "./session.ts";
+import {
+  createStreamSanitizer,
+  focusedActionViews,
+  formatBlockForTerminal,
+  loadDisplayPack,
+  pickableChoicesForTerminal,
+  printJson,
+  printTerminalViews,
+  sanitizeTerminalText,
+  writeSanitized,
+  type DisplayPack,
+  type RenderedView,
+} from "./terminal.ts";
 
 const cliTexts = readTexts(join(import.meta.dirname, "texts"));
 const tCli = (language: string, key: string, values?: Record<string, string | number>) =>
@@ -120,13 +123,7 @@ function printOutcomeErrors(outcome: CallOutcome): void {
 
 async function readJsonArg(raw: string | undefined): Promise<Json | undefined> {
   if (raw === undefined) return undefined;
-  const text = raw === "-" ? await new Promise<string>((res, rej) => {
-    let buf = "";
-    process.stdin.setEncoding("utf8");
-    process.stdin.on("data", (d) => { buf += d; });
-    process.stdin.on("end", () => res(buf));
-    process.stdin.on("error", rej);
-  }) : raw;
+  const text = raw === "-" ? await readText(process.stdin) : raw;
   try {
     return JSON.parse(text) as Json;
   } catch (error) {
@@ -301,7 +298,7 @@ async function runAndPrintTracked(
   game: Awaited<ReturnType<Program["kernel"]["open"]>>,
   opts: {
     json?: boolean;
-    withViews: boolean;
+    "with-views": boolean;
     showViewsByDefault?: boolean;
     printValue?: boolean;
     silentOkLabel?: string;
@@ -315,8 +312,8 @@ async function runAndPrintTracked(
   },
   exec: (cb: OperationCallbacks) => Promise<CallOutcome>,
 ): Promise<void> {
-  const isJson = Boolean(opts.json);
-  if (opts.withViews || !isJson) assertValidViewer(opts.viewer);
+  const isJson = Boolean(opts.json), withViews = opts["with-views"];
+  if (withViews || !isJson) assertValidViewer(opts.viewer);
   if (!isJson && opts.headerLine) writeSanitized(`${opts.headerLine}\n`);
   let previewed = "";
   const stream = createStreamSanitizer();
@@ -349,7 +346,7 @@ async function runAndPrintTracked(
     },
   });
   if (!isJson) flushPreview();
-  const wantViews = opts.withViews || (!isJson && outcome.ok && (Boolean(opts.showViewsByDefault) || outcome.steps.length > 0));
+  const wantViews = withViews || (!isJson && outcome.ok && (Boolean(opts.showViewsByDefault) || outcome.steps.length > 0));
   let views: RenderedView[] | undefined;
   let viewsError: PlainFailure | undefined;
   if (wantViews) {
@@ -364,8 +361,8 @@ async function runAndPrintTracked(
       game: game.id,
       ...(opts.jsonExtra ?? {}),
       ...outcome,
-      ...(views && opts.withViews ? { views } : {}),
-      ...(viewsError && opts.withViews ? { viewsError } : {}),
+      ...(views && withViews ? { views } : {}),
+      ...(viewsError && withViews ? { viewsError } : {}),
     });
   } else {
     const display = resolveDisplay(program, opts);
@@ -374,8 +371,8 @@ async function runAndPrintTracked(
       writeSanitized(`OK (${opts.silentOkLabel}, step #${outcome.seen})\n`);
     }
     if (views && outcome.ok) {
-      const list = opts.withViews ? views : focusedActionViews(views);
-      printTerminalViews(list, { showHeaders: opts.withViews, collapseLong: opts.withViews, collapseLabel: viewCollapseLabel(opts.language), display });
+      const list = withViews ? views : focusedActionViews(views);
+      printTerminalViews(list, { showHeaders: withViews, collapseLong: withViews, collapseLabel: viewCollapseLabel(opts.language), display });
     }
     if (viewsError) console.error(`! views ${viewsError.code}: ${viewsError.message}`);
     printOutcomeErrors(outcome);
@@ -430,16 +427,10 @@ async function cmdCall(argv: string[], preset?: { name: string; input: Json; sho
       program,
       game,
       {
-        json: values.json,
-        withViews: values["with-views"],
+        ...values,
         showViewsByDefault: preset?.showViewsByDefault,
         printValue: true,
         silentOkLabel: name,
-        language: values.language,
-        viewer: values.viewer,
-        display: values.display,
-        safe: values.safe,
-        packs: values.packs,
       },
       (cb) => runTrackedCall(game, program.packs, { name, input, language: values.language, request: values.request, seen, actor: values.actor, ...cb }),
     );
@@ -495,16 +486,10 @@ async function cmdPick(argv: string[]): Promise<void> {
       program,
       game,
       {
-        json: values.json,
-        withViews: values["with-views"],
+        ...values,
         showViewsByDefault: true,
         headerLine: `> ${picked.label}`,
         jsonExtra: { picked: { index: n, label: picked.label, call: picked.call } },
-        language: values.language,
-        viewer: values.viewer,
-        display: values.display,
-        safe: values.safe,
-        packs: values.packs,
       },
       (cb) => runTrackedCall(game, program.packs, { name: picked.call, input: picked.input, language: values.language, request: values.request, seen, actor: values.actor, ...cb }),
     );
@@ -533,15 +518,7 @@ async function cmdResume(argv: string[]): Promise<void> {
     await runAndPrintTracked(
       program,
       game,
-      {
-        json: values.json,
-        withViews: values["with-views"],
-        language: values.language,
-        viewer: values.viewer,
-        display: values.display,
-        safe: values.safe,
-        packs: values.packs,
-      },
+      values,
       (cb) => runTrackedResume(game, { language: values.language, ...cb }),
     );
   } finally {

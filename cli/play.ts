@@ -14,25 +14,27 @@ import {
   buildScreenSnapshot,
   checkGameChange,
   createGameFromOptions,
-  createStreamSanitizer,
   defaultCallInput,
+  parseKeyValueInput,
+  playCliOptions,
+  renderViews,
+  reportCliFailure,
+  cliEnvDefaults,
+  splitShellLikeArgs,
+} from "./session.ts";
+import {
+  createStreamSanitizer,
   formatBlockForTerminal,
   formatFormBudget,
   hasActiveFocus,
   isFocusLockedPanel,
   loadDisplayPack,
   orderViewsForTerminal,
-  parseKeyValueInput,
-  playCliOptions,
   printTerminalViews,
-  renderViews,
-  reportCliFailure,
   resolveBlockStyle,
-  cliEnvDefaults,
   sanitizeTerminalText,
-  splitShellLikeArgs,
   type DisplayPack,
-} from "./session.ts";
+} from "./terminal.ts";
 import { runStdio } from "./stdio.ts";
 import { readTexts } from "./texts.ts";
 

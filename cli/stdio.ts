@@ -15,8 +15,8 @@ import {
   type NarrationPhase,
   type PlainFailure,
   type Program,
-  type RenderedView,
 } from "./session.ts";
+import { type RenderedView } from "./terminal.ts";
 
 const MAX_STDIO_LINE_BYTES = 1024 * 1024;
 

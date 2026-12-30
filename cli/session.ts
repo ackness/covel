@@ -19,29 +19,6 @@ import { createProgram, freshId, loadWorld, programOptions, saidIn } from "./pro
 import type { NarrationPhase } from "./shared.ts";
 import { printJson, sanitizeTerminalText, type RenderedView } from "./terminal.ts";
 
-export {
-  createStreamSanitizer,
-  focusedActionViews,
-  formatBlockForTerminal,
-  formatFormBudget,
-  hasActiveFocus,
-  isFocusLockedPanel,
-  listDisplayPacks,
-  loadDisplayPack,
-  orderViewsForTerminal,
-  parseDisplayPack,
-  pickableChoicesForTerminal,
-  printJson,
-  printTerminalViews,
-  resolveBlockStyle,
-  sanitizeTerminalText,
-  writeSanitized,
-  type DisplayPack,
-  type DisplayRule,
-  type DisplayStyle,
-  type RenderedView,
-} from "./terminal.ts";
-
 export type { NarrationPhase };
 export type Program = Awaited<ReturnType<typeof createProgram>>;
 
