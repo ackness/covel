@@ -1230,11 +1230,12 @@ test("official.narrator-cast prevents hidden lore/sheet/items/plot leaks on retu
     const dirPrompts: { speaker: string; full: string }[] = [];
     const moveCall = { name: "scene@1/move", input: { place: "vault", present: ["ben"] } };
     const revealCall = { name: "plot@1/happened", input: { id: "pier_secret" } };
+    const alarmCall = { name: "sheet@1/change", input: { id: "alarm", by: 1 } };
     const byMode = {
-      separate: [revealCall],
-      "happened-then-move": [revealCall, moveCall],
-      "move-then-happened": [moveCall, revealCall],
-      "agent-after": [moveCall],
+      separate: [revealCall, alarmCall],
+      "happened-then-move": [revealCall, moveCall, alarmCall],
+      "move-then-happened": [moveCall, revealCall, alarmCall],
+      "agent-after": [moveCall, alarmCall],
     };
     const dirModel = definePlugin({ id: "test.cast-direct", scope: "host" }).provide(model, {
       async text({ purpose, messages, tools }) {
@@ -1256,19 +1257,25 @@ test("official.narrator-cast prevents hidden lore/sheet/items/plot leaks on retu
     const dk = createKernel({ plugins: [storageMemory(), dirModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
     const dg = await dk.create({
       id: `direct-${startPresent.length}-${mode}`, main: "official.narrator-cast",
-      plugins: ["official.plot", "official.narrator-cast", ...(mode === "agent-after" ? ["official.agent"] : []), "official.bookkeeper", "official.scene"],
+      plugins: ["official.plot", "official.narrator-cast", ...(mode === "agent-after" ? ["official.agent"] : []), "official.bookkeeper", "official.scene", "official.sheet"],
       settings: {
         "official.narrator-cast": {
           world: "Dock.", openings: [{ id: "o1", text: "Dock." }],
           cast: [{ id: "ava", name: "Ava", voice: "Quiet." }, { id: "ben", name: "Ben", voice: "Blunt." }],
         },
         "official.scene": { places: [{ id: "pier", name: "Pier" }, { id: "vault", name: "Vault" }], cast: [{ id: "ava", name: "Ava" }, { id: "ben", name: "Ben" }], start: { place: "pier", present: startPresent } },
+        "official.sheet": { values: [{ id: "alarm", name: "Alarm", start: 0, min: 0, max: 10, rule: "Raise on arrival." }] },
         "official.plot": {
           points: [
             { id: "pier_secret", when: "Pier clue", tell: "PIER_MURDER_PLOT" },
+            { id: "pier_task", quest: "Pier", goal: "PIER_PRIVATE_TASK", after: ["pier_secret"], if: { alarm: { min: 9 } } },
             { id: "pier_auto", after: ["pier_secret"], if: { place: ["pier"] }, tell: "PIER_AUTO_CLUE" },
             { id: "vault_gold", if: { place: ["vault"] }, tell: "VAULT_SECRET_GOLD" },
             { id: "vault_stage", after: ["vault_gold"], stage: "VAULT_STAGE" },
+            { id: "chained", after: ["pier_secret"], if: { place: ["vault"] }, tell: "VAULT_CHAINED" },
+            { id: "alarm", if: { place: ["vault"], alarm: { min: 1 } }, tell: "VAULT_ALARM" },
+            { id: "enter", quest: "Vault", goal: "Enter", if: { place: ["vault"] } },
+            { id: "safe", quest: "Vault", goal: "CRACK_SAFE", after: ["enter"], if: { alarm: { min: 9 } } },
           ],
         },
       },
@@ -1280,8 +1287,10 @@ test("official.narrator-cast prevents hidden lore/sheet/items/plot leaks on retu
     assert.ok((await dg.call("main@1/respond", { text: "Ben, check the vault." })).ok);
     const benDirect = dirPrompts.find((p) => p.speaker === "ben")!;
     assert.ok(benDirect, `${mode}/${startPresent.length}: Ben speaks in vault`);
-    assert.ok(benDirect.full.includes("VAULT_SECRET_GOLD") && benDirect.full.includes("VAULT_STAGE"), `${mode}: Ben sees arrival vault facts`);
+    const arrivals = ["VAULT_SECRET_GOLD", "VAULT_STAGE", "VAULT_CHAINED", "VAULT_ALARM", "CRACK_SAFE"];
+    assert.deepEqual(arrivals.filter((fact) => !benDirect.full.includes(fact)), [], `${mode}: missing arrival facts`);
     assert.equal(benDirect.full.includes("PIER_MURDER_PLOT"), false, `${mode}: Ben must not leak pier witness fact`);
+    assert.equal(benDirect.full.includes("PIER_PRIVATE_TASK"), false, `${mode}: Ben must not learn the pier task`);
     assert.equal(benDirect.full.includes("PIER_AUTO_CLUE"), false, `${mode}: Ben must not leak pier-only auto fact`);
     if (startPresent.includes("ava")) {
       assert.ok((await dg.call("scene@1/move", { place: "pier", present: ["ava"] })).ok);
@@ -1289,8 +1298,8 @@ test("official.narrator-cast prevents hidden lore/sheet/items/plot leaks on retu
       assert.ok((await dg.call("main@1/respond", { text: "Ava, back at the pier." })).ok);
       const avaBack = dirPrompts.find((p) => p.speaker === "ava")!;
       assert.ok(avaBack && avaBack.full.includes("PIER_MURDER_PLOT"), `${mode}: Ava retains pier witness fact`);
-      assert.equal(avaBack.full.includes("VAULT_SECRET_GOLD"), false, `${mode}: Ava must not leak vault arrival fact`);
-      assert.equal(avaBack.full.includes("VAULT_STAGE"), false, `${mode}: Ava must not leak vault chained arrival stage`);
+      assert.ok(avaBack.full.includes("PIER_PRIVATE_TASK"), `${mode}: Ava retains the pier task`);
+      assert.deepEqual(arrivals.filter((fact) => avaBack.full.includes(fact)), [], `${mode}: Ava must not learn vault facts`);
     }
   }
 

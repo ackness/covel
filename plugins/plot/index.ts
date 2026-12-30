@@ -52,16 +52,14 @@ const all = async (ctx: C): Promise<Entry[]> => [
   ...(await ctx.state.get("planned")).map((p) => ({ ...p, dyn: true as const })),
 ];
 
-async function stageState(ctx: C, k: Known) {
-  const stages = (await all(ctx)).filter((p) => p.stage);
+function stageState(points: Entry[], k: Known) {
+  const stages = points.filter((p) => p.stage);
   const reached = stages.filter((p) => statusOf(p, k) === "done");
   return { reached, current: reached.at(-1), total: stages.filter((p) => !statusOf(p, k) || statusOf(p, k) === "done").length };
 }
 
-async function goals(ctx: C, k?: Known) {
-  const known = k ?? (await getKnown(ctx));
-  return (await all(ctx)).filter((p) => p.goal && (!p.hidden || statusOf(p, known) === "done") && prereqsMet(p, known));
-}
+const goals = (points: Entry[], k: Known) =>
+  points.filter((p) => p.goal && (!p.hidden || statusOf(p, k) === "done") && prereqsMet(p, k));
 
 function collectQuests(points: Entry[], k: Known) {
   return [...Map.groupBy(points, (p) => p.quest!)].map(([quest, list]) => {
@@ -129,7 +127,19 @@ async function open(ctx: C): Promise<Entry[]> {
   return (await all(ctx)).filter((p) => !statusOf(p, k) && prereqsMet(p, k) && holds(current, p.if));
 }
 
+// Automatic points can settle later in the same step, after a verdict or another value change.
+const moves = new WeakMap<AbortSignal, { start: string; place: string; hits: Map<string, string> }>();
+const pointKey = (p: Entry, id = p.id) => `${p.dyn ? "plot/dyn" : "plot"}/${id}`;
+
 async function mark(ctx: C, p: Entry, status: PointStatus, extra: Record<string, PointStatus> = {}) {
+  const move = moves.get(ctx.signal);
+  if (move && (status === "expired" || (status === "done" && !p.when))) {
+    const places = (status === "expired" ? p.deadline!.if : p.if).place;
+    const arrived = Array.isArray(places) && places.includes(move.place) && !places.includes(move.start);
+    if (arrived || p.after.some((id) => move.hits.get(pointKey(p, id)) === move.place)) {
+      move.hits.set(pointKey(p), move.place);
+    }
+  }
   const key = p.dyn ? "dynamicPoints" : "points";
   await ctx.state.set(key, { ...(await ctx.state.get(key)), ...extra, [p.id]: status });
 }
@@ -158,7 +168,7 @@ async function settle(ctx: C, first?: Entry): Promise<null> {
     if (goal) await ctx.show({ type: "text", text: { key: "reached", values: { goal } } });
     if (missed.length > 0) {
       const missedSet = new Set(missed);
-      for (const other of await goals(ctx, k)) if (!other.dyn && missedSet.has(other.id)) await showLost(ctx, other);
+      for (const other of goals(await all(ctx), k)) if (!other.dyn && missedSet.has(other.id)) await showLost(ctx, other);
     }
     // Mark done before granting rewards so any sheet change listener cannot re-enter this point.
     await mark(ctx, point, "done", Object.fromEntries(missed.map((other) => [other, "missed" as const])));
@@ -173,22 +183,38 @@ async function find(ctx: C, id: string): Promise<Entry> {
   const matches = (await open(ctx)).filter((p) => p.id === id);
   if (matches.length === 0) throw fail("not_found", `${id} cannot happen now`);
   if (matches.length > 1) throw fail("conflict", `${id} matches more than one open point`);
-  return matches[0]!;
+  const point = matches[0]!;
+  if (ctx.caller === "model" && ctx.use.agents[0] && point.when) throw fail("not_allowed", "Plot conditions are verified automatically after the turn");
+  return point;
 }
 
-// Only automatic settlement on a place change belongs to the arriving scene.
-const arrivals = new WeakMap<AbortSignal, Map<string, { text: string; place: string }>>();
-
-async function readPlotFacts(ctx: C): Promise<Record<string, string>> {
+async function readPlotFacts(ctx: C) {
   const [k, [chosen, dynChosen], points] = [await getKnown(ctx), await getChosen(ctx), await all(ctx)];
-  const { current } = await stageState(ctx, k);
-  const stageFact = current ? [["plot/stage", current.about ? ctx.t("stage_about", { stage: current.stage!, about: current.about }) : ctx.t("stage_fact", { stage: current.stage! })]] : [];
-  const due = points.flatMap((p) => (p.tell && statusOf(p, k) === "done" ? [[`${p.dyn ? "plot/dyn" : "plot"}/${p.id}`, ctx.t("bring", { tell: p.tell })]] : []));
-  const expired = points.flatMap((p) => !p.hidden && p.deadline?.missed && statusOf(p, k) === "expired" ? [[`${p.dyn ? "plot/dyn-missed" : "plot/missed"}/${p.id}`, ctx.t("bring", { tell: p.deadline.missed })]] : []);
-  const picked = points.filter((p) => statusOf(p, k) === "done")
-    .flatMap((p) => p.choices.flatMap(({ id, tell }) => (tell && (p.dyn ? dynChosen : chosen).has(id) ? [[`${p.dyn ? "plot/dyn-choice" : "plot/choice"}/${id}`, ctx.t("bring", { tell })]] : [])));
-  const left = (await goals(ctx, k)).filter((p) => !statusOf(p, k)).map(({ quest, goal, deadline }) => (deadline?.label ? `${quest}: ${goal} (${deadline.label})` : `${quest}: ${goal}`));
-  return Object.fromEntries([...stageFact, ...due, ...expired, ...picked, ...(left.length > 0 ? [["plot", ctx.t("goals", { list: left.join(" / ") })]] : [])]);
+  const { current } = stageState(points, k);
+  const hits = moves.get(ctx.signal)?.hits;
+  const facts: Record<string, string> = {}, arrivals: Record<string, string> = {};
+  const add = (key: string, text: string, place?: string) => {
+    facts[key] = text;
+    if (place) arrivals[key] = place;
+  };
+  if (current) add("plot/stage", current.about ? ctx.t("stage_about", { stage: current.stage!, about: current.about }) : ctx.t("stage_fact", { stage: current.stage! }), hits?.get(pointKey(current)));
+  for (const p of points) {
+    const status = statusOf(p, k), place = hits?.get(pointKey(p));
+    if (status === "done" && p.tell) add(pointKey(p), ctx.t("bring", { tell: p.tell }), place);
+    if (status === "expired" && !p.hidden && p.deadline?.missed)
+      add(`${p.dyn ? "plot/dyn-missed" : "plot/missed"}/${p.id}`, ctx.t("bring", { tell: p.deadline.missed }), place);
+    if (status !== "done") continue;
+    for (const { id, tell } of p.choices) if (tell && (p.dyn ? dynChosen : chosen).has(id))
+      add(`${p.dyn ? "plot/dyn-choice" : "plot/choice"}/${id}`, ctx.t("bring", { tell }));
+  }
+  // Goals unlocked in different places need separate witnesses, even within the same quest.
+  for (const p of goals(points, k)) {
+    if (statusOf(p, k)) continue;
+    const list = `${p.quest}: ${p.goal}` + (p.deadline?.label ? ` (${p.deadline.label})` : "");
+    const place = hits && p.after.map((id) => hits.get(pointKey(p, id))).find(Boolean);
+    add(`${p.dyn ? "plot/dyn-goal" : "plot/goal"}/${p.id}`, ctx.t("goals", { list }), place);
+  }
+  return { facts, arrivals };
 }
 
 async function verifyOpenPoints(ctx: C, passage: { before: string; news: string; story: string }): Promise<void> {
@@ -264,26 +290,21 @@ async function verifyOpenPoints(ctx: C, passage: { before: string; news: string;
 /** Settle each point once and reveal its facts only when due. */
 export default definePlugin({ id: "official.plot", uses, state, settings })
   .provide(plot, {
-    async happened({ id }, ctx) {
-      const point = await find(ctx, id);
-      if (ctx.caller === "model" && ctx.use.agents[0] && point.when) throw fail("not_allowed", "Plot conditions are verified automatically after the turn");
-      return settle(ctx, point);
-    },
+    happened: async ({ id }, ctx) => settle(ctx, await find(ctx, id)),
     async lost({ id }, ctx) {
       const point = await find(ctx, id);
       if (!point.goal) throw fail("not_allowed", `${id} is no goal`);
-      if (ctx.caller === "model" && ctx.use.agents[0] && point.when) throw fail("not_allowed", "Plot conditions are verified automatically after the turn");
       await mark(ctx, point, "missed");
       if (!point.hidden) await showLost(ctx, point);
       return null;
     },
     async begin({ quest, about, giver, reward, goals }, ctx) {
       const points = await all(ctx);
-      const ids = points.map((p) => p.id);
+      const ids = new Set(points.map((p) => p.id));
       if (points.some((p) => p.quest === quest)) throw fail("conflict", `There is a quest "${quest}" already`);
       for (const goal of goals) {
-        const id = ctx.id("goal", (candidate) => ids.includes(candidate));
-        ids.push(id);
+        const id = ctx.id("goal", (candidate) => ids.has(candidate));
+        ids.add(id);
         await ctx.state.append("taken", { id, quest, about, ...(giver ? { giver } : {}), ...(reward ? { reward } : {}), goal, when: goal });
       }
       await ctx.show({ type: "text", text: { key: "begun", values: { quest } } });
@@ -301,25 +322,17 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       if (choice.rewards.length > 0) await grantRewards(ctx, choice.rewards);
       return null;
     },
-    search: async (query, ctx) => { const k = await getKnown(ctx); return collectQuests(await goals(ctx, k), k).filter((q) => matchesQuest(q, query)); },
+    search: async (query, ctx) => { const k = await getKnown(ctx); return collectQuests(goals(await all(ctx), k), k).filter((q) => matchesQuest(q, query)); },
     settle: (_, ctx) => settle(ctx),
-    async facts(_, ctx) {
-      const facts = await readPlotFacts(ctx);
-      const places = [...(arrivals.get(ctx.signal) ?? [])].filter(([id, hit]) => facts[id] === hit.text);
-      return { facts, arrivals: Object.fromEntries(places.map(([id, hit]) => [id, hit.place])) };
-    },
+    facts: (_, ctx) => readPlotFacts(ctx),
   })
   .provide(changes, {
-    async changed({ id, now }, ctx) {
-      if (id !== "place" || typeof now !== "string") return settle(ctx);
-      const before = await readPlotFacts(ctx);
-      await settle(ctx);
-      const hits = arrivals.get(ctx.signal) ?? new Map<string, { text: string; place: string }>();
-      for (const [key, text] of Object.entries(await readPlotFacts(ctx))) {
-        if (before[key] !== text) hits.set(key, { text, place: now });
+    async changed({ id, before, now }, ctx) {
+      if (id === "place" && typeof before === "string" && typeof now === "string") {
+        const move = moves.get(ctx.signal);
+        moves.set(ctx.signal, { start: move?.start ?? before, place: now, hits: move?.hits ?? new Map() });
       }
-      arrivals.set(ctx.signal, hits);
-      return null;
+      return settle(ctx);
     },
   })
   .provide(after, { async after(passage, ctx) { if (!isStartNews(passage.news)) await verifyOpenPoints(ctx, passage); return null; } })
@@ -340,21 +353,21 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
   .provide(facts, {
     async tell(_, ctx) {
       await settle(ctx); // Some points may be due from the start, before anything changes.
-      return readPlotFacts(ctx);
+      return (await readPlotFacts(ctx)).facts;
     },
     async check(_, ctx) {
-      const quests = new Set((await goals(ctx)).map(({ quest }) => quest)), auto = Boolean(ctx.use.agents[0]);
+      const quests = new Set(goals(await all(ctx), await getKnown(ctx)).map(({ quest }) => quest)), auto = Boolean(ctx.use.agents[0]);
       const points = auto ? [] : (await open(ctx)).filter(({ when }) => when);
       return [...(auto ? [ctx.t("auto_note")] : []), ...(quests.size > 0 ? [ctx.t("quests"), ...[...quests].map((q) => `- ${q}`)] : []), ...(points.length > 0 ? [ctx.t("list"), ...points.map(({ id, when }) => `- ${id}: ${when}`)] : [])].join("\n");
     },
   })
   .provide(view, {
     async show(_, ctx) {
-      const [k, [chosen, dynChosen]] = [await getKnown(ctx), await getChosen(ctx)];
-      const { reached, current, total } = await stageState(ctx, k);
+      const [k, [chosen, dynChosen], points] = [await getKnown(ctx), await getChosen(ctx), await all(ctx)];
+      const { reached, current, total } = stageState(points, k);
       const mainline = current ? chunk(reached.map((p, i) => ({ name: p.stage!, value: { key: i === reached.length - 1 ? "current" : "done" }, ...(i === reached.length - 1 ? { share: reached.length / total } : {}) })))
         .map((rows, i) => ({ place: "panel" as const, block: { type: "card" as const, title: { key: "mainline", values: { done: reached.length, all: total } }, ...(i === 0 && current.about ? { text: current.about } : {}), rows } })) : [];
-      const allQuests = collectQuests(await goals(ctx, k), k);
+      const allQuests = collectQuests(goals(points, k), k);
       const questCards = allQuests.flatMap((q) =>
         chunk([
           ...(q.giver ? [{ name: { key: "giver" }, value: q.giver }] : []),

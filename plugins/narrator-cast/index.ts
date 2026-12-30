@@ -355,7 +355,7 @@ async function witnessFacts(
       const old = known.get(id);
       const isLore = id.startsWith("lore/") && hasMatcher;
       const reviewed = /^(?:lore\/dyn|memory|relations|watch|sheet)\/|^items$|^plot(?:\/|$)/.test(id);
-      const locationTriggered = !samePlace && /^(?:plot|scene|atlas)\//.test(id);
+      const locationTriggered = !samePlace && /^(?:plot(?:\/|$)|(?:scene|atlas)\/)/.test(id);
       const retold = isLore ? mentioned.has(id) : text.length > 0 && line.includes(text);
       let ids: string[] | null = present;
       if (old?.text === text) {

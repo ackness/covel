@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { Client, Json } from "#kernel";
 import { parseLooseJson } from "#contracts/agent";
-import type { model } from "#contracts/model";
-import { valueConditions } from "#contracts/values";
+import { languageName, type model } from "#contracts/model";
+import { validCondition, valueConditions } from "#contracts/values";
 
 export const rewardSchema = z.union([
   z.strictObject({ item: z.string().trim().min(1).max(60), about: z.string().max(120).default(""), count: z.int().min(1).max(9999).default(1) }),
@@ -63,16 +63,6 @@ const planOutputSchema = z.object({
   })).max(2),
 });
 
-const validCondition = (ifMap: Point["if"], vals: Map<string, number | string>) => {
-  const entries = Object.entries(ifMap);
-  return entries.length > 0 && entries.every(([key, want]) => {
-    const now = vals.get(key);
-    if (now === undefined) return false;
-    return Array.isArray(want) ? typeof now === "string" && want.length > 0
-      : typeof now === "number" && (want.min !== undefined || want.max !== undefined) && (want.min === undefined || want.max === undefined || want.min <= want.max);
-  });
-};
-
 export type WritableTarget = { kind: "number"; min: number; max: number; forward: boolean } | { kind: "stage"; stages: string[]; forward: boolean };
 
 const filterRewards = (rewards: Reward[], writable: Map<string, WritableTarget>, vals: Map<string, number | string>, hasItems: boolean) =>
@@ -94,7 +84,7 @@ export async function planPoints(
   currentValues: Map<string, number | string>, writable: Map<string, WritableTarget>, hasItems: boolean, existing: Point[], room: number,
 ): Promise<Point[]> {
   if (currentValues.size === 0 || room <= 0) return [];
-  const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+  const language = languageName(ctx.language);
   const known = existing.slice(-20).map((p) => ({ id: p.id, ...(p.quest ? { quest: p.quest, goal: p.goal } : {}), ...(p.stage ? { stage: p.stage } : {}), ...(p.tell ? { tell: p.tell.slice(0, 120) } : {}) }));
   const messages = [
     { role: "system" as const, text: ctx.t("planner_rules", { language }) },
