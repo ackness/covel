@@ -1,4 +1,6 @@
 import type { DirectProviderType, ModelParamsView, PublicModelsView } from "../../../web/messages.ts";
+import { localModelBase } from "../../../web/shared/model-relay.ts";
+import { activeRelayKey, approveRelay } from "@/lib/model-relay.ts";
 import { fetchStart, postApi, syncPublicModelFlag } from "@/api/client.ts";
 import { broadcastPublicModel, subscribeBrowserSaves, withSaveLock } from "@/lib/headless.ts";
 import { emitModelsUpdated } from "@/lib/model-presets.ts";
@@ -6,7 +8,7 @@ import { emitModelsUpdated } from "@/lib/model-presets.ts";
 const STORAGE_KEY = "covel:publicModel";
 const VALID_TYPES = new Set<DirectProviderType>(["openai-compatible", "openai", "anthropic", "google", "vercel"]);
 
-export type StoredPublicModel = { type: DirectProviderType; url: string; model: string; apiKey: string; params?: ModelParamsView };
+export type StoredPublicModel = { type: DirectProviderType; url: string; model: string; apiKey: string; planAuthorized?: boolean; params?: ModelParamsView };
 type PublicModelOk = { ok: true; publicModels: PublicModelsView; hasModel: boolean };
 export type PublicModelResponse =
   | (PublicModelOk & { persisted?: boolean; staleLeft?: boolean; localCleared?: boolean })
@@ -20,9 +22,11 @@ let inFlight: Promise<"restored" | "none" | "failed"> | null = null;
 const listeners = new Set<(cleared?: boolean) => void>();
 const notifyListeners = (cleared?: boolean) => { for (const fn of listeners) fn(cleared); };
 
-const normalizeBody = (input: { type: DirectProviderType; url: string; model: string; apiKey?: string; params?: ModelParamsView }) => ({
+type PublicModelInput = Omit<StoredPublicModel, "apiKey"> & { apiKey?: string };
+const normalizeBody = (input: PublicModelInput) => ({
   type: input.type, url: input.url.trim(), model: input.model.trim(),
   ...(input.apiKey?.trim() ? { apiKey: input.apiKey.trim() } : {}),
+  ...(input.planAuthorized ? { planAuthorized: true } : {}),
   ...(input.params ? { params: input.params } : {}),
 });
 
@@ -34,7 +38,7 @@ function ensureSync(): void {
       if (ev.key !== null && ev.key !== STORAGE_KEY) return;
       mutationGen += 1;
       const cleared = !ev.newValue;
-      if (cleared) { clearFailed = false; syncPublicModelFlag(false, true); }
+      if (cleared) { approveRelay(); clearFailed = false; syncPublicModelFlag(false, true); }
       notifyListeners(cleared);
     });
   }
@@ -43,6 +47,7 @@ function ensureSync(): void {
     mutationGen += 1;
     if (msg.suppressAuto !== undefined) clearFailed = msg.suppressAuto;
     if (msg.cleared) {
+      approveRelay();
       syncPublicModelFlag(false, true);
       if (lastRehydrateRev !== null) {
         const rev = lastRehydrateRev;
@@ -69,9 +74,10 @@ export function readStoredPublicModel(): StoredPublicModel | null {
     const raw = localStorage.getItem(STORAGE_KEY);
     const p = raw ? (JSON.parse(raw) as Partial<StoredPublicModel> | null) : null;
     if (!p || typeof p !== "object" || !VALID_TYPES.has(p.type as DirectProviderType)) return null;
-    if (typeof p.url !== "string" || !p.url.trim() || typeof p.model !== "string" || !p.model.trim() || typeof p.apiKey !== "string" || !p.apiKey.trim()) return null;
+    if (typeof p.url !== "string" || !p.url.trim() || typeof p.model !== "string" || !p.model.trim() || typeof p.apiKey !== "string" || (!p.apiKey.trim() && !localModelBase(p.url))) return null;
     return {
       type: p.type as DirectProviderType, url: p.url.trim(), model: p.model.trim(), apiKey: p.apiKey.trim(),
+      planAuthorized: p.planAuthorized === true,
       ...(p.params && typeof p.params === "object" && !Array.isArray(p.params) ? { params: p.params } : {}),
     };
   } catch { return null; }
@@ -79,7 +85,7 @@ export function readStoredPublicModel(): StoredPublicModel | null {
 
 export function writeStoredPublicModel(entry: StoredPublicModel): { persisted: boolean; staleLeft: boolean } {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeBody(entry)));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...normalizeBody(entry), apiKey: entry.apiKey.trim() }));
     clearFailed = false;
     return { persisted: true, staleLeft: false };
   } catch {
@@ -100,18 +106,27 @@ export function subscribeStoredPublicModel(fn: (cleared?: boolean) => void, sign
   signal?.addEventListener("abort", () => listeners.delete(fn), { once: true });
 }
 
+export function publicKeyFor(url: string, type: DirectProviderType): string {
+  const stored = readStoredPublicModel();
+  if (stored?.type === type && stored.url === url) return stored.apiKey;
+  return activeRelayKey(url, type);
+}
+
 /** Applies a visitor model config to server memory and persists credentials locally in the browser when available. */
-export function applyPublicModel(input: Omit<StoredPublicModel, "apiKey"> & { apiKey?: string }): Promise<PublicModelResponse> {
+export function applyPublicModel(input: PublicModelInput): Promise<PublicModelResponse> {
   ensureSync();
   return withSaveLock(async () => {
     mutationGen += 1;
     lastRehydrateRev = null;
-    const cleanUrl = input.url.trim(), stored = readStoredPublicModel();
-    const effectiveKey = input.apiKey?.trim() || (stored && stored.type === input.type && stored.url === cleanUrl ? stored.apiKey : "");
+    const cleanUrl = input.url.trim();
+    const effectiveKey = input.apiKey?.trim() || publicKeyFor(cleanUrl, input.type);
     const res = await postApi<PublicModelOk>("/models", normalizeBody({ ...input, apiKey: effectiveKey || undefined }));
     if (!("ok" in res && res.ok)) return res;
-    const write = effectiveKey
-      ? writeStoredPublicModel({ ...input, url: res.publicModels.active?.url ?? cleanUrl, apiKey: effectiveKey })
+    const url = new URL(cleanUrl).href.replace(/\/+$/, "");
+    const local = res.publicModels.relay && localModelBase(cleanUrl);
+    approveRelay(local ? { url, type: input.type, apiKey: effectiveKey } : undefined);
+    const write = effectiveKey || (local && !res.publicModels.active?.hasKey)
+      ? writeStoredPublicModel({ ...input, url, apiKey: effectiveKey })
       : { persisted: false, staleLeft: clearFailed && hasRawStoredPublicModel() };
     syncPublicModelFlag(res.hasModel, !res.hasModel);
     broadcastPublicModel({ suppressAuto: clearFailed });
@@ -125,6 +140,7 @@ export function clearPublicModel(): Promise<PublicModelResponse> {
   return withSaveLock(async () => {
     mutationGen += 1;
     lastRehydrateRev = null;
+    approveRelay();
     let localCleared = clearStoredPublicModel();
     const res = await postApi<PublicModelOk>("/models", { clear: true });
     if (("ok" in res && res.ok) || (!res.ok && res.error.code === "not_allowed")) {
@@ -173,7 +189,11 @@ export function rehydratePublicModel(language = "en"): Promise<"restored" | "non
     const probe = await fetchStart(language);
     if (!probe.ok) return "failed";
     if (!probe.data.publicMode || startGen !== mutationGen || clearFailed) return "none";
-    if (probe.data.hasModel) { syncPublicModelFlag(true); return "restored"; }
+    if (probe.data.hasModel) {
+      if (probe.data.publicModels?.relay) approveRelay(readStoredPublicModel() ?? undefined);
+      syncPublicModelFlag(true);
+      return "restored";
+    }
     const latest = readStoredPublicModel();
     if (!latest) return "none";
     if (!probe.data.publicModels?.allowed.length) return "failed";
@@ -193,6 +213,7 @@ export function rehydratePublicModel(language = "en"): Promise<"restored" | "non
           activeRev = "ok" in r2 && r2.ok ? (r2.publicModels.rev ?? null) : null;
         }
       }
+      approveRelay(res.publicModels.relay ? readStoredPublicModel() ?? undefined : undefined);
       lastRehydrateRev = activeRev;
       syncPublicModelFlag(true);
       return "restored";

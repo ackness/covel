@@ -111,13 +111,13 @@ export function rawHttp(port: number, opts: { method?: string; path: string; hea
 }
 
 /** Opens a POST SSE stream and returns a batch reader resolving when stop(event) is true (default: type === "views"). */
-export async function openSse(url: string, headers: Record<string, string> = {}, body = "null") {
+export async function openSse<T extends { type: string } = ScreenEvent>(url: string, headers: Record<string, string> = {}, body = "null") {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
   assert.equal(res.status, 200, `SSE failed with ${res.status}`);
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";
-  const next = async (stop: (e: ScreenEvent) => boolean = (e) => e.type === "views"): Promise<ScreenEvent[]> => {
-    const events: ScreenEvent[] = [];
+  const next = async (stop: (e: T) => boolean = (e) => e.type === "views"): Promise<T[]> => {
+    const events: T[] = [];
     while (events.length === 0 || !stop(events.at(-1)!)) {
       const end = buf.indexOf("\n\n");
       if (end < 0) {

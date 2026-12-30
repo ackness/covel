@@ -19,10 +19,11 @@ import type { Start } from "../web/messages.ts";
 import {
   createSafeModelFetch, inferProviderType, isBlockedIp, matchAllowedModel, parseAllowedModels, scrubVisitorKey, visitorModelSaveSchema,
 } from "../web/public-models.ts";
+import { localModelBase, relayTarget, type RelayEvent } from "../web/shared/model-relay.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors, webDemo, type PublicOptions } from "../web/visitors.ts";
 import { cleanup } from "./cleanup.ts";
-import { runCli, startMockHttp, startWeb, tempDir } from "./http-harness.ts";
+import { openSse, runCli, startMockHttp, startWeb, tempDir } from "./http-harness.ts";
 
 function cookiePair(response: Response): string {
   const raw = response.headers.get("set-cookie");
@@ -361,10 +362,18 @@ test("SSRF defense: IPv4/IPv6 blocking, allowlist + Vercel Gateway parsing, DNS 
   for (const good of ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946", "2001:4860:4860::8888", "::ffff:93.184.216.34"])
     assert.equal(isBlockedIp(good), false, good);
 
-  assert.deepEqual(parseAllowedModels(["default"]).map((e) => e.type), ["openai-compatible", "openai", "anthropic", "google"]);
+  const defaults = parseAllowedModels(["default"]).entries;
+  assert.deepEqual(defaults.slice(0, 4).map((e) => e.type), ["openai-compatible", "openai", "anthropic", "google"]);
+  assert.deepEqual(defaults.slice(4).map((e) => e.url), [
+    "https://openrouter.ai/api/v1", "https://api.groq.com/openai/v1",
+    "https://coding.dashscope.aliyuncs.com/v1", "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "https://open.bigmodel.cn/api/coding/paas/v4", "https://api.minimax.cn/v1",
+  ]);
+  assert.equal(new Set(parseAllowedModels(["default,custom"]).view.allowed.map((a) => a.url)).size,
+    parseAllowedModels(["default,custom"]).view.allowed.length);
   assert.equal(inferProviderType("ai-gateway.vercel.sh"), "vercel");
   assert.equal(inferProviderType("AI-GATEWAY.VERCEL.SH"), "vercel");
-  const vercelAllowed = parseAllowedModels(["https://ai-gateway.vercel.sh/v4/ai"]);
+  const vercelAllowed = parseAllowedModels(["https://ai-gateway.vercel.sh/v4/ai"]).entries;
   assert.deepEqual(vercelAllowed.map((e) => [e.type, e.url]), [["vercel", "https://ai-gateway.vercel.sh/v4/ai"]]);
 
   for (const bad of [
@@ -374,7 +383,7 @@ test("SSRF defense: IPv4/IPv6 blocking, allowlist + Vercel Gateway parsing, DNS 
     "https://api.localhost./v1", "https://169.254.169.254/latest", "https://10.0.0.1/v1", "https://[::1]/v1", "https://[::ffff:127.0.0.1]/v1",
   ]) assert.throws(() => parseAllowedModels([bad]), bad);
 
-  const allowed = parseAllowedModels(["https://proxy.example.test/v1"]);
+  const allowed = parseAllowedModels(["https://proxy.example.test/v1"]).entries;
   assert.equal(matchAllowedModel("https://proxy.example.test/v1/chat/completions", allowed).entry.origin, "https://proxy.example.test");
   for (const bad of [
     "https://proxy.example.test/v1beta/chat", "https://proxy.example.test/v1/../admin", "https://proxy.example.test/v1/../v1/chat",
@@ -396,7 +405,7 @@ test("SSRF defense: IPv4/IPv6 blocking, allowlist + Vercel Gateway parsing, DNS 
     transport: async () => { transportCalls += 1; return new Response("nope"); },
   });
   await assert.rejects(() => rebind("https://proxy.example.test/v1/chat/completions"), (e: { code?: string }) => e.code === "not_allowed");
-  const loopRebind = createSafeModelFetch(parseAllowedModels(["http://127.0.0.1:41001/v1", "https://proxy.example.test/v1"], true), {
+  const loopRebind = createSafeModelFetch(parseAllowedModels(["http://127.0.0.1:41001/v1", "https://proxy.example.test/v1"], true).entries, {
     dnsLookup: async () => [{ address: "127.0.0.1", family: 4 }],
     transport: async () => { transportCalls += 1; return new Response("nope"); },
   });
@@ -404,7 +413,7 @@ test("SSRF defense: IPv4/IPv6 blocking, allowlist + Vercel Gateway parsing, DNS 
   assert.equal(transportCalls, 0);
 
   const mock = await startMockProvider(t);
-  const safeFetch = createSafeModelFetch(parseAllowedModels([mock.origin], true));
+  const safeFetch = createSafeModelFetch(parseAllowedModels([mock.origin], true).entries);
   for (const path of ["/redirect", "/redirect-300", "/redirect-305"])
     await assert.rejects(() => safeFetch(`${mock.origin}${path}`, { method: "POST", body: "{}" }), (e: { code?: string }) => e.code === "not_allowed");
   const null205 = await safeFetch(`${mock.origin}/null-205`);
@@ -417,6 +426,121 @@ test("SSRF defense: IPv4/IPv6 blocking, allowlist + Vercel Gateway parsing, DNS 
   const cliBad = await runCli([join(import.meta.dirname, "../web/serve.ts"), "--public", "--allow-model", "http://127.0.0.1:9999"]);
   assert.notEqual(cliBad.status, 0);
   assert.match(cliBad.stderr, /must use https:\/\//i);
+});
+
+test("custom HTTPS endpoints use the selected protocol, with no automatic private-network fallback", async (t) => {
+  const calls: string[] = [];
+  const { req, post } = await setupPublic(t, {
+    allowedModels: ["custom"],
+    dnsLookup: async (host) => [{ address: host === "gateway.example.test" ? "1.1.1.1" : "127.0.0.1", family: 4 }],
+    modelFetch: async (url) => {
+      calls.push(String(url));
+      return Response.json({ error: "fixture" }, { status: 400 });
+    },
+  });
+  const pm = (await (await req("/start")).json() as Start).publicModels!;
+  assert.ok(pm.custom && !pm.relay && pm.allowed.every((a) => a.url.startsWith("https://")));
+  const input = { url: "https://gateway.example.test/team/v1", model: "m", apiKey: "proxy-key-123456" };
+  for (const [type, suffix] of Object.entries({
+    "openai-compatible": "chat/completions", openai: "responses", google: "models/m:generateContent",
+    anthropic: "messages", vercel: "language-model",
+  })) {
+    const result = await post("/models/test", { ...input, type });
+    assert.equal(result.status, 200);
+    assert.deepEqual(calls.splice(0), [input.url + "/" + suffix]);
+  }
+  for (const url of ["https://private.example.test/v1", "http://127.0.0.1:11434/v1", "https://192.168.1.1/v1",
+    "https://example.test/a/../v1", "https://example.test/v1?x=y", "http://example.test/v1"]) {
+    assert.equal((await post("/models/test", { ...input, url })).status, 403, url);
+    assert.equal((await post("/models/discover", { url, apiKey: input.apiKey })).status, 403, url);
+  }
+  assert.deepEqual(calls, []);
+  const cookie = cookiePair(await post("/models", input));
+  for (const [type, url] of [["openai-compatible", input.url + "/other"], ["openai", input.url]] as const) {
+    assert.equal((await post("/models", { url, model: "m", type }, { cookie })).status, 400);
+    assert.equal((await post("/models/discover", { url, type }, { cookie })).status, 400);
+  }
+});
+
+test("visitor subscriptions require authorization for discovery, tests and saves and never switch to metered paths", async (t) => {
+  const calls: string[] = [];
+  const { post } = await setupPublic(t, {
+    allowedModels: ["default"], dnsLookup: async () => [{ address: "1.1.1.1", family: 4 }],
+    modelFetch: async (target, init) => {
+      calls.push(String(target));
+      if (init?.method === "GET") {
+        const key = new Headers(init.headers).get("authorization")?.slice(7);
+        return Response.json({ data: [{ id: "alpha", created: 1 }, { id: "~openai/gpt-luna-latest", created: 2 }, { id: key }, { id: "../invalid" }] });
+      }
+      return Response.json({ choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }] });
+    },
+  });
+  const apiKey = "fixture-only";
+  for (const [url, model] of [
+    ["https://coding.dashscope.aliyuncs.com/v1", "qwen3.7-plus"],
+    ["https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "qwen3.8-flash"],
+    ["https://open.bigmodel.cn/api/coding/paas/v4", "glm-5.3-flash"],
+  ] as const) {
+    const input = { url: url + "/", model, apiKey };
+    for (const path of ["/models", "/models/test"]) assert.equal((await post(path, input)).status, 403);
+    assert.equal((await post("/models/discover", { url, apiKey })).status, 403);
+    assert.deepEqual(calls, []);
+    const approved = { ...input, planAuthorized: true };
+    const saved = await post("/models", approved);
+    assert.equal(saved.status, 200);
+    const list = await post("/models/discover", { url, planAuthorized: true }, { cookie: cookiePair(saved) });
+    assert.deepEqual(await list.json(), { ok: true, models: ["~openai/gpt-luna-latest", "alpha"] });
+    assert.deepEqual(await (await post("/models/test", approved)).json(), { ok: true });
+    assert.deepEqual(calls.splice(0), [url + "/models", url + "/chat/completions"]);
+  }
+  const router = { url: "https://openrouter.ai/api/v1" };
+  const openRouter = await post("/models/discover", router);
+  assert.deepEqual(await openRouter.json(), { ok: true, models: ["~openai/gpt-luna-latest", "alpha"] });
+  assert.equal((await post("/models", { ...router, model: "~openai/gpt-luna-latest", apiKey })).status, 200);
+  for (const url of ["https://dashscope.aliyuncs.com/compatible-mode/v1", "https://open.bigmodel.cn/api/paas/v4"]) {
+    assert.equal((await post("/models", { url, model: "m", apiKey, planAuthorized: true })).status, 403);
+  }
+});
+
+test("local relay stays inside the approved base, isolates replies and cancels pending calls on clear", async (t) => {
+  const url = "http://localhost:11434/v1";
+  for (const base of [url, "https://10.1.2.3/v1", "https://model.local/v1"]) assert.ok(localModelBase(base));
+  for (const base of ["http://10.1.2.3/v1", "https://other.example.test", "https://169.254.169.254"]) assert.equal(localModelBase(base), undefined);
+  for (const bad of [url + "beta/chat", url + "/%2fother", url + "/../admin", "http://localhost:8080/v1/chat"]) {
+    assert.equal(relayTarget(url, bad), undefined);
+  }
+  assert.ok(relayTarget(url, url + "/models?pageSize=100", "google"));
+  assert.ok(relayTarget(url, url + "/config", "vercel"));
+  assert.equal(relayTarget(url, url + "/config", "openai"), undefined);
+  assert.equal(relayTarget(url, url + "/other/models", "openai"), undefined);
+  const { post, req, base } = await setupPublic(t, { allowedModels: ["relay"] });
+  const input = { url, model: "m" }, apiKey = "{{SECRET_r4z5jdjx}}";
+  assert.equal((await post("/models", { ...input, apiKey, url: "https://other.example.test/v1" })).status, 403);
+  const cookie = cookiePair(await post("/models", { ...input, apiKey }));
+  const headers = { cookie, "x-covel-relay": crypto.randomUUID() };
+  const read = await openSse<RelayEvent | { type: "result"; value: { ok: boolean } }>(base + "/models/test", headers, JSON.stringify(input));
+  const [event] = await read(() => true);
+  assert.ok(event?.type === "relay" && !JSON.stringify(event).includes(apiKey));
+  assert.equal(event.url, url + "/chat/completions");
+  const { id } = event;
+  const part = { seq: 0, text: "", done: true, failed: true };
+  const wrong = await post("/models/relay", part, { "x-covel-call": id, "x-covel-relay": crypto.randomUUID() });
+  assert.deepEqual(await wrong.json(), { ok: false });
+  await post("/models", { clear: true }, { cookie });
+  const [cancel, result] = await read((e) => e.type === "result");
+  assert.deepEqual(cancel, { type: "relay-cancel", id });
+  assert.ok(result?.type === "result" && !result.value.ok);
+  assert.ok(!JSON.stringify(result).includes(apiKey));
+  await read.close();
+  const worker = await req("/models/relay-worker.js?origin=" + encodeURIComponent(new URL(url).origin));
+  assert.match(worker.headers.get("content-security-policy")!, /connect-src http:\/\/localhost:11434;/);
+  await worker.body?.cancel();
+
+  const busy = await Promise.all(Array.from({ length: 8 }, () => post("/models/test", input, { "x-covel-relay": crypto.randomUUID() })));
+  assert.ok(busy.every((res) => res.headers.get("x-covel-stream") === "relay"));
+  const capped = await post("/models/test", input, headers);
+  assert.match(await capped.text(), /Too many local model requests/);
+  await Promise.all(busy.map((res) => res.body?.cancel()));
 });
 
 test("public visitor session keys: isolation, host env safety, scrubbing, disconnect abort, clear, and eviction", async (t) => {
@@ -713,7 +837,7 @@ test("clear aborts in-flight turns/backoff/tests, split-chunk & tool-arg scrubbi
     try { const r = await fetch(`${cliBase}/start`); if (r.ok) cliStart = (await r.json()) as Start; } catch {}
     if (!cliStart) await new Promise((r) => setTimeout(r, 100));
   }
-  assert.ok(cliStart?.publicMode && !cliStart.canEditModels && cliStart.publicModels?.allowed.length === 4);
+  assert.ok(cliStart?.publicMode && !cliStart.canEditModels && cliStart.publicModels?.allowed.length === 10);
   assert.equal(cliStart.publicBuild?.repository, "https://github.com/ackness/covel");
   assert.equal(cliStart.publicBuild?.commit, "abc1234deadbeef");
   assert.equal((await fetch(`${cliBase}/games`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "mistport", language: "en" }) })).status, 200);

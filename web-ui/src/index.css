@@ -689,6 +689,15 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
   .covel-toast[data-state="closing"] { animation: covel-toast-out var(--dur-fast) ease-in forwards; }
 }
 
+@layer utilities {
+  @media (width < 40rem) {
+    body:has([data-slot="dialog-content"] [data-slot="action-bar"].sticky) [data-slot="toast-viewport"] {
+      top: max(0.5rem, env(safe-area-inset-top));
+      bottom: auto;
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

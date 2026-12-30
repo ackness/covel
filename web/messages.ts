@@ -206,6 +206,7 @@ export type NetworkView = {
 };
 
 export type PublicModelsView = {
+  custom?: boolean; relay?: boolean;
   allowed: { url: string; type: DirectProviderType }[]; rev?: string;
   active?: { type: DirectProviderType; url: string; model: string; hasKey: boolean; params?: ModelParamsView };
 };

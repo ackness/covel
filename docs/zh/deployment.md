@@ -47,12 +47,41 @@ docker run --rm -p 127.0.0.1:3300:3300 \
 
 - 每位访客都会获得独立的内存运行时，存档保存在访客浏览器的 IndexedDB 中。
 - 访客自带的 API 密钥保留在浏览器端，仅在游玩期间暂存于服务端易失内存中，绝不写入服务端持久存储，且在服务端重启后自动恢复。
-- `COVEL_PUBLIC_MODEL_ORIGINS`（或可重复的 `--allow-model <url|default>`）用于限制访客可访问的 HTTPS 模型提供方源站（`default` 允许 OpenAI、Anthropic 与 Google）。留空时仅提供内置演示模式。
+- 用 `COVEL_PUBLIC_MODEL_ORIGINS` 或可重复的 `--allow-model` 设置访客能连接的接口。留空时只允许演示模式。
 - 默认 `CMD` 启用了 `--trust-proxy`，适用于位于可信反向代理（Cloudflare、Caddy、nginx）后的部署。请在代理层配置 TLS 与 gzip/brotli，关闭 SSE 流（`/games/:id/events`）的代理缓冲，并将宿主机端口绑定在 `127.0.0.1` 以防客户端绕过代理。如不使用反向代理，可覆盖 `CMD` 去掉 `--trust-proxy`（例如 `docker run --rm -p 3300:3300 covel --port 3300`）。
+
+### 公开站点的模型设置
+
+在**设置 → 模型**中选择预设或填写接口地址，选择协议和模型，然后测试连接并保存。每位访客一次使用一个文本模型。支持 OpenAI 兼容的 Chat Completions、OpenAI Responses、Anthropic Messages、Google Gemini 和 Vercel AI Gateway。宿主插件只在私有模式下可用。
+
+OpenAI、Claude 和 Gemini 默认选中轻量模型。可点击示例切换档位，或点**获取模型**向当前接口查询最新列表。列表较长时可以搜索，刷新不会改变当前选择。列表中的模型能否使用取决于账号权限。如果服务商未提供列表接口，仍可手动输入模型 ID。OpenRouter 和 Vercel AI Gateway 的公开列表无需密钥。使用千问或 GLM 订阅时，获取列表、测试和保存前都要确认授权。
+
+如需自动跟随某个系列的新版本，可在 OpenRouter 的列表中搜索 `latest` 并选择[模型别名](https://openrouter.ai/docs/guides/features/latest-resolution)，例如 `~openai/gpt-luna-latest`。实际版本由 OpenRouter 根据账号权限和路由策略选择。
+
+站长可用逗号组合以下选项。`default` 内置名单会随版本更新。若要固定允许的接口，请只填写具体的 HTTPS 基础地址。
+
+- `default` 包含 DeepSeek、OpenAI、Anthropic、Google、OpenRouter、Groq 以及下表中的四个订阅入口。也可以列出具体的 HTTPS 基础地址，如 `https://gateway.example.com/team/v1`，限制域名、端口和路径前缀。
+- `custom` 允许访客自行指定公网 HTTPS 基础地址，会放开上述白名单限制。请勿在地址中填写凭据、查询参数或片段。站点服务器会向该地址发送模型请求，拒绝私网解析结果和重定向。只想开放指定服务商时，请省略此项。
+- `relay` 允许浏览器访问玩家本机（如 `http://127.0.0.1:11434/v1` 或 `http://localhost:1234/v1`）以及有可信 HTTPS 证书的局域网服务（私有 IPv4 或 `.local` 主机名）。本地密钥可留空。模型服务的 CORS 设置必须允许当前站点的来源（含协议和端口），例如 `https://demo.covel.cc`。按浏览器提示允许访问本地网络，游玩时保持页面打开。
+
+中继模式下，提示词和回复仍经过站点服务器，填写的密钥也会暂存于服务器内存。只在信任的站点使用。反向代理须关闭 `/models/discover`、`/models/test` 和 `/games` 下各请求的流式响应缓冲，并允许 `POST /models/relay` 分块回传。
+
+### 订阅通道
+
+以下预设使用中国大陆站点的 OpenAI 兼容接口。选择与订阅匹配的地址和密钥。Covel 不会在请求失败后改用按量计费接口。
+
+| 套餐 | 接口基础地址 | 使用条件 |
+| --- | --- | --- |
+| [Qwen Coding Plan](https://help.aliyun.com/zh/model-studio/base-url) | `https://coding.dashscope.aliyuncs.com/v1` | 仅限指定工具的交互场景，不允许用于自定义应用后端。 |
+| [Qwen Token Plan](https://help.aliyun.com/zh/model-studio/token-plan-permissions-and-usage) | `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` | 同样限制后端调用，不能与 Coding Plan 混用密钥。 |
+| [GLM Coding Plan](https://docs.bigmodel.cn/cn/coding-plan/tool/others) | `https://open.bigmodel.cn/api/coding/paas/v4` | 智谱限定可用工具，Covel 未列入名单。 |
+| [MiniMax M Plan](https://platform.minimax.cn/docs/m-plan/faq) | `https://api.minimax.cn/v1` | 订阅密钥使用套餐额度和积分。普通 API 密钥会按量计费。 |
+
+Covel 通过服务器请求公网模型。在公开站使用千问或 GLM 订阅前，请先取得服务商对该用途的明确授权，再在模型设置中确认。确认开关只记录你的声明，不会授予权限。切换地址或协议后需要重新确认。OpenRouter 和 Groq 使用各自的 API 密钥。
 
 ### Render Blueprint（公开试玩）
 
-仓库根目录包含 [`render.yaml`](../../render.yaml) Blueprint，可直接构建 [`Dockerfile`](../../Dockerfile)、监听 `0.0.0.0:10000`、探测 `GET /healthz`，将 V8 老生代内存上限设为 `256 MB` 以适配 Render 512 MB 免费档位，启用 `COVEL_PUBLIC_MODEL_ORIGINS=default`（OpenAI、Anthropic 与 Google），并在 `COVEL_PUBLIC_REPO` 旁展示 Render 注入的 `RENDER_GIT_COMMIT`。在 Render 控制台通过 **New → Blueprint** 连接仓库即可部署（如从 Fork 部署，请同步修改 `COVEL_PUBLIC_REPO`）。
+仓库根目录包含 [`render.yaml`](../../render.yaml) Blueprint，可直接构建 [`Dockerfile`](../../Dockerfile)、监听 `0.0.0.0:10000`、探测 `GET /healthz`，将 V8 老生代内存上限设为 `256 MB` 以适配 Render 512 MB 免费档位，启用 `COVEL_PUBLIC_MODEL_ORIGINS=custom,relay`，并在 `COVEL_PUBLIC_REPO` 旁展示 Render 注入的 `RENDER_GIT_COMMIT`。在 Render 控制台通过 **New → Blueprint** 连接仓库即可部署（如从 Fork 部署，请同步修改 `COVEL_PUBLIC_REPO`）。
 
 ### 私有自托管容器
 
@@ -75,7 +104,7 @@ docker run --rm --env-file .env -p 127.0.0.1:3300:3300 covel
 
 ## 模型配置与终端游玩
 
-在网页或桌面端接入真实模型时，打开**设置 → 模型**，选择提供方（OpenAI、Anthropic、Google、OpenRouter、DeepSeek、通义千问、Vercel AI Gateway、Ollama 或任意 OpenAI 兼容接口）并填入 API 密钥。通过界面填写的密钥会存入 `models.json` 旁受权限限制的侧车文件，而非直接明文写入 `models.json`。如果希望引用环境变量（例如 `OPENAI_API_KEY`），可在 `models.json` 中将对应提供方的 `"key"` 字段直接设为环境变量名。
+在私有网页或桌面端接入真实模型时，打开**设置 → 模型**，选择提供方（OpenAI、Anthropic、Google、OpenRouter、DeepSeek、通义千问、Vercel AI Gateway、Ollama 或任意 OpenAI 兼容接口）并填入 API 密钥。通过界面填写的密钥会存入 `models.json` 旁受权限限制的侧车文件，而非直接明文写入 `models.json`。如果希望引用环境变量（例如 `OPENAI_API_KEY`），可在 `models.json` 中将对应提供方的 `"key"` 字段直接设为环境变量名。
 
 命令行游玩请运行 `node cli/play.ts`（通过 `node cli/play.ts --help` 查看 `--world`、`--gameplay`、`--language`、`--restore`、`--demo` 等参数），资源包管理请查看 `node cli/pack.ts --help`。
 
@@ -92,7 +121,7 @@ docker run --rm --env-file .env -p 127.0.0.1:3300:3300 covel
 | `--worlds` / `--themes` | 全部 | 内置 `worlds/`、`themes/` | 覆盖内置世界目录或主题目录 |
 | `--public` | 公开 | `false`（`Dockerfile` 默认固定开启） | 隔离的内存访客池；服务端磁盘零持久化；禁用创作工坊与资源包安装 |
 | `--trust-proxy` | 公开 | `false`（`Dockerfile` `CMD` 默认开启） | 信任前置反向代理传入的 `X-Forwarded-For` 与 `X-Forwarded-Proto` |
-| `--allow-model <url\|default>` / `COVEL_PUBLIC_MODEL_ORIGINS` | 公开 | 未设置（仅演示模式） | 访客可用的 HTTPS 模型源白名单（可重复参数或逗号分隔环境变量；`default` 允许 OpenAI、Anthropic、Google） |
+| `--allow-model <url\|default\|custom\|relay>` / `COVEL_PUBLIC_MODEL_ORIGINS` | 公开 | 未设置（仅演示模式） | 访客模型选项（可重复参数或逗号分隔环境变量） |
 | `COVEL_BUILD_COMMIT` / `COVEL_PUBLIC_REPO` | 全部 | 依次读取 `COVEL_BUILD_COMMIT` / `RENDER_GIT_COMMIT` / `GIT_SHA` / `SOURCE_COMMIT` / `GITHUB_SHA` / `build-info.json` / `git HEAD`，以及 `https://github.com/ackness/covel` | 显示在**设置 → 通用**与公开试玩提示栏中的提交哈希与仓库 HTTPS 地址 |
 | `COVEL_UPDATE_SOURCE` / `COVEL_UPDATE_URL` / `COVEL_NO_UPDATE_CHECK` | 私有 / 桌面端 | `github`、未设置、未设置 | 覆盖更新源（`github` 或 `custom` 自定义 HTTPS CDN / Cloudflare R2 基础 URL），或设为 `1` 关闭启动时的静默检查 |
 | `COVEL_HEALTH_FILE` | 全部 | 未设置（Docker 中为 `/tmp/covel-health.json`） | 启动就绪后写入的独占标记文件，供 `node web/healthcheck.ts` 配合 `GET /healthz` 检查 |

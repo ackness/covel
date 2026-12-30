@@ -248,17 +248,14 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
   return describeModels(modelsPath, providerPlugins);
 }
 
-type ResolvedEndpoint =
-  | {
-      ok: true;
-      type: DirectProviderType;
-      url: string;
-      apiKey?: string;
-      fetch?: typeof fetch;
-      scrub: (text: string) => string;
-      pluginCapabilities?: readonly string[];
-    }
-  | { ok: false; error: string };
+type DirectEndpoint = {
+  type: DirectProviderType;
+  url: string;
+  apiKey?: string;
+  fetch?: typeof fetch;
+  scrub?: (text: string) => string;
+};
+type ResolvedEndpoint = (DirectEndpoint & { ok: true; pluginCapabilities?: readonly string[] }) | { ok: false; error: string };
 
 function resolvePluginRef(input: { provider: string; plugin?: string; account?: string }, existing: ModelsConfig["providers"][string] | undefined, providerPlugins?: ProviderPluginManager) {
   const saved = existing?.type === "plugin" ? existing : undefined;
@@ -401,12 +398,20 @@ export async function discoverModels(
   }
   const target = resolveEndpointTarget(modelsPath, input, options.fetch, options.providerPlugins);
   if (!target.ok) return target;
-  if (target.type === "vercel") {
-    return { ok: false, error: "Model discovery is not supported for Vercel AI Gateway; enter the model id manually" };
-  }
+  return discoverEndpointModels(target, options);
+}
+
+/** Query only the supplied transport and base. Visitor calls never resolve host credentials or plugins. */
+export async function discoverEndpointModels(
+  target: DirectEndpoint, options: { timeout?: number; signal?: AbortSignal; textOnly?: boolean },
+): Promise<{ ok: true; models: string[]; truncated?: true } | { ok: false; error: string }> {
   const clean = cleanWith(target.scrub, target.apiKey);
   const base = target.url.replace(/\/+$/, "");
   const headers: Record<string, string> = { accept: "application/json" };
+  if (target.type === "vercel") {
+    headers["ai-gateway-protocol-version"] = "0.0.1";
+    if (target.apiKey) headers["ai-gateway-auth-method"] = "api-key";
+  }
   if (target.type === "anthropic") {
     headers["anthropic-version"] = "2023-06-01";
     if (target.apiKey) headers["x-api-key"] = target.apiKey;
@@ -418,16 +423,13 @@ export async function discoverModels(
   const timeout = AbortSignal.timeout(options.timeout ?? 15_000);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   const doFetch = target.fetch ?? globalThis.fetch;
-  const found = new Set<string>();
+  const found = new Map<string, number>();
   let cursor: string | undefined, truncated = false;
   try {
     for (let page = 0; page < MAX_DISCOVER_PAGES; page++) {
-      const endpoint =
-        target.type === "anthropic"
-          ? `${base}/models?limit=100${cursor ? `&after_id=${encodeURIComponent(cursor)}` : ""}`
-          : target.type === "google"
-            ? `${base}/models?pageSize=100${cursor ? `&pageToken=${encodeURIComponent(cursor)}` : ""}`
-            : `${base}/models`;
+      let endpoint = target.type === "vercel" ? `${base}/config` : `${base}/models`;
+      if (target.type === "anthropic") endpoint += `?limit=100${cursor ? `&after_id=${encodeURIComponent(cursor)}` : ""}`;
+      if (target.type === "google") endpoint += `?pageSize=100${cursor ? `&pageToken=${encodeURIComponent(cursor)}` : ""}`;
       const res = await doFetch(endpoint, { method: "GET", headers, redirect: "error", signal });
       if (!res.ok) {
         await res.body?.cancel().catch(() => {});
@@ -440,17 +442,23 @@ export async function discoverModels(
       }
       const rawBuf = await readBodyBuffer(res.body, MAX_DISCOVER_BYTES, { onLimit: () => fail("unavailable", "Model list response exceeded size limit"), signal });
       const data = JSON.parse((rawBuf ?? Buffer.alloc(0)).toString("utf8")) as Record<string, unknown>;
-      const rows = target.type === "google" ? data.models : data.data;
+      const rows = target.type === "google" || target.type === "vercel" ? data.models : data.data;
       if (!Array.isArray(rows)) return { ok: false, error: "Unexpected model list response format" };
       for (const item of rows) {
         if (!item || typeof item !== "object") continue;
         const r = item as Record<string, unknown>;
+        if (target.type === "vercel" && r.modelType && r.modelType !== "language") {
+          if (options.textOnly || !["image", "speech", "transcription"].includes(String(r.modelType))) continue;
+        }
+        if (options.textOnly && target.type === "google" && Array.isArray(r.supportedGenerationMethods) && !r.supportedGenerationMethods.includes("generateContent")) continue;
         const id = target.type === "google"
           ? (typeof r.name === "string" ? r.name.replace(/^models\//, "").trim() : "")
           : (typeof r.id === "string" ? r.id.trim() : "");
-        if (!id || id.length > 200 || found.has(id)) continue;
+        if (!id || id.length > 200 || found.has(id) || clean(id) !== id) continue;
         if (found.size >= MAX_DISCOVER_MODELS) { truncated = true; break; }
-        found.add(id);
+        const date = typeof r.created_at === "string" ? Date.parse(r.created_at) : NaN;
+        const created = typeof r.created === "number" ? r.created * 1000 : date;
+        found.set(id, Number.isFinite(created) ? created : 0);
       }
       if (truncated) break;
       if (target.type === "anthropic" && data.has_more === true && typeof data.last_id === "string" && data.last_id && data.last_id !== cursor) {
@@ -463,7 +471,8 @@ export async function discoverModels(
         break;
       }
     }
-    return { ok: true, models: [...found].sort(), ...(truncated ? { truncated: true } : {}) };
+    const models = [...found.keys()].sort((a, b) => found.get(b)! - found.get(a)! || a.localeCompare(b));
+    return { ok: true, models, ...(truncated ? { truncated: true } : {}) };
   } catch (error) {
     return { ok: false, error: clean(describeUpstreamError(error, signal)) };
   }

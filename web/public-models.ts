@@ -4,17 +4,26 @@ import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { z } from "zod";
 import { fail } from "#kernel";
+import { PROVIDER_PRESETS, providerPlanFor } from "./shared/model-presets.ts";
+import { localModelBase } from "./shared/model-relay.ts";
 import { readBodyBuffer } from "../cli/host-io.ts";
 import { cleanParams, defaultProviderUrls, directProviderTypes, effectiveProviderUrl, modelParamsSchema, scrubKey, type DirectProviderType, type ModelParams } from "../cli/model-shared.ts";
 
-export const DEFAULT_PUBLIC_MODELS = ["https://api.deepseek.com/v1", defaultProviderUrls.openai!, defaultProviderUrls.anthropic!, defaultProviderUrls.google!] as const;
-export type AllowedModelEntry = { url: string; origin: string; pathPrefix: string; type: DirectProviderType; loopback: boolean };
+const publicDefaults = new Set(["deepseek", "openai", "anthropic", "google", "openrouter", "groq",
+  "qwen-coding-plan", "qwen-token-plan", "glm-coding-plan", "minimax-m-plan"]);
+export const DEFAULT_PUBLIC_MODELS = PROVIDER_PRESETS.filter((p) => publicDefaults.has(p.id))
+  .map((p) => p.url || defaultProviderUrls[p.type]!);
+export function isPublicModelCatalog(type: DirectProviderType, url: string) {
+  return (type === "vercel" && url === defaultProviderUrls.vercel) ||
+    (type === "openai-compatible" && url === PROVIDER_PRESETS.find((p) => p.id === "openrouter")?.url);
+}
+export type AllowedModelEntry = { url: string; origin: string; pathPrefix: string; type: DirectProviderType; loopback: boolean; relay?: boolean };
 export type DnsLookupFn = (hostname: string) => Promise<{ address: string; family: 4 | 6 }[]>;
-export type VisitorModelState = { type: DirectProviderType; url: string; model: string; apiKey: string; params?: ModelParams };
+export type VisitorModelState = { type: DirectProviderType; endpoint: AllowedModelEntry; model: string; apiKey: string; params?: ModelParams };
 
-const MAX_BODY_BYTES = 16 * 1024 * 1024;
+export const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const UNSAFE_PATH_RE = /(?:^|[\\/])\.\.?(?:[\\/]|$)|%(?:2e|2f|5c)|\\/i;
-const modelIdSchema = z.string().max(256).regex(/^[\x20-\x7e]+$/).trim().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/).refine((m) => !m.includes("..") && !m.includes("//"), "Invalid model name");
+export const modelIdSchema = z.string().max(256).regex(/^[\x20-\x7e]+$/).trim().min(1).max(200).regex(/^~?[A-Za-z0-9][A-Za-z0-9._:/-]*$/).refine((m) => !m.includes("..") && !m.includes("//"), "Invalid model name");
 const bareHost = (h: string) => (h.startsWith("[") && h.endsWith("]") ? h.slice(1, -1) : h);
 const normalizeHost = (h: string) => bareHost(h).toLowerCase().replace(/\.+$/, "");
 const isLoopbackHost = (h: string) => {
@@ -91,27 +100,38 @@ export function inferProviderType(hostname: string): DirectProviderType {
   return h === "api.openai.com" ? "openai" : h === "api.anthropic.com" ? "anthropic" : h === "generativelanguage.googleapis.com" ? "google" : h === "ai-gateway.vercel.sh" ? "vercel" : "openai-compatible";
 }
 
-/** Parses operator-configured `--allow-model` / `COVEL_PUBLIC_MODEL_ORIGINS` entries strictly. */
-export function parseAllowedModels(rawList: readonly string[] | undefined, allowLoopback = false): AllowedModelEntry[] {
-  if (!rawList || rawList.length === 0) return [];
-  const expanded = rawList.flatMap((s) => s.split(",").map((p) => p.trim()).filter(Boolean))
-    .flatMap((s) => (s.toLowerCase() === "default" ? [...DEFAULT_PUBLIC_MODELS] : [s]));
-  const seen = new Set<string>(), out: AllowedModelEntry[] = [];
-  for (const item of expanded) {
-    if (hasUnsafeRawPath(item)) throw new Error(`Invalid allowed model URL: ${item}`);
-    const u = URL.parse(item);
-    if (!u || u.username || u.password || u.search || u.hash || UNSAFE_PATH_RE.test(u.pathname)) throw new Error(`Invalid allowed model URL: ${item}`);
-    const loopback = isLoopbackHost(u.hostname);
-    if (u.protocol !== "https:" && !(allowLoopback && loopback && u.protocol === "http:")) throw new Error(`Allowed model URL must use https://: ${item}`);
-    const host = bareHost(u.hostname);
-    if ((isIP(host) && isBlockedIp(host, allowLoopback && loopback)) || (!allowLoopback && loopback)) throw new Error(`Allowed model URL must not target a private or loopback host: ${item}`);
-    const pathPrefix = u.pathname.replace(/\/+$/, "");
-    const canonical = `${u.origin}${pathPrefix}`;
-    if (seen.has(canonical)) continue;
-    seen.add(canonical);
-    out.push({ url: canonical, origin: u.origin, pathPrefix, type: inferProviderType(u.hostname), loopback });
+function parseEndpoint(item: string, allowLoopback: boolean): AllowedModelEntry {
+  if (hasUnsafeRawPath(item)) throw new Error(`Invalid allowed model URL: ${item}`);
+  const u = URL.parse(item);
+  if (!u || u.username || u.password || u.search || u.hash || UNSAFE_PATH_RE.test(u.pathname)) throw new Error(`Invalid allowed model URL: ${item}`);
+  const loopback = isLoopbackHost(u.hostname);
+  if (u.protocol !== "https:" && !(allowLoopback && loopback && u.protocol === "http:")) throw new Error(`Allowed model URL must use https://: ${item}`);
+  const host = bareHost(u.hostname);
+  if ((isIP(host) && isBlockedIp(host, allowLoopback && loopback)) || (!allowLoopback && loopback)) throw new Error(`Allowed model URL must not target a private or loopback host: ${item}`);
+  const pathPrefix = u.pathname.replace(/\/+$/, "");
+  const canonical = `${u.origin}${pathPrefix}`;
+  return { url: canonical, origin: u.origin, pathPrefix, type: inferProviderType(u.hostname), loopback };
+}
+
+export function parseAllowedModels(rawList: readonly string[] = [], allowLoopback = false) {
+  const values = rawList.flatMap((s) => s.split(",")).map((s) => s.trim()).filter(Boolean)
+    .map((s) => s.includes("://") ? s : s.toLowerCase());
+  const custom = values.includes("custom"), relay = values.includes("relay");
+  const entries = new Map<string, AllowedModelEntry>();
+  for (const value of values) {
+    if (value === "custom" || value === "relay") continue;
+    for (const item of value === "default" ? DEFAULT_PUBLIC_MODELS : [value]) {
+      const entry = parseEndpoint(item, allowLoopback);
+      entries.set(entry.url, entry);
+    }
   }
-  return out;
+  const allowed = [...entries.values()].map(({ url, type }) => ({ url, type }));
+  for (const preset of PROVIDER_PRESETS) {
+    if (preset.local ? !relay : !custom) continue;
+    const url = preset.url || defaultProviderUrls[preset.type]!;
+    if (!entries.has(url)) allowed.push({ url, type: preset.type });
+  }
+  return { entries: [...entries.values()], view: { allowed, custom, relay } };
 }
 
 /** Matches a base or outbound request URL strictly against the operator allowlist. */
@@ -126,22 +146,37 @@ export function matchAllowedModel(rawUrl: string, allowed: readonly AllowedModel
 }
 
 const visitorEndpoint = {
+  planAuthorized: z.literal(true).optional(),
   type: z.enum(directProviderTypes).default("openai-compatible"),
-  url: z.union([z.url(), z.literal("")]).optional(),
+  url: z.string().max(2048).refine((v) => !v || URL.canParse(v)).optional(),
   model: modelIdSchema,
   apiKey: z.string().max(512).regex(/^[\x20-\x7e]*$/, "Invalid API key").trim().optional(),
 };
 export const visitorModelTestSchema = z.strictObject(visitorEndpoint);
+export const visitorModelDiscoverySchema = visitorModelTestSchema.extend({ model: z.never().optional() });
 const revSchema = z.string().min(1).max(64).optional();
 export const visitorModelSaveSchema = z.union([
   z.strictObject({ clear: z.literal(true), expectedRev: revSchema }),
   z.strictObject({ ...visitorEndpoint, params: modelParamsSchema.optional(), expectedRev: revSchema }),
 ]);
 
-export function resolveVisitorEndpoint(input: { type: DirectProviderType; url?: string }, allowed: readonly AllowedModelEntry[]): string {
+export function resolveVisitorEndpoint(input: { type: DirectProviderType; url?: string; planAuthorized?: boolean }, policy: ReturnType<typeof parseAllowedModels>): AllowedModelEntry {
   const raw = effectiveProviderUrl({ type: input.type, url: input.url || undefined });
   if (!raw) throw fail("invalid_input", "A model URL is required");
-  return matchAllowedModel(raw, allowed).url.href.replace(/\/+$/, "");
+  if (raw.length > 2048 || hasUnsafeRawPath(raw) || /[?#]/.test(raw)) throw fail("not_allowed", "Invalid model URL");
+  if (!input.planAuthorized && providerPlanFor(raw)?.requiresAuthorization) throw fail("not_allowed", "Confirm authorization for this subscription first");
+  const local = localModelBase(raw);
+  if (local && policy.view.relay) {
+    const pathPrefix = local.pathname.replace(/\/+$/, "");
+    return { url: local.origin + pathPrefix, origin: local.origin, pathPrefix, type: input.type, loopback: false, relay: true };
+  }
+  if (policy.view.custom && !local) {
+    try { return parseEndpoint(raw, false); }
+    catch { throw fail("not_allowed", "Use a public HTTPS model URL"); }
+  }
+  const { url, entry } = matchAllowedModel(raw, policy.entries);
+  const pathPrefix = url.pathname.replace(/\/+$/, "");
+  return { ...entry, pathPrefix, url: url.origin + pathPrefix };
 }
 
 const toBodyBuffer = (body: BodyInit | null | undefined, signal?: AbortSignal) =>

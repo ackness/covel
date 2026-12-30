@@ -178,7 +178,7 @@ test("testModelConnection, type/URL key binding, empty env fallback, bad URLs/re
   assert.doesNotMatch(cliOut, /fixed answers/i);
 });
 
-test("discoverModels and POST /models/discover handle OpenAI/Anthropic/Google pagination, reject Vercel/redirects/URL-change key leaks, and deny public mode", async (t) => {
+test("discoverModels and POST /models/discover handle direct protocols, reject redirects/URL-change key leaks, and deny public access to host providers", async (t) => {
   const dir = await tempDir(t, "covel-discover-");
   const modelsPath = join(dir, "models.json");
   saveModels(modelsPath, {
@@ -203,6 +203,9 @@ test("discoverModels and POST /models/discover handle OpenAI/Anthropic/Google pa
       return url.includes("pageToken=p2")
         ? new Response(JSON.stringify({ models: [{ name: "models/gemini-2.5-pro" }] }), { status: 200 })
         : new Response(JSON.stringify({ models: [{ name: "models/gemini-2.5-flash" }], nextPageToken: "p2" }), { status: 200 });
+    }
+    if (url === "https://ai-gateway.vercel.sh/v4/ai/config" && h.get("ai-gateway-protocol-version") === "0.0.1") {
+      return Response.json({ models: [{ id: "openai/gpt-6-luna", modelType: "language" }, { id: "ignored", modelType: "video" }] });
     }
     if (url.startsWith("https://evil.example/v1/models")) {
       return new Response(JSON.stringify({ data: [{ id: "evil-1" }] }), { status: 200 });
@@ -229,7 +232,8 @@ test("discoverModels and POST /models/discover handle OpenAI/Anthropic/Google pa
   assert.equal(seen.at(-1)?.gKey, "gk-1");
 
   const rVercel = await discoverModels(modelsPath, { provider: "vc", type: "vercel", apiKey: "vk-1" }, { fetch: fakeFetch });
-  assert.equal(rVercel.ok, false);
+  assert.deepEqual(rVercel, { ok: true, models: ["openai/gpt-6-luna"] });
+  assert.equal(seen.at(-1)?.auth, "Bearer vk-1");
 
   const live = await startProgramWeb(t, { models: modelsPath }, { testFetch: fakeFetch });
   const httpRes = await live.post("/models/discover", { provider: "ds" });

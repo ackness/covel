@@ -178,6 +178,11 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   assert.equal(await kimiCard.getByRole("textbox", { name: "Name" }).inputValue(), "moonshot");
   assert.equal(await kimiCard.getByRole("textbox", { name: "API address" }).inputValue(), "https://api.moonshot.cn/v1");
   await kimiCard.getByRole("button", { name: "Delete" }).click();
+  await selectRadixOption(page, providersSection.getByRole("combobox", { name: "More presets" }), "MiniMax M Plan");
+  const miniMaxCard = providersSection.locator('[data-slot="surface-card"]').nth(1);
+  assert.equal(await miniMaxCard.getByLabel("API address").inputValue(), "https://api.minimax.cn/v1");
+  await miniMaxCard.getByText(/M Plan subscription key/).waitFor();
+  await miniMaxCard.getByRole("button", { name: "Delete" }).click();
 
   await dialog.getByRole("button", { name: "Add provider" }).click();
   const claudeCard = providersSection.locator('[data-slot="surface-card"]').nth(1);

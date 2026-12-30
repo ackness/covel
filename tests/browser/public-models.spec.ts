@@ -14,6 +14,7 @@ import {
   openApp,
   openGlobalSettings,
   readIdbSaves,
+  selectRadixOption,
   sendAnswer,
   startDemoGame,
   startMockAiServer,
@@ -30,9 +31,26 @@ after(async () => { await browser?.close(); });
 const RESTART_NET_ERROR = /Failed to load resource: net::ERR_(?:INCOMPLETE_CHUNKED_ENCODING|CONNECTION_RESET|CONNECTION_REFUSED|CONNECTION_CLOSED|EMPTY_RESPONSE)/;
 
 async function startPublicKeyFixture(t: TestContext) {
+  let listRequests = 0;
   const mock = await startMockAiServer(t, {
-    onRequest(_req, body, res) {
+    onRequest(req, body, res) {
+      if (req.headers.origin) {
+        res.setHeader("access-control-allow-origin", req.headers.origin);
+        res.setHeader("access-control-allow-headers", "authorization,content-type");
+        if (req.method === "OPTIONS") { res.writeHead(204).end(); return true; }
+      }
+      if (req.method === "GET" && req.url === "/v1/models") {
+        listRequests++;
+        const data = listRequests === 1 ? [{ id: "previous" }] : [...Array.from({ length: 14 }, (_, i) => ({ id: "model-" + i })), { id: "local-chat" }];
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data }));
+        return true;
+      }
       const model = typeof body.model === "string" ? body.model : "m";
+      if (!body.stream && model === "local-chat") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }], padding: "x".repeat(640 * 1024) }));
+        return true;
+      }
       if (!body.stream) return false;
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
       res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta: { role: "assistant", content: `Mock prose from ${model}.` }, finish_reason: null }] })}\n\n`);
@@ -83,6 +101,116 @@ async function applyVisitorModelApi(page: Page, url: string, apiKey: string): Pr
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("covel:models")));
 }
 
+test("custom visitor endpoints and keyless browser relay survive reload and stream a turn", async (t) => {
+  const { server, mockUrl, restart, auths } = await startPublicKeyFixture(t);
+  await restart(["custom,relay"]);
+  const { page, assertClean } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
+  const dialog = await openGlobalSettings(page, "Models");
+  await dialog.getByText(/custom public HTTPS address.*Browser relay is available/i).waitFor();
+  const presets = dialog.getByRole("combobox", { name: "Providers" });
+  const address = dialog.getByRole("textbox", { name: "API address" });
+  const model = dialog.getByRole("textbox", { name: "Model", exact: true });
+  await selectRadixOption(page, presets, "Google Gemini");
+  assert.equal(await model.inputValue(), "gemini-helium");
+  await dialog.getByRole("button", { name: "gemini-4-carbon", exact: true }).click();
+  assert.equal(await model.inputValue(), "gemini-4-carbon");
+  await selectRadixOption(page, presets, "Qwen Coding Plan");
+  const authorized = dialog.getByRole("switch", { name: /permission from the provider/i });
+  const fetchButton = dialog.getByRole("button", { name: "Fetch models" });
+  const testButton = dialog.getByRole("button", { name: "Test connection" });
+  const saveButton = dialog.getByRole("button", { name: "Save in browser" });
+  assert.equal(await address.inputValue(), "https://coding.dashscope.aliyuncs.com/v1");
+  await dialog.getByText(/Alibaba Cloud restricts/).waitFor();
+  assert.ok(await saveButton.isDisabled() && await testButton.isDisabled() && await fetchButton.isDisabled());
+  await authorized.click();
+  assert.ok(await saveButton.isEnabled() && await testButton.isEnabled());
+  await dialog.getByLabel("API key").fill("fixture-plan-key");
+  await saveButton.click();
+  await dialog.getByRole("button", { name: "Clear key" }).waitFor();
+  await restart(["custom,relay"]);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await openGlobalSettings(page, "Models");
+  assert.equal(await address.inputValue(), "https://coding.dashscope.aliyuncs.com/v1");
+  await dialog.getByText("Current", { exact: true }).waitFor();
+  await selectRadixOption(page, presets, "GLM Coding Plan");
+  await dialog.getByText(/Zhipu restricts/).waitFor();
+  assert.ok(await testButton.isDisabled());
+  await authorized.click();
+  await address.fill("https://open.bigmodel.cn/api/coding/paas/v4/");
+  assert.ok(await saveButton.isDisabled());
+  await selectRadixOption(page, presets, "MiniMax M Plan");
+  await dialog.getByText(/M Plan subscription key/).waitFor();
+  assert.equal(await authorized.count(), 0);
+  await selectRadixOption(page, presets, "Groq");
+  assert.equal(await address.inputValue(), "https://api.groq.com/openai/v1");
+  await selectRadixOption(page, presets, "OpenRouter");
+  assert.equal(await address.inputValue(), "https://openrouter.ai/api/v1");
+  await page.route("**/models/discover", (route) => route.fulfill({ json: { ok: true, models: ["new/model", "openai/gpt-6-luna"] } }));
+  await fetchButton.click();
+  await dialog.getByRole("button", { name: "new/model" }).waitFor();
+  await dialog.getByRole("button", { name: "anthropic/claude-fable-5.2", exact: true }).click();
+  assert.equal(await model.inputValue(), "anthropic/claude-fable-5.2");
+  await page.unroute("**/models/discover");
+  await dialog.getByLabel("API key").fill("draft-only");
+  await address.fill("https://gateway.example.test/team/v1");
+  assert.equal(await dialog.getByLabel("API key").inputValue(), "");
+  await selectRadixOption(page, dialog.getByRole("combobox", { name: "API type" }), "Anthropic");
+  assert.equal(await address.inputValue(), "https://gateway.example.test/team/v1");
+  await selectRadixOption(page, presets, "Ollama");
+  await address.fill(mockUrl + "/");
+  await model.fill("");
+  await fetchButton.click();
+  const previous = dialog.getByRole("button", { name: "previous", exact: true });
+  await previous.click();
+  await fetchButton.click();
+  await dialog.getByRole("searchbox", { name: "Search models" }).fill("CHAT");
+  assert.equal(await previous.count(), 0);
+  assert.equal(await model.inputValue(), "previous");
+  await page.setViewportSize(VIEWPORTS.phone);
+  await assertNoOverflow(page, "mobile model search");
+  await dialog.getByRole("button", { name: "local-chat", exact: true }).click();
+  await page.setViewportSize(VIEWPORTS.desktop);
+  assert.equal(await model.inputValue(), "local-chat");
+  await dialog.getByText(/CORS/).waitFor();
+  await dialog.getByLabel("API key").fill("local-test-only");
+  assert.equal(await dialog.getByRole("searchbox").count(), 0);
+  await dialog.getByRole("button", { name: "Test connection" }).click();
+  await dialog.getByText("Connected", { exact: true }).waitFor();
+  assert.deepEqual(auths, ["Bearer local-test-only"]);
+  await dialog.getByLabel("API key").fill("");
+  await dialog.getByRole("button", { name: "Save in browser" }).click();
+  await page.locator('[data-slot="toast"]', { hasText: /saved locally/i }).waitFor();
+  assert.equal(await address.inputValue(), mockUrl);
+  await assertNoOverflow(page, "public custom endpoints");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await restart(["custom,relay"]);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
+  await sendAnswer(page, "Listen at the quay");
+  await page.locator(".story").getByText("Mock prose from local-chat.").first().waitFor();
+  assert.deepEqual(auths, ["Bearer local-test-only"]);
+
+  // Session-only local credentials survive a model edit even when the browser refuses persistence.
+  await page.goto(server.url, { waitUntil: "domcontentloaded" });
+  const session = await openGlobalSettings(page, "Models");
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "covel:publicModel") throw new Error("quota");
+      write.call(this, key, value);
+    };
+  });
+  await session.getByLabel("API key").fill("session-only");
+  await session.getByRole("button", { name: "Save in browser" }).click();
+  await session.getByRole("button", { name: "Clear key" }).waitFor();
+  await session.getByRole("textbox", { name: "Model", exact: true }).fill("local-edited");
+  await session.getByRole("button", { name: "Test connection" }).click();
+  await session.getByText("Connected", { exact: true }).waitFor();
+  assert.equal(auths.at(-1), "Bearer session-only");
+  await assertClean();
+});
+
 test("public mode visitor A/B isolation, browser-local key UI (test/apply/subpath/no-export-leak/clear), and phone zh-CN", async (t) => {
   const { server, mockUrl, auths } = await startPublicKeyFixture(t);
   const secret = "browser-visitor-token-555555";
@@ -102,6 +230,9 @@ test("public mode visitor A/B isolation, browser-local key UI (test/apply/subpat
   assert.equal(await pubNotice.count(), 0, "Dismissed public notice stays hidden on same commit");
 
   const dialog = await openGlobalSettings(a.page, "Models");
+  await dialog.getByText(/One text model at a time/i).waitFor();
+  const restriction = dialog.getByText(/Custom addresses are disabled.*Local model relay is disabled/i);
+  assert.ok((await restriction.innerText()).includes(mockUrl));
   await dialog.getByText(/Saved in this browser only, held strictly in server memory/i).waitFor({ state: "visible" });
   assert.equal(await dialog.getByRole("button", { name: "Save", exact: true }).count(), 0);
   assert.equal(((await dialog.getByRole("combobox", { name: "API address" }).textContent()) ?? "").trim(), mockUrl);
@@ -603,6 +734,8 @@ test("public server restarts preserve saves, titles, themes, settings and the br
   await a.page.reload({ waitUntil: "domcontentloaded" });
   await a.page.locator('[data-slot="world-selector"] button', { hasText: "Mistport: Quiet Fog" }).click();
   await a.page.locator('[data-slot="saves-list"]').getByText("Harbor Mystery").first().waitFor({ state: "visible" });
+  const demo = await openGlobalSettings(a.page, "Models");
+  await demo.getByText(/This public site offers demo mode only/i).waitFor();
   await a.assertClean();
 });
 

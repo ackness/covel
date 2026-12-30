@@ -1,6 +1,7 @@
 import { Check, Moon, PlugZap, RefreshCw, Sun } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { postApi } from "@/api/client.ts";
+import { fetchModelList, postApi } from "@/api/client.ts";
+import { ModelSuggestions, ProviderPlanNotice, ProviderPresetGroups } from "@/components/ProviderPresets.tsx";
 import { SecretInput } from "@/components/SecretInput.tsx";
 import { SegmentedControl } from "@/components/SegmentedControl.tsx";
 import { languageDisplayName } from "@/features/settings/GeneralTab.tsx";
@@ -10,23 +11,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input.tsx";
 import { Select, SelectContent, SelectField, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
 import type { DirectProviderType, ProviderType } from "../../../../web/messages.ts";
-import { DEFAULT_PROVIDER_PRESET, emitModelsUpdated, findProviderPreset, isPresetUrlForOtherType, PROVIDER_PRESETS, type ProviderPreset } from "@/lib/model-presets.ts";
+import { DEFAULT_PROVIDER_PRESET, DIRECT_PROVIDER_TYPES, emitModelsUpdated, findProviderPreset, isPresetUrlForOtherType, PROVIDER_PRESETS, type ProviderPreset } from "@/lib/model-presets.ts";
 import { isBuiltinTheme } from "@/lib/theme-rescue.ts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
 const QUICK_PRESETS = PROVIDER_PRESETS.filter((p) => p.onboarding);
-const CLOUD_PRESETS = PROVIDER_PRESETS.filter((p) => p.category === "cloud");
-const LOCAL_PRESETS = PROVIDER_PRESETS.filter((p) => p.category === "local");
-const DIRECT_TYPES: readonly [DirectProviderType, string][] = [
-  ["openai-compatible", "provider_openai_compatible"],
-  ["openai", "provider_openai"],
-  ["anthropic", "provider_anthropic"],
-  ["google", "provider_google"],
-  ["vercel", "provider_vercel"],
-];
-
 type StepId = "lang" | "model" | "theme";
 
 type OnboardingDraft = {
@@ -72,7 +63,6 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
   const resolved = resolveOnboardingModel(draft.name.trim() || "custom", draft.model, pickedModel !== null && pickedModel === draft.model.trim());
   const canDiscover = Boolean(
     draft.name.trim() &&
-    draft.type !== "vercel" &&
     (draft.type !== "openai-compatible" || draft.url.trim()) &&
     (draft.type !== "plugin" || draft.plugin),
   );
@@ -160,7 +150,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
     if (!canDiscover || busy === "save") return;
     const reqId = ++discoverReqRef.current;
     setDiscovered({ status: "loading", models: [] });
-    const res = await postApi<{ ok: true; models: string[]; truncated?: true } | { ok: false; error: string }>("/models/discover", {
+    const res = await fetchModelList({
       provider: draft.name.trim(),
       type: draft.type,
       ...(draft.type === "plugin"
@@ -288,18 +278,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
                         ))}
                       </SelectGroup>
                     ) : null}
-                    <SelectGroup>
-                      <SelectLabel>{t("provider_preset_cloud")}</SelectLabel>
-                      {CLOUD_PRESETS.map((p) => (
-                        <SelectItem key={p.id} value={p.id} className="text-xs">{p.label}</SelectItem>
-                      ))}
-                    </SelectGroup>
-                    <SelectGroup>
-                      <SelectLabel>{t("provider_preset_local")}</SelectLabel>
-                      {LOCAL_PRESETS.map((p) => (
-                        <SelectItem key={p.id} value={p.id} className="text-xs">{p.label}</SelectItem>
-                      ))}
-                    </SelectGroup>
+                    <ProviderPresetGroups />
                     <SelectGroup>
                       <SelectItem value="__custom__" className="text-xs">{t("provider_preset_custom")}</SelectItem>
                     </SelectGroup>
@@ -315,7 +294,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
                         aria-label={t("provider_type")}
                         disabled={busy === "save"}
                         value={draft.type}
-                        options={DIRECT_TYPES.map(([val, labelKey]) => ({ value: val, label: t(labelKey) }))}
+                        options={DIRECT_PROVIDER_TYPES.map(([val, labelKey]) => ({ value: val, label: t(labelKey) }))}
                         onValueChange={(next) => {
                           const nextType = next as DirectProviderType;
                           updateDraft((d) => {
@@ -335,11 +314,12 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
                       <Input
                         disabled={busy === "save"}
                         value={draft.url}
-                        onChange={(e) => updateDraft((d) => ({ ...d, url: e.target.value }))}
+                        onChange={(e) => updateDraft((d) => ({ ...d, url: e.target.value, apiKey: "" }))}
                         placeholder={t("provider_url_default")}
                         aria-label={t("provider_url")}
                       />
                     </div>
+                    <ProviderPlanNotice url={draft.url} />
                     <SecretInput
                       disabled={busy === "save"}
                       value={draft.apiKey}
@@ -368,48 +348,13 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
                     {discovered.models.map((id) => <option key={id} value={id} />)}
                   </datalist>
                 ) : null}
-                {exampleModels.length > 0 && discovered.status !== "ok" ? (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="text-[11px] text-muted-foreground">{`${t("model_examples")}:`}</span>
-                    {exampleModels.map((id) => (
-                      <Button
-                        key={id}
-                        type="button"
-                        size="xs"
-                        variant={resolved.model === id ? "primary" : "outline"}
-                        disabled={busy === "save"}
-                        onClick={() => { setPickedModel(null); updateDraft((d) => ({ ...d, model: id }), false); }}
-                      >
-                        {id}
-                      </Button>
-                    ))}
-                  </div>
-                ) : null}
+                <ModelSuggestions key={discovered.status} examples={exampleModels} list={discovered.status === "ok" ? discovered : undefined}
+                  selected={resolved.model} disabled={busy === "save"} onPick={(id) => {
+                    setPickedModel(discovered.models.includes(id) ? id : null);
+                    updateDraft((d) => ({ ...d, model: id }), false);
+                  }} />
               </div>
 
-              {discovered.status === "ok" ? (
-                <div className="space-y-1.5">
-                  <p className="covel-tabular text-xs text-muted-foreground">
-                    {t("models_found", { count: discovered.truncated ? `${discovered.models.length}+` : discovered.models.length })}
-                  </p>
-                  {discovered.models.length > 0 ? (
-                    <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">
-                      {discovered.models.slice(0, 12).map((id) => (
-                        <Button
-                          key={id}
-                          type="button"
-                          size="xs"
-                          variant={resolved.model === id ? "primary" : "outline"}
-                          disabled={busy === "save"}
-                          onClick={() => { setPickedModel(id); updateDraft((d) => ({ ...d, model: id }), false); }}
-                        >
-                          {id}
-                        </Button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
               {discovered.status === "error" && discovered.error ? <p className="text-xs text-destructive">{discovered.error}</p> : null}
               {visibleStatus ? <Alert variant={visibleStatus.ok ? "success" : "destructive"}>{visibleStatus.text}</Alert> : null}
               <div className="flex flex-wrap items-center gap-2">

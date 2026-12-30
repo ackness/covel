@@ -131,6 +131,8 @@ docker build -t covel .
 docker run --rm -p 127.0.0.1:3300:3300 -e COVEL_PUBLIC_MODEL_ORIGINS=default covel
 ```
 
+In public mode, `default` lists DeepSeek, OpenAI, Anthropic, Google, OpenRouter, Groq and subscription options for Qwen, GLM and MiniMax. Check the [plan restrictions and authorization requirements](docs/deployment.md) before use. Set `custom,relay` to allow custom public HTTPS providers and browser access to local and LAN models.
+
 Once open, play immediately in demo mode or configure your provider in **Settings → Models**. Prefer the terminal? Run `node cli/play.ts` (`node cli/play.ts --help` for world, gameplay, and restore flags). For server flags, password protection, `.env.example`, PostgreSQL storage, private Docker hosting, reverse proxies, and update channels, see **[Deployment & Configuration](docs/deployment.md)**.
 
 ## Create & extend

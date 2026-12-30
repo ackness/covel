@@ -18,6 +18,7 @@ import {
   createEscapeRescueDetector, exitSafeModeUrl, isBuiltinTheme, resolveTrialOverrides,
   resolveTrialThemeSettings, type ThemeTrialDraft,
 } from "@/lib/theme-rescue.ts";
+import { approveRelay } from "@/lib/model-relay.ts";
 import { readStoredPublicModel, rehydratePublicModel, subscribeStoredPublicModel } from "@/lib/public-model-store.ts";
 import { useOverlayCount } from "@/state/overlays.tsx";
 
@@ -130,6 +131,9 @@ function useAppValue() {
         if (again.ok) data = again.data;
       }
       if (seq !== loadSeq.current) return null;
+      const stored = readStoredPublicModel();
+      if (!data.publicModels?.relay || !data.hasModel) approveRelay();
+      else if (stored) approveRelay(stored);
       await syncBrowserGames(data);
       if (seq !== loadSeq.current) return null;
       const lost = syncPublicModelFlag(data.hasModel) || (!data.hasModel && Boolean(readStoredPublicModel()));
