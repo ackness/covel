@@ -102,6 +102,22 @@ export async function readBodyBuffer(
   throw options.onUnsupported ? options.onUnsupported() : fail("invalid_input", "Unsupported request body");
 }
 
+/** Encodes FormData into multipart bytes (propagating Content-Type) or buffers any Fetch BodyInit safely. */
+export async function readRequestBodyBuffer(
+  raw: BodyInit | AsyncIterable<Uint8Array> | null | undefined,
+  headers: Headers,
+  maxBytes: number,
+  options: { onLimit: () => Error; onUnsupported?: () => Error; onAbort?: (signal: AbortSignal) => Error; signal?: AbortSignal },
+): Promise<Buffer | undefined> {
+  if (raw instanceof FormData) {
+    const encoded = new Response(raw);
+    const ct = encoded.headers.get("content-type");
+    if (ct && !headers.has("content-type")) headers.set("content-type", ct);
+    return readBodyBuffer(encoded.body, maxBytes, options);
+  }
+  return readBodyBuffer(raw, maxBytes, options);
+}
+
 export function statNoFollow(path: string, label: string, code: Failure["code"] = "internal") {
   try { return lstatSync(path); } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;

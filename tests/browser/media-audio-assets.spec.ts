@@ -269,10 +269,11 @@ test("Speech & Image: demo hides buttons, cached Listen replay, Illustrate 320x1
   const urlInput = dlg.getByRole("textbox", { name: "API address" }).first();
   assert.match((await urlInput.getAttribute("placeholder")) ?? "", /api\.openai\.com/);
   await selectRadixOption(page, typeSelect, "OpenAI-compatible");
+  await dlg.getByRole("textbox", { name: "Name" }).first().fill("main");
   await urlInput.fill(mock.baseUrl);
-  await dlg.getByRole("textbox", { name: "Default model" }).fill("main/mock-chat");
-  await dlg.getByRole("textbox", { name: "Read aloud (speech)" }).fill("main/mock-tts");
-  await dlg.getByRole("textbox", { name: "Illustration (image)" }).fill("main/mock-img");
+  await dlg.getByLabel("Default model").fill("main/mock-chat");
+  await dlg.getByLabel("Read aloud (speech)").fill("main/mock-tts");
+  await dlg.getByLabel("Illustration (image)").fill("main/mock-img");
   await dlg.getByRole("button", { name: "Save" }).click();
   await page.locator('[data-slot="toast"]', { hasText: "Saved" }).waitFor({ state: "visible" });
   await dlg.getByRole("button", { name: "Close" }).click();
@@ -351,8 +352,8 @@ test("Speech & Image: demo hides buttons, cached Listen replay, Illustrate 320x1
 
   // Clearing speech & image roles immediately hides all buttons.
   const clrDlg = await openGlobalSettings(page, "Models");
-  await clrDlg.getByRole("textbox", { name: "Read aloud (speech)" }).fill("");
-  await clrDlg.getByRole("textbox", { name: "Illustration (image)" }).fill("");
+  await clrDlg.getByLabel("Read aloud (speech)").fill("");
+  await clrDlg.getByLabel("Illustration (image)").fill("");
   await clrDlg.getByRole("button", { name: "Save" }).click();
   await page.locator('[data-slot="toast"]', { hasText: "Saved" }).last().waitFor({ state: "visible" });
   await clrDlg.getByRole("button", { name: "Close" }).click();

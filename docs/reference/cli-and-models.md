@@ -49,12 +49,13 @@ In-game slash commands:
 
 ## Model configuration & `decision@1`
 
-Configure providers in **Settings → Models** (recommended—keys save into a restricted sidecar file beside `models.json`) or directly in `~/.covel/models.json`. To pull a key from the environment instead, set `"key"` to the env var name (e.g. `"OPENAI_API_KEY"`).
+Configure providers in **Settings → Models** (recommended—keys save into a restricted sidecar file beside `models.json`) or directly in `~/.covel/models.json`. To pull a key from the environment instead, set `"key"` to the env var name (e.g. `"DEEPSEEK_API_KEY"` or `"OPENAI_API_KEY"`).
 
-- **Supported provider types**: `"openai"`, `"anthropic"`, `"google"`, `"vercel"` (Vercel AI Gateway, default `https://ai-gateway.vercel.sh/v4/ai`), and `"openai-compatible"` (OpenRouter, DeepSeek, Qwen, Ollama, local gateways).
+- **Supported provider types**: `"openai"`, `"anthropic"`, `"google"`, `"vercel"` (Vercel AI Gateway, default `https://ai-gateway.vercel.sh/v4/ai`), `"openai-compatible"` (DeepSeek default preset, DashScope/Qwen, OpenRouter, Moonshot, Zhipu, Volcengine, SiliconFlow, xAI, Mistral, Groq, Together, Fireworks, Ollama, LM Studio, llama.cpp, vLLM, LiteLLM, Magpie, and custom gateways), and `"plugin"` (private-mode-only trusted external host provider plugins such as `covel.openai-codex` from `covel-plugins`, storing OAuth credentials in `0600` per-plugin files under `plugin-secrets/`).
 - Under **Tasks**, choose a model with a writing style you like for `narrate` and a fast model with tool calling for `judge`. If `suggest` is blank, **Copy judge model** fills it once. You can still change either model independently. Save to apply the assignments.
-- Set `compact` separately for history summaries. Unassigned text tasks, including `author` and custom tasks such as `plan`, use `text.default`. The `speech`, `transcribe`, `image`, and `decision` tasks have no default fallback.
-- **Decision models (`decision@1/decide`)**: fast structured judgements (`choice`, `score`, `boolean`) over shared `state`. Accepts `"openai"`, `"anthropic"`, `"google"`, or `"vercel"` (`"openai-compatible"` returns `not_allowed`). Test directly via **Settings → Models** or `POST /models/test` with `kind: "decision"`. `official.model-demo` provides deterministic offline answers.
+- Set `compact` separately for history summaries. Unassigned text tasks, including `author` and custom tasks such as `plan`, use `text.default`. The `decision`, `image`, `speech`, and `transcribe` protocol tasks have no default fallback and can each be tested directly in **Settings → Models** or via `POST /models/test` with `kind: "decision" | "image" | "speech" | "transcribe"`.
+- **Protocol capabilities**: `"openai"`, `"google"`, and `"vercel"` support all five protocols (`text`, `decision`, `image`, `speech`, `transcribe`); `"openai-compatible"` supports `text`, `image`, `speech`, and `transcribe`; `"anthropic"` supports `text` and `decision`.
+- **Decision models (`decision@1/decide`)**: fast structured judgements (`choice`, `score`, `boolean`) over shared `state`. Accepts `"openai"`, `"anthropic"`, `"google"`, `"vercel"`, or a `"plugin"` advertising `decision` (`"openai-compatible"` returns `not_allowed`). `official.model-demo` provides deterministic offline answers.
 
 ## Append-only step tree & Fork as New Save
 

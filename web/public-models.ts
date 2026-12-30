@@ -5,12 +5,12 @@ import { isIP } from "node:net";
 import { z } from "zod";
 import { fail } from "#kernel";
 import { readBodyBuffer } from "../cli/host-io.ts";
-import { cleanParams, defaultProviderUrls, effectiveProviderUrl, modelParamsSchema, providerTypes, scrubKey, type ModelParams, type ProviderType } from "../cli/model-shared.ts";
+import { cleanParams, defaultProviderUrls, directProviderTypes, effectiveProviderUrl, modelParamsSchema, scrubKey, type DirectProviderType, type ModelParams } from "../cli/model-shared.ts";
 
-export const DEFAULT_PUBLIC_MODELS = [defaultProviderUrls.openai!, defaultProviderUrls.anthropic!, defaultProviderUrls.google!] as const;
-export type AllowedModelEntry = { url: string; origin: string; pathPrefix: string; type: ProviderType; loopback: boolean };
+export const DEFAULT_PUBLIC_MODELS = ["https://api.deepseek.com/v1", defaultProviderUrls.openai!, defaultProviderUrls.anthropic!, defaultProviderUrls.google!] as const;
+export type AllowedModelEntry = { url: string; origin: string; pathPrefix: string; type: DirectProviderType; loopback: boolean };
 export type DnsLookupFn = (hostname: string) => Promise<{ address: string; family: 4 | 6 }[]>;
-export type VisitorModelState = { type: ProviderType; url: string; model: string; apiKey: string; params?: ModelParams };
+export type VisitorModelState = { type: DirectProviderType; url: string; model: string; apiKey: string; params?: ModelParams };
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const UNSAFE_PATH_RE = /(?:^|[\\/])\.\.?(?:[\\/]|$)|%(?:2e|2f|5c)|\\/i;
@@ -86,7 +86,7 @@ export function isBlockedIp(raw: string, allowLoopback = false): boolean {
   return (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) || (h[0] === 0x2001 && (h[1] === 0 || h[1] === 0x0db8)) || h[0] === 0x2002;
 }
 
-export function inferProviderType(hostname: string): ProviderType {
+export function inferProviderType(hostname: string): DirectProviderType {
   const h = bareHost(hostname).toLowerCase();
   return h === "api.openai.com" ? "openai" : h === "api.anthropic.com" ? "anthropic" : h === "generativelanguage.googleapis.com" ? "google" : h === "ai-gateway.vercel.sh" ? "vercel" : "openai-compatible";
 }
@@ -126,7 +126,7 @@ export function matchAllowedModel(rawUrl: string, allowed: readonly AllowedModel
 }
 
 const visitorEndpoint = {
-  type: z.enum(providerTypes).default("openai-compatible"),
+  type: z.enum(directProviderTypes).default("openai-compatible"),
   url: z.union([z.url(), z.literal("")]).optional(),
   model: modelIdSchema,
   apiKey: z.string().max(512).regex(/^[\x20-\x7e]*$/, "Invalid API key").trim().optional(),
@@ -138,7 +138,7 @@ export const visitorModelSaveSchema = z.union([
   z.strictObject({ ...visitorEndpoint, params: modelParamsSchema.optional(), expectedRev: revSchema }),
 ]);
 
-export function resolveVisitorEndpoint(input: { type: ProviderType; url?: string }, allowed: readonly AllowedModelEntry[]): string {
+export function resolveVisitorEndpoint(input: { type: DirectProviderType; url?: string }, allowed: readonly AllowedModelEntry[]): string {
   const raw = effectiveProviderUrl({ type: input.type, url: input.url || undefined });
   if (!raw) throw fail("invalid_input", "A model URL is required");
   return matchAllowedModel(raw, allowed).url.href.replace(/\/+$/, "");

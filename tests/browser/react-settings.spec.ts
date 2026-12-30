@@ -161,34 +161,64 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await dialog.getByRole("switch", { name: "Music & sound" }).click();
   assert.equal(await page.evaluate(() => localStorage.getItem("soundEnabled")), "1");
 
-  // 5. Models tab (private): provider + native Anthropic (no url) & Google (custom url) + params/prices/stops + Test + Save.
+  // 5. Models tab (private): DeepSeek default + More presets + native Anthropic/Google capability badges + protocol tasks + params/prices/stops + Test + Save.
   await clickTab("Models");
-  await dialog.getByRole("textbox", { name: "API address" }).fill(mock.baseUrl);
-  await dialog.getByRole("textbox", { name: "Default model" }).fill("main/demo-chat");
   const providersSection = dialog.locator("section", { hasText: "Providers" });
+  const firstProviderCard = providersSection.locator('[data-slot="surface-card"]').first();
+  assert.equal(await firstProviderCard.getByRole("textbox", { name: "Name" }).inputValue(), "deepseek");
+  assert.equal(await firstProviderCard.getByRole("textbox", { name: "API address" }).inputValue(), "https://api.deepseek.com/v1");
+  assert.equal(await dialog.getByLabel("Default model").inputValue(), "deepseek/deepseek-flash");
+
+  await firstProviderCard.getByRole("textbox", { name: "API address" }).fill(mock.baseUrl);
+  await dialog.getByLabel("Default model").fill("deepseek/demo-chat");
+
+  // More presets dropdown adds a cloud preset (Moonshot AI) cleanly, then delete it before continuing.
+  await selectRadixOption(page, providersSection.getByRole("combobox", { name: "More presets" }), "Moonshot AI (Kimi)");
+  const kimiCard = providersSection.locator('[data-slot="surface-card"]').nth(1);
+  assert.equal(await kimiCard.getByRole("textbox", { name: "Name" }).inputValue(), "moonshot");
+  assert.equal(await kimiCard.getByRole("textbox", { name: "API address" }).inputValue(), "https://api.moonshot.cn/v1");
+  await kimiCard.getByRole("button", { name: "Delete" }).click();
+
   await dialog.getByRole("button", { name: "Add provider" }).click();
   const claudeCard = providersSection.locator('[data-slot="surface-card"]').nth(1);
   await claudeCard.getByRole("textbox", { name: "Name" }).fill("claude");
   await selectRadixOption(page, claudeCard.getByRole("combobox", { name: "API type" }), "Anthropic");
   assert.match((await claudeCard.getByRole("textbox", { name: "API address" }).getAttribute("placeholder")) ?? "", /api\.anthropic\.com/);
+  assert.equal(await claudeCard.getByText("Decision", { exact: true }).count(), 1);
+  assert.equal(await claudeCard.getByText("Image", { exact: true }).count(), 0);
+
   await dialog.getByRole("button", { name: "Add provider" }).click();
   const geminiCard = providersSection.locator('[data-slot="surface-card"]').nth(2);
   await geminiCard.getByRole("textbox", { name: "Name" }).fill("gemini");
   await selectRadixOption(page, geminiCard.getByRole("combobox", { name: "API type" }), "Google (Gemini)");
   await geminiCard.getByRole("textbox", { name: "API address" }).fill("https://gemini-proxy.example.test/v1beta");
-  const judge = dialog.getByRole("textbox", { name: "Bookkeeping & rules (judge)" });
-  const suggest = dialog.getByRole("textbox", { name: "Suggestions (suggest)" });
+  for (const cap of ["Text", "Decision", "Image", "Speech", "Voice input"]) {
+    assert.equal(await geminiCard.getByText(cap, { exact: true }).count(), 1, `Google card must advertise ${cap}`);
+  }
+
+  const judge = dialog.getByLabel("Bookkeeping & rules (judge)");
+  const suggest = dialog.getByLabel("Suggestions (suggest)");
   const copyJudge = dialog.getByRole("button", { name: "Copy judge model" });
   assert.equal(await suggest.getAttribute("placeholder"), "Leave blank to use default");
-  assert.equal(await dialog.getByRole("textbox", { name: "Decision (decision)" }).getAttribute("placeholder"), "Optional · off when blank");
+  assert.equal(await dialog.getByLabel("Decision (decision)").getAttribute("placeholder"), "Optional \u00b7 off when blank");
   assert.equal(await copyJudge.count(), 0);
-  await judge.fill("main/quick");
+  await judge.fill("deepseek/quick");
   assert.equal(await suggest.inputValue(), "");
   await copyJudge.click();
-  assert.equal(await suggest.inputValue(), "main/quick");
-  await judge.fill("gemini/gemini-2.5-flash");
+  assert.equal(await suggest.inputValue(), "deepseek/quick");
+  await judge.fill("gemini/gemini-3.8-flash");
   assert.equal(await copyJudge.count(), 0);
-  await dialog.getByRole("textbox", { name: "History summaries (compact)" }).fill("main/summary");
+  await dialog.getByLabel("History summaries (compact)").fill("deepseek/summary");
+
+  // Protocol & Media capability warning + curated quick-pick chips.
+  const imageInput = dialog.getByLabel("Illustration (image)");
+  await imageInput.fill("claude/claude-sonnet-5-6");
+  await dialog.getByText(/Selected provider does not support Image/i).waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "gemini/gemini-3.1-flash-image", exact: true }).click();
+  assert.equal(await imageInput.inputValue(), "gemini/gemini-3.1-flash-image");
+  assert.equal(await dialog.getByText(/Selected provider does not support Image/i).count(), 0);
+  await dialog.getByRole("button", { name: "gemini/gemini-3.8-flash-tts", exact: true }).click();
+  assert.equal(await dialog.getByLabel("Read aloud (speech)").inputValue(), "gemini/gemini-3.8-flash-tts");
 
   const tasksSection = dialog.locator("section", { hasText: "Tasks" });
   const defaultTask = tasksSection.locator('[data-slot="surface-card"]').first();
@@ -201,12 +231,12 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await stopInputs.nth(0).fill("\\n\\n");
   await stopInputs.nth(1).fill("E,N,D");
   await dialog.getByRole("button", { name: "Add task" }).click();
-  const customTask = tasksSection.locator('[data-slot="surface-card"]').last();
+  const customTask = tasksSection.locator('[data-slot="surface-card"]', { has: page.locator('input[aria-label="Task name"]') }).last();
   await customTask.getByRole("textbox", { name: "Task name" }).fill("combat");
-  await customTask.getByRole("textbox", { name: "Model" }).fill("claude/claude-sonnet-4-5");
+  await customTask.getByLabel("Model").fill("claude/claude-sonnet-5-6");
   await dialog.getByRole("button", { name: "Add price" }).click();
   const priceCard = dialog.locator('[data-slot="surface-card"]:has(input[aria-label="Input"])').last();
-  await priceCard.getByRole("textbox", { name: "Model" }).fill("main/demo-chat");
+  await priceCard.getByRole("textbox", { name: "Model" }).fill("deepseek/demo-chat");
   await priceCard.getByRole("spinbutton", { name: "Input" }).fill("0.5");
   await priceCard.getByRole("spinbutton", { name: "Cached" }).fill("0.1");
   await priceCard.getByRole("spinbutton", { name: "Output" }).fill("1.5");
@@ -226,15 +256,17 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   };
   assert.deepEqual(savedModelsJson.providers.claude, { type: "anthropic" });
   assert.deepEqual(savedModelsJson.providers.gemini, { type: "google", url: "https://gemini-proxy.example.test/v1beta" });
-  assert.equal(savedModelsJson.text.judge, "gemini/gemini-2.5-flash");
-  assert.equal(savedModelsJson.text.suggest, "main/quick");
-  assert.equal(savedModelsJson.text.compact, "main/summary");
+  assert.equal(savedModelsJson.text.judge, "gemini/gemini-3.8-flash");
+  assert.equal(savedModelsJson.text.suggest, "deepseek/quick");
+  assert.equal(savedModelsJson.text.compact, "deepseek/summary");
+  assert.equal(savedModelsJson.text.image, "gemini/gemini-3.1-flash-image");
+  assert.equal(savedModelsJson.text.speech, "gemini/gemini-3.8-flash-tts");
   assert.equal(savedModelsJson.text.narrate, undefined);
-  assert.equal(savedModelsJson.text.combat, "claude/claude-sonnet-4-5");
+  assert.equal(savedModelsJson.text.combat, "claude/claude-sonnet-5-6");
   assert.equal(savedModelsJson.params?.default?.reasoningEffort, "low");
   assert.equal(savedModelsJson.params?.default?.temperature, 0.7);
   assert.deepEqual(savedModelsJson.params?.default?.stopSequences, ["\n\n", "E,N,D"]);
-  assert.deepEqual(savedModelsJson.prices?.["main/demo-chat"], { input: 0.5, cached: 0.1, output: 1.5 });
+  assert.deepEqual(savedModelsJson.prices?.["deepseek/demo-chat"], { input: 0.5, cached: 0.1, output: 1.5 });
 
   // 5b. Network tab: save proxy with credentials, verify scrubbing + 0o600 keys file, then clear (folded from network.spec.ts).
   await clickTab("Network");
@@ -800,6 +832,105 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
   await dialog.getByText("Schema Probe").waitFor({ state: "visible" });
   await dialog.getByText("Trusted").waitFor({ state: "visible" });
 
+  assert.deepEqual(await getCsp(), []);
+  assertNoErrors();
+});
+
+test("Host provider plugin UI: Permissions consent -> ProviderPluginsPanel import auth -> Models type: plugin save", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-ui-host-plugin-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  const packDir = join(packsDir, "mock-codex");
+  const gamesPath = join(root, "games.db");
+  await mkdir(join(packDir, "texts", "en"), { recursive: true });
+  await writeFile(join(packDir, "texts", "en", "texts.json"), JSON.stringify({
+    import_label: "Import auth.json",
+    import_placeholder: "Paste Codex auth JSON",
+  }));
+  await writeFile(join(packDir, "plugin.json"), JSON.stringify({
+    id: "test.codex",
+    scope: "host",
+    title: { en: "Mock Codex" },
+    summary: { en: "Browser test host provider plugin" },
+    permissions: {
+      secrets: true,
+      http: [{ origin: "https://api.codex.test", methods: ["POST"] }],
+    },
+    provider: {
+      id: "codex",
+      label: { en: "Mock Codex" },
+      protocol: "openai-responses",
+      baseUrl: "https://api.codex.test/backend-api/codex",
+      capabilities: ["text", "decision"],
+      defaultModels: ["gpt-6.3-astra", "gpt-6.2-sol"],
+    },
+  }));
+  await writeFile(join(packDir, "index.ts"), `
+    export default {
+      id: "test.codex",
+      provider: {
+        id: "codex",
+        authMethods: [{ id: "import", kind: "import", labelKey: "import_label", inputPlaceholderKey: "import_placeholder" }],
+        async startAuth() { return { kind: "import" }; },
+        async completeAuth(_method, input, ctx) {
+          const parsed = JSON.parse(String(input.rawJson || "{}"));
+          const acc = { id: "acc-1", label: "Codex Plus", email: parsed.email || "plus@example.test", plan: "plus", accessToken: parsed.accessToken || "tok-browser-test-12345", isDefault: true, status: "ready" };
+          await ctx.secrets.set("accounts", [acc]);
+          return { ok: true, account: { id: acc.id, label: acc.label, email: acc.email, plan: acc.plan, isDefault: true, status: "ready" } };
+        },
+        async listAccounts(ctx) {
+          const list = (await ctx.secrets.get("accounts")) || [];
+          return list.map(({ id, label, email, plan, isDefault, status }) => ({ id, label, email, plan, isDefault, status }));
+        },
+        async listModels() { return ["gpt-6.3-astra", "gpt-6.2-sol"]; },
+        async resolveRequest() { return { accountId: "acc-1", generation: 1, headers: {} }; },
+      },
+    };
+  `);
+
+  const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath] });
+  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+
+  await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor({ state: "visible" });
+
+  // 1. Grant high-trust host permission in Permissions tab (requires ConfirmDialog).
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Permissions" }).click();
+  await dialog.getByText("Mock Codex").first().waitFor({ state: "visible" });
+  await dialog.getByText("Host plugin").waitFor({ state: "visible" });
+  await dialog.getByText("Isolated host secret storage").waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "Grant consent" }).click();
+  const confirmDlg = page.locator('[data-slot="confirm-dialog"]');
+  await confirmDlg.waitFor({ state: "visible" });
+  await confirmDlg.getByRole("button", { name: "Confirm" }).click();
+  await confirmDlg.waitFor({ state: "detached" });
+  await dialog.getByText("Trusted").waitFor({ state: "visible" });
+
+  // 2. Models tab shows ProviderPluginsPanel -> import credentials -> Use as provider -> Save.
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Models" }).click();
+  const panel = dialog.locator('[data-slot="provider-plugins"]');
+  await panel.waitFor({ state: "visible" });
+  await panel.getByText("Sign in required").waitFor({ state: "visible" });
+  await panel.getByRole("button", { name: "Import auth.json" }).click();
+  await panel.getByRole("textbox", { name: "Import" }).fill(JSON.stringify({ email: "player@example.test", accessToken: "secret-browser-tok-99999" }));
+  await panel.getByRole("button", { name: "Import", exact: true }).click();
+  await panel.getByText("player@example.test").waitFor({ state: "visible" });
+  await panel.getByText("Ready").waitFor({ state: "visible" });
+  await panel.getByRole("button", { name: "Use as provider" }).click();
+
+  assert.equal(await dialog.getByLabel("Default model").inputValue(), "codex/gpt-6.3-astra");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await waitUntil(
+    () => page.evaluate(async () => Boolean(((await (await fetch("/start")).json()) as { hasModel?: boolean }).hasModel)),
+    15_000,
+    "hasModel(plugin)",
+  );
+  const savedJson = JSON.parse(await readFile(server.modelsPath, "utf8")) as { providers: Record<string, { type?: string; plugin?: string }>; text: Record<string, string> };
+  assert.deepEqual(savedJson.providers.codex, { type: "plugin", plugin: "test.codex/codex" });
+  assert.equal(savedJson.text.default, "codex/gpt-6.3-astra");
+  assert.doesNotMatch(await readFile(server.modelsPath, "utf8"), /secret-browser-tok/);
+  await assertNoOverflow(page, "desktop host provider plugin settings");
   assert.deepEqual(await getCsp(), []);
   assertNoErrors();
 });

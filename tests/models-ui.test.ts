@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { checkPack } from "../cli/check.ts";
 import { readBodyBuffer } from "../cli/host-io.ts";
 import { describeModels, discoverModels, keysPathOf, readModelsConfig, readSavedKeys, saveModels, testModelConnection } from "../cli/models.ts";
+import { aggregateResponsesSse, applyRequestShape, validateHostProviderPack } from "../cli/provider-plugins.ts";
+import { findPacks, missing } from "../cli/packs.ts";
+import { consent, snapshot } from "../cli/plugins.ts";
 import { models, parseModelRef, resolveProviderAuth, scrubKey } from "../plugins/models/index.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
-import { startProgramWeb, startWeb, tempDir } from "./http-harness.ts";
+import { makeWav, startProgramWeb, startWeb, tempDir, TINY_PNG } from "./http-harness.ts";
 
 test("saveModels enforces 0600/Windows ACL, isolates sibling files, drops keys on URL change, and preserves/clears params & prices", async (t) => {
   const dir = await tempDir(t, "covel-models-");
@@ -251,4 +255,580 @@ test("discoverModels and POST /models/discover handle OpenAI/Anthropic/Google pa
   setTimeout(() => ac2.abort(new Error("cancelled")), 10);
   const discAbort = await discP;
   assert.equal(discAbort.ok, false);
+});
+
+test("testModelConnection and POST /models/test support image, speech, and transcribe protocols including Google native speech/transcribe", async (t) => {
+  const dir = await tempDir(t, "covel-protocol-test-");
+  const modelsPath = join(dir, "models.json");
+  const wav = makeWav(16);
+  const pngB64 = TINY_PNG.toString("base64");
+  const wavB64 = wav.toString("base64");
+
+  const calls: { url: string; method: string }[] = [];
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const { hostname, pathname } = new URL(url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    calls.push({ url, method });
+    if (pathname.endsWith("/images/generations")) {
+      return new Response(JSON.stringify({ data: [{ b64_json: pngB64 }] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (pathname.endsWith("/audio/speech")) {
+      return new Response(new Uint8Array(wav), { status: 200, headers: { "content-type": "audio/wav" } });
+    }
+    if (pathname.endsWith("/audio/transcriptions")) {
+      return new Response(JSON.stringify({ text: "" }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (hostname === "generativelanguage.googleapis.com" && pathname.includes("tts")) {
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/wav", data: wavB64 } }] } }] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (hostname === "generativelanguage.googleapis.com" && pathname.endsWith("/interactions")) {
+      return new Response(JSON.stringify({ steps: [{ content: [{ type: "text", text: "" }] }] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (hostname === "generativelanguage.googleapis.com" && pathname.includes("image")) {
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: pngB64 } }] } }] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  assert.deepEqual(await testModelConnection(modelsPath, { provider: "oai", type: "openai", model: "gpt-image-2", apiKey: "k1", kind: "image" }, { fetch: fakeFetch }), { ok: true });
+  assert.deepEqual(await testModelConnection(modelsPath, { provider: "oai", type: "openai", model: "gpt-4o-mini-tts", apiKey: "k1", kind: "speech" }, { fetch: fakeFetch }), { ok: true });
+  assert.deepEqual(await testModelConnection(modelsPath, { provider: "oai", type: "openai", model: "gpt-4o-transcribe", apiKey: "k1", kind: "transcribe" }, { fetch: fakeFetch }), { ok: true });
+  assert.deepEqual(await testModelConnection(modelsPath, { provider: "goog", type: "google", model: "gemini-3.1-flash-image", apiKey: "k2", kind: "image" }, { fetch: fakeFetch }), { ok: true });
+  assert.deepEqual(await testModelConnection(modelsPath, { provider: "goog", type: "google", model: "gemini-3.8-flash-tts", apiKey: "k2", kind: "speech" }, { fetch: fakeFetch }), { ok: true });
+  assert.deepEqual(await testModelConnection(modelsPath, { provider: "goog", type: "google", model: "gemini-3.5-transcribe", apiKey: "k2", kind: "transcribe" }, { fetch: fakeFetch }), { ok: true });
+
+  // Unsupported protocols (Anthropic media) fail fast without hitting network.
+  const callsBeforeAnthropic = calls.length;
+  for (const kind of ["image", "speech", "transcribe"] as const) {
+    const res = await testModelConnection(modelsPath, { provider: "anth", type: "anthropic", model: "claude-sonnet-5-6", apiKey: "k3", kind }, { fetch: fakeFetch });
+    assert.equal(res.ok, false);
+  }
+  assert.equal(calls.length, callsBeforeAnthropic);
+
+  const web = await startProgramWeb(t, { models: modelsPath }, { testFetch: fakeFetch });
+  const imgHttp = await web.post("/models/test", { provider: "oai", type: "openai", model: "gpt-image-2", apiKey: "k1", kind: "image" });
+  assert.deepEqual([imgHttp.status, imgHttp.body], [200, { ok: true }]);
+  const speechHttp = await web.post("/models/test", { provider: "goog", type: "google", model: "gemini-3.8-flash-tts", apiKey: "k2", kind: "speech" });
+  assert.deepEqual([speechHttp.status, speechHttp.body], [200, { ok: true }]);
+});
+
+test("host provider plugin lifecycle: manifest-bound consent, 0600 vault, request shaping, SSE aggregation, single-flight refresh, failover, scrubbing, public denial, and revoke", async (t) => {
+  const dir = await tempDir(t, "covel-host-provider-");
+  const packsDir = join(dir, "packs");
+  const pluginDir = join(packsDir, "mock-codex");
+  mkdirSync(join(pluginDir, "texts", "en"), { recursive: true });
+  writeFileSync(join(pluginDir, "texts", "en", "texts.json"), JSON.stringify({
+    import_label: "Import auth.json",
+    import_placeholder: "Paste auth JSON",
+  }));
+
+  const manifest = {
+    id: "test.codex",
+    scope: "host",
+    title: { en: "Mock Codex" },
+    summary: { en: "Test host provider plugin" },
+    permissions: {
+      secrets: true,
+      http: [
+        { origin: "https://auth.codex.test", methods: ["POST"] },
+        { origin: "https://api.codex.test", methods: ["GET", "POST"] },
+      ],
+      loopback: { path: "/auth/callback", ports: [19455, 19456] },
+    },
+    provider: {
+      id: "codex",
+      label: { en: "Mock Codex" },
+      protocol: "openai-responses",
+      baseUrl: "https://api.codex.test/backend-api/codex",
+      capabilities: ["text", "decision", "transcribe"],
+      defaultModels: ["gpt-6.3-astra", "gpt-6.2-sol"],
+    },
+  };
+  writeFileSync(join(pluginDir, "plugin.json"), JSON.stringify(manifest, null, 2));
+  writeFileSync(join(pluginDir, "index.ts"), `
+    export default {
+      id: "test.codex",
+      provider: {
+        id: "codex",
+        authMethods: [{ id: "import", kind: "import", labelKey: "import_label", inputPlaceholderKey: "import_placeholder" }],
+        async startAuth(method, _input, ctx) {
+          if (method === "bad_url") return { kind: "oauth", runId: "r-bad", authorizeUrl: "javascript:alert(1)", loopbackActive: false, redirectUri: "http://localhost:19455/auth/callback" };
+          if (method === "loopback_probe" && ctx.startLoopbackCallback) {
+            const lb = await ctx.startLoopbackCallback({ state: "st-probe-123", timeoutMs: 5000 });
+            if (lb.active) {
+              void lb.wait().catch(() => {});
+              return { kind: "oauth", runId: "r-lb", authorizeUrl: "https://auth.codex.test/authorize", loopbackActive: true, redirectUri: lb.redirectUri };
+            }
+          }
+          return { kind: "import" };
+        },
+        async pollAuth(_method, _input, ctx) {
+          const list = (await ctx.secrets.get("accounts")) || [];
+          return { status: "failed", message: "leaked poll " + (list[0]?.accessToken || "") };
+        },
+        async completeAuth(_method, input, ctx) {
+          const parsed = JSON.parse(String(input.rawJson || "{}"));
+          const list = (await ctx.secrets.get("accounts")) || [];
+          const acc = {
+            id: parsed.id || "acc-1",
+            label: parsed.label || "Account 1",
+            email: parsed.email || "user@example.test",
+            plan: parsed.plan || "plus",
+            accessToken: parsed.accessToken,
+            refreshToken: parsed.refreshToken || "rt-default-123456789",
+            generation: 1,
+            isDefault: list.length === 0,
+            status: "ready",
+          };
+          const next = [...list.filter((a) => a.id !== acc.id), acc];
+          await ctx.secrets.set("accounts", next);
+          return { ok: true, account: { id: acc.id, label: acc.label, email: acc.email, plan: acc.plan, isDefault: acc.isDefault, status: acc.status } };
+        },
+        async listAccounts(ctx) {
+          const list = (await ctx.secrets.get("accounts")) || [];
+          return list.map(({ id, label, email, plan, isDefault, status }) => ({ id, label, email, plan, isDefault, status }));
+        },
+        async setDefaultAccount(accountId, ctx) {
+          const list = (await ctx.secrets.get("accounts")) || [];
+          await ctx.secrets.set("accounts", list.map((a) => ({ ...a, isDefault: a.id === accountId })));
+        },
+        async listModels(ctx, accountId) {
+          if (accountId === "probe-fetch") {
+            const resp = await ctx.fetch("https://api.codex.test/backend-api/codex/models", { method: "GET" });
+            if (!resp.ok) throw new Error("models failed");
+            return (await resp.json()).models;
+          }
+          if (accountId === "probe-slow-body" || accountId === "probe-slow-url") {
+            let chunkSent = false;
+            const stream = new ReadableStream({
+              async pull(controller) {
+                if (chunkSent) return controller.close();
+                chunkSent = true;
+                await new Promise((r) => setTimeout(r, 40));
+                controller.enqueue(new TextEncoder().encode('{"ping":true}'));
+              },
+            });
+            if (accountId === "probe-slow-url") {
+              await ctx.fetch("https://api.codex.test/backend-api/codex/responses", { method: "POST", headers: { "content-length": "999" }, body: stream, duplex: "half" });
+            } else {
+              await ctx.fetch(new Request("https://api.codex.test/backend-api/codex/responses", { method: "POST", body: stream, duplex: "half" }));
+            }
+            return ["ok"];
+          }
+          return ["gpt-6.3-astra", "gpt-6.2-sol"];
+        },
+        async resolveRequest(ctx, opts) {
+          const list = (await ctx.secrets.get("accounts")) || [];
+          const excluded = new Set(opts.excludeAccountIds || []);
+          let acc = opts.accountId ? list.find((a) => a.id === opts.accountId) : (list.find((a) => a.isDefault && !excluded.has(a.id)) || list.find((a) => !excluded.has(a.id)));
+          if (!acc) throw new Error("No available account");
+          if (acc.slowResolveMs) await new Promise((r) => setTimeout(r, acc.slowResolveMs));
+          if (opts.forceRefresh) {
+            if (acc.failRefresh) throw new Error("refresh revoked");
+            if (acc.slowRefreshMs) await new Promise((r) => setTimeout(r, acc.slowRefreshMs));
+            if (!acc.noopRefresh) {
+              acc = { ...acc, accessToken: acc.accessToken + "-refreshed-" + (acc.generation + 1), generation: acc.generation + 1 };
+              await ctx.secrets.set("accounts", list.map((a) => (a.id === acc.id ? acc : a)));
+            }
+          }
+          return {
+            accountId: acc.id,
+            generation: acc.generation,
+            headers: { Authorization: "Bearer " + acc.accessToken, "ChatGPT-Account-Id": acc.id, "OpenAI-Beta": "responses=experimental" },
+            secretTokens: [acc.accessToken, acc.refreshToken],
+            ...(acc.noShape ? {} : {
+              requestShape: {
+                endpointPath: acc.badEndpoint || "/responses",
+                systemAs: "instructions",
+                defaultInstructions: "You are helpful.",
+                omit: ["temperature", "max_output_tokens"],
+                force: { store: false, stream: true },
+              },
+            }),
+          };
+        },
+        classifyError(status) {
+          if (status === 401) return "auth";
+          if (status === 429) return "rate_limit";
+          return "fatal";
+        },
+      },
+    };
+  `);
+
+  // Unit check declarative requestShape and SSE aggregation helpers directly.
+  const shaped = applyRequestShape(
+    { model: "gpt-6.3-astra", temperature: 0.7, max_output_tokens: 100, input: [{ role: "system", content: "Stay brief." }, { role: "user", content: "Hi" }] },
+    { systemAs: "instructions", omit: ["temperature", "max_output_tokens"], force: { store: false, stream: true } },
+  );
+  assert.deepEqual(shaped, {
+    model: "gpt-6.3-astra",
+    instructions: "Stay brief.",
+    input: [{ role: "user", content: "Hi" }],
+    store: false,
+    stream: true,
+  });
+  const sseBody = `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { id: "r1", status: "completed", output: [] } })}\n\n`;
+  const agg = await aggregateResponsesSse(new Response(sseBody, { status: 200, headers: { "content-type": "text/event-stream" } }));
+  assert.equal(agg.status, 200);
+  assert.equal((await agg.json() as { id: string }).id, "r1");
+
+  // Fake upstream Codex endpoint tracking shaped payloads, 401 refresh, 429 failover, and secret echoing.
+  const upstreamCalls: { url: string; auth: string; account: string; body: Record<string, unknown> }[] = [];
+  let fail401Once = false;
+  let rateLimitAcc1 = false;
+  let echoSecretErr = false;
+  let hold429Gate: Promise<void> | null = null;
+  let release429Gate: (() => void) | null = null;
+  let hold401Gate: Promise<void> | null = null;
+  let release401Gate: (() => void) | null = null;
+  const codexFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const h = new Headers(init?.headers);
+    const auth = h.get("authorization") ?? "";
+    const account = h.get("chatgpt-account-id") ?? "";
+    const ct = h.get("content-type") ?? "";
+    if (url.endsWith("/models")) {
+      return new Response(JSON.stringify({ models: ["fetched-via-override"] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.endsWith("/audio/transcriptions")) {
+      assert.match(ct, /^multipart\/form-data;\s*boundary=/i);
+      const raw = init?.body instanceof Uint8Array ? Buffer.from(init.body).toString("utf8") : String(init?.body ?? "");
+      assert.match(raw, /name="file"/);
+      return new Response(JSON.stringify({ text: "" }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    upstreamCalls.push({ url, auth, account, body });
+    if (echoSecretErr) {
+      return new Response(JSON.stringify({ error: { message: `leaked ${auth}` } }), { status: 500, headers: { "content-type": "application/json" } });
+    }
+    if (hold401Gate) {
+      const gate = hold401Gate;
+      hold401Gate = null;
+      await gate;
+      return new Response("unauthorized", { status: 401 });
+    }
+    if (fail401Once) {
+      fail401Once = false;
+      return new Response("unauthorized", { status: 401 });
+    }
+    if (hold429Gate && account === "acc-1") {
+      await hold429Gate;
+      hold429Gate = null;
+      return new Response("rate limited", { status: 429 });
+    }
+    if (rateLimitAcc1 && account === "acc-1") {
+      return new Response("rate limited", { status: 429 });
+    }
+    const respObj = {
+      id: "resp-1",
+      object: "response",
+      created_at: 0,
+      model: String(body.model ?? "gpt-6.3-astra"),
+      status: "completed",
+      output: [{ type: "message", id: "m1", status: "completed", role: "assistant", content: [{ type: "output_text", text: "OK", annotations: [] }] }],
+      usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
+    };
+    const sse = `data: ${JSON.stringify({ type: "response.completed", response: respObj })}\n\n`;
+    return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
+
+  const gamesPath = join(dir, "games.db");
+  const modelsPath = join(dir, "models.json");
+  const web = await startProgramWeb(t, { games: gamesPath, packs: packsDir, models: modelsPath }, { testFetch: codexFetch });
+
+  // 1. Before consent: host plugin is listed in permissions (scope: "host") and NOT loaded in /start providerPlugins.
+  const startBefore = (await web.get("/start")).body;
+  assert.deepEqual(startBefore.providerPlugins, []);
+  const perm = startBefore.permissions.find((p: { id: string }) => p.id === "test.codex");
+  assert.equal(perm.scope, "host");
+  assert.equal(perm.status, "untrusted");
+  assert.equal(perm.provider.baseUrl, "https://api.codex.test/backend-api/codex");
+  assert.equal(perm.hostPermissions.secrets, true);
+
+  // 2. TOCTOU check: mutating plugin.json after reading digest causes grant to reject with 409 conflict.
+  const staleDigest = perm.digest;
+  writeFileSync(join(pluginDir, "plugin.json"), JSON.stringify({ ...manifest, summary: { en: "Tampered summary" } }, null, 2));
+  const staleGrant = await web.post("/permissions/grant", { id: "test.codex", digest: staleDigest, uses: [], slot: null, scope: "host" });
+  assert.equal(staleGrant.status, 409);
+
+  // 3. Re-read fresh digest and grant consent -> host plugin loads and appears in /start and GET /provider-plugins.
+  const freshPerm = (await web.get("/permissions")).body.permissions.find((p: { id: string }) => p.id === "test.codex");
+  assert.notEqual(freshPerm.digest, staleDigest);
+  const granted = await web.post("/permissions/grant", { id: "test.codex", digest: freshPerm.digest, uses: [], slot: null, scope: "host" });
+  assert.equal(granted.status, 200);
+  const loadedList = (await web.get("/provider-plugins")).body.providerPlugins;
+  assert.equal(loadedList.length, 1);
+  assert.equal(loadedList[0].problem, undefined);
+  assert.equal(loadedList[0].sourceId, "test.codex/codex");
+  assert.equal(loadedList[0].ready, false);
+
+  // validateHostProviderPack passes offline for the trusted host plugin, missing() rejects host plugins in worlds,
+  // and checkPack reports a broken translation key only once (not twice).
+  const loadedPacks = findPacks({ packs: packsDir });
+  const packEntry = loadedPacks.plugins.get("test.codex")!;
+  assert.deepEqual(await validateHostProviderPack(packEntry, gamesPath), []);
+  assert.match(missing(loadedPacks, ["test.codex"]) ?? "", /host provider plugin/i);
+  assert.equal(consent(snapshot(pluginDir, true).digest, [], undefined, "host").endsWith(":host"), true);
+
+  const badTextDir = join(dir, "bad-host-texts");
+  mkdirSync(join(badTextDir, "texts", "en"), { recursive: true });
+  mkdirSync(join(badTextDir, "texts", "zh"), { recursive: true });
+  writeFileSync(join(badTextDir, "plugin.json"), JSON.stringify({ ...manifest, id: "test.badtext" }));
+  writeFileSync(join(badTextDir, "index.ts"), readFileSync(join(pluginDir, "index.ts")));
+  writeFileSync(join(badTextDir, "texts", "en", "texts.json"), JSON.stringify({ ok: "OK" }));
+  writeFileSync(join(badTextDir, "texts", "zh", "texts.json"), JSON.stringify({ ok: "好", extra_key: "多余" }));
+  const badDigest = snapshot(badTextDir, true).digest;
+  const trustPath = join(dir, "trusted.json");
+  const curTrust = JSON.parse(readFileSync(trustPath, "utf8")) as Record<string, string>;
+  writeFileSync(trustPath, JSON.stringify({ ...curTrust, "test.badtext": consent(badDigest, [], undefined, "host") }));
+  const badCheck = await checkPack(findPacks({}, badTextDir), badTextDir, gamesPath);
+  assert.equal(badCheck.problems.filter((m) => m.includes("extra_key")).length, 1, "checkPack must report host text error once");
+  assert.ok(badCheck.problems.some((m) => /Expected host provider plugin export/.test(m)), "module export error must be collected alongside texts errors");
+  writeFileSync(trustPath, JSON.stringify(curTrust));
+
+  // 4. Import two accounts -> secrets saved strictly in 0600 plugin-secrets/test.codex.json, never in models.json.
+  const token1 = "eyJhbGciOiJSUzI1NiJ9.acc1-secret-token-value";
+  const token2 = "eyJhbGciOiJSUzI1NiJ9.acc2-secret-token-value";
+  const imp1 = await web.post("/provider-plugins/test.codex/auth/complete", {
+    method: "import",
+    input: { rawJson: JSON.stringify({ id: "acc-1", label: "Primary", email: "one@example.test", accessToken: token1 }) },
+  });
+  assert.equal(imp1.status, 200);
+  assert.equal(imp1.body.providerPlugins[0].ready, true);
+  // Unsafe authorizeUrl (javascript:) is rejected, loopback rejects missing/wrong state without closing, and pollAuth scrubs stored secrets.
+  const badUrlStart = await web.post("/provider-plugins/test.codex/auth/start", { method: "bad_url" });
+  assert.equal(badUrlStart.status, 403);
+  const lbStart = await web.post("/provider-plugins/test.codex/auth/start", { method: "loopback_probe" });
+  assert.equal(lbStart.status, 200);
+  if (lbStart.body.loopbackActive) {
+    assert.equal((await fetch(`${lbStart.body.redirectUri}?code=evil`)).status, 400);
+    assert.equal((await fetch(`${lbStart.body.redirectUri}?code=evil&state=wrong`)).status, 400);
+    assert.equal((await fetch(`${lbStart.body.redirectUri}?code=good&state=st-probe-123`)).status, 200);
+  }
+  const pollFail = await web.post("/provider-plugins/test.codex/auth/poll", { method: "oauth", runId: "r-1" });
+  assert.equal(pollFail.status, 200);
+  assert.equal(pollFail.body.status, "failed");
+  assert.doesNotMatch(String(pollFail.body.message), /acc1-secret/);
+  const imp2 = await web.post("/provider-plugins/test.codex/auth/complete", {
+    method: "import",
+    input: { rawJson: JSON.stringify({ id: "acc-2", label: "Backup", email: "two@example.test", accessToken: token2 }) },
+  });
+  assert.equal(imp2.status, 200);
+  const vaultPath = join(dir, "plugin-secrets", "test.codex.json");
+  if (process.platform !== "win32") assert.equal(statSync(vaultPath).mode & 0o777, 0o600);
+
+  // 5. Save type: "plugin" provider -> models.json & /start contain zero OAuth tokens; discoverModels works.
+  const saved = await web.post("/models", {
+    providers: [{ name: "codex", type: "plugin", plugin: "test.codex/codex" }],
+    text: { default: "codex/gpt-6.3-astra" },
+  });
+  assert.equal(saved.status, 200);
+  const modelsJsonText = readFileSync(modelsPath, "utf8");
+  assert.doesNotMatch(modelsJsonText, /acc1-secret|acc2-secret/);
+  assert.doesNotMatch(JSON.stringify((await web.get("/start")).body), /acc1-secret|acc2-secret/);
+
+  const disc = await web.post("/models/discover", { provider: "codex", type: "plugin", plugin: "test.codex/codex" });
+  assert.deepEqual([disc.status, disc.body], [200, { ok: true, models: ["gpt-6.3-astra", "gpt-6.2-sol"] }]);
+
+  // 6. Test connection shapes request (instructions, store:false, stream:true, omits temperature/max_output_tokens) & aggregates SSE.
+  const testOk = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", model: "gpt-6.3-astra" });
+  assert.deepEqual([testOk.status, testOk.body], [200, { ok: true }]);
+  const firstCall = upstreamCalls.at(-1)!;
+  assert.equal(firstCall.url, "https://api.codex.test/backend-api/codex/responses");
+  assert.equal(firstCall.account, "acc-1");
+  assert.equal(firstCall.body.store, false);
+  assert.equal(firstCall.body.stream, true);
+  assert.equal("temperature" in firstCall.body, false);
+  assert.equal("max_output_tokens" in firstCall.body, false);
+  assert.equal(typeof firstCall.body.instructions, "string");
+
+  // 7. 401 refresh retry bumps generation and retries cleanly; 429 fails over to acc-2; upstream secret echo is scrubbed.
+  fail401Once = true;
+  const refreshed = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", model: "gpt-6.3-astra" });
+  assert.deepEqual([refreshed.status, refreshed.body], [200, { ok: true }]);
+  assert.match(upstreamCalls.at(-1)!.auth, /-refreshed-2$/);
+
+  rateLimitAcc1 = true;
+  const failover = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", model: "gpt-6.3-astra" });
+  assert.deepEqual([failover.status, failover.body], [200, { ok: true }]);
+  assert.equal(upstreamCalls.at(-1)!.account, "acc-2");
+  rateLimitAcc1 = false;
+
+  echoSecretErr = true;
+  const scrubbedErr = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", model: "gpt-6.3-astra" });
+  assert.equal(scrubbedErr.body.ok, false);
+  assert.doesNotMatch(String(scrubbedErr.body.error), /acc1-secret|refreshed-2/);
+  echoSecretErr = false;
+
+  // 7b. Path-escaping endpointPath is rejected cleanly; failed refresh on 401 keeps body readable as HTTP 401 (never "Body is unusable").
+  await web.post("/provider-plugins/test.codex/auth/complete", {
+    method: "import",
+    input: { rawJson: JSON.stringify({ id: "acc-bad-path", label: "BadPath", email: "bp@example.test", accessToken: "tok-bad-path-123456" }) },
+  });
+  const vaultData = JSON.parse(readFileSync(vaultPath, "utf8")) as { accounts: Record<string, unknown>[] };
+  vaultData.accounts.find((a) => a.id === "acc-bad-path")!.badEndpoint = "/../../other-api";
+  vaultData.accounts.find((a) => a.id === "acc-2")!.failRefresh = true;
+  vaultData.accounts.find((a) => a.id === "acc-1")!.noShape = true;
+  writeFileSync(vaultPath, JSON.stringify(vaultData));
+  const pathEscape = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-bad-path", model: "gpt-6.3-astra" });
+  assert.equal(pathEscape.body.ok, false);
+  assert.match(String(pathEscape.body.error), /endpointPath|invalid/i);
+
+  // OpenAI FormData multipart transcription through host provider transportFetch works cleanly.
+  const transcribeOk = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-1", model: "gpt-4o-transcribe", kind: "transcribe" });
+  assert.deepEqual([transcribeOk.status, transcribeOk.body], [200, { ok: true }]);
+
+  fail401Once = true;
+  const failedRefresh401 = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-2", model: "gpt-6.3-astra" });
+  assert.equal(failedRefresh401.body.ok, false);
+  assert.match(String(failedRefresh401.body.error), /HTTP 401/);
+  assert.doesNotMatch(String(failedRefresh401.body.error), /unusable/i);
+
+  // 8. Public mode refuses all host provider plugin endpoints.
+  const pub = await startWeb(t, { public: await createPublicVisitors({ allowedModels: ["https://api.deepseek.com/v1"] }) });
+  assert.equal((await pub.get("/provider-plugins")).status, 403);
+  assert.equal((await pub.post("/provider-plugins/test.codex/auth/start", { method: "import" })).status, 403);
+  assert.equal((await pub.post("/models", { type: "plugin", url: "https://api.codex.test", model: "m", apiKey: "k" })).status, 400);
+
+  // 9. Hot reload drains in-flight 401 refresh and preserves its rotated token (generation 2 -> 3) before handing over.
+  const preReloadVault = JSON.parse(readFileSync(vaultPath, "utf8")) as { accounts: Record<string, unknown>[] };
+  const acc1Before = preReloadVault.accounts.find((a) => a.id === "acc-1")!;
+  assert.equal(acc1Before.generation, 2);
+  acc1Before.slowRefreshMs = 40;
+  acc1Before.noShape = false;
+  writeFileSync(vaultPath, JSON.stringify(preReloadVault));
+  fail401Once = true;
+  const inflightTest = web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-1", model: "gpt-6.3-astra" });
+  await new Promise((r) => setTimeout(r, 15));
+  const reloadDone = web.prog.providerPlugins!.reload(findPacks({ packs: packsDir }));
+  const [resInflight] = await Promise.all([inflightTest, reloadDone]);
+  assert.deepEqual([resInflight.status, resInflight.body], [200, { ok: true }]);
+  const postReloadVault = JSON.parse(readFileSync(vaultPath, "utf8")) as { accounts: { id: string; generation: number; accessToken: string }[] };
+  const acc1After = postReloadVault.accounts.find((a) => a.id === "acc-1")!;
+  assert.equal(acc1After.generation, 3, "hot reload must drain and commit in-flight refresh instead of dropping it");
+  assert.match(acc1After.accessToken, /-refreshed-3$/);
+  const afterReloadTest = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-1", model: "gpt-6.3-astra" });
+  assert.deepEqual([afterReloadTest.status, afterReloadTest.body], [200, { ok: true }]);
+  assert.match(upstreamCalls.at(-1)!.auth, /-refreshed-3$/);
+
+  // 9b. A pre-reload request that receives 429 AFTER reload completed must NOT failover/resolveRequest on the disposed instance.
+  hold429Gate = new Promise<void>((r) => { release429Gate = r; });
+  const callsBefore429Reload = upstreamCalls.length;
+  const stale429Req = web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", model: "gpt-6.3-astra" });
+  await new Promise((r) => setTimeout(r, 15));
+  await web.prog.providerPlugins!.reload(findPacks({ packs: packsDir }));
+  release429Gate!();
+  const stale429Res = await stale429Req;
+  assert.equal(stale429Res.body.ok, false);
+  assert.equal(upstreamCalls.length, callsBefore429Reload + 1, "disposed instance must not attempt failover after 429");
+
+  // 9c. Transport strips stale content-length on shaped JSON, and discoverModels forwards fetch override & abort signal.
+  let seenCl: string | null = "unset";
+  const trCheck = web.prog.providerPlugins!.resolveTransport("test.codex/codex", "acc-1", async (_u, init) => {
+    seenCl = new Headers(init?.headers).get("content-length");
+    return new Response(JSON.stringify({ id: "r", output: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  await trCheck.fetch("https://api.codex.test/backend-api/codex/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", "content-length": "5" },
+    body: JSON.stringify({ model: "gpt-6.3-astra" }),
+  });
+  assert.equal(seenCl, null, "transportFetch must drop stale caller content-length after request shaping");
+
+  const discOverride = await discoverModels(modelsPath, { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "probe-fetch" }, {
+    fetch: codexFetch,
+    providerPlugins: web.prog.providerPlugins,
+  });
+  assert.deepEqual(discOverride, { ok: true, models: ["fetched-via-override"] });
+  const abortCtrl = new AbortController();
+  abortCtrl.abort();
+  const discAborted = await discoverModels(modelsPath, { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "probe-fetch" }, {
+    fetch: async (_u, init) => { init?.signal?.throwIfAborted(); return new Response("{}"); },
+    signal: abortCtrl.signal,
+    providerPlugins: web.prog.providerPlugins,
+  });
+  assert.equal(discAborted.ok, false);
+
+  // 9d. Pre-reload request hitting 401 while the NEW instance holds refreshLocks must NOT reuse the new instance's refresh.
+  hold401Gate = new Promise<void>((r) => { release401Gate = r; });
+  const stale401Req = web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-1", model: "gpt-6.3-astra" });
+  await new Promise((r) => setTimeout(r, 15));
+  await web.prog.providerPlugins!.reload(findPacks({ packs: packsDir }));
+  fail401Once = true;
+  const new401Req = web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-1", model: "gpt-6.3-astra" });
+  await new Promise((r) => setTimeout(r, 15));
+  release401Gate!();
+  const [stale401Res, new401Res] = await Promise.all([stale401Req, new401Req]);
+  assert.equal(stale401Res.body.ok, false, "closing old instance must not piggyback on new instance refreshLocks");
+  assert.deepEqual([new401Res.status, new401Res.body], [200, { ok: true }]);
+
+  // 9e. Unloading while createScopedFetch buffers an async body (both Request and URL string forms) must block baseFetch.
+  for (const probe of ["probe-slow-body", "probe-slow-url"] as const) {
+    let blockedBaseFetchCalls = 0;
+    const slowBodyDisc = web.prog.providerPlugins!.discoverModels("test.codex/codex", probe, {
+      fetch: async () => { blockedBaseFetchCalls += 1; return new Response("{}"); },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    await web.prog.providerPlugins!.reload(findPacks({ packs: packsDir }));
+    const slowBodyRes = await slowBodyDisc;
+    assert.equal(slowBodyRes.ok, false);
+    assert.equal(blockedBaseFetchCalls, 0, `unloaded instance must not send HTTP request after async body buffering (${probe})`);
+  }
+
+  // 9f. A no-op forceRefresh that does not advance generation must NOT trigger a duplicate upstream request.
+  const noopVault = JSON.parse(readFileSync(vaultPath, "utf8")) as { accounts: Record<string, unknown>[] };
+  const acc2Noop = noopVault.accounts.find((a) => a.id === "acc-2")!;
+  acc2Noop.failRefresh = false;
+  acc2Noop.noopRefresh = true;
+  writeFileSync(vaultPath, JSON.stringify(noopVault));
+  const callsBeforeNoop = upstreamCalls.length;
+  fail401Once = true;
+  const noopRes = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-2", model: "gpt-6.3-astra" });
+  assert.equal(noopRes.body.ok, false);
+  assert.equal(upstreamCalls.length, callsBeforeNoop + 1, "no-op forceRefresh must not resend the same dead token");
+
+  // 9g. Cross-generation concurrent 401: failedGen=2 waiting on failedGen=1's lock (which returns gen=2)
+  // must NOT resend gen=2 and must advance to gen=3 via forceRefresh.
+  const crossVault = JSON.parse(readFileSync(vaultPath, "utf8")) as { accounts: Record<string, unknown>[] };
+  const acc2Cross = crossVault.accounts.find((a) => a.id === "acc-2")!;
+  acc2Cross.noopRefresh = false;
+  acc2Cross.generation = 1;
+  acc2Cross.accessToken = "tok-cross-gen1";
+  writeFileSync(vaultPath, JSON.stringify(crossVault));
+  let releaseCrossA!: () => void;
+  let releaseCrossB!: () => void;
+  const gateCrossA = new Promise<void>((r) => { releaseCrossA = r; });
+  const gateCrossB = new Promise<void>((r) => { releaseCrossB = r; });
+  const crossAuths: string[] = [];
+  const crossFetch: typeof fetch = async (_u, init) => {
+    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    crossAuths.push(auth);
+    if (auth === "Bearer tok-cross-gen1") { await gateCrossA; return new Response("unauth", { status: 401 }); }
+    if (auth === "Bearer tok-cross-gen2" && crossAuths.filter((a) => a === auth).length === 1) { await gateCrossB; return new Response("unauth", { status: 401 }); }
+    return new Response(JSON.stringify({ id: "r", output: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const trCross = web.prog.providerPlugins!.resolveTransport("test.codex/codex", "acc-2", crossFetch);
+  const reqCrossA = trCross.fetch("https://api.codex.test/backend-api/codex/responses", { method: "POST", body: JSON.stringify({ model: "gpt-6.3-astra", stream: true }) });
+  await new Promise((r) => setTimeout(r, 10));
+  acc2Cross.generation = 2;
+  acc2Cross.accessToken = "tok-cross-gen2";
+  writeFileSync(vaultPath, JSON.stringify(crossVault));
+  const reqCrossB = trCross.fetch("https://api.codex.test/backend-api/codex/responses", { method: "POST", body: JSON.stringify({ model: "gpt-6.3-astra", stream: true }) });
+  await new Promise((r) => setTimeout(r, 10));
+  acc2Cross.slowResolveMs = 25;
+  writeFileSync(vaultPath, JSON.stringify(crossVault));
+  releaseCrossA();
+  await new Promise((r) => setTimeout(r, 5));
+  releaseCrossB();
+  const [resCrossA, resCrossB] = await Promise.all([reqCrossA, reqCrossB]);
+  assert.deepEqual([resCrossA.status, resCrossB.status], [200, 200]);
+  assert.ok(crossAuths.includes("Bearer tok-cross-gen2-refreshed-3"), "failedGen=2 waiter must advance to generation 3 instead of reusing failed generation 2");
+  const finalCrossAcc2 = (JSON.parse(readFileSync(vaultPath, "utf8")) as { accounts: { id: string; generation: number }[] }).accounts.find((a) => a.id === "acc-2")!;
+  assert.equal(finalCrossAcc2.generation, 3);
+
+  const revoked = await web.post("/permissions/revoke", { id: "test.codex" });
+  assert.equal(revoked.status, 200);
+  assert.deepEqual((await web.get("/start")).body.providerPlugins, []);
 });

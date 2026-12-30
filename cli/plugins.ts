@@ -32,7 +32,7 @@ export function digestFileTable(files: ReadonlyMap<string, Buffer>): string {
 }
 
 /** Bind names and lengths too, so no change in where one module ends and the next begins goes unnoticed. */
-export function snapshot(folder: string) {
+export function snapshot(folder: string, includeManifest = false) {
   let size = 0;
   const files = new Map<string, Buffer>();
   for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
@@ -40,7 +40,8 @@ export function snapshot(folder: string) {
     if (entry.name.includes("\\")) throw Error("Invalid plugin filename: " + entry.name);
     const path = join(entry.parentPath, entry.name);
     const name = relative(folder, path).split(sep).join("/");
-    if (!entry.isFile() || !/\.[cm]?[jt]s$|^texts\/.*\.(json|md)$/.test(name)) continue;
+    const wanted = /\.[cm]?[jt]s$|^texts\/.*\.(json|md)$/.test(name) || (includeManifest && name === "plugin.json");
+    if (!entry.isFile() || !wanted) continue;
     const stat = lstatSync(path);
     if (!stat.isFile()) throw Error("Expected a regular file: " + name);
     if (size + stat.size > limit.bytes) throw Error("Plugin too large");
@@ -57,8 +58,8 @@ export function trustHint({ id, folder }: { id: string; folder: string }, games:
   return `Review the code first, then run: node cli/pack.ts trust ${id} --packs ${quote(dirname(folder))} --games ${quote(games)}`;
 }
 
-export const consent = (digest: string, uses: string[], slot?: PluginEntry["slot"]) =>
-  digest + ":" + uses.toSorted().join(",") + (slot ? ":" + slot : "");
+export const consent = (digest: string, uses: string[], slot?: PluginEntry["slot"], scope: "game" | "host" = "game") =>
+  scope === "host" ? `${digest}:host` : digest + ":" + uses.toSorted().join(",") + (slot ? ":" + slot : "");
 
 /** Infers the gameplay replacement slot supported by a loaded plugin's provided contracts. */
 export function providedSlot(provides: { has(key: string): boolean }): PluginEntry["slot"] {
@@ -91,6 +92,7 @@ export async function loadPlugins(packs: Packs = findPacks(), games?: string) {
     }
   }
   for (const entry of packs.plugins.values()) {
+    if (entry.scope === "host") continue;
     const { id, folder } = entry;
     delete entry.problem;
     delete entry.provides;

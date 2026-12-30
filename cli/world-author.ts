@@ -13,6 +13,7 @@ import { loadGameplayPacks, pluginSetConflict } from "./gameplay.ts";
 import { statNoFollow } from "./host-io.ts";
 import { commitEditablePackDir, dirIdentity, listInstalledPacks, pickFreePackSlug, removeInstalledPack, withPackLock, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
 import { readLiveModelSource } from "./models.ts";
+import type { ProviderPluginManager } from "./provider-plugins.ts";
 import { findPacks, missing, parseJson, validateThemeSettings, worldsFolder, type Packs, type ThemeSettingValue } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 
@@ -217,11 +218,11 @@ export async function pluginSchemasFor(packsDir: string, ids: string[], gamesFil
   return Object.fromEntries(plugins.filter((p) => p.settings).map((p) => [p.id, z.toJSONSchema(p.settings!, { io: "input", unrepresentable: "any" }) as Json]));
 }
 
-const resolveModel = (modelsPath?: string, modelPlugin?: Plugin): Plugin =>
-  modelPlugin ?? models(readLiveModelSource(modelsPath), { fallback: modelDemo() });
+const resolveModel = (modelsPath?: string, modelPlugin?: Plugin, providerPlugins?: ProviderPluginManager): Plugin =>
+  modelPlugin ?? models(readLiveModelSource(modelsPath, providerPlugins), { fallback: modelDemo() });
 
 export type CommitWrap = <R>(fn: () => Promise<R> | R) => Promise<R>;
-type AuthorBaseOpts = { packsDir: string; modelsPath?: string; gamesFile?: string; modelPlugin?: Plugin; commitWrap?: CommitWrap; hooks?: CommitHooks };
+type AuthorBaseOpts = { packsDir: string; modelsPath?: string; gamesFile?: string; providerPlugins?: ProviderPluginManager; modelPlugin?: Plugin; commitWrap?: CommitWrap; hooks?: CommitHooks };
 
 async function runAuthorCall(opts: AuthorBaseOpts & { mode: "create" | "update"; explicitSlug?: string; expectedVersion?: string; language: string; method: "create" | "revise" | "translate"; input: Json }) {
   let pending: (() => SavedPack) | undefined, cleanupPending = () => {};
@@ -229,7 +230,7 @@ async function runAuthorCall(opts: AuthorBaseOpts & { mode: "create" | "update";
     const kernel = createKernel({
       plugins: [
         storageSqlite(":memory:"),
-        resolveModel(opts.modelsPath, opts.modelPlugin),
+        resolveModel(opts.modelsPath, opts.modelPlugin, opts.providerPlugins),
         worldAuthor(async (candidate, pack) => {
           cleanupPending();
           const finalSlug = opts.mode === "create" && !opts.explicitSlug ? pickFreeSlug(opts.packsDir, candidate) : candidate;

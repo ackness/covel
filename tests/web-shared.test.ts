@@ -8,6 +8,15 @@ import { decideSaveWrite, type BrowserSaveRecord, type SavedFile, type SavedStep
 import { matchDialogueLine, parseSpeechLine, stageAutoDelayMs } from "../web/shared/dialogue.ts";
 import { formatStoryMarkdown, markdownFilename } from "../web/shared/export-markdown.ts";
 import { defaultTranslateTarget, worldHasLanguage } from "../web/shared/format.ts";
+import {
+  capabilitiesForProvider,
+  DEFAULT_PROVIDER_PRESET,
+  findProviderPreset,
+  isPresetUrlForOtherType,
+  presetModelsForCapability,
+  PROVIDER_PRESETS,
+  taskCapability,
+} from "../web/shared/model-presets.ts";
 import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/shared/reading.ts";
 import { isModelFailure, noticeDetail, restoreStoppedDraft } from "../web/shared/session-notice.ts";
 import { createSoundPlayer, effectiveSoundVolume, getSoundVolume, isSoundEnabled, playExclusiveSpeech, setSoundEnabled, setSoundVolume, stopExclusiveSpeech } from "../web/shared/sound.ts";
@@ -679,4 +688,66 @@ test("streamEventFeed resets silent-stall watchdog on SSE keepalives, disconnect
     { status: 503, failure: { code: "unavailable", message: "HTTP 503", retryable: true } },
     { status: 503, failure: { code: "unavailable", message: "HTTP 503", retryable: true } },
   ]);
+});
+
+test("model-presets defaults to DeepSeek with up-to-date models, resolves aliases/URLs, and reports protocol capabilities", () => {
+  assert.equal(DEFAULT_PROVIDER_PRESET.id, "deepseek");
+  assert.equal(DEFAULT_PROVIDER_PRESET.type, "openai-compatible");
+  assert.equal(DEFAULT_PROVIDER_PRESET.url, "https://api.deepseek.com/v1");
+  assert.equal(DEFAULT_PROVIDER_PRESET.model, "deepseek-flash");
+
+  const ids = new Set(PROVIDER_PRESETS.map((p) => p.id));
+  assert.equal(ids.size, PROVIDER_PRESETS.length);
+  assert.ok(PROVIDER_PRESETS.length >= 22);
+  assert.ok(PROVIDER_PRESETS.some((p) => p.category === "cloud"));
+  assert.ok(PROVIDER_PRESETS.some((p) => p.category === "local" && p.local));
+
+  const legacyModels = new Set(["gpt-4o-mini", "deepseek-chat", "claude-sonnet-4-5", "gemini-2.5-flash", "qwen-plus", "llama3.2"]);
+  for (const preset of PROVIDER_PRESETS) {
+    assert.ok(preset.models.length > 0, `${preset.id} must declare example models`);
+    for (const id of [preset.model, ...preset.models]) {
+      assert.equal(legacyModels.has(id), false, `${preset.id} still references outdated model ${id}`);
+    }
+  }
+
+  assert.equal(findProviderPreset({ url: "https://api.deepseek.com/v1/" })?.id, "deepseek");
+  assert.equal(findProviderPreset({ name: "qwen" })?.id, "dashscope");
+  assert.equal(findProviderPreset({ name: "gemini" })?.id, "google");
+  assert.equal(findProviderPreset({ name: "claude" })?.id, "anthropic");
+  assert.equal(findProviderPreset({ name: "kimi" })?.id, "moonshot");
+  assert.equal(findProviderPreset({ name: "glm" })?.id, "zhipu");
+  assert.equal(findProviderPreset({ name: "doubao" })?.id, "volcengine");
+  assert.equal(findProviderPreset({ name: "deepseek-2" })?.id, "deepseek");
+  assert.equal(findProviderPreset({ type: "plugin", name: "codex" }), undefined);
+
+  assert.deepEqual(capabilitiesForProvider("anthropic"), ["text", "decision"]);
+  assert.deepEqual(capabilitiesForProvider("google"), ["text", "decision", "image", "speech", "transcribe"]);
+  assert.deepEqual(capabilitiesForProvider("openai"), ["text", "decision", "image", "speech", "transcribe"]);
+  assert.deepEqual(capabilitiesForProvider("openai-compatible"), ["text", "image", "speech", "transcribe"]);
+  assert.deepEqual(capabilitiesForProvider("plugin", ["text", "decision"]), ["text", "decision"]);
+  assert.deepEqual(capabilitiesForProvider("plugin"), ["text"]);
+
+  assert.equal(taskCapability("default"), "text");
+  assert.equal(taskCapability("narrate"), "text");
+  assert.equal(taskCapability("decision"), "decision");
+  assert.equal(taskCapability("image"), "image");
+  assert.equal(taskCapability("speech"), "speech");
+  assert.equal(taskCapability("transcribe"), "transcribe");
+
+  const google = findProviderPreset({ name: "google" });
+  assert.ok(presetModelsForCapability(google, "image").length > 0);
+  assert.ok(presetModelsForCapability(google, "speech").length > 0);
+  assert.ok(presetModelsForCapability(google, "transcribe").length > 0);
+  assert.ok(presetModelsForCapability(google, "decision").length > 0);
+
+  assert.equal(isPresetUrlForOtherType("https://api.deepseek.com/v1", "google"), true);
+  assert.equal(isPresetUrlForOtherType("https://api.deepseek.com", "google"), true);
+  assert.equal(isPresetUrlForOtherType("https://api.openai.com/v1", "google"), true);
+  assert.equal(isPresetUrlForOtherType("https://api.anthropic.com/v1", "openai"), true);
+  assert.equal(isPresetUrlForOtherType("https://generativelanguage.googleapis.com/v1beta", "anthropic"), true);
+  assert.equal(isPresetUrlForOtherType("https://api.deepseek.com/v1", "anthropic"), true);
+  assert.equal(isPresetUrlForOtherType("https://api.deepseek.com/v1", "openai"), true);
+  assert.equal(isPresetUrlForOtherType("https://api.deepseek.com/v1", "openai-compatible"), false);
+  assert.equal(isPresetUrlForOtherType("https://api.openai.com/v1", "openai"), false);
+  assert.equal(isPresetUrlForOtherType("https://my-custom-proxy.example/v1", "openai"), false);
 });

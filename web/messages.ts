@@ -45,23 +45,93 @@ export type WorldEditorState = {
   schemas: Record<string, SchemaNode>;
 };
 
-export type ProviderType = "openai-compatible" | "openai" | "anthropic" | "google" | "vercel";
+export type DirectProviderType = "openai-compatible" | "openai" | "anthropic" | "google" | "vercel";
+export type ProviderType = DirectProviderType | "plugin";
+export type ProviderCapability = "text" | "decision" | "image" | "speech" | "transcribe";
+export type ProviderPluginProtocol = "openai-responses" | "openai-chat" | "anthropic" | "google";
 
 export type PermissionStatus = "trusted" | "untrusted" | "changed";
 type PluginSlot = "main" | "combat";
+
+export type HostPluginHttpPermission = { origin: string; methods: string[] };
+export type HostPluginPermissionsView = {
+  secrets?: boolean;
+  http?: HostPluginHttpPermission[];
+  loopback?: { path: string; ports: number[] };
+};
+export type HostPluginProviderView = {
+  id: string;
+  label: string;
+  protocol: ProviderPluginProtocol;
+  baseUrl: string;
+  capabilities: ProviderCapability[];
+  defaultModels: string[];
+};
 
 export type ExternalPluginPermission = {
   id: string;
   title: string;
   summary: string;
   pack: string;
+  scope?: "game" | "host";
   slot?: PluginSlot;
   uses: string[];
   sensitive: string[];
+  hostPermissions?: HostPluginPermissionsView;
+  provider?: HostPluginProviderView;
   status: PermissionStatus;
   digest?: string;
   problem?: string;
   editable?: boolean;
+};
+
+export type ProviderAuthMethodView = {
+  id: string;
+  kind: "oauth" | "device" | "import";
+  label: string;
+  description?: string;
+  inputPlaceholder?: string;
+};
+
+export type ProviderAccountView = {
+  id: string;
+  label: string;
+  status: "ready" | "expiring" | "needs_reauth";
+  isDefault: boolean;
+  email?: string;
+  plan?: string;
+  expiresAt?: string;
+  updatedAt?: string;
+};
+
+export type ProviderUsageWindowView = {
+  name: string;
+  usedPercent?: number;
+  remainingPercent?: number;
+  resetAt?: string;
+};
+
+export type ProviderUsageView = {
+  summary: string;
+  plan?: string;
+  limitReached?: boolean;
+  windows: ProviderUsageWindowView[];
+};
+
+export type ProviderPluginView = {
+  pluginId: string;
+  sourceId: string;
+  providerId: string;
+  title: string;
+  label: string;
+  protocol: ProviderPluginProtocol;
+  baseUrl: string;
+  capabilities: ProviderCapability[];
+  defaultModels: string[];
+  authMethods: ProviderAuthMethodView[];
+  accounts: ProviderAccountView[];
+  ready: boolean;
+  problem?: string;
 };
 
 export type InstalledPackView = {
@@ -93,7 +163,9 @@ export type ModelProviderView = {
   type: ProviderType;
   url: string;
   hasKey: boolean;
-  keySource: "env" | "file" | "none";
+  keySource: "env" | "file" | "plugin" | "none";
+  plugin?: string;
+  account?: string;
 };
 
 export type ReasoningEffort = "provider-default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -134,8 +206,8 @@ export type NetworkView = {
 };
 
 export type PublicModelsView = {
-  allowed: { url: string; type: ProviderType }[]; rev?: string;
-  active?: { type: ProviderType; url: string; model: string; hasKey: boolean; params?: ModelParamsView };
+  allowed: { url: string; type: DirectProviderType }[]; rev?: string;
+  active?: { type: DirectProviderType; url: string; model: string; hasKey: boolean; params?: ModelParamsView };
 };
 
 export type DebugRetentionView = { days: number; maxRecords: number };
@@ -245,6 +317,7 @@ export type Start = {
   models: Record<string, string>;
   modelConfig: ModelsView;
   modelConfigError?: string;
+  providerPlugins?: ProviderPluginView[];
   network: NetworkView;
   canEditModels: boolean;
   sharedModels: boolean;

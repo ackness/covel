@@ -15,6 +15,13 @@ import { MAX_TRANSCRIBE_BYTES } from "#contracts/transcribe";
 import { describeModels, discoverModels, discoverModelsSchema, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema, transcribeAudioAsset } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, localizeThemeSettings, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingValue } from "../cli/packs.ts";
 import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
+import {
+  providerAccountActionSchema,
+  providerAuthCompleteSchema,
+  providerAuthPollSchema,
+  providerAuthStartSchema,
+  type ProviderPluginManager,
+} from "../cli/provider-plugins.ts";
 import { createProxyScrubber, describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { MAX_BOOK_BYTES, parseBook } from "../cli/book-import.ts";
 import { createStudioManager, createStudioReqSchema, type StudioManager } from "../cli/studio.ts";
@@ -60,7 +67,7 @@ const wantsHtmlDocument = (request: IncomingMessage): boolean => {
 };
 const isKnownGetRoute = (area: string | undefined, id: string | undefined, action: string | undefined, rest: string[]): boolean =>
   (((area === "themes" || area === "worlds") && Boolean(id && action && ASSET.test(action) && rest.length === 0)) ||
-    ((area === "start" || area === "packs" || area === "network" || area === "permissions" || area === "debug" || area === "update") && id === undefined) ||
+    ((area === "start" || area === "packs" || area === "network" || area === "permissions" || area === "debug" || area === "update" || area === "provider-plugins") && id === undefined) ||
     (area === "studio" && Boolean(id) && action === "theme-preview" && rest.length === 0) ||
     (area === "worlds" && id === "editor" && Boolean(action) && rest.length === 0) ||
     (area === "games" && Boolean(id) && action === "save" && rest.length === 0) ||
@@ -258,7 +265,7 @@ export const versionsOf = (steps: readonly Step[], seq: number, render: (shown: 
 
 export type WebOptions =
   | {
-      kernel: Kernel; assets?: AssetStore; debug?: DebugStore; hasModel: boolean; models?: Record<string, string>;
+      kernel: Kernel; assets?: AssetStore; debug?: DebugStore; providerPlugins?: ProviderPluginManager; hasModel: boolean; models?: Record<string, string>;
       modelsPath?: string; gamesPath?: string; packsDir?: string; uiDir?: string;
       reload?: () => Promise<{ kernel: Kernel; packs: Packs }>; cancelBackground?: () => Promise<unknown>;
       packs: Packs; password?: string; testFetch?: typeof fetch; packFetch?: typeof fetch; studioWriteMeta?: (target: string, content: string) => void;
@@ -267,7 +274,7 @@ export type WebOptions =
   | {
       public: PublicVisitors; password?: string; testFetch?: typeof fetch; packFetch?: undefined; uiDir?: string;
       buildInfo?: BuildInfo; updateFetch?: undefined; updateApiUrl?: undefined; updateEnv?: undefined; allowHttpCustomUpdate?: undefined;
-      kernel?: undefined; assets?: undefined; debug?: undefined; packs?: undefined; hasModel?: undefined;
+      kernel?: undefined; assets?: undefined; debug?: undefined; providerPlugins?: undefined; packs?: undefined; hasModel?: undefined;
       models?: undefined; modelsPath?: undefined; gamesPath?: undefined; packsDir?: undefined; reload?: undefined; cancelBackground?: undefined; studioWriteMeta?: undefined;
     };
 
@@ -289,7 +296,7 @@ export function createWeb(options: WebOptions) {
   const uiDir = options.uiDir ?? defaultUiDir;
   const reactIndex = join(uiDir, "index.html");
   assertBuiltUi(uiDir);
-  const visitors = options.public, assets = visitors ? undefined : options.assets, debugStore = visitors ? undefined : options.debug;
+  const visitors = options.public, assets = visitors ? undefined : options.assets, debugStore = visitors ? undefined : options.debug, providerPlugins = visitors ? undefined : options.providerPlugins;
   const { password, modelsPath, gamesPath, packsDir, reload, packFetch } = options;
   let kernel = options.kernel, packs = visitors ? visitors.packs : options.packs;
   const readers = new Map<ServerResponse, { id: string; game: Game }>(), openGames = new Map<string, Game>(), mediaJobs = new Map<AbortController, Promise<unknown>>();
@@ -305,7 +312,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
   let studioPromise: Promise<StudioManager> | undefined;
   const getStudio = () => {
     requireFeature(canAuthorWorlds, "Pack Studio is not enabled here");
-    return (studioPromise ??= createStudioManager({ packsDir: packsDir!, gamesPath, modelsPath, runCommit: runCommitWithReload, writeMeta: options.studioWriteMeta }));
+    return (studioPromise ??= createStudioManager({ packsDir: packsDir!, gamesPath, modelsPath, providerPlugins, runCommit: runCommitWithReload, writeMeta: options.studioWriteMeta }));
   };
   const studioReaders = new Map<ServerResponse, string>();
   const saveStudioReq = z.strictObject({ expectedSeen: z.int().min(0).optional() }).default({});
@@ -430,9 +437,10 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
   async function start(language: string, activeKernel?: Kernel, activeSession?: VisitorSession): Promise<Start> {
     let modelConfig: Start["modelConfig"] = { providers: [], text: visitors ? {} : (options.models ?? {}) }, modelConfigError: string | undefined;
     if (!visitors && modelsPath) {
-      try { modelConfig = describeModels(modelsPath); }
+      try { modelConfig = describeModels(modelsPath, providerPlugins); }
       catch (error) { modelConfig = { providers: [], text: {} }; modelConfigError = error instanceof Error ? error.message : "Models config file is invalid"; }
     }
+    const providerPluginViews = !visitors && providerPlugins ? await providerPlugins.listViews(language) : undefined;
     const visitorModel = activeSession?.getModelView();
     const publicModels = visitors && visitors.allowedModels.length > 0 ? { allowed: visitors.allowedModels, rev: activeSession?.getModelRev() ?? visitors.poolEpoch, ...(visitorModel ? { active: visitorModel } : {}) } : undefined;
     const hasModel = visitors ? Boolean(visitorModel) : modelConfigError ? false : modelsPath ? Boolean(modelConfig.text.default) : Boolean(options.hasModel);
@@ -456,6 +464,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       hasTranscribe: !visitors && !modelConfigError && Boolean(modelConfig.text.transcribe) && Boolean(modelsPath),
       hasImage: !visitors && !modelConfigError && Boolean(modelConfig.text.image) && Boolean(assets) && Boolean(modelsPath),
       models: modelConfig.text, modelConfig, ...(modelConfigError ? { modelConfigError } : {}),
+      ...(providerPluginViews ? { providerPlugins: providerPluginViews } : {}),
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
       canEditModels: !visitors && Boolean(modelsPath), sharedModels: !visitors && Boolean(password),
       ...(debugStore ? { canDebug: true } : {}), build, ...(!visitors ? { canCheckUpdates: true } : {}), ...(visitors ? { publicMode: true, publicBuild: visitors.publicBuild } : {}), ...(publicModels ? { publicModels } : {}),
@@ -482,7 +491,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
     if (wantsHtmlDocument(request) && !isKnownGetRoute(area, id, action, rest)) return sendReactHtml(response, reactIndex, 404);
     if (!["same-origin", "none", undefined].includes(request.headers["sec-fetch-site"] as string | undefined)) throw fail("not_allowed", "Not from another website");
 
-    if (rest.length > 0 && !(area === "worlds" && id === "editor" && rest.length === 1)) throw fail("not_found", "No such address");
+    if (rest.length > 0 && !(area === "worlds" && id === "editor" && rest.length === 1) && !(area === "provider-plugins" && id && action === "auth" && rest.length === 1)) throw fail("not_found", "No such address");
     if (request.method === "GET" && (area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
       const { folder } = area === "themes" ? required(packs.themes, id) : required(packs.worlds, id);
       try { return sendFile(response, packFile(folder, action)); } catch { throw fail("not_found", "No such file"); }
@@ -499,6 +508,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         if (area === "packs" && id === undefined) { denyPublic(); return sendJson(response, { installed: installedViews(language), sources: readTrustedSources(gamesPath, false), canInstallPacks }); }
         if (area === "network" && id === undefined) { denyPublic(); return sendJson(response, modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {})); }
         if (area === "permissions" && id === undefined) { denyPublic(); return sendJson(response, { permissions: describePermissions(language), canEditPermissions }); }
+        if (area === "provider-plugins" && id === undefined) { denyPublic(); return sendJson(response, { providerPlugins: providerPlugins ? await providerPlugins.listViews(language) : [] }); }
         if (area === "update" && id === undefined) { denyPublic(); return sendJson(response, url.searchParams.has("notes") ? await updateService!.notes(language) : await updateService!.getStatus()); }
         if (area === "studio" && id && action === "theme-preview") {
           const mgr = await getStudio();
@@ -544,7 +554,11 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             try { proxyScrub = createProxyScrubber(modelsPath); } catch {}
           }
           const secretList = [...secrets];
-          const scrub = (text: string) => { const s = secretList.reduce((acc, k) => scrubKey(acc, k), text); return proxyScrub ? proxyScrub(s) : s; };
+          const scrub = (text: string) => {
+            const s = secretList.reduce((acc, k) => scrubKey(acc, k), text);
+            const p = proxyScrub ? proxyScrub(s) : s;
+            return providerPlugins ? providerPlugins.scrub(p) : p;
+          };
           const summaryOnly = url.searchParams.get("summary") === "1";
           return sendJson(response, debugStore.report({ game: url.searchParams.get("game")?.trim() || undefined, costOf: cfg ? (m, u) => estimateCost(cfg, m, u) : undefined, includeDetail: !summaryOnly, summaryOnly, scrub }));
         }
@@ -603,7 +617,29 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         denyPublic();
         if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
         const input = await body(request, discoverModelsSchema);
-        return sendJson(response, await trackMediaJob(response, true, (signal) => discoverModels(modelsPath, input, { fetch: options.testFetch, signal })));
+        return sendJson(response, await trackMediaJob(response, true, (signal) => discoverModels(modelsPath, input, { fetch: options.testFetch, signal, providerPlugins })));
+      }
+      if (request.method === "POST" && area === "provider-plugins" && id) {
+        denyPublic();
+        if (!providerPlugins) throw fail("unavailable", "Provider plugins are not enabled here");
+        const pluginId = decode(id);
+        if (action === "auth" && rest.length === 1) {
+          const step = rest[0];
+          if (step === "start") return sendJson(response, await providerPlugins.startAuth(pluginId, await body(request, providerAuthStartSchema), language));
+          if (step === "complete") {
+            const res = await providerPlugins.completeAuth(pluginId, await body(request, providerAuthCompleteSchema));
+            return sendJson(response, { ...res, providerPlugins: await providerPlugins.listViews(language) });
+          }
+          if (step === "poll") {
+            const res = await providerPlugins.pollAuth(pluginId, await body(request, providerAuthPollSchema));
+            return sendJson(response, res.status === "authorized" ? { ...res, providerPlugins: await providerPlugins.listViews(language) } : res);
+          }
+        }
+        if (action === "accounts" && rest.length === 0) {
+          const res = await providerPlugins.manageAccount(pluginId, await body(request, providerAccountActionSchema));
+          return sendJson(response, { ...res, providerPlugins: await providerPlugins.listViews(language) });
+        }
+        throw fail("not_found", "No such address");
       }
       if (request.method === "POST" && (url.pathname === "/models" || url.pathname === "/models/test")) {
         if (visitors) {
@@ -630,7 +666,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         }
         if (url.pathname === "/models") {
           if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
-          const modelConfig = saveModels(modelsPath, await body(request, saveModelsSchema));
+          const modelConfig = saveModels(modelsPath, await body(request, saveModelsSchema), providerPlugins);
           return sendJson(response, {
             ok: true, modelConfig,
             hasSpeech: Boolean(modelConfig.text.speech) && Boolean(assets),
@@ -638,7 +674,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             hasImage: Boolean(modelConfig.text.image) && Boolean(assets),
           });
         }
-        return sendJson(response, await testModelConnection(modelsPath, await body(request, testModelSchema), { fetch: options.testFetch }));
+        return sendJson(response, await testModelConnection(modelsPath, await body(request, testModelSchema), { fetch: options.testFetch, providerPlugins }));
       }
       if (request.method === "POST" && url.pathname === "/network") {
         denyPublic();
@@ -668,7 +704,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           ...(url.searchParams.get("prompt") ? { prompt: url.searchParams.get("prompt")! } : {}),
           ...(url.searchParams.get("purpose") ? { purpose: url.searchParams.get("purpose")! } : {}),
         };
-        const res = await trackMediaJob(response, true, (signal) => transcribeAudioAsset(modelsPath, audioBytes, query, { mime, fetch: options.testFetch, signal }));
+        const res = await trackMediaJob(response, true, (signal) => transcribeAudioAsset(modelsPath, audioBytes, query, { mime, fetch: options.testFetch, signal, providerPlugins }));
         return sendJson(response, { ok: true, text: res.text, model: res.model, ...(res.language ? { language: res.language } : {}) });
       }
       if (request.method === "POST" && (url.pathname === "/speech" || url.pathname === "/image")) {
@@ -677,12 +713,12 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         if (!modelsPath) throw fail("unavailable", "Models file is not configured");
         if (url.pathname === "/speech") {
           const input = await body(request, speakSchema);
-          const res = await trackMediaJob(response, true, (signal) => generateSpeechAsset(modelsPath, input, { assets, fetch: options.testFetch, signal }));
+          const res = await trackMediaJob(response, true, (signal) => generateSpeechAsset(modelsPath, input, { assets, fetch: options.testFetch, signal, providerPlugins }));
           return sendJson(response, { ok: true, asset: res.asset, mime: res.mime, model: res.model });
         }
         const input = await body(request, imageRequestSchema);
         const res = await trackMediaJob(response, !input.async, async (signal, handoff) => {
-          const out = await generateImageAsset(modelsPath, input, { assets, fetch: options.testFetch, signal });
+          const out = await generateImageAsset(modelsPath, input, { assets, fetch: options.testFetch, signal, providerPlugins });
           if (out.done) handoff(out.done);
           return out;
         });
@@ -772,7 +808,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       if (request.method === "POST" && area === "worlds" && id === "author" && action && ["create", "revise", "translate"].includes(action)) {
         requireFeature(canAuthorWorlds, "World authoring is not enabled here");
         const { wrap, tail } = captureReload();
-        const base = { packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap: wrap };
+        const base = { packsDir: packsDir!, modelsPath, gamesFile: gamesPath, providerPlugins, commitWrap: wrap };
         const out = action === "create" ? await authorCreateWorld({ ...base, ...(await body(request, authorCreateReq, AUTHOR_BODY_BYTES, "pack_too_large")) })
           : action === "revise" ? await authorReviseWorld({ ...base, ...(await body(request, authorReviseReq)) })
             : await authorTranslateWorld({ ...base, ...(await body(request, authorTranslateReq)) });

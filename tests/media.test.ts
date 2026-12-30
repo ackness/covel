@@ -303,9 +303,7 @@ test("generatePicture & synthesizeSpeech providers, ambient key isolation, valid
     await assert.rejects(synthesizeSpeech({ providers: { oai: { type: "openai", url: "http://127.0.0.1:1/v1" } }, text: { default: "oai/m" } }, { text: "x", purpose }, { assets: store, fetch: async () => { hits++; return new Response(); } }), { code: "unavailable" });
   }
   await assert.rejects(generatePicture({ providers: { c: { type: "anthropic" } }, text: { default: "c/m", image: "c/i" } }, { prompt: "x" }, { assets: store, fetch: async () => { hits++; return new Response(); } }), /does not support image/);
-  for (const type of ["anthropic", "google"] as const) {
-    await assert.rejects(synthesizeSpeech({ providers: { p: { type } }, text: { default: "p/m", speech: "p/s" } }, { text: "x" }, { assets: store, fetch: async () => { hits++; return new Response(); } }), /does not support speech/);
-  }
+  await assert.rejects(synthesizeSpeech({ providers: { p: { type: "anthropic" } }, text: { default: "p/m", speech: "p/s" } }, { text: "x" }, { assets: store, fetch: async () => { hits++; return new Response(); } }), /does not support speech/);
   assert.deepEqual([hits, store.list().items.length], [0, 0]);
 
   // 3. Corrupt WebP & SVG rejected for images; 10 bogus MP3/MSB/HTML payloads rejected & 2 valid ID3 accepted for speech.

@@ -31,8 +31,19 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await page.waitForFunction(() => document.documentElement.lang === "en");
   await wizard.getByRole("button", { name: "Next" }).click();
 
-  // Step 2: Quick Model Setup -- slash-model stripping on OpenAI, stale status invalidation, late response ignore, preset key clear, and OpenRouter save.
+  // Step 2: Quick Model Setup -- DeepSeek default, example chips, slash-model stripping on OpenAI, stale status invalidation, late response ignore, preset key clear, and OpenRouter save.
   await wizard.locator('[data-slot="onboarding-step-model"]').waitFor({ state: "visible" });
+  assert.equal(await wizard.getByLabel("API address").inputValue(), "https://api.deepseek.com/v1");
+  assert.equal(await wizard.getByLabel("Default model").inputValue(), "deepseek-flash");
+  await wizard.getByLabel("API key").fill("sk-ds-temp");
+  await wizard.getByRole("combobox", { name: "API type" }).click();
+  await page.getByRole("option", { name: "Google (Gemini)" }).click();
+  assert.equal(await wizard.getByLabel("API address").inputValue(), "", "switching API type from DeepSeek must clear preset URL");
+  assert.equal(await wizard.getByLabel("API key").inputValue(), "", "switching API type must clear temporary API key");
+  await wizard.getByRole("button", { name: "DeepSeek", exact: true }).click();
+  await wizard.getByRole("button", { name: "deepseek-v4-pro", exact: true }).click();
+  assert.equal(await wizard.getByLabel("Default model").inputValue(), "deepseek-v4-pro");
+
   let releaseSlowTest!: () => void;
   const slowTestGate = new Promise<void>((r) => { releaseSlowTest = r; });
   const testPayloads: Record<string, unknown>[] = [];
@@ -42,13 +53,15 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
     await route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ ok: true }) });
   });
 
+  await wizard.getByRole("button", { name: "OpenAI", exact: true }).click();
+  assert.equal(await wizard.getByLabel("Default model").inputValue(), "gpt-6.2-sol");
   await wizard.getByLabel("API key").fill("sk-temp-openai");
-  await wizard.getByLabel("Default model").fill("openai/gpt-4o-mini");
+  await wizard.getByLabel("Default model").fill("openai/gpt-6.2-sol");
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.getByLabel("Default model").fill("second-model");
   releaseSlowTest();
   await page.waitForTimeout(80);
-  assert.equal(testPayloads[0]?.["model"], "gpt-4o-mini", "OpenAI preset must strip provider prefix on test");
+  assert.equal(testPayloads[0]?.["model"], "gpt-6.2-sol", "OpenAI preset must strip provider prefix on test");
   assert.equal(await wizard.getByText("Connected").count(), 0, "late response from edited draft must be ignored");
 
   await wizard.getByRole("button", { name: "Test connection" }).click();
@@ -57,8 +70,9 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   assert.equal(await wizard.getByText("Connected").count(), 0, "editing draft must clear prior Connected status");
 
   await wizard.getByRole("button", { name: "Ollama", exact: true }).click();
+  assert.equal(await wizard.getByLabel("Default model").inputValue(), "qwen3");
   await page.route("**/models/discover", (route) =>
-    route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ ok: true, models: ["qwen3:8b", "llama3.2"] }) }),
+    route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ ok: true, models: ["qwen3:8b", "gemma4"] }) }),
   );
   await wizard.getByRole("button", { name: "Fetch models" }).click();
   await wizard.getByRole("button", { name: "qwen3:8b", exact: true }).click();
@@ -68,12 +82,12 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await wizard.getByRole("button", { name: "OpenRouter", exact: true }).click();
   assert.equal(await wizard.getByRole("button", { name: "qwen3:8b", exact: true }).count(), 0, "switching preset clears discovered model pills");
   assert.equal(await wizard.getByLabel("API key").inputValue(), "", "switching preset must clear temp apiKey");
-  assert.equal(await wizard.getByLabel("Default model").inputValue(), "openai/gpt-4o-mini");
+  assert.equal(await wizard.getByLabel("Default model").inputValue(), "deepseek/deepseek-v4.1-flash");
   await wizard.getByLabel("API address").fill(mock.baseUrl);
   await wizard.getByLabel("API key").fill("sk-mock-key");
   // Discovered OpenRouter model with same-name provider prefix ("openrouter/auto") must keep its upstream prefix on test.
   await page.route("**/models/discover", (route) =>
-    route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ ok: true, models: ["openrouter/auto", "openai/gpt-4o-mini"] }) }),
+    route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ ok: true, models: ["openrouter/auto", "deepseek/deepseek-v4.1-flash"] }) }),
   );
   await wizard.getByRole("button", { name: "Fetch models" }).click();
   await wizard.getByRole("button", { name: "openrouter/auto", exact: true }).click();
@@ -89,11 +103,11 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await wizard.getByText("Connected").waitFor({ state: "visible" });
   assert.equal(testPayloads.at(-1)?.["model"], "openrouter/auto", "picked same-prefix model must retain upstream ID after API key edit and reopen");
   await wizard.getByRole("button", { name: "Fetch models" }).click();
-  await wizard.getByRole("button", { name: "openai/gpt-4o-mini", exact: true }).click();
+  await wizard.getByRole("button", { name: "deepseek/deepseek-v4.1-flash", exact: true }).click();
   await page.unroute("**/models/discover");
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.getByText("Connected").waitFor({ state: "visible" });
-  assert.equal(testPayloads.at(-1)?.["model"], "openai/gpt-4o-mini", "OpenRouter test must keep upstream slash model");
+  assert.equal(testPayloads.at(-1)?.["model"], "deepseek/deepseek-v4.1-flash", "OpenRouter test must keep upstream slash model");
   await page.unroute("**/models/test");
 
   await page.evaluate(() => {

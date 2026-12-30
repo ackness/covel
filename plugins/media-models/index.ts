@@ -8,15 +8,15 @@ import { assets, detectMediaMime } from "#contracts/assets";
 import { image } from "#contracts/image";
 import { speech, type SpeechFormat } from "#contracts/speech";
 import { MAX_TRANSCRIBE_BYTES, transcribe } from "#contracts/transcribe";
-import { cleanWith, describeUpstreamError, errorChain, readSource, resolveProviderSpec, temporary, type ModelsConfig, type ModelsSource, type ProviderType, type SavedKey } from "../../cli/model-shared.ts";
+import { cleanWith, describeUpstreamError, errorChain, readSource, resolveProviderSpec, temporary, type DirectProviderType, type ModelsConfig, type ModelsSource, type ResolvePluginProvider, type SavedKey } from "../../cli/model-shared.ts";
 import { readTexts } from "../../cli/texts.ts";
 
-export type MediaProviderType = ProviderType;
+export type MediaProviderType = DirectProviderType;
 export type MediaModelsConfig = Pick<ModelsConfig, "providers" | "text">;
 export type MediaSavedKey = SavedKey;
 export type MediaModelsSource =
   | MediaModelsConfig
-  | (() => { config?: MediaModelsConfig; keys?: Record<string, MediaSavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string; signal?: AbortSignal });
+  | (() => { config?: MediaModelsConfig; keys?: Record<string, MediaSavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string; signal?: AbortSignal; resolvePluginProvider?: ResolvePluginProvider });
 
 export type MediaAssetSink = {
   reserve(input: { kind: "image" | "audio"; label?: string; tags?: string[]; gameId?: string }): { id: string } | Promise<{ id: string }>;
@@ -28,7 +28,7 @@ const SPEECH_TIMEOUT = 60_000, TRANSCRIBE_TIMEOUT = 60_000, IMAGE_TIMEOUT = 120_
 const MAX_SPEECH_BYTES = 15 * 1024 * 1024, MAX_IMAGE_BYTES = 5 * 1024 * 1024, MAX_IMAGE_HTTP_BYTES = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 256 * 1024;
 const mediaTexts = readTexts(join(import.meta.dirname, "texts"));
 const detectMedia = (kind: "audio" | "image") => (bytes: Uint8Array): string | null => { const hit = detectMediaMime(bytes); return hit?.kind === kind ? hit.mime : null; };
-const readMediaSource = (source: MediaModelsSource) => readSource(source as ModelsSource) as { config?: MediaModelsConfig; keys?: Record<string, MediaSavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string; signal?: AbortSignal };
+const readMediaSource = (source: MediaModelsSource) => readSource(source as ModelsSource) as { config?: MediaModelsConfig; keys?: Record<string, MediaSavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string; signal?: AbortSignal; resolvePluginProvider?: ResolvePluginProvider };
 
 const cappedFetch = (base: typeof fetch | undefined, limit: number): typeof fetch => async (input, init) => {
   const res = await (base ?? fetch)(input, init);
@@ -65,7 +65,7 @@ function makeMediaAdapter(type: MediaProviderType, init: AdapterInit): MediaAdap
   }
   if (type === "google") {
     const p = createGoogleGenerativeAI({ ...init, apiKey: init.apiKey ?? "" });
-    return { image: (m) => p.imageModel(m) };
+    return { speech: (m) => p.speech(m), transcribe: (m) => p.transcription(m), image: (m) => p.imageModel(m) };
   }
   if (type === "vercel") {
     const p = createGateway({ baseURL: init.baseURL, apiKey: init.apiKey || (() => ""), fetch: init.fetch });
@@ -76,13 +76,16 @@ function makeMediaAdapter(type: MediaProviderType, init: AdapterInit): MediaAdap
 
 function resolveMediaTarget<K extends keyof MediaAdapter>(
   config: MediaModelsConfig, keys: Record<string, MediaSavedKey>, role: "speech" | "transcribe" | "image",
-  purpose: string, capability: K, fetchImpl?: typeof fetch,
-): { name: string; apiKey?: string; type: MediaProviderType; model: ReturnType<NonNullable<MediaAdapter[K]>> } {
+  purpose: string, capability: K, fetchImpl?: typeof fetch, resolvePluginProvider?: ResolvePluginProvider, maxBytes?: number,
+): { name: string; apiKey?: string; scrub?: (text: string) => string; type: MediaProviderType; model: ReturnType<NonNullable<MediaAdapter[K]>> } {
   if (!Object.hasOwn(config.text, role) || !config.text[role]) throw fail("unavailable", `No model is configured for "${role}"`);
-  const { name, providerName, modelId, type, baseURL, apiKey } = resolveProviderSpec(config, keys, purpose, false);
-  const build = makeMediaAdapter(type, { name: providerName, baseURL, apiKey, fetch: fetchImpl })[capability];
+  const { name, providerName, modelId, type, baseURL, apiKey, fetch: targetFetch, scrub } = resolveProviderSpec(config, keys, purpose, false, {
+    resolvePluginProvider, fetchOverride: fetchImpl, capability: role,
+  });
+  const effectiveFetch = maxBytes ? cappedFetch(targetFetch, maxBytes) : targetFetch;
+  const build = makeMediaAdapter(type, { name: providerName, baseURL, apiKey, fetch: effectiveFetch })[capability];
   if (!build) throw fail("unavailable", `Provider type "${type}" does not support ${role === "image" ? "image generation" : role}`);
-  return { name, apiKey, type, model: build(modelId) as ReturnType<NonNullable<MediaAdapter[K]>> };
+  return { name, apiKey, scrub, type, model: build(modelId) as ReturnType<NonNullable<MediaAdapter[K]>> };
 }
 
 const mediaErrorCode = (error: unknown, aborted?: boolean) => {
@@ -104,17 +107,17 @@ const isStrictBadRequest = (error: unknown) => errorChain(error).some((e) => API
 type MediaOptions = { fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; assets?: MediaAssetSink; allowAsync?: boolean; reserveBefore?: boolean };
 type MediaSpec<M> = {
   kind: "audio" | "image"; empty: string; maxBytes: number; defaultTimeout: number; label?: string; tags?: string[]; gameId?: string; async?: boolean;
-  resolve: (config: MediaModelsConfig, keys: Record<string, MediaSavedKey>, fetchImpl?: typeof fetch) => { name: string; apiKey?: string; type: MediaProviderType; model: M };
+  resolve: (config: MediaModelsConfig, keys: Record<string, MediaSavedKey>, fetchImpl?: typeof fetch, resolvePluginProvider?: ResolvePluginProvider) => { name: string; apiKey?: string; scrub?: (text: string) => string; type: MediaProviderType; model: M };
   produce: (model: M, abortSignal: AbortSignal, type: MediaProviderType) => Promise<Uint8Array>;
   detect: (bytes: Uint8Array) => string | null;
 };
 
 async function runMedia<M>(source: MediaModelsSource, spec: MediaSpec<M>, options: MediaOptions) {
-  const { config, keys = {}, fetch: sourceFetch, scrub } = readMediaSource(source);
+  const { config, keys = {}, fetch: sourceFetch, scrub, resolvePluginProvider } = readMediaSource(source);
   if (!config) throw fail("unavailable", spec.empty);
   const cleanBase = cleanWith(scrub);
-  let target: { name: string; apiKey?: string; type: MediaProviderType; model: M };
-  try { target = spec.resolve(config, keys, options.fetch ?? sourceFetch); }
+  let target: { name: string; apiKey?: string; scrub?: (text: string) => string; type: MediaProviderType; model: M };
+  try { target = spec.resolve(config, keys, options.fetch ?? sourceFetch, resolvePluginProvider); }
   catch (error) { const f = toFailure(error); throw fail(f.code === "internal" ? "unavailable" : f.code, cleanBase(f.message)); }
   if (options.signal?.aborted) throw fail("cancelled", "Stopped");
   const label = spec.label?.trim().slice(0, 120) || undefined, tags = spec.tags?.length ? spec.tags : undefined;
@@ -133,7 +136,8 @@ async function runMedia<M>(source: MediaModelsSource, spec: MediaSpec<M>, option
       const saved = await options.assets.put({ ...(reserved ? { id: reserved.id } : { label, ...(tags ? { tags } : {}), gameId: spec.gameId }), kind: spec.kind, mime, data: base64 });
       return { mime, base64, asset: reserved?.id ?? saved.id };
     } catch (error) {
-      const d = describeUpstreamError(error, abortSignal), cleaned = cleanWith(scrub, target.apiKey)(d.startsWith(`${target.name} `) ? d : `${target.name} failed: ${d}`);
+      const mergedScrub = scrub && target.scrub ? (t: string) => target.scrub!(scrub(t)) : (scrub ?? target.scrub);
+      const d = describeUpstreamError(error, abortSignal), cleaned = cleanWith(mergedScrub, target.apiKey)(d.startsWith(`${target.name} `) ? d : `${target.name} failed: ${d}`);
       if (reserved && options.assets) try { await options.assets.fail({ id: reserved.id, reason: cleaned.slice(0, 300) }); } catch {}
       throw fail(mediaErrorCode(error, options.signal?.aborted), cleaned, { retryable: !abortSignal.aborted && temporary(error) });
     }
@@ -152,7 +156,7 @@ export function synthesizeSpeech(
   return runMedia(source, {
     kind: "audio", empty: "No speech model is configured", maxBytes: MAX_SPEECH_BYTES, defaultTimeout: SPEECH_TIMEOUT,
     label: input.label ?? input.text, gameId: input.gameId,
-    resolve: (c, k, f) => resolveMediaTarget(c, k, "speech", input.purpose ?? "speech", "speech", cappedFetch(f, MAX_SPEECH_BYTES)),
+    resolve: (c, k, f, rp) => resolveMediaTarget(c, k, "speech", input.purpose ?? "speech", "speech", f, rp, MAX_SPEECH_BYTES),
     detect: detectMedia("audio"),
     produce: async (m, abortSignal, type) => {
       const base = { model: m, text: input.text, maxRetries: 0, abortSignal, ...(input.voice && { voice: input.voice }), ...(input.format && { outputFormat: input.format }), ...(input.language && { language: input.language }) };
@@ -182,13 +186,14 @@ export async function transcribeAudio(
   const declared = input.mime?.split(";")[0]?.trim().toLowerCase();
   if (declared && declared !== "application/octet-stream" && declared !== detected && !(declared === "audio/x-wav" && detected === "audio/wav") && !(declared === "audio/x-m4a" && detected === "audio/mp4"))
     throw fail("invalid_input", `Audio content (${detected}) does not match declared type (${declared})`);
-  const { config, keys = {}, fetch: sourceFetch, scrub, signal: sourceSignal } = readMediaSource(source);
+  const { config, keys = {}, fetch: sourceFetch, scrub, signal: sourceSignal, resolvePluginProvider } = readMediaSource(source);
   if (!config) throw fail("unavailable", "No transcription model is configured");
   const cleanBase = cleanWith(scrub);
   let target: ReturnType<typeof resolveMediaTarget<"transcribe">>;
-  try { target = resolveMediaTarget(config, keys, "transcribe", input.purpose ?? "transcribe", "transcribe", options.fetch ?? sourceFetch); }
+  try { target = resolveMediaTarget(config, keys, "transcribe", input.purpose ?? "transcribe", "transcribe", options.fetch ?? sourceFetch, resolvePluginProvider); }
   catch (error) { const f = toFailure(error); throw fail(f.code === "internal" ? "unavailable" : f.code, cleanBase(f.message)); }
-  const clean = cleanWith(scrub, target.apiKey);
+  const mergedScrub = scrub && target.scrub ? (t: string) => target.scrub!(scrub(t)) : (scrub ?? target.scrub);
+  const clean = cleanWith(mergedScrub, target.apiKey);
   const timeout = AbortSignal.timeout(options.timeout ?? TRANSCRIBE_TIMEOUT);
   const abortSignal = AbortSignal.any([timeout, ...(options.signal ? [options.signal] : []), ...(sourceSignal ? [sourceSignal] : [])]);
   try {
@@ -212,7 +217,7 @@ export function generatePicture(
   return runMedia(source, {
     kind: "image", empty: "No image model is configured", maxBytes: MAX_IMAGE_BYTES, defaultTimeout: IMAGE_TIMEOUT,
     label: input.label ?? input.prompt, tags: input.tags, gameId: input.gameId, async: input.async,
-    resolve: (c, k, f) => resolveMediaTarget(c, k, "image", input.purpose ?? "image", "image", cappedFetch(f, MAX_IMAGE_HTTP_BYTES)),
+    resolve: (c, k, f, rp) => resolveMediaTarget(c, k, "image", input.purpose ?? "image", "image", f, rp, MAX_IMAGE_HTTP_BYTES),
     detect: detectMedia("image"),
     produce: async (m, abortSignal) => (await generateImage({ model: m, prompt: input.prompt, maxRetries: 0, abortSignal, ...(input.size && { size: input.size as `${number}x${number}` }), ...(input.aspectRatio && { aspectRatio: input.aspectRatio as `${number}:${number}` }) })).image.uint8Array,
   }, options).then((out) => ({ model: out.model, pending: out.pending, ...(out.asset && { asset: out.asset }), ...(out.mime && { mime: out.mime }), ...(out.base64 && { imageBase64: out.base64 }), ...(out.done && { done: out.done }) }));

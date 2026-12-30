@@ -1,12 +1,12 @@
-import type { ModelParamsView, ProviderType, PublicModelsView } from "../../../web/messages.ts";
+import type { DirectProviderType, ModelParamsView, PublicModelsView } from "../../../web/messages.ts";
 import { fetchStart, postApi, syncPublicModelFlag } from "@/api/client.ts";
 import { broadcastPublicModel, subscribeBrowserSaves, withSaveLock } from "@/lib/headless.ts";
 import { emitModelsUpdated } from "@/lib/model-presets.ts";
 
 const STORAGE_KEY = "covel:publicModel";
-const VALID_TYPES = new Set<ProviderType>(["openai-compatible", "openai", "anthropic", "google", "vercel"]);
+const VALID_TYPES = new Set<DirectProviderType>(["openai-compatible", "openai", "anthropic", "google", "vercel"]);
 
-export type StoredPublicModel = { type: ProviderType; url: string; model: string; apiKey: string; params?: ModelParamsView };
+export type StoredPublicModel = { type: DirectProviderType; url: string; model: string; apiKey: string; params?: ModelParamsView };
 type PublicModelOk = { ok: true; publicModels: PublicModelsView; hasModel: boolean };
 export type PublicModelResponse =
   | (PublicModelOk & { persisted?: boolean; staleLeft?: boolean; localCleared?: boolean })
@@ -20,7 +20,7 @@ let inFlight: Promise<"restored" | "none" | "failed"> | null = null;
 const listeners = new Set<(cleared?: boolean) => void>();
 const notifyListeners = (cleared?: boolean) => { for (const fn of listeners) fn(cleared); };
 
-const normalizeBody = (input: { type: ProviderType; url: string; model: string; apiKey?: string; params?: ModelParamsView }) => ({
+const normalizeBody = (input: { type: DirectProviderType; url: string; model: string; apiKey?: string; params?: ModelParamsView }) => ({
   type: input.type, url: input.url.trim(), model: input.model.trim(),
   ...(input.apiKey?.trim() ? { apiKey: input.apiKey.trim() } : {}),
   ...(input.params ? { params: input.params } : {}),
@@ -68,10 +68,10 @@ export function readStoredPublicModel(): StoredPublicModel | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const p = raw ? (JSON.parse(raw) as Partial<StoredPublicModel> | null) : null;
-    if (!p || typeof p !== "object" || !VALID_TYPES.has(p.type as ProviderType)) return null;
+    if (!p || typeof p !== "object" || !VALID_TYPES.has(p.type as DirectProviderType)) return null;
     if (typeof p.url !== "string" || !p.url.trim() || typeof p.model !== "string" || !p.model.trim() || typeof p.apiKey !== "string" || !p.apiKey.trim()) return null;
     return {
-      type: p.type as ProviderType, url: p.url.trim(), model: p.model.trim(), apiKey: p.apiKey.trim(),
+      type: p.type as DirectProviderType, url: p.url.trim(), model: p.model.trim(), apiKey: p.apiKey.trim(),
       ...(p.params && typeof p.params === "object" && !Array.isArray(p.params) ? { params: p.params } : {}),
     };
   } catch { return null; }
