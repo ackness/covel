@@ -6,16 +6,17 @@ import { useToast } from "@/state/toast.tsx";
 
 /** Downloads the live server save when expected online, falling back to the local browser backup with timestamp or error toast. */
 export function useDownloadSave() {
-  const { info, language, t } = useApp();
+  const { info, gameId, language, t } = useApp();
   const { toast } = useToast();
 
-  return useCallback(async (id: string, opts?: { forceServer?: boolean }) => {
+  return useCallback(async (id: string) => {
     const publicMode = Boolean(info?.publicMode);
-    if (!publicMode || opts?.forceServer || isLiveOnServer(id)) {
+    if (!publicMode || id === gameId || isLiveOnServer(id)) {
       try {
         const res = await fetch(`/games/${encodeURIComponent(id)}/save`);
         if (res.ok) {
           downloadBlob(await res.blob(), `${id}.json`);
+          toast(t("save_warning"));
           return;
         }
       } catch {
@@ -29,7 +30,7 @@ export function useDownloadSave() {
       const stamp = rawTime ? formatDateTime(rawTime, language) : "";
       toast({
         title: t("data_backup_at"),
-        description: stamp || t("browser_save_unavailable"),
+        description: [stamp, t("save_warning")].filter(Boolean).join(" "),
         variant: "warning",
         durationMs: 6500,
       });
@@ -41,5 +42,5 @@ export function useDownloadSave() {
       variant: "destructive",
       durationMs: 6500,
     });
-  }, [info?.publicMode, language, t, toast]);
+  }, [info?.publicMode, gameId, language, t, toast]);
 }

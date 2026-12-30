@@ -858,7 +858,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
-                  void downloadSave(gameId, { forceServer: true });
+                  void downloadSave(gameId);
                 }}
               >
                 <Download aria-hidden="true" />
@@ -1041,7 +1041,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                         snap.saveIssue === "conflict" ? (
                           <Button variant="secondary" size="xs" onClick={() => void session.retrySaveConflict()}>{t("retry")}</Button>
                         ) : (
-                          <Button variant="secondary" size="xs" onClick={() => void downloadSave(gameId, { forceServer: true })}><Download aria-hidden="true" />{t("download")}</Button>
+                          <Button variant="secondary" size="xs" onClick={() => void downloadSave(gameId)}><Download aria-hidden="true" />{t("download")}</Button>
                         )
                       }
                     >

@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { fail, toFailure, translate, type Game, type Json, type Place, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, forkGame, formPayload, packHelp, restore, saidIn, save, trySolveForm, type ReadableForm } from "./program.ts";
+import { createProgram, forkGame, formPayload, missingAssets, packHelp, restore, saidIn, save, trySolveForm, type ReadableForm } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
 import { proposalCards } from "./shared.ts";
 import { describePlugins } from "./packs.ts";
@@ -250,6 +250,8 @@ async function start(): Promise<Game | undefined> {
   if (args.restore) {
     try {
       const game = await restore(kernel, packs, JSON.parse(await readFile(args.restore, "utf8")));
+      const count = missingAssets(game, program.assets);
+      if (count) out(t("missing_assets", { count }) + "\n");
       out(`--game ${game.id}\n`);
       return game;
     } catch (error) {

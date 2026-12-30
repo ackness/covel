@@ -30,7 +30,7 @@ export function useDeleteGame() {
             download={`${id}.json`}
             onClick={(e) => {
               e.preventDefault();
-              void downloadSave(id, { forceServer: id === gameId });
+              void downloadSave(id);
             }}
           >
             {t("download")}

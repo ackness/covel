@@ -11,7 +11,7 @@ import { describeModels, inspectModelsConfig } from "./models.ts";
 import { runPack } from "./pack.ts";
 import { runPlay } from "./play.ts";
 import { cmdPlugin } from "./plugin-cli.ts";
-import { createProgram, forkGame, restore, save } from "./program.ts";
+import { createProgram, forkGame, missingAssets, restore, save } from "./program.ts";
 import {
   assertValidViewer,
   buildScreenSnapshot,
@@ -620,15 +620,20 @@ Note: when [id] is omitted for save/fork/rename/remove, --game or $COVEL_GAME is
         if ((error as NodeJS.ErrnoException).code === "EEXIST") throw fail("conflict", `File already exists: ${file}`);
         throw error;
       }
-      if (values.json) printJson({ ok: true, game: id, file });
-      else writeSanitized(`Saved ${id} -> ${file}\n`);
+      const warning = tCli(values.language, "save_warning");
+      if (values.json) printJson({ ok: true, game: id, file, warning });
+      else writeSanitized(`Saved ${id} -> ${file}\n${warning}\n`);
       return;
     }
     if (action === "restore") {
       if (!a) throw fail("invalid_input", "Usage: covel games restore <file>");
       const game = await restore(program.kernel, program.packs, JSON.parse(await readFile(a, "utf8")));
-      if (values.json) printJson({ ok: true, game: game.id, seen: latestSeen(game) });
-      else writeSanitized(`Restored --game ${game.id}\n`);
+      const count = missingAssets(game, program.assets);
+      if (values.json) printJson({ ok: true, game: game.id, seen: latestSeen(game), missingAssets: count });
+      else {
+        writeSanitized(`Restored --game ${game.id}\n`);
+        if (count) writeSanitized(tCli(values.language, "missing_assets", { count }) + "\n");
+      }
       return;
     }
     if (action === "fork") {

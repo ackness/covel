@@ -14,7 +14,7 @@ import {
 import { MAX_TRANSCRIBE_BYTES } from "#contracts/transcribe";
 import { describeModels, discoverModels, discoverModelsSchema, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema, transcribeAudioAsset } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, localizeThemeSettings, missing, missingPluginSources, packFile, required, validateThemeSettings, verifyPluginSource, type Packs, type ThemeSettingValue } from "../cli/packs.ts";
-import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
+import { extensionOf, forkGame, freshId, loadExtension, loadWorld, missingAssets, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import {
   providerAccountActionSchema,
   providerAuthCompleteSchema,
@@ -810,7 +810,8 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           try {
             return sendJson(response, await session.runMutation(async () => {
               visitors.guardRestore(session!, saved);
-              return { id: (await restore(session!.kernel, packs, saved)).id };
+              const game = await restore(session!.kernel, packs, saved);
+              return { id: game.id, missingAssets: missingAssets(game) };
             }));
           } catch (error) { session.rollbackNew(response); throw error; }
         }
@@ -818,7 +819,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         const game = await restore(state.kernel, state.packs, saved);
         if (state.gen !== kernelGen) { await state.kernel.remove(game.id).catch(() => {}); throw fail("conflict", "Plugin permissions changed; try again"); }
         openGames.set(game.id, game);
-        return sendJson(response, { id: game.id });
+        return sendJson(response, { id: game.id, missingAssets: missingAssets(game, assets) });
       }
       if (request.method === "POST" && area === "games") {
         if (id === undefined) {

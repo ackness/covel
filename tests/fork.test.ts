@@ -6,7 +6,7 @@ import { createKernel, definePlugin, main, type Game, type Json, type Step } fro
 import { model } from "#contracts/model";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
-import { forkGame, loadWorld, originSchema, restore, save } from "../cli/program.ts";
+import { forkGame, loadWorld, missingAssets, originSchema, restore, save } from "../cli/program.ts";
 import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
@@ -264,6 +264,8 @@ test("forkGame isolates assets, rolls back on failure, and rewrites contract/sce
   await callOk(rtGame, "scene@1/setMedia", { place: "pier", backdrop: bgA.id, foreground: fgA.id });
   await callOk(rtGame, "scene@1/setMedia", { person: "su", portrait: suA.id });
   await callOk(rtGame, "music@1/register", { id: "rt-theme", asset: bgmA.id, loop: true, play: true });
+  assert.equal(missingAssets(rtGame, assets), 0);
+  assert.equal(missingAssets(rtGame, createAssetStore(":memory:")), 4);
   const rtFork = await forkGame(rtKernel, packs, rtGame.id, { assets });
   await rtKernel.remove(rtGame.id);
   for (const id of [bgA.id, fgA.id, suA.id, bgmA.id]) assets.delete(id);

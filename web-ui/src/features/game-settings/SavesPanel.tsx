@@ -178,7 +178,7 @@ export function SavesPanel({
                         download={`${g.id}.json`}
                         onClick={(e) => {
                           e.preventDefault();
-                          void downloadSave(g.id, { forceServer: isCurrent });
+                          void downloadSave(g.id);
                         }}
                       >
                         <Download aria-hidden="true" />
