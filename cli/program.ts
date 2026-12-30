@@ -262,7 +262,7 @@ const mapStepAssets = (steps: Step[], fn: (id: string) => string): Step[] => ste
   const call = name === "kernel@1/change" && isObj(input)
     ? { ...step.call, input: { ...input, ...(input.add !== undefined && { add: mapPluginSettings(input.add, fn) }), ...(input.set !== undefined && { set: mapPluginSettings(input.set, fn) }) } as Json }
     : name === "scene@1/setMedia" && isObj(input)
-      ? { ...step.call, input: mapRef(mapRef(mapRef(input, "backdrop", fn), "foreground", fn), "image", fn) as Json }
+      ? { ...step.call, input: mapRef(mapRef(mapRef(input, "backdrop", fn), "foreground", fn), "portrait", fn) as Json }
       : name === "music@1/register" && isObj(input)
         ? { ...step.call, input: mapRef(input, "asset", fn) as Json }
         : name.startsWith("assets@1/") ? { ...step.call, input: mapRef(input, "id", fn) as Json } : step.call;

@@ -269,6 +269,8 @@ test("forkGame isolates assets, rolls back on failure, and rewrites contract/sce
   for (const id of [bgA.id, fgA.id, suA.id, bgmA.id]) assets.delete(id);
   const openedRt = await rtKernel.open(rtFork.id);
   const scState = (await callOk(openedRt, "scene@1/current", null)) as { backdrop?: string; foreground?: string; present: { image?: string }[] };
+  const portrait = openedRt.steps().findLast(({ call }) => call.name === "scene@1/setMedia")!.call.input;
+  assert.deepEqual(portrait, { person: "su", portrait: scState.present[0]?.image });
   const muState = (await callOk(openedRt, "music@1/current", null)) as { asset?: string };
   for (const [oldId, nextId, wantTag] of [[bgA.id, scState.backdrop, "bg"], [fgA.id, scState.foreground, "fg"], [suA.id, scState.present[0]?.image, "sprite"], [bgmA.id, muState.asset, "ambient"]] as const) {
     assert.ok(nextId && nextId !== oldId, `fork must remap ${oldId}`);
