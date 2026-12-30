@@ -14,7 +14,7 @@ cp -R templates/plugin ~/.covel/packs/watch
 | --- | --- |
 | [`world.json`](../templates/plugin/world.json) | Enables `ann.clock` beside `official.narrator` and `official.plot` (`day >= 2` completes a goal). |
 | [`plugin.json`](../templates/plugin/plugin.json) | Declares `id` (`ann.clock`), `uses` (`["changes@1"]`), localized `title`, and `summary`. Catalogs also accept optional `version`, `covel`, `license`, `tags`. |
-| [`index.ts`](../templates/plugin/index.ts) | Tracks `day` in plugin state, provides `values@1`, `review@1`, and `view@1`, and notifies `changes@1` listeners. |
+| [`index.ts`](../templates/plugin/index.ts) | Tracks `day` in plugin state, provides `values@1`, `after@1`, and `view@1`, and notifies `changes@1` listeners. |
 | `texts/en/texts.json`, `texts/zh/texts.json` | Localized ICU MessageFormat strings with matching placeholders (`{day}`). |
 
 ## Core plugin pattern
@@ -24,8 +24,8 @@ External plugins may import **only** `#kernel`, `#contracts/*`, `zod`, and relat
 ```ts
 import { z } from "zod";
 import { definePlugin, every, view } from "#kernel";
+import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
-import { review } from "#contracts/review";
 import { values } from "#contracts/values";
 
 export default definePlugin({
@@ -36,8 +36,8 @@ export default definePlugin({
   .provide(values, {
     values: async (_, ctx) => ({ day: await ctx.state.get("day") }),
   })
-  .provide(review, {
-    async review({ news }, ctx) {
+  .provide(after, {
+    async after({ news }, ctx) {
       if (!news.startsWith("[player]")) return null;
       const before = await ctx.state.get("day");
       const now = before + 1;

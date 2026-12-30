@@ -6,11 +6,11 @@ Covel ships **36 official plugins**: 26 game plugins (selectable in `world.json`
 
 | Plugin ID | Contract(s) provided | Key settings | Guide |
 | --- | --- | --- | --- |
-| `official.narrator` | `main@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt`, `perspective`, `length`, `dialogue`, `note` | [Gameplay](../start/gameplay.md) |
-| `official.narrator-dialogue` | `main@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt`, `perspective`, `length`, `note` | [Gameplay](../start/gameplay.md) |
-| `official.narrator-cast` | `main@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt`, `cast[]`, `maxSpeakers`, `strategy` | [Gameplay](../start/gameplay.md) |
-| `official.narrator-gm` | `main@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt`, `party` | [Gameplay](../start/gameplay.md) |
-| `official.narrator-spectator` | `main@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt` | [Gameplay](../start/gameplay.md) |
+| `official.narrator` | `main@1`, `narration@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt`, `perspective`, `length`, `dialogue`, `note` | [Gameplay](../start/gameplay.md) |
+| `official.narrator-dialogue` | `main@1`, `narration@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt`, `perspective`, `length`, `note` | [Gameplay](../start/gameplay.md) |
+| `official.narrator-cast` | `main@1`, `narration@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt`, `cast[]`, `maxSpeakers`, `strategy` | [Gameplay](../start/gameplay.md) |
+| `official.narrator-gm` | `main@1`, `narration@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt`, `party` | [Gameplay](../start/gameplay.md) |
+| `official.narrator-spectator` | `main@1`, `narration@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt` | [Gameplay](../start/gameplay.md) |
 | `official.adjudicate` | `adjudicate@1` | *(none)* | [Gameplay](../start/gameplay.md) |
 | `official.bookkeeper` | `review@1` | *(none)* | [Agents & Actors](../mechanics/agents-and-actors.md) |
 | `official.guide` | `review@1`, `view@1` | *(none)* | [Agents & Actors](../mechanics/agents-and-actors.md) |
@@ -20,7 +20,7 @@ Covel ships **36 official plugins**: 26 game plugins (selectable in `world.json`
 | `official.sheet` | `sheet@1`, `values@1`, `health@1`, `modifiers@1`, `facts@1`, `view@1` | `values[]`, `rules[]`, `manualCorrection` | [Sheet, Plot & Time](../mechanics/state-and-plot.md) |
 | `official.plot` | `plot@1`, `changes@1`, `review@1`, `after@1`, `facts@1`, `view@1` | `points[]`, `planner` | [Sheet, Plot & Time](../mechanics/state-and-plot.md) |
 | `official.time` | `time@1`, `values@1`, `after@1`, `facts@1`, `view@1` | `clock` | [Sheet, Plot & Time](../mechanics/state-and-plot.md) |
-| `official.items` | `items@1`, `modifiers@1`, `facts@1`, `view@1` | `start[]`, `currency`, `shop[]`, `shopPlaces[]` | [Items, Lore & Relations](../mechanics/world-systems.md) |
+| `official.items` | `items@1`, `modifiers@1`, `facts@1`, `after@1`, `view@1` | `start[]`, `currency`, `shop[]`, `shopPlaces[]` | [Items, Lore & Relations](../mechanics/world-systems.md) |
 | `official.lore` | `lore@1`, `facts@1`, `view@1` | `entries[]` | [Items, Lore & Relations](../mechanics/world-systems.md) |
 | `official.journal` | `journal@1`, `facts@1`, `view@1` | `blocks[]` | [Items, Lore & Relations](../mechanics/world-systems.md) |
 | `official.relations` | `relations@1`, `facts@1`, `view@1` | `entities[]`, `relations[]` | [Items, Lore & Relations](../mechanics/world-systems.md) |
@@ -85,7 +85,7 @@ All contracts stay at `@1` before the first public release:
 | Layer | Contracts (`contracts/*.ts` & kernel built-ins) |
 | --- | --- |
 | **Kernel built-ins** | `kernel@1` (`goto`, `undo`, `change`, `additions`, `handoff`, `tools`, `useTool`), `main@1` (`respond`, `takeOver`), `view@1` (`show`), `debug@1` (`record`), `storage@1` (`append`, `read`, `list`, `rename`, `remove`, `restore`) |
-| **Turn lifecycle & state** | `adjudicate@1`, `after@1`, `review@1`, `facts@1`, `values@1`, `changes@1`, `activity@1`, `opening@1`, `history@1`, `propose@1` |
+| **Turn lifecycle & state** | `adjudicate@1`, `after@1`, `review@1`, `facts@1`, `values@1`, `changes@1`, `activity@1`, `narration@1`, `opening@1`, `history@1`, `propose@1` |
 | **Gameplay & world** | `character@1` (also `persona@1`), `sheet@1`, `health@1`, `plot@1`, `time@1`, `items@1`, `lore@1`, `journal@1`, `relations@1`, `check@1`, `modifiers@1`, `combat@1` (also `encounter@1`) |
 | **Stage & media** | `scene@1`, `music@1`, `assets@1`, `speech@1`, `transcribe@1`, `image@1` |
 | **Agents & tooling** | `agent@1`, `watch@1` (also `signals@1`), `model@1`, `decision@1`, `studio@1`, `world-author@1` |

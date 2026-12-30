@@ -104,7 +104,7 @@ Keep `world.json` readable by splitting large settings into sibling files:
 
 - **External file reference**: `{"file":{"en":"world.en.md","zh":"world.zh.md"}}`. `.json` files load structured values (arrays or objects); other files load raw text. File references cannot nest.
 - **Image reference**: `{"image":"keeper.webp"}` for `official.lore` and `official.scene` settings. Keep image files beside `world.json` so `cli/pack.ts check` verifies every file exists across all languages.
-- **Translation rules**: translate player/model prose, names, and stage names used inside `if` conditions. Keep all `id`s, array order, references, `months[].days`, numeric bounds, and image filenames identical. Missing translations fall back to English.
+- **Translation rules**: translate player/model prose, names, and stage names used inside `if` conditions. Keep all `id`s, array order, references, `months[].days`, numeric bounds, and image filenames identical. Missing translations fall back from exact tag to region/script variant, base language, then English (preferring the named script when specified). The four bundled worlds ship English and Chinese content, so Japanese and Russian UIs fall back to English for world prose and choices.
 - **Off-stage character stability**: keep a one-line identity skeleton for every key NPC in `world.md` (or mark their `official.lore` entry `always: true`) so narrators never invent conflicting traits before a character enters a scene.
 
 ## Extensions & mid-game additions

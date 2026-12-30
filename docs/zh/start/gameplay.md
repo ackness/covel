@@ -176,6 +176,6 @@ covel play --world lantern-barrow --plugins official.narrator,official.bookkeepe
 
 如果回合仍然失败，可以在当前会话里原样重发刚才的行动，或在命令行使用 `/retry`。叙述者会先尝试生成摘要。角色的对话和错过的场景分别生成摘要，重试时可以沿用其中一份最省字数的摘录长度，调整另一份的长度。叙述者只在内存中记录长度范围和节省的字符数，不缓存原文或摘要。行动完成、取消、改换行动或读档后，这些记录就会清除。
 
-- **不可变章节压缩**：当未压缩对话达到 `compactAt`（`1000..500000`，默认 `24000` 字符）且至少有 `6` 轮对话时，叙述者会把最早约 60% 的未压缩回合冻结为不可变章节摘要（`purpose: "compact"`），涵盖事件、决定与承诺、悬而未决线索与状态变化，并原样保留最近至少 `2` 轮对话。每段摘要作为独立 user/assistant 消息对发送，保证更早的前缀字节不变；`official.narrator-cast` 按角色各自隔离压缩。
+- **不可变章节压缩**：当未压缩对话达到 `compactAt`（`1000..500000` 或 `null`，默认 `null`——自动计算，优先采用模型提供的预算建议，无建议时为 `96000` 字符）且至少有 `6` 轮对话时，叙述者会把最早约 60% 的未压缩回合冻结为不可变章节摘要（`purpose: "compact"`），涵盖事件、决定与承诺、悬而未决线索与状态变化，并原样保留最近至少 `2` 轮对话。每段摘要作为独立 user/assistant 消息对发送，保证更早的前缀字节不变；`official.narrator-cast` 按角色各自隔离压缩。
 - **分支安全的全文历史检索（`history@1`）**：全部 5 个叙述者都实现了只读 `history@1/search`（NFKC 规范化、拉丁/西里尔词项、CJK 二元/一元分词、短语加权与章节目录）以及 `history@1/expand`（按范围读取原文）。查询不阻塞流式输出，永不泄露 `system`、`[facts]` 或角色私有 `secrets`，并严格跟随 `/undo`、`/goto`、`fork` 与读档状态。网页端点击顶栏搜索按钮使用，CLI 使用 `/search [query]` 和 `/expand <from> [until]`。
 - **压缩评测**：运行 `scripts/playtest.ts` 时可加 `--compact-at <chars>`，在 `summary.json` 中查看 `compaction.events`、`brokenPrefixes` 与 `forgottenBefore`/`forgottenAfter`。

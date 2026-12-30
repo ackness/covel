@@ -6,11 +6,11 @@ Covel 共内置 **36 个官方插件**：26 个游戏插件（可在 `world.json
 
 | 插件 ID | 提供契约 | 关键配置 | 详尽指南 |
 | --- | --- | --- | --- |
-| `official.narrator` | `main@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`perspective`、`length`、`dialogue`、`note` | [玩法与叙述者](../start/gameplay.md) |
-| `official.narrator-dialogue` | `main@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`perspective`、`length`、`note` | [玩法与叙述者](../start/gameplay.md) |
-| `official.narrator-cast` | `main@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`cast[]`、`maxSpeakers`、`strategy` | [玩法与叙述者](../start/gameplay.md) |
-| `official.narrator-gm` | `main@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`party` | [玩法与叙述者](../start/gameplay.md) |
-| `official.narrator-spectator` | `main@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt` | [玩法与叙述者](../start/gameplay.md) |
+| `official.narrator` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`perspective`、`length`、`dialogue`、`note` | [玩法与叙述者](../start/gameplay.md) |
+| `official.narrator-dialogue` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`perspective`、`length`、`note` | [玩法与叙述者](../start/gameplay.md) |
+| `official.narrator-cast` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`cast[]`、`maxSpeakers`、`strategy` | [玩法与叙述者](../start/gameplay.md) |
+| `official.narrator-gm` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`party` | [玩法与叙述者](../start/gameplay.md) |
+| `official.narrator-spectator` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt` | [玩法与叙述者](../start/gameplay.md) |
 | `official.adjudicate` | `adjudicate@1` | *（无）* | [玩法](../start/gameplay.md) |
 | `official.bookkeeper` | `review@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
 | `official.guide` | `review@1`、`view@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
@@ -20,7 +20,7 @@ Covel 共内置 **36 个官方插件**：26 个游戏插件（可在 `world.json
 | `official.sheet` | `sheet@1`、`values@1`、`health@1`、`modifiers@1`、`facts@1`、`view@1` | `values[]`、`rules[]`、`manualCorrection` | [数值、剧情与时间](../mechanics/state-and-plot.md) |
 | `official.plot` | `plot@1`、`changes@1`、`review@1`、`after@1`、`facts@1`、`view@1` | `points[]`、`planner` | [数值、剧情与时间](../mechanics/state-and-plot.md) |
 | `official.time` | `time@1`、`values@1`、`after@1`、`facts@1`、`view@1` | `clock` | [数值、剧情与时间](../mechanics/state-and-plot.md) |
-| `official.items` | `items@1`、`modifiers@1`、`facts@1`、`view@1` | `start[]`、`currency`、`shop[]`、`shopPlaces[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
+| `official.items` | `items@1`、`modifiers@1`、`facts@1`、`after@1`、`view@1` | `start[]`、`currency`、`shop[]`、`shopPlaces[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
 | `official.lore` | `lore@1`、`facts@1`、`view@1` | `entries[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
 | `official.journal` | `journal@1`、`facts@1`、`view@1` | `blocks[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
 | `official.relations` | `relations@1`、`facts@1`、`view@1` | `entities[]`、`relations[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
@@ -85,7 +85,7 @@ Covel 共内置 **36 个官方插件**：26 个游戏插件（可在 `world.json
 | 分层 | 契约（`contracts/*.ts` 与内核内置） |
 | --- | --- |
 | **内核内置** | `kernel@1`（`goto`、`undo`、`change`、`additions`、`handoff`、`tools`、`useTool`）、`main@1`（`respond`、`takeOver`）、`view@1`（`show`）、`debug@1`（`record`）、`storage@1`（`append`、`read`、`list`、`rename`、`remove`、`restore`） |
-| **回合与状态** | `adjudicate@1`、`after@1`、`review@1`、`facts@1`、`values@1`、`changes@1`、`activity@1`、`opening@1`、`history@1`、`propose@1` |
+| **回合与状态** | `adjudicate@1`、`after@1`、`review@1`、`facts@1`、`values@1`、`changes@1`、`activity@1`、`narration@1`、`opening@1`、`history@1`、`propose@1` |
 | **玩法与世界** | `character@1`（含 `persona@1`）、`sheet@1`、`health@1`、`plot@1`、`time@1`、`items@1`、`lore@1`、`journal@1`、`relations@1`、`check@1`、`modifiers@1`、`combat@1`（含 `encounter@1`） |
 | **舞台与媒体** | `scene@1`、`music@1`、`assets@1`、`speech@1`、`transcribe@1`、`image@1` |
 | **代理与工具** | `agent@1`、`watch@1`（含 `signals@1`）、`model@1`、`decision@1`、`studio@1`、`world-author@1` |
