@@ -362,12 +362,15 @@ test("stop, forgotten child calls, follow-up retry, infinite handoff guard, and 
 
   // Failed follow-up notifies and can be resumed; infinite handoffs abort.
   let broken = true;
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   const attempts: boolean[] = [];
   const taker = definePlugin({ id: "test.taker", uses: { kernel: kernelContract } }).provide(main, {
     respond: (_, ctx) => ctx.use.kernel.handoff({ data: "again" }),
     async takeOver({ data }, ctx) {
       if (data === "again") {
         attempts.push(Boolean(ctx.step.retry));
+        entered.resolve();
+        await finish.promise;
         if (broken) throw fail("unavailable", "try later", { retryable: true });
       }
       return null;
@@ -376,9 +379,19 @@ test("stop, forgotten child calls, follow-up retry, infinite handoff guard, and 
   const { game: retry } = await newGame([taker, counterPlugin]);
   const failures: string[] = [];
   retry.subscribe((e) => e.type === "failed" && failures.push(e.error.message));
-  const response = retry.call("main@1/respond", { text: "go" });
+  const send = () => retry.call("main@1/respond", { text: "go" }, "go");
+  const response = send();
   const joined = retry.resume(); // A reader joins before the player's handoff commits.
+  await entered.promise;
+  const duplicate = send();
+  let acknowledged = false;
+  void duplicate.then(() => { acknowledged = true; });
+  await Promise.resolve();
+  assert.equal(acknowledged, false);
+  finish.resolve();
   assert.equal((await response).ok, true);
+  assert.deepEqual(await duplicate, await response);
+  assert.deepEqual(await send(), await response);
   assert.equal(await joined, undefined, "the reader must not retry a later failed handoff");
   assert.deepEqual(attempts, [false]);
   assert.deepEqual(failures, ["try later"]);

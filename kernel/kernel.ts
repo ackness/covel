@@ -602,7 +602,7 @@ export function createKernel(options: {
     let failedAttempt: { call: object; key: object } | undefined;
     let activeTurn: { actor?: string; request?: string } | undefined;
     const lastStopped = new Map<string, string>();
-    const pending = new Set<{ actor: string; request?: string; cancelled: boolean }>();
+    const pending = new Map<{ actor: string; request?: string; name: string; input: Json; cancelled: boolean }, Promise<Result>>();
 
     /** One step: everything the call did is stored together, or not at all. */
     async function runStep(name: string, input: Json, from: "player" | "kernel", actor: string | undefined, request?: string): Promise<Result> {
@@ -789,7 +789,7 @@ export function createKernel(options: {
             return refuse(fail("conflict", `Request ${request} was another call`));
           return { ok: true, value: done.result };
         };
-        const turn = { actor, request, cancelled: request !== undefined && request === lastStopped.get(actor) };
+        const turn = { actor, request, name, input, cancelled: request !== undefined && request === lastStopped.get(actor) };
         const checkCurrent = (generation = commitGen) => {
           if (!current()) throw deleted();
           if (turn.cancelled) throw fail("cancelled", "The player stopped it", { retryable: true });
@@ -804,14 +804,18 @@ export function createKernel(options: {
         };
         if (!uncertain) {
           const done = checkDone();
+          // A stored step can still have a running handoff. Join only the matching call.
+          if (done?.ok) {
+            for (const [other, result] of pending)
+              if (other.actor === actor && other.request === request && other.name === name && same(other.input, input)) return result;
+          }
           if (done) return Promise.resolve(done);
           try {
             const target = resolve(name, "player");
             if (target.contract.methods[target.method]!.effect === "read") return read(target).catch(refuse);
           } catch { /* A queued step can change the provider. Resolve again after it. */ }
         }
-        pending.add(turn);
-        return enqueue(async (): Promise<Result> => {
+        const completion = enqueue(async (): Promise<Result> => {
           const done = checkDone();
           if (done) return done;
           checkCurrent();
@@ -826,6 +830,8 @@ export function createKernel(options: {
           if (result.ok) await runWaiting("call", before);
           return result;
         }).finally(() => pending.delete(turn)).catch(refuse);
+        pending.set(turn, completion);
+        return completion;
       },
       stop: (request, actor) => {
         if (actor !== undefined && !validIdentity(actor)) throw fail("invalid_input", "Invalid actor");
@@ -833,10 +839,10 @@ export function createKernel(options: {
           actor ??= "local";
           if (lastStopped.size >= 256 && !lastStopped.has(actor)) lastStopped.delete(lastStopped.keys().next().value!);
           lastStopped.set(actor, request);
-          for (const turn of pending) if (turn.actor === actor && turn.request === request) turn.cancelled = true;
+          for (const turn of pending.keys()) if (turn.actor === actor && turn.request === request) turn.cancelled = true;
           if (activeTurn?.request !== request) return;
         } else if (actor !== undefined) {
-          for (const turn of pending) if (turn.actor === actor) turn.cancelled = true;
+          for (const turn of pending.keys()) if (turn.actor === actor) turn.cancelled = true;
         }
         if (actor !== undefined && actor !== activeTurn?.actor) return;
         resumeVersion++;
