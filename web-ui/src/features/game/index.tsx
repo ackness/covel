@@ -24,9 +24,10 @@ import { StageView } from "@/features/stage/index.ts";
 import { viewBlockKeys } from "@/features/story/FormBlock.tsx";
 import { BlockView, StoryView } from "@/features/story/index.ts";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
+import { useDownloadSave } from "@/hooks/use-download-save.ts";
 import { useSoundPrefs } from "@/hooks/use-sound-prefs.ts";
-import { persistLiveSave, readBrowserSave, saveIssueKey } from "@/lib/headless.ts";
-import { cn, downloadBlob, formatDateTime } from "@/lib/utils";
+import { persistLiveSave, saveIssueKey } from "@/lib/headless.ts";
+import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { guardCloseAutoFocus, OverlayTracker } from "@/state/overlays.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -50,6 +51,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     openSettings, setActiveGame, refreshStart, t,
   } = useApp();
   const deleteGame = useDeleteGame();
+  const downloadSave = useDownloadSave();
   const { confirm } = useConfirm();
   const { toast } = useToast();
 
@@ -195,37 +197,6 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     });
   }, [encodedId, snap.removed, snap.steps, snap.hasScene, canUndo, sound.enabled, snap.views, sessionError, session, setActiveGame]);
   useEffect(() => () => setActiveGame(null), [setActiveGame]);
-
-  /* Always attempt live `/games/:id/save` first so quota/storage failures never lose the latest turn; fall back with timestamp or error toast. */
-  const handleDownloadSave = useCallback(async () => {
-    try {
-      const res = await fetch(`/games/${encodedId}/save`);
-      if (res.ok) {
-        downloadBlob(await res.blob(), `${gameId}.json`);
-        return;
-      }
-    } catch {
-      // Offline or evicted on server: fall back to browser IndexedDB snapshot below.
-    }
-    const local = await readBrowserSave(gameId);
-    if (local) {
-      downloadBlob(new Blob([JSON.stringify(local.save)], { type: "application/json" }), `${gameId}.json`);
-      const stamp = local.time ? formatDateTime(local.time, language) : "";
-      toast({
-        title: t("data_backup_at"),
-        description: stamp || t("browser_save_unavailable"),
-        variant: "warning",
-        durationMs: 6500,
-      });
-      return;
-    }
-    toast({
-      title: t("save_failed"),
-      description: t("unavailable"),
-      variant: "destructive",
-      durationMs: 6500,
-    });
-  }, [encodedId, gameId, language, t, toast]);
 
   /* Focus composer and place caret at end once synchronously on entering edit mode (never clobbering subsequent selection). */
   const lastFocusedEditSeqRef = useRef<number | null>(null);
@@ -885,7 +856,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
-                  void handleDownloadSave();
+                  void downloadSave(gameId, { forceServer: true });
                 }}
               >
                 <Download aria-hidden="true" />
@@ -1068,7 +1039,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                         snap.saveIssue === "conflict" ? (
                           <Button variant="secondary" size="xs" onClick={() => void session.retrySaveConflict()}>{t("retry")}</Button>
                         ) : (
-                          <Button variant="secondary" size="xs" onClick={() => void handleDownloadSave()}><Download aria-hidden="true" />{t("download")}</Button>
+                          <Button variant="secondary" size="xs" onClick={() => void downloadSave(gameId, { forceServer: true })}><Download aria-hidden="true" />{t("download")}</Button>
                         )
                       }
                     >

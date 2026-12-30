@@ -6,7 +6,8 @@ import { Alert } from "@/components/ui/alert.tsx";
 import { Button, IconButton } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
-import { downloadBrowserSave, isLiveOnServer, renameBrowserSave, subscribeBrowserSaves } from "@/lib/headless.ts";
+import { useDownloadSave } from "@/hooks/use-download-save.ts";
+import { renameBrowserSave, subscribeBrowserSaves } from "@/lib/headless.ts";
 import { cn, formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -26,6 +27,7 @@ export function SavesPanel({
 }) {
   const { info, language, activeWorld, refreshStart, navigateGame, t } = useApp();
   const deleteGame = useDeleteGame();
+  const downloadSave = useDownloadSave();
   const { toast } = useToast();
 
   const [localGames, setLocalGames] = useState<GameRow[] | null>(null);
@@ -175,10 +177,8 @@ export function SavesPanel({
                         href={`/games/${encodeURIComponent(g.id)}/save`}
                         download={`${g.id}.json`}
                         onClick={(e) => {
-                          if (info.publicMode && !isLiveOnServer(g.id)) {
-                            e.preventDefault();
-                            void downloadBrowserSave(g.id);
-                          }
+                          e.preventDefault();
+                          void downloadSave(g.id, { forceServer: isCurrent });
                         }}
                       >
                         <Download aria-hidden="true" />

@@ -5,7 +5,7 @@ import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button, IconButton } from "@/components/ui/button.tsx";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
-import { downloadBrowserSave, isLiveOnServer } from "@/lib/headless.ts";
+import { useDownloadSave } from "@/hooks/use-download-save.ts";
 import { formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 
@@ -15,19 +15,18 @@ export function SavesSection({
   games,
   allGames,
   knownWorlds,
-  publicMode,
   busy = false,
   restoreError,
 }: {
   games: SavedGameItem[];
   allGames?: SavedGameItem[];
   knownWorlds: Set<string>;
-  publicMode: boolean;
   busy?: boolean;
   restoreError: string | null;
 }) {
   const { language, navigateGame, t } = useApp();
   const deleteGame = useDeleteGame();
+  const downloadSave = useDownloadSave();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const deletingRef = useRef(false);
 
@@ -123,10 +122,8 @@ export function SavesSection({
                         aria-label={t("download")}
                         title={t("download")}
                         onClick={(event) => {
-                          if (publicMode && !isLiveOnServer(game.id)) {
-                            event.preventDefault();
-                            void downloadBrowserSave(game.id);
-                          }
+                          event.preventDefault();
+                          void downloadSave(game.id);
                         }}
                       >
                         <Download aria-hidden="true" />

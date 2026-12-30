@@ -499,7 +499,6 @@ export default function HomeView() {
           games={visibleGames}
           allGames={info.games}
           knownWorlds={knownWorlds}
-          publicMode={Boolean(info.publicMode)}
           busy={starting}
           restoreError={restoreError}
         />

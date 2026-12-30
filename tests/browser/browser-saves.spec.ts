@@ -116,6 +116,9 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   const [dl] = await Promise.all([page.waitForEvent("download"), page.locator('[data-slot="saves-list"]').getByRole("link", { name: "Download" }).click()]);
   const exported = JSON.parse(await readFile((await dl.path())!, "utf8")) as { covel: number; steps: unknown[] };
   assert.equal(exported.covel === 1 && exported.steps.length === afterUndoSteps, true);
+  const homeBackupToast = page.locator('[data-slot="toast"]', { hasText: "Last backup" });
+  await homeBackupToast.waitFor({ state: "visible" });
+  assert.match((await homeBackupToast.textContent()) ?? "", /\d{4}/);
 
   await page.locator('[data-slot="saves-list"] [data-game-id]', { hasText: "Harbour Run" }).locator("button").first().click();
   await waitForState(page, "idle");
@@ -835,9 +838,49 @@ test("public idle eviction (maxVisitors: 1), server restart auto-restore, missed
   assert.equal(restoreHitsWhileOffline === 0 && visitors.stats().visitors === 0, true);
   await a.page.unroute("**/restore");
 
-  // Cleared IndexedDB while live page open -> next turn warns + offers live /save download -> idle Continue stops looping with "Not found"!
+  // Real stale session without reload: SavesPanel, Delete dialog, and Home fall back to IDB with explicit backup timestamp (404 -> backup).
   await a.page.locator('[data-slot="alert"]', { hasText: /Session paused after inactivity/i }).getByRole("button", { name: "Continue" }).click();
   await waitForState(a.page, "idle");
+  const expectStaleFallback = async (trigger: () => Promise<void>) => {
+    const [resp, dl] = await Promise.all([
+      a.page.waitForResponse((r) => r.url().endsWith("/save") && r.status() === 404),
+      a.page.waitForEvent("download"),
+      trigger(),
+    ]);
+    assert.equal(resp.status(), 404);
+    const saved = await readFile((await dl.path())!, "utf8");
+    assert.ok(saved.includes("Unsent note before idle"), "stale fallback must download the local IDB backup");
+    const toast = a.page.locator('[data-slot="toast"]', { hasText: "Last backup" }).last();
+    await toast.waitFor({ state: "visible" });
+    assert.match((await toast.textContent()) ?? "", /\d{4}/);
+  };
+  const sheet = await openGameSettings(a.page);
+  clock += 31 * 60_000;
+  assert.equal(visitors.sweep(), 1);
+  await expectStaleFallback(() => sheet.getByRole("link", { name: "Download" }).first().click());
+  await sheet.locator("section", { hasText: "Saves" }).getByRole("button", { name: "Delete" }).first().click();
+  const delDlg = a.page.locator('[data-slot="confirm-dialog"]');
+  await delDlg.waitFor({ state: "visible" });
+  await expectStaleFallback(() => delDlg.getByRole("link", { name: "Download" }).click());
+  await delDlg.getByRole("button", { name: "Cancel" }).click();
+  await delDlg.waitFor({ state: "detached" });
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await sheet.waitFor({ state: "detached" });
+
+  await a.page.locator('[data-slot="alert"]', { hasText: /Session paused after inactivity/i }).getByRole("button", { name: "Continue" }).click();
+  await waitForState(a.page, "idle");
+  const beforeHomeId = a.page.url().split("#/")[1]!;
+  await a.page.locator(".game header .back-link").click();
+  const homeSaves = a.page.locator('[data-slot="saves-list"]');
+  await homeSaves.waitFor({ state: "visible" });
+  clock += 31 * 60_000;
+  assert.equal(visitors.sweep(), 1);
+  await expectStaleFallback(() => homeSaves.getByRole("link", { name: "Download" }).first().click());
+  await homeSaves.locator("[data-game-id] button").first().click();
+  await a.page.locator('[data-slot="alert"]', { hasText: /Session paused after inactivity/i }).getByRole("button", { name: "Continue" }).click();
+  await waitForRestore(a.page, beforeHomeId);
+
+  // Cleared IndexedDB while live page open -> next turn warns + offers live /save download -> idle Continue stops looping with "Not found"!
   await clearIdbSaves(a.page);
   await sendAnswer(a.page, "Turn after IDB wipe");
   const saveAlert = a.page.locator('[data-slot="alert"]', { hasText: /Browser storage is unavailable here/i });
@@ -855,6 +898,24 @@ test("public idle eviction (maxVisitors: 1), server restart auto-restore, missed
   await fatalAlert.waitFor({ state: "visible" });
   assert.equal(await idleAlert.count(), 0);
   assert.equal(await fatalAlert.getByRole("button", { name: "Continue" }).count(), 0);
+
+  // Stale session + missing local backup in Delete dialog surfaces explicit error toast without downloading.
+  let missingDownloaded = false;
+  a.page.once("download", () => { missingDownloaded = true; });
+  await a.page.getByRole("button", { name: "More" }).click();
+  await a.page.getByRole("menuitem", { name: "Delete" }).click();
+  await delDlg.waitFor({ state: "visible" });
+  const [missResp] = await Promise.all([
+    a.page.waitForResponse((r) => r.url().endsWith("/save") && r.status() === 404),
+    delDlg.getByRole("link", { name: "Download" }).click(),
+  ]);
+  assert.equal(missResp.status(), 404);
+  const errToast = a.page.locator('[data-slot="toast"]', { hasText: /Could not write the file/i }).last();
+  await errToast.waitFor({ state: "visible" });
+  assert.match((await errToast.textContent()) ?? "", /Not available right now/);
+  assert.equal(missingDownloaded, false);
+  await delDlg.getByRole("button", { name: "Cancel" }).click();
+  await delDlg.waitFor({ state: "detached" });
   // Filter intentional socket-abort error caused by web.closeAllConnections() before assertClean.
   for (let i = a.errors.length - 1; i >= 0; i--) if (a.errors[i]!.includes("ERR_INCOMPLETE_CHUNKED_ENCODING")) a.errors.splice(i, 1);
   await a.assertClean();

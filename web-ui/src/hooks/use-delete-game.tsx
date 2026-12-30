@@ -2,14 +2,16 @@ import { useCallback } from "react";
 import { postApi, statusOf } from "@/api/client.ts";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { useDownloadSave } from "@/hooks/use-download-save.ts";
 import { moveActionDrafts } from "@/lib/action-drafts.ts";
-import { downloadBrowserSave, isLiveOnServer, removeBrowserSave } from "@/lib/headless.ts";
+import { removeBrowserSave } from "@/lib/headless.ts";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
 /** Shared destructive save-deletion flow using Tier 3 ConfirmDialog + Tier 1 Toast feedback. */
 export function useDeleteGame() {
   const { info, t, gameId, activeWorld, setLookingAt, refreshStart, navigateHome } = useApp();
+  const downloadSave = useDownloadSave();
   const { confirm } = useConfirm();
   const { toast } = useToast();
 
@@ -27,10 +29,8 @@ export function useDeleteGame() {
             href={`/games/${encodeURIComponent(id)}/save`}
             download={`${id}.json`}
             onClick={(e) => {
-              if (info.publicMode && !isLiveOnServer(id)) {
-                e.preventDefault();
-                void downloadBrowserSave(id);
-              }
+              e.preventDefault();
+              void downloadSave(id, { forceServer: id === gameId });
             }}
           >
             {t("download")}
@@ -60,5 +60,5 @@ export function useDeleteGame() {
     }
     await refreshStart();
     return true;
-  }, [info, t, gameId, activeWorld?.id, setLookingAt, confirm, toast, navigateHome, refreshStart]);
+  }, [info, t, gameId, activeWorld?.id, setLookingAt, downloadSave, confirm, toast, navigateHome, refreshStart]);
 }
