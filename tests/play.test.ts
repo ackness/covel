@@ -77,13 +77,15 @@ test("story-fight-story preserves cache prefix, survives restart/goto/flee, and 
   assert.deepEqual(await reopened.views(), midViews);
   await play(reopened, "combat@1/attack");
   assert.ok(!(await fighting(reopened)));
-  assert.match(texts(reopened).at(-1)!, /"outcome":"won"/);
   const told = requests.filter((r) => r.purpose === "narrate");
+  assert.match(told.at(-1)!.messages.at(-1)!.text, /"outcome":"won"/);
+  assert.doesNotMatch(texts(reopened).at(-1)!, /\[event\]|"outcome"/);
   for (let i = 1; i < told.length; i++) assert.deepEqual(told[i]!.messages.slice(0, told[i - 1]!.messages.length), told[i - 1]!.messages);
   await play(reopened, "kernel@1/goto", { step: middle });
   assert.deepEqual(await reopened.views(), midViews);
   await play(reopened, "combat@1/flee");
-  assert.match(texts(reopened).at(-1)!, /"outcome":"fled"/);
+  assert.match(requests.filter((r) => r.purpose === "narrate").at(-1)!.messages.at(-1)!.text, /"outcome":"fled"/);
+  assert.doesNotMatch(texts(reopened).at(-1)!, /\[event\]|"outcome"/);
 
   // Without bookkeeper, and when judge fails, story keeps advancing without entering combat.
   const alone = await setup(t);
@@ -105,6 +107,9 @@ test("story-fight-story preserves cache prefix, survives restart/goto/flee, and 
 test("localization follows game/reader language, concurrent writers serialize, and stale handles report conflict", async (t) => {
   const { create, requests } = await setup(t);
   const game = await create("zh-CN");
+  assert.doesNotMatch(texts(game).join(" "), /\[event\]|"reason"/);
+  await play(game, "main@1/respond", { text: "hello" });
+  assert.match(texts(game).at(-1)!, /\u5df2\u6536\u5230\uff1ahello/);
   await play(game, "main@1/respond", { text: "fight" });
   const narrate = requests.find(({ purpose }) => purpose === "narrate");
   const judge = requests.find(({ purpose }) => purpose === "judge");
@@ -112,8 +117,8 @@ test("localization follows game/reader language, concurrent writers serialize, a
   assert.match(JSON.stringify(judge!.tools), /\u7acb\u523b\u5f00\u59cb\u6218\u6597/);
   assert.match(JSON.stringify(judge!.tools), /\u654c\u4eba\u7684\u540d\u5b57/);
   assert.match(JSON.stringify(judge!.tools.find(({ name }) => name === "plot@1/begin")), /\u5305\u62ec\u5728\u672c\u6bb5\u8fbe\u6210\u7684\u3002\u53ef\u80fd\u5206\u51e0\u6bb5\u5b8c\u6210\u7684\u884c\u52a8\u8981\u5206\u5f00\u5199/);
-  assert.equal(texts(game, "zh-CN").at(-1), "Wolf\u653b\u4e86\u8fc7\u6765\uff01");
-  assert.equal(texts(game, "ja").at(-1), "Wolf\u304c\u8972\u3044\u304b\u304b\u3063\u3066\u304d\u305f\uff01");
+  assert.equal(texts(game, "zh-CN").at(-1), "\u72fc\u653b\u4e86\u8fc7\u6765\uff01");
+  assert.equal(texts(game, "ja").at(-1), "\u72fc\u304c\u8972\u3044\u304b\u304b\u3063\u3066\u304d\u305f\uff01");
   const choices = (await game.views()).map((shown) => game.render(shown)).find((b) => b.type === "choices");
   assert.deepEqual(choices?.options.map((o) => o.label), ["\u653b\u51fb", "\u9632\u5fa1", "\u9003\u8dd1"]);
 
@@ -391,7 +396,8 @@ test("CLI /roll, /r, /time, budgeted focus form auto & /auto pause, and solveFor
   assert.equal(barrow.status, 0, barrow.stderr);
   assert.match(barrow.stdout, /\[F1\] \[Attributes\] \[budget 27 exact\].*\(auto \| key=val \| Enter\)/);
   assert.match(barrow.stdout, /Attributes set:/);
-  assert.match(barrow.stdout, /\(demo\) You are heard:/);
+  assert.match(barrow.stdout, /\(demo\) Demo mode: no model is connected\./);
+  assert.doesNotMatch(barrow.stdout, /\[event\]|"reason"/);
 
   // solveForm / trySolveForm: legal grid, bounds, empty intersection, non-monotonic costs, huge linear early-stop.
   const makeForm = (value: number, total: number, exact: boolean): ReadableForm => ({

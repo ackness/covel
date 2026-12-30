@@ -2,7 +2,7 @@
   "fields": [
     { "id": "name", "label": "Name", "placeholder": "e.g. Xu Yan, Ash, or your harbor call-name" },
     { "id": "look", "label": "Appearance & habit", "placeholder": "e.g. Salt-stained oilskin coat, brass pencil tucked behind one ear" },
-    { "id": "note", "label": "Secret or motive", "placeholder": "e.g. What you owe Guildmaster Qi, or why the fourth bell unsettles you" }
+    { "id": "note", "label": "Secret or motive", "placeholder": "e.g. What you owe Guildmaster Qi, or why you hurried to the mid-harbor pier at dusk" }
   ],
   "presets": [
     {

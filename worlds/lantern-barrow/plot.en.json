@@ -37,10 +37,10 @@
   {
     "id": "q-cottage",
     "quest": "Find the Lampkeeper",
-    "goal": "Inspect the Lampkeeper's Cottage and her final logbook",
+    "goal": "Inspect the Lampkeeper's Cottage and her final logbook (clue remains open)",
     "giver": "Reeve Aldous Penn",
     "reward": "30 silver coins and Greyreed's gratitude",
-    "about": "Ysolde carried her oil lamp through the bronze doors three nights ago and never returned.",
+    "about": "Ysolde carried her oil lamp through the bronze doors three nights ago and never returned. Checking her cottage logbook remains an open clue even if the rescue window closes.",
     "when": "The party searched the Lampkeeper's Cottage and found Ysolde's interrupted logbook."
   },
   {
@@ -52,18 +52,18 @@
   {
     "id": "q-find-ysolde",
     "quest": "Find the Lampkeeper",
-    "goal": "Find Lampkeeper Ysolde beneath the barrow",
+    "goal": "Reach Lampkeeper Ysolde alive beneath the barrow",
     "if": { "keeper_status": ["Found", "Brought Home"] },
     "deadline": {
       "if": { "barrow_alarm": { "min": 6 } },
-      "label": "Before the Barrow King wakes completely",
-      "missed": "When the Barrow King opens his eyes, the watch-tune breaks off; Ysolde's lamp is drawn into the throne room's cold green light."
+      "label": "Rescue cutoff: before the Barrow King wakes completely",
+      "missed": "When the Barrow King opens his eyes, the watch-tune breaks off; Ysolde's lamp is drawn into the throne room's cold green light. The rescue window has closed, though remaining barrow clues can still be investigated."
     }
   },
   {
     "id": "q-bring-ysolde",
     "quest": "Find the Lampkeeper",
-    "goal": "Bring Ysolde back to Greyreed alive",
+    "goal": "Bring rescued Ysolde back to Greyreed alive",
     "if": { "keeper_status": ["Brought Home"] },
     "after": ["q-find-ysolde"],
     "rewards": [{ "value": "silver", "by": 30 }, { "value": "renown", "by": 3 }]

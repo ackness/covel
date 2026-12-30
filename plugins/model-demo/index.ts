@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { definePlugin, translate } from "#kernel";
+import { definePlugin, translate, type Values } from "#kernel";
 import { decision } from "#contracts/decision";
 import { projectPlayerPrompt } from "#contracts/history";
 import { model, type Message } from "#contracts/model";
@@ -43,18 +43,22 @@ export function modelDemo(onRequest: (request: Request) => void = () => {}, web?
         const said = messages.at(-1)?.text.split("[passage]\n").at(-1)!.split("\n\n[facts]")[0] ?? ""; // Only what is new.
         const reply = { model: "demo", text: "", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
         if (purpose === "suggest") return reply;
+        const t = (key: string, values?: Values) => translate(demoTexts, ctx.language, key, values);
         if (purpose === "compact") {
           const turns = (messages.at(-1)?.text.match(/^Player:/gm) ?? []).length;
-          return { ...reply, text: `(demo) Condensed ${turns} earlier passages.` };
+          return { ...reply, text: t("demo_compact", { count: turns })! };
         }
-        const t = (key: string) => translate(demoTexts, web ? ctx.language : "en", key);
         if (purpose === "judge") {
           const fight = said.includes(t("demo_fight")!) && tools.some((tool) => tool.name === "combat@1/start");
           const wolf = { name: "combat@1/start", input: { enemy: t("demo_wolf")!, hp: 8, attack: 3 } };
           return { ...reply, toolCalls: fight ? [wolf] : [] };
         }
-        const text = web ? webReply(purpose, messages, web, t)
-          : said.includes("fight") ? t("demo_fight")! : `(demo) You are heard: ${said}`;
+        const player = projectPlayerPrompt(said);
+        let text: string;
+        if (web) text = webReply(purpose, messages, web, t);
+        else if (!player) text = t("demo_ready")!;
+        else if (player.includes("fight")) text = t("demo_fight")!;
+        else text = t("demo_heard", { said: player })!;
         if (preview) await ctx.preview(text);
         return { ...reply, text };
       },

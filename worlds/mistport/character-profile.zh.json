@@ -2,7 +2,7 @@
   "fields": [
     { "id": "name", "label": "姓名 / 称呼", "placeholder": "如：许砚、阿潮，或港边熟人叫你的名字" },
     { "id": "look", "label": "随身特征与习惯", "placeholder": "如：浸盐的旧油布衣、腕间潮纹、总爱摩挲的黄铜铅笔" },
-    { "id": "note", "label": "心事或目的", "placeholder": "如：欠齐老的人情、想查清第四声钟响背后藏着什么" }
+    { "id": "note", "label": "心事或目的", "placeholder": "如：欠齐老的人情，或你为什么在黄昏赶到中港栈桥" }
   ],
   "presets": [
     {
