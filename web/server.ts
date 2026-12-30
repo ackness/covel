@@ -340,16 +340,25 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       runCommitWithReload(fn).then((r) => { reloadFailed = Boolean(r.reloadFailed); reloadError = r.reloadError; return r.committed; });
     return { wrap, tail: () => (reloadFailed ? { reloadFailed: true as const, reloadError } : {}) };
   };
-  const openGame = async (name: string): Promise<{ game: Game; gen: number; packs: Packs }> => {
+  const endReaders = (game: Game) => {
+    for (const [reader, open] of readers) if (open.game === game) reader.end(streamEvent({ type: "removed" }));
+  };
+  const openGame = async (name: string, reading = false): Promise<{ game: Game; gen: number; packs: Packs }> => {
     const state = await settledState();
+    const previous = openGames.get(name);
     try {
       const game = await state.kernel.open(name);
       if (state.gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
+      if (previous && previous !== game) {
+        endReaders(previous);
+        if (!reading) throw fail("expired", "This game was replaced. Open it again.");
+      }
       openGames.set(name, game);
       return { game, gen: state.gen, packs: state.packs };
     } catch (error) {
       const failure = toFailure(error);
       if (failure.code === "not_found" && failure.message.startsWith("Plugin ")) throw fail("missing_pack", failure.message);
+      if (previous && failure.code === "not_found") endReaders(previous);
       throw error;
     }
   };
@@ -900,7 +909,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             response.on("close", () => session!.readers.delete(response));
             return follow(game, language, response, packs);
           }
-          const { game, gen, packs: snapPacks } = await openGame(name);
+          const { game, gen, packs: snapPacks } = await openGame(name, true);
           if (response.destroyed) return;
           if (closing || !server.listening) throw fail("unavailable", "Server is shutting down", { retryable: true });
           if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");

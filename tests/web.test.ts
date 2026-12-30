@@ -113,6 +113,18 @@ test("save/restore lifecycle, strict save validation, and removal ending open SS
   assert.equal((await postRaw(`/games/${id}/events`, null)).error.code, "not_found");
   assert.deepEqual(await kernel.save(copy.id), file.steps);
 
+  // Another client replaces a game without going through the Web removal route.
+  const viewer = await watch(copy.id, "en");
+  await viewer(UNTIL_DONE);
+  await kernel.remove(copy.id);
+  await kernel.restore(copy.id, file.steps);
+  const choose = { name: "character@1/choose", input: { option: "apprentice" }, request: "after", seen: file.steps.length - 1 };
+  assert.equal((await postRaw(`/games/${copy.id}/call`, choose)).error?.code, "expired");
+  assert.deepEqual(await viewer(UNTIL_DONE), [{ type: "removed" }]);
+  assert.deepEqual(await kernel.save(copy.id), file.steps);
+  await (await watch(copy.id, "en"))(UNTIL_DONE);
+  assert.ok((await postRaw(`/games/${copy.id}/call`, choose)).ok);
+
   // Bad files, missing packs, and body size caps leave no stray games.
   const first = structuredClone(file.steps[0]) as any;
   const extra = { ...first, seq: 1, parent: 0, changes: [], call: { ...first.call, name: "kernel@1/change", input: { extension: "missing" } } };
