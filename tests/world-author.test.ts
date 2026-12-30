@@ -18,7 +18,7 @@ import { isEditablePluginPack, packFolderVersion, stageThemeDraft, validatePlugi
 import { buildWorldInspectorPanels, extractWorldPreviewSample } from "../cli/studio-preview.ts";
 import { readTexts } from "../cli/texts.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldEditorState, readWorldPackData, saveWorldEditorData, saveWorldPackData } from "../cli/world-author.ts";
-import { bookSourceSchema } from "../plugins/world-author/index.ts";
+import { bookSourceSchema, worldManifestSchema } from "../plugins/world-author/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import type { StudioHost } from "#contracts/studio";
@@ -430,11 +430,17 @@ test("author create/revise/translate: retry-on-invalid, bilingual checkPack, reg
   const draftDir = join(packsDir, "draft-pack");
   await mkdir(draftDir, { recursive: true });
   await writeFile(join(draftDir, "world.en.md"), "# Draft\n"); await writeFile(join(draftDir, "world.ja.md"), "KEEP_JA\n");
-  await writeFile(join(draftDir, "world.json"), JSON.stringify({ title: { en: "Draft" }, summary: { en: "D" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: { file: { en: "world.en.md" } }, perspective: "first" } } }));
+  await writeFile(join(draftDir, "world.json"), JSON.stringify({ title: { en: "Draft" }, summary: { en: "D" }, pluginSources: { "ann.light": "covel-ai/tools#light" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: { file: { en: "world.en.md" } }, perspective: "first" } } }));
   await authorTranslateWorld({ packsDir, gamesFile: gamesDb, slug: "draft-pack", sourceLanguage: "en", targetLanguage: "ja" });
   assert.equal(await readFile(join(draftDir, "world.ja.md"), "utf8"), "KEEP_JA\n");
   assert.equal(readWorldPackData(packsDir, "draft-pack").manifest.settings["official.narrator"]?.perspective, "first");
 
+  const draft = readWorldPackData(packsDir, "draft-pack").manifest;
+  assert.equal(draft.pluginSources?.["ann.light"], "covel-ai/tools#light");
+  for (const pluginSources of [{ invalid: "ann/tools" }, { "official.fake": "ann/tools" }, { "ann.light": "bad source" },
+    { "ann.light": "ann/" + "a".repeat(509) }, Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`ann.p${i}`, "ann/tools"]))]) {
+    assert.equal(worldManifestSchema.safeParse({ ...draft, pluginSources }).success, false);
+  }
   const hansDir = join(packsDir, "hans-pack");
   await mkdir(hansDir, { recursive: true });
   await writeFile(join(hansDir, "world.en.md"), "ENGLISH_ONLY\n"); await writeFile(join(hansDir, "world.zh-hans.md"), "\u7b80\u4f53\u4e2d\u6587\u6e90\u6587\n");

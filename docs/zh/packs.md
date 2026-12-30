@@ -4,7 +4,7 @@ Covel 将世界、主题与插件统一视为存放在 `~/.covel/packs/` 下的�
 
 ## 安装、更新与卸载
 
-通过**设置 → 安装资源包**或 `covel pack`（源码目录也兼容 `node cli/pack.ts`）管理资源包：
+通过**设置 → 安装扩展包**或 `covel pack`（源码目录也兼容 `node cli/pack.ts`）管理资源包：
 
 ```sh
 covel pack install ./my-world.zip --id my-world
@@ -17,6 +17,8 @@ covel pack sources add github:author/*
 ```
 
 默认受信任源包括 `github:covel-ai/*`、`https://api.covel.cc`、`https://plugins.covel.cc` 与 `https://worlds.covel.cc`。第三方 GitHub 仓库或目录源需先通过 `sources add` 加入白名单（写入 `trusted.json` 旁的 `sources.json`）。
+
+世界可以[自带多个游戏插件](authors.md#随世界打包多个插件)。这些插件随世界一起安装，首次运行前请到**设置 → 权限**逐个审查。若世界通过 `pluginSources` 列出外部插件，请在**安装扩展包**里核对插件 ID 和来源，或运行 `covel pack fetch-plugin <world> <id>`。确认下载后还需单独授权。可选插件可以跳过，也可以在开新游戏时到**自定义玩法与插件 → 附加插件**中勾选。卸载世界会撤销随包插件的授权，另行安装的插件会保留。
 
 ## 安全解包与 V1 拒绝
 

@@ -159,7 +159,7 @@ export async function checkPack(packs: Packs, folder: string, gamesFile?: string
   const entry = candidate?.folder === folder ? candidate : undefined;
   const base = entry?.extends ? required(packs.worlds, entry.extends) : entry;
   const used = new Set([...(entry?.plugins ?? []), ...(base?.plugins ?? [])]);
-  const selected = new Map([...packs.plugins].filter(([key, p]) => p.folder === folder || used.has(key)));
+  const selected = new Map([...packs.plugins].filter(([key, p]) => (p.packFolder ?? p.folder) === folder || used.has(key)));
   const { plugins, texts } = await loadPlugins({ ...packs, plugins: selected }, gamesFile);
   const problems: string[] = [];
   const games: Game[] = [];

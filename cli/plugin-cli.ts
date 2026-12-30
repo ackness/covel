@@ -17,7 +17,7 @@ import {
   type InstalledPackRecord,
 } from "./install.ts";
 import { runPack } from "./pack.ts";
-import { describe, findPacks } from "./packs.ts";
+import { describe, findPacks, GH_PART_RE } from "./packs.ts";
 import { programOptions, resolveTrustGames } from "./program.ts";
 import { printJson, writeSanitized } from "./terminal.ts";
 import { inspectPermissions, revokePermission } from "./trust.ts";
@@ -27,7 +27,6 @@ export const DEFAULT_PLUGIN_CATALOG =
   process.env.COVEL_PLUGIN_CATALOG?.trim() || "https://api.covel.cc/v1/catalog?kind=plugins&status=indexed&limit=50";
 
 const SHORT_NAME_RE = /^(?:covel\.)?([a-z0-9][a-z0-9_-]{0,63})$/i;
-const GH_SEG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
 
 export type ResolvedPluginSpec =
   | { kind: "zip"; path: string; subpath?: string }
@@ -48,34 +47,19 @@ export function resolvePluginAddSpec(
   const trimmed = raw.trim();
   if (!trimmed) throw fail("invalid_input", "Expected a plugin name, owner/repo/plugin, GitHub spec, catalog URL, or .zip file");
 
-  if (!/^https?:\/\//i.test(trimmed) && trimmed.toLowerCase().endsWith(".zip")) {
+  const url = /^https?:\/\//i.test(trimmed);
+  if (!url && trimmed.toLowerCase().endsWith(".zip")) {
     return { kind: "zip", path: trimmed, ...(opts.subpath ? { subpath: opts.subpath } : {}) };
   }
 
-  if (/^https?:\/\//i.test(trimmed)) {
-    const parsedUrl = URL.parse(trimmed);
-    if (parsedUrl && parsedUrl.hostname.toLowerCase() === "github.com") {
-      const gh = parseGitHubSpec(trimmed);
-      return {
-        kind: "github",
-        spec: `${gh.owner}/${gh.repo}${gh.ref ? `@${gh.ref}` : ""}`,
-        ...(opts.subpath ?? gh.subpath ? { subpath: opts.subpath ?? gh.subpath } : {}),
-        fallbackSubpaths: [],
-      };
-    }
+  if (url && URL.parse(trimmed)?.hostname !== "github.com") {
     if (!opts.entry) throw fail("invalid_input", "Installing from a catalog URL requires --entry <id>");
     return { kind: "catalog", catalogUrl: trimmed, entryId: opts.entry };
   }
-
-  // Handle explicit `#subpath` via standard GitHub parser.
-  if (trimmed.includes("#")) {
-    const gh = parseGitHubSpec(trimmed);
-    return {
-      kind: "github",
-      spec: `${gh.owner}/${gh.repo}${gh.ref ? `@${gh.ref}` : ""}`,
-      ...(opts.subpath ?? gh.subpath ? { subpath: opts.subpath ?? gh.subpath } : {}),
-      fallbackSubpaths: [],
-    };
+  if (url || trimmed.includes("#")) {
+    const gh = parseGitHubSpec(trimmed), subpath = opts.subpath ?? gh.subpath;
+    const spec = `${gh.owner}/${gh.repo}${gh.ref ? `@${gh.ref}` : ""}`;
+    return { kind: "github", spec, ...(subpath ? { subpath } : {}), fallbackSubpaths: [] };
   }
 
   // Split optional `@ref` suffix.
@@ -114,7 +98,7 @@ export function resolvePluginAddSpec(
   // Repo + plugin name shorthand: `owner/repo/name[@ref]` or `owner/repo/dir/name[@ref]`.
   if (parts.length >= 3) {
     const [owner, repo, ...rest] = parts as [string, string, ...string[]];
-    if (!GH_SEG_RE.test(owner) || !GH_SEG_RE.test(repo)) {
+    if (!GH_PART_RE.test(owner) || !GH_PART_RE.test(repo)) {
       throw fail("invalid_input", `Invalid GitHub owner or repository in "${trimmed}"`);
     }
     const restPath = rest.join("/");
@@ -146,33 +130,11 @@ export async function installPluginSpec(
   opts: { packsDir: string; gamesPath: string; slug?: string; fetch?: typeof fetch },
 ): Promise<InstalledPackRecord> {
   if (resolved.kind === "zip") {
-    return installFromZip({
-      zipBytes: readLocalZip(resolved.path),
-      packsDir: opts.packsDir,
-      gamesPath: opts.gamesPath,
-      slug: opts.slug,
-      name: basename(resolved.path),
-      subpath: resolved.subpath,
-    });
+    return installFromZip({ ...opts, zipBytes: readLocalZip(resolved.path), name: basename(resolved.path), subpath: resolved.subpath });
   }
-  if (resolved.kind === "catalog") {
-    return installFromCatalog({
-      catalogUrl: resolved.catalogUrl,
-      entryId: resolved.entryId,
-      packsDir: opts.packsDir,
-      gamesPath: opts.gamesPath,
-      slug: opts.slug,
-      fetch: opts.fetch,
-    });
-  }
+  if (resolved.kind === "catalog") return installFromCatalog({ ...opts, catalogUrl: resolved.catalogUrl, entryId: resolved.entryId });
   const slug = opts.slug ?? resolved.defaultSlug;
-  const prepared = await downloadGitHubPack({
-    spec: resolved.spec,
-    gamesPath: opts.gamesPath,
-    slug,
-    subpath: resolved.subpath,
-    fetch: opts.fetch,
-  });
+  const prepared = await downloadGitHubPack({ ...opts, spec: resolved.spec, slug, subpath: resolved.subpath });
   const candidates = [prepared.subpath, ...resolved.fallbackSubpaths];
   let lastError: unknown;
   for (const candidate of candidates) {
@@ -298,18 +260,20 @@ export async function cmdPlugin(argv: string[], homeHint?: string): Promise<void
     return;
   }
 
-  if (action === "add") {
-    if (!target) throw fail("invalid_input", "Usage: covel plugin add <name | owner/repo/name[@ref] | zip>");
-    const resolved = resolvePluginAddSpec(target, { subpath: values.subpath, entry: values.entry, catalog: values.catalog });
-    const rec = await installPluginSpec(resolved, { packsDir: values.packs, gamesPath: stateGames, slug: values.id });
+  if (action === "add" || action === "update") {
+    if (!target) throw fail("invalid_input", action === "add"
+      ? "Usage: covel plugin add <name | owner/repo/name[@ref] | zip>"
+      : "Usage: covel plugin update <slug> [--zip <file>]");
+    const locations = { packsDir: values.packs, gamesPath: stateGames };
+    const rec = action === "add"
+      ? await installPluginSpec(resolvePluginAddSpec(target, values), { ...locations, slug: values.id })
+      : await updateInstalledPack({ ...locations, slug: target, zipBytes: values.zip ? readLocalZip(values.zip) : undefined, subpath: values.subpath });
     const homeFlag = homeHint ? ` --home ${JSON.stringify(homeHint)}` : "";
-    const nextTrust = rec.pluginId ? `covel${homeFlag} plugin trust ${rec.pluginId}` : undefined;
-    if (values.json) {
-      printJson({ ok: true, installed: rec, ...(nextTrust ? { nextTrust } : {}) });
-      return;
-    }
-    writeSanitized(`Installed ${rec.slug} (${rec.kinds.join(", ")}) into ${values.packs}\n`);
-    if (nextTrust) writeSanitized(`Plugin code is untrusted until reviewed. Run:\n  ${nextTrust}\n`);
+    const ids = [rec.pluginId, ...(rec.bundledPlugins ?? [])].filter(Boolean);
+    const nextTrust = ids.map((id) => `covel${homeFlag} plugin trust ${id}`).join("\n  ");
+    if (values.json) return printJson({ ok: true, [action === "add" ? "installed" : "updated"]: rec, ...(nextTrust && { nextTrust }) });
+    writeSanitized(action === "add" ? `Installed ${rec.slug} (${rec.kinds.join(", ")}) into ${values.packs}\n` : `Updated ${rec.slug}\n`);
+    if (nextTrust) writeSanitized(`Review plugin code and consent before running:\n  ${nextTrust}\n`);
     return;
   }
 
@@ -325,20 +289,6 @@ export async function cmdPlugin(argv: string[], homeHint?: string): Promise<void
     revokePermission(packs, stateGames, target);
     if (values.json) printJson({ ok: true, revoked: target });
     else writeSanitized(`Revoked consent for ${target}\n`);
-    return;
-  }
-
-  if (action === "update") {
-    if (!target) throw fail("invalid_input", "Usage: covel plugin update <slug> [--zip <file>]");
-    const rec = await updateInstalledPack({
-      slug: target,
-      packsDir: values.packs,
-      gamesPath: stateGames,
-      zipBytes: values.zip ? readLocalZip(values.zip) : undefined,
-      subpath: values.subpath,
-    });
-    if (values.json) printJson({ ok: true, updated: rec });
-    else writeSanitized(`Updated ${rec.slug}${rec.pluginId ? ` (re-check consent with: covel plugin trust ${rec.pluginId})` : ""}\n`);
     return;
   }
 

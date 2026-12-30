@@ -9,14 +9,13 @@ import { consent, snapshot, trustFile } from "./plugins.ts";
 /** Contracts that can spend money, seize the conversation, or read world secrets. */
 export const SENSITIVE_CONTRACTS = new Set(["model@1", "agent@1", "watch@1", "narration@1", "kernel@1", "facts@1", "values@1"]);
 
-const contractName = z.string().regex(/^[a-z][a-z0-9-]*@\d+$/);
-export const pluginIdSchema = z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/);
+export const pluginIdSchema = pluginManifest.shape.id;
 export const grantPermissionSchema = z.object({
   id: pluginIdSchema,
   digest: z.string().regex(/^[a-f0-9]{64}$/),
-  uses: z.array(contractName),
+  uses: pluginManifest.shape.uses.unwrap(),
   slot: pluginManifest.shape.slot.nullable(),
-  scope: z.enum(["game", "host"]).optional(),
+  scope: pluginManifest.shape.scope.unwrap().optional(),
 });
 export const revokePermissionSchema = z.object({ id: pluginIdSchema });
 
@@ -83,7 +82,7 @@ export function inspectPermissions(packs: Packs, gamesPath: string | undefined, 
   for (const entry of packs.plugins.values()) {
     if (!entry.external) continue;
     const recorded = Object.hasOwn(trusted, entry.id) ? trusted[entry.id] : undefined;
-    const pack = basename(entry.folder);
+    const pack = basename(entry.packFolder ?? entry.folder);
     try {
       const { manifest, digest, uses } = readStatic(entry.folder, entry.id);
       const token = consent(digest, uses, manifest.slot, manifest.scope);

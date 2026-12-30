@@ -18,6 +18,8 @@ covel pack sources add github:author/*
 
 Default trusted sources are `github:covel-ai/*`, `https://api.covel.cc`, `https://plugins.covel.cc`, and `https://worlds.covel.cc`. Add third-party GitHub owners or catalog origins explicitly with `sources add` (stored in `sources.json` beside `trusted.json`).
 
+Worlds can [bundle multiple game plugins](authors.md#bundling-plugins-with-a-world). Review each under **Settings → Permissions** before playing. For external plugins listed in `pluginSources`, check the ID and source under **Install packs** or run `covel pack fetch-plugin <world> <id>`. Confirm each download, then grant permission separately. Skip optional plugins or select them under **Customize gameplay & plugins → Additional plugins** when starting a game. Removing a world revokes its bundled plugins’ consent and keeps separately installed plugins.
+
 ## Safe unpacking & V1 refusal
 
 - **Archive bounds**: ZIP files up to **20 MiB** compressed, **10 MiB** per file, and **25 MiB** unpacked unpack into an isolated temporary folder first. Path traversal, symlinks, encrypted entries, and size bombs are rejected.

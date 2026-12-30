@@ -178,10 +178,11 @@ covel skills sync .                                 # 将当前目录的 .agents
 
 | 命令 | 作用 |
 | --- | --- |
-| `list` | 列出已发现的资源包，绝不执行代码。 |
+| `list` | 列出资源包，不执行代码。`--json` 为随包子插件提供 `pack` 字段，为有待下载插件的世界提供 `missingPlugins`。 |
 | `check <folder>` | 校验清单、Schema、引用、图片并跑通开场与一轮演示回合。 |
 | `trust <id>` | 审阅 `uses` 与摘要后将授权记录写入 `trusted.json`。 |
 | `install <source>` | 从 ZIP、`owner/repo[@ref]` 或受信任目录 URL 安装（支持 `--id`、`--entry`、`--subpath`）。 |
+| `fetch-plugin <world> <id>` | 核对世界列出的 GitHub 来源，输入 `yes` 下载独立游戏插件。可用 `--id <slug>` 指定安装目录名。运行前需另行授权。 |
 | `update <slug>` / `remove <slug>` | 更新（支持 `--zip <file>`）或卸载资源包并撤销授权。 |
 | `sources [add\|remove <s>]` | 查看或维护受信任的 GitHub/目录源（`sources.json`）。 |
 | `create [prompt]` | 对话或附带 `--book <file>`（EPUB/TXT/Markdown，最大 20 MiB，`--chapters 1–60`）生成纯数据世界包（`--id`、`--gameplay`、`--language`、`--models`）。详见[资源包文档](../packs.md#对话创作导入书籍与翻译世界包)。 |

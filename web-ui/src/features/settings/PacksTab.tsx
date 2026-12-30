@@ -2,7 +2,7 @@ import { ChevronDown, Download, ExternalLink, Package, Plus, RefreshCw, Trash2, 
 import { useRef, useState } from "react";
 import {
   postApi, withLanguage,
-  type CatalogPackView, type ExternalPluginPermission, type InstalledPackView, type Start, type TrustedSourcesView,
+  type CatalogPackView, type InstalledPackView,
 } from "@/api/client.ts";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { EmptyState, PanelSection, SurfaceCard } from "@/components/patterns.tsx";
@@ -15,16 +15,8 @@ import { Separator } from "@/components/ui/separator.tsx";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
-type PackMutation = {
-  ok: true;
-  installed: InstalledPackView[];
-  sources: TrustedSourcesView;
-  permissions: ExternalPluginPermission[];
-  plugins: Start["plugins"];
-  worlds: Start["worlds"];
-  themes?: Start["themes"];
-  pack?: InstalledPackView;
-};
+type PackMutation = { ok: true; pack?: InstalledPackView };
+type PluginSource = NonNullable<InstalledPackView["missingPlugins"]>[number];
 
 export function PacksTab() {
   const { info, language, refreshStart, t } = useApp();
@@ -46,10 +38,14 @@ export function PacksTab() {
 
   if (!info || !info.canInstallPacks) return null;
 
-  const installMsg = (pack: InstalledPackView | undefined, fallback: string, replace = false) =>
-    t(replace ? "pack_updated" : pack?.pluginId ? "pack_installed_consent" : "pack_installed", {
-      names: pack?.title ?? fallback,
-    });
+  const finishInstall = async (result: PackMutation | { error: { code: string } }, fallback: string, replace = false) => {
+    if ("error" in result) return setStatusError(t(result.error.code));
+    await refreshStart();
+    const installed = result.pack?.kinds.includes("plugin") ? "pack_installed_consent" : "pack_installed";
+    const msg = t(replace ? "pack_updated" : installed, { names: result.pack?.title ?? fallback });
+    setStatusOk(msg);
+    toast({ title: msg, variant: "success" });
+  };
 
   const runBusy = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -74,15 +70,25 @@ export function PacksTab() {
         body: file,
       });
       const data = (await raw.json()) as PackMutation | { ok: false; error: { code: string } };
-      if ("error" in data) {
-        setStatusError(t(data.error.code));
-        return;
-      }
-      await refreshStart();
-      const msg = installMsg(data.pack, file.name, Boolean(replaceSlug));
-      setStatusOk(msg);
-      toast({ title: msg, variant: "success" });
+      await finishInstall(data, file.name, Boolean(replaceSlug));
     });
+
+  const downloadPlugin = async (world: string, { id, spec, required }: PluginSource) => {
+    if (!await confirm({
+      title: t(required ? "pack_required_plugin" : "pack_optional_plugin", { id }),
+      description: (
+        <span className="wrap-anywhere">
+          {t("pack_download_warning", { id, source: spec })}
+          {!required && <span className="mt-2 block">{t("pack_extra_plugin_help")}</span>}
+        </span>
+      ),
+      confirmLabel: t("download"), cancelLabel: t("cancel"), variant: "primary",
+    })) return;
+    await runBusy(async () => {
+      const body = { kind: "dependency", world, expectedPluginId: id, spec, confirmed: true };
+      await finishInstall(await postApi<PackMutation>(withLanguage("/packs/install", language), body), id);
+    });
+  };
 
   const installSpec = () => {
     const text = spec.trim();
@@ -99,37 +105,19 @@ export function PacksTab() {
         return;
       }
       const res = await postApi<PackMutation>(withLanguage("/packs/install", language), { kind: "github", spec: text });
-      if ("error" in res) {
-        setStatusError(t(res.error.code));
-        return;
-      }
-      setSpec("");
-      await refreshStart();
-      const msg = installMsg(res.pack, text);
-      setStatusOk(msg);
-      toast({ title: msg, variant: "success" });
+      if (!("error" in res)) setSpec("");
+      await finishInstall(res, text);
     });
   };
 
   const installCatalogItem = (entry: CatalogPackView) => {
     if (!catalogUrl || !entry.installable) return;
-    const refId = entry.key ?? entry.id;
-    setInstallingId(refId);
+    const entryId = entry.key ?? entry.id;
     void runBusy(async () => {
+      setInstallingId(entryId);
       try {
-        const res = await postApi<PackMutation>(withLanguage("/packs/install", language), {
-          kind: "catalog",
-          catalogUrl,
-          entryId: refId,
-        });
-        if ("error" in res) {
-          setStatusError(t(res.error.code));
-          return;
-        }
-        await refreshStart();
-        const msg = installMsg(res.pack, entry.title);
-        setStatusOk(msg);
-        toast({ title: msg, variant: "success" });
+        const res = await postApi<PackMutation>(withLanguage("/packs/install", language), { kind: "catalog", catalogUrl, entryId });
+        await finishInstall(res, entry.title);
       } finally {
         setInstallingId(null);
       }
@@ -139,14 +127,7 @@ export function PacksTab() {
   const updatePack = (pack: InstalledPackView) =>
     runBusy(async () => {
       const res = await postApi<PackMutation>(withLanguage("/packs/update", language), { slug: pack.slug });
-      if ("error" in res) {
-        setStatusError(t(res.error.code));
-        return;
-      }
-      await refreshStart();
-      const msg = t("pack_updated", { names: res.pack?.title ?? pack.title });
-      setStatusOk(msg);
-      toast({ title: msg, variant: "success" });
+      await finishInstall(res, pack.title, true);
     });
 
   const removePack = async (pack: InstalledPackView) => {
@@ -175,7 +156,7 @@ export function PacksTab() {
     const trimmed = source.trim();
     if (!trimmed) return;
     void runBusy(async () => {
-      const res = await postApi<{ ok: true; sources: TrustedSourcesView }>("/packs/sources", { action, source: trimmed });
+      const res = await postApi<{ ok: true }>("/packs/sources", { action, source: trimmed });
       if ("error" in res) {
         setStatusError(t(res.error.code));
         return;
@@ -339,7 +320,7 @@ export function PacksTab() {
                   <div className="truncate text-sm font-medium text-foreground">{pack.title}</div>
                   <div className="covel-tabular font-mono text-xs text-muted-foreground">{`${pack.slug} / ${pack.kinds.join(", ")}`}</div>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {pack.source.kind === "zip" ? (
                     <Button
                       variant="secondary"
@@ -364,6 +345,22 @@ export function PacksTab() {
                     {t("remove")}
                   </Button>
                 </div>
+                {pack.bundledPlugins?.length ? (
+                  <div className="w-full wrap-anywhere text-xs text-muted-foreground">
+                    {t("plugins")} {"\u00b7"} {[pack.pluginId, ...pack.bundledPlugins].filter(Boolean).join(", ")}
+                  </div>
+                ) : null}
+                {pack.missingPlugins?.map((plugin) => (
+                  <div key={plugin.id} className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
+                    <div className="min-w-0 flex-1 wrap-anywhere text-xs">
+                      {t(plugin.required ? "pack_required_plugin" : "pack_optional_plugin", { id: plugin.id })}
+                      <div className="text-muted-foreground">{plugin.spec}</div>
+                    </div>
+                    <Button size="xs" variant="secondary" aria-label={t("download") + " " + plugin.id} disabled={busy} onClick={() => void downloadPlugin(pack.slug, plugin)}>
+                      <Download aria-hidden="true" />{t("download")}
+                    </Button>
+                  </div>
+                ))}
               </SurfaceCard>
             ))}
           </div>

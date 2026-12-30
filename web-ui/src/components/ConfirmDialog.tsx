@@ -49,11 +49,11 @@ export function ConfirmDialog({
           data-slot="confirm-dialog"
           onCloseAutoFocus={(e) => guardCloseAutoFocus(e)}
           className={cn(
-            "covel-dialog fixed left-1/2 top-1/2 z-[var(--z-confirm)] flex w-[min(92vw,28rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg bg-popover p-5 text-popover-foreground shadow-[var(--shadow-lg)]",
+            "covel-dialog fixed left-1/2 top-1/2 z-[var(--z-confirm)] flex max-h-[90dvh] w-[min(92vw,28rem)] overflow-y-auto -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg bg-popover p-5 text-popover-foreground shadow-[var(--shadow-lg)]",
           )}
         >
           <div className="space-y-1.5">
-            <AlertDialog.Title className="text-base font-semibold tracking-tight text-foreground">
+            <AlertDialog.Title className="wrap-anywhere text-base font-semibold tracking-tight text-foreground">
               {options.title}
             </AlertDialog.Title>
             {options.description ? (

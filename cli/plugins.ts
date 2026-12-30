@@ -4,7 +4,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { createKernel, type Plugin, type Texts } from "#kernel";
-import { findPacks, problem, readJson, type Packs, type PluginEntry } from "./packs.ts";
+import { bundledFolders, findPacks, problem, readJson, type Packs, type PluginEntry } from "./packs.ts";
 import { limit } from "./sandbox/limits.ts";
 import { readTexts } from "./texts.ts";
 
@@ -33,6 +33,7 @@ export function digestFileTable(files: ReadonlyMap<string, Buffer>): string {
 
 /** Bind names and lengths too, so no change in where one module ends and the next begins goes unnoticed. */
 export function snapshot(folder: string, includeManifest = false) {
+  const bundled = bundledFolders(folder).length > 0;
   let size = 0;
   const files = new Map<string, Buffer>();
   for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
@@ -40,6 +41,7 @@ export function snapshot(folder: string, includeManifest = false) {
     if (entry.name.includes("\\")) throw Error("Invalid plugin filename: " + entry.name);
     const path = join(entry.parentPath, entry.name);
     const name = relative(folder, path).split(sep).join("/");
+    if (bundled && name.startsWith("plugins/")) continue;
     const wanted = /\.[cm]?[jt]s$|^texts\/.*\.(json|md)$/.test(name) || (includeManifest && name === "plugin.json");
     if (!entry.isFile() || !wanted) continue;
     const stat = lstatSync(path);
@@ -53,11 +55,13 @@ export function snapshot(folder: string, includeManifest = false) {
   return { files, digest: digestFileTable(files) };
 }
 
-export function trustHint({ id, folder }: { id: string; folder: string }, games: string) {
+export function packArgs(packs: string, games: string) {
   const quote = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
-  const cmd = process.env.COVEL_CLI_INVOKED ? "covel pack" : "node cli/pack.ts";
-  return `Review the code first, then run: ${cmd} trust ${id} --packs ${quote(dirname(folder))} --games ${quote(games)}`;
+  return `--packs ${quote(packs)} --games ${quote(games)}`;
 }
+export const packCommand = () => process.env.COVEL_CLI_INVOKED ? "covel pack" : "node cli/pack.ts";
+export const trustHint = ({ id, folder, packFolder = folder }: { id: string; folder: string; packFolder?: string }, games: string) =>
+  `Review the code first, then run: ${packCommand()} trust ${id} ${packArgs(dirname(packFolder), games)}`;
 
 export const consent = (digest: string, uses: string[], slot?: PluginEntry["slot"], scope: "game" | "host" = "game") =>
   scope === "host" ? `${digest}:host` : digest + ":" + uses.toSorted().join(",") + (slot ? ":" + slot : "");
