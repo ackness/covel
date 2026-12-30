@@ -33,6 +33,7 @@
   "tag_price": "price {price}",
   "currency_note": "Currency for trading: {name}",
   "shop_list": "Available to buy:",
+  "shop_tell": "Available to buy here (use these exact prices): {list}",
   "carries": "Noted so far among what the player carries: {list}",
   "list": "The player's belongings:",
   "nothing": "nothing",

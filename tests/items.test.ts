@@ -253,10 +253,14 @@ test("trading enforces currency bounds, secrecy, price integrity, id reuse, item
     },
   }, { include: ["official.scene", "official.combat"] });
   assert.equal((await loc.panel()).some((b) => b.type === "card" && b.title === "Shop"), false);
+  const awayTurn = await loc.turn("Look around", "Cold stone.");
+  assert.doesNotMatch(awayTurn.narrator, /Available to buy here/);
   assert.equal((await loc.game.call("items@1/buy", { name: "Rope", price: 3 })).ok, false);
   assert.equal((await loc.game.call("items@1/sell", { id: "sword", price: 5 })).ok, false);
   assert.ok((await loc.game.call("scene@1/move", { place: "tavern" })).ok);
   assert.ok((await loc.panel()).some((b) => b.type === "card" && b.title === "Shop"));
+  const shopTurn = await loc.turn("Ask prices", "Innkeeper nods.");
+  assert.match(shopTurn.narrator, /Available to buy here \(use these exact prices\): Rope \(3\)/);
   assert.equal((await loc.game.call("items@1/sell", { id: "key", price: 5 })).ok, false);
   assert.ok((await loc.game.call("items@1/buy", { name: "Rope", price: 3 })).ok);
   await loc.turn("Fight!", "Guard draws steel!", { name: "combat@1/start", input: { enemy: "Guard", hp: 8, attack: 2 } });

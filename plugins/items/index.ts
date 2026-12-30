@@ -402,7 +402,17 @@ export default definePlugin({ id: "official.items", uses, state, settings })
   .provide(facts, {
     async tell(_, ctx) {
       const list = await held(ctx);
-      return { items: ctx.t("carries", { list: list.map((item) => line(ctx, item)).join("; ") || ctx.t("nothing") }) };
+      const out: Record<string, string> = {
+        items: ctx.t("carries", { list: list.map((item) => line(ctx, item)).join("; ") || ctx.t("nothing") }),
+      };
+      if (ctx.settings.shop.length > 0 && await shopOpen(ctx)) {
+        const cur = currencyName(ctx, list);
+        const goods = ctx.settings.shop
+          .map((g) => `${g.name} (${cur ? ctx.t("shop_price_named", { price: g.price, currency: cur }) : ctx.t("shop_price", { price: g.price })})`)
+          .join("; ");
+        out["items/shop"] = ctx.t("shop_tell", { list: goods });
+      }
+      return out;
     },
     async check(_, ctx) {
       const list = await held(ctx);

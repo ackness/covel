@@ -33,6 +33,7 @@
   "tag_price": "価格 {price}",
   "currency_note": "取引通貨：{name}",
   "shop_list": "購入できる品：",
+  "shop_tell": "この場で購入できる品（この正確な価格を使うこと）：{list}",
   "carries": "これまでに記録されたプレイヤーの持ち物：{list}",
   "list": "プレイヤーの持ち物：",
   "nothing": "なし",

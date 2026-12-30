@@ -33,6 +33,7 @@
   "tag_price": "价值 {price}",
   "currency_note": "交易货币：{name}",
   "shop_list": "可购买商品：",
+  "shop_tell": "当前商店在售商品（请按此准确价格报价）：{list}",
   "carries": "已记下的玩家随身物品：{list}",
   "list": "玩家的物品：",
   "nothing": "没有",
