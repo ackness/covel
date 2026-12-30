@@ -1,0 +1,31 @@
+{
+  "name": "Covel",
+  "slug": "covel",
+  "identifier": "com.covel.app",
+  "version": "0.1.0-rc1",
+  "copyright": "Copyright (c) 2026 Covel",
+  "license": "MIT",
+  "icon": "../desktop/resources/icon.png",
+  "out": "build",
+  "macos": {
+    "minimumSystemVersion": "15.4",
+    "icon": "../desktop/resources/icon.icns",
+    "entitlements": "entitlements.app.mac.plist",
+    "helperEntitlements": {
+      "runtime/node": "entitlements.node.mac.plist"
+    },
+    "infoPlist": {
+      "LSApplicationCategoryType": "public.app-category.games",
+      "NSMicrophoneUsageDescription": "Covel uses the microphone for optional speech-to-text input."
+    }
+  },
+  "windows": {
+    "icon": "../desktop/resources/icon.ico",
+    "installDirName": "Covel"
+  },
+  "linux": {
+    "comment": "Interactive storytelling RPG",
+    "categories": ["Game", "RolePlaying"],
+    "webview": true
+  }
+}

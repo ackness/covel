@@ -1,0 +1,42 @@
+{
+  "en": {
+    "serverExitedTitle": "Covel server stopped",
+    "serverExitedMessage": "The local Covel server stopped unexpectedly ({code}). The window will now close.",
+    "startupTitle": "Starting Covel…",
+    "startupHint": "Preparing the local engine and built-in worlds.",
+    "startupFirstRun": "First launch may take a few seconds while local data is initialized.",
+    "startupPortable": "Portable mode is active. Player data is stored beside the application.",
+    "startupPortableBadge": "Portable",
+    "startupFailedTitle": "Failed to start Covel"
+  },
+  "zh": {
+    "serverExitedTitle": "Covel 服务已停止",
+    "serverExitedMessage": "本地 Covel 服务意外退出（{code}），窗口即将关闭。",
+    "startupTitle": "正在启动 Covel…",
+    "startupHint": "正在加载本地引擎与内置世界。",
+    "startupFirstRun": "首次打开正在初始化本地数据，可能需要几秒钟，请稍候。",
+    "startupPortable": "当前为便携模式，玩家数据保存在程序同级目录中。",
+    "startupPortableBadge": "便携版",
+    "startupFailedTitle": "Covel 启动失败"
+  },
+  "ja": {
+    "serverExitedTitle": "Covel サーバーが停止しました",
+    "serverExitedMessage": "ローカルの Covel サーバーが予期せず終了しました（{code}）。ウィンドウを閉じます。",
+    "startupTitle": "Covel を起動しています…",
+    "startupHint": "ローカルエンジンと内蔵ワールドを準備しています。",
+    "startupFirstRun": "初回起動時はローカルデータの初期化に数秒かかることがあります。",
+    "startupPortable": "ポータブルモードが有効です。データはアプリの近くに保存されます。",
+    "startupPortableBadge": "ポータブル",
+    "startupFailedTitle": "Covel の起動に失敗しました"
+  },
+  "ru": {
+    "serverExitedTitle": "Сервер Covel остановлен",
+    "serverExitedMessage": "Локальный сервер Covel неожиданно остановился ({code}). Окно будет закрыто.",
+    "startupTitle": "Запуск Covel…",
+    "startupHint": "Подготовка локального движка и встроенных миров.",
+    "startupFirstRun": "Первый запуск может занять несколько секунд для инициализации локальных данных.",
+    "startupPortable": "Активен портативный режим. Данные хранятся рядом с приложением.",
+    "startupPortableBadge": "Portable",
+    "startupFailedTitle": "Не удалось запустить Covel"
+  }
+}
