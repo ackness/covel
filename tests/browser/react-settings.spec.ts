@@ -366,7 +366,34 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   assert.equal(afterImportDefaults["official.narrator"]?.length, "short");
   assert.equal(afterImportDefaults["official.narrator"]?.perspective, "first");
 
-  // Data tab stored media delete via Tier 3 ConfirmDialog.
+  // Data tab: custom light theme import honors absent global mode (syncs React mode -> null) and explicit global mode across reload, plus stored media delete.
+  await clickTab("Data");
+  const dawnTheme = { id: "dawn-light", name: "Dawn Light", base: "default", mode: "light" as const };
+  const importAppearance = async (settings: Record<string, unknown>) => {
+    await dialog.locator('input[type="file"][aria-label="Import settings"]').setInputFiles({
+      name: "theme-mode.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ covelSettings: 1, settings })),
+    });
+    await importConfirm.waitFor({ state: "visible" });
+    await importConfirm.getByRole("button", { name: "Confirm" }).click();
+    await importConfirm.waitFor({ state: "detached" });
+  };
+  await importAppearance({ theme: "custom:dawn-light", customThemes: [dawnTheme] });
+  await page.waitForFunction(() => document.documentElement.dataset.mode === "light" && localStorage.getItem("mode") === null);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.documentElement.dataset.mode === "light" && localStorage.getItem("mode") === null);
+
+  await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
+  await dialog.waitFor({ state: "visible" });
+  await clickTab("Data");
+  await importAppearance({ theme: "custom:dawn-light", mode: "dark", customThemes: [dawnTheme] });
+  await page.waitForFunction(() => document.documentElement.dataset.mode === "dark" && localStorage.getItem("mode") === "dark");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.documentElement.dataset.mode === "dark" && localStorage.getItem("mode") === "dark");
+
+  await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
+  await dialog.waitFor({ state: "visible" });
   await clickTab("Data");
   await dialog.getByText("Lantern Study").waitFor({ state: "visible" });
   await dialog.locator('[data-slot="surface-card"]', { hasText: "Lantern Study" }).getByRole("button", { name: "Delete" }).click();

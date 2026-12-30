@@ -146,6 +146,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 64rem)");
     const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
@@ -228,6 +229,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   const autoRunning = snap.autoLeft > 0;
   const inStage = snap.hasScene && viewPref === "stage";
   const stageImmersive = inStage && immersive;
+  const sideVisible = (isDesktop ? desktopSideOpen : mobileSideOpen) && !stageImmersive;
   const hasIdeaForm = ideaBlocks.some(({ block }) => block.type === "form");
   const hideIdeas = !hasIdeaForm && (!canSubmit || stageImmersive);
   const prompts = needsChoice ? focusBlocks : hideIdeas ? [] : ideaBlocks;
@@ -686,7 +688,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
       className={cn(
         "game anim-view-swap flex min-h-0 flex-1 flex-col",
         inStage && "in-stage",
-        !desktopSideOpen && "panel-closed",
+        !sideVisible && "panel-closed",
       )}
     >
       {/* Top Bar */}
@@ -890,10 +892,10 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
           ) : null}
 
           <IconButton
-            variant={(isDesktop ? desktopSideOpen : mobileSideOpen) ? "secondary" : "ghost"}
+            variant={sideVisible ? "secondary" : "ghost"}
             size="icon-sm"
             aria-label={t("toggle_panel")}
-            aria-expanded={isDesktop ? desktopSideOpen : mobileSideOpen}
+            aria-expanded={sideVisible}
             onClick={toggleSidePanel}
             className="panel-toggle"
           >
@@ -967,7 +969,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
                   cast={snap.cast}
                   scene={snap.views?.scene ?? []}
                   status={snap.views?.status ?? []}
-                  sideOpen={desktopSideOpen}
+                  sideOpen={sideVisible}
                   onEdit={enterEdit}
                   onRewind={rewindTo}
                   onFork={(step) => void handleFork(step)}

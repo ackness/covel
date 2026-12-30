@@ -269,8 +269,9 @@ function useAppValue() {
     setThemeState(next);
   }, []);
 
-  const setMode = useCallback((next: Mode) => {
-    localStorage.setItem("mode", next);
+  const setMode = useCallback((next: Mode | null) => {
+    if (next === null) localStorage.removeItem("mode");
+    else localStorage.setItem("mode", next);
     setModeState(next);
   }, []);
 
