@@ -18,7 +18,8 @@ import {
   createEscapeRescueDetector, exitSafeModeUrl, isBuiltinTheme, resolveTrialOverrides,
   resolveTrialThemeSettings, type ThemeTrialDraft,
 } from "@/lib/theme-rescue.ts";
-import { readStoredPublicModel, rehydratePublicModel, subscribeStoredPublicModel } from "@/lib/public-model-store.ts";
+import { approveRelay } from "@/lib/model-relay.ts";
+import { loadStoredPublicModel, readStoredPublicModel, rehydratePublicModel, subscribeStoredPublicModel } from "@/lib/public-model-store.ts";
 import { useOverlayCount } from "@/state/overlays.tsx";
 
 export type Mode = "dark" | "light";
@@ -123,13 +124,17 @@ function useAppValue() {
     }
     let data = res.data;
     if (data.publicMode) {
-      if (!data.hasModel && (await rehydratePublicModel(lang)) === "restored") {
+      if (data.hasModel) await loadStoredPublicModel();
+      else if ((await rehydratePublicModel(lang)) === "restored") {
         if (seq !== loadSeq.current) return null;
         const again = await fetchStart(lang);
         if (seq !== loadSeq.current) return null;
         if (again.ok) data = again.data;
       }
       if (seq !== loadSeq.current) return null;
+      const stored = readStoredPublicModel();
+      if (!data.publicModels?.relay || !data.hasModel) approveRelay();
+      else if (stored) approveRelay(stored);
       await syncBrowserGames(data);
       if (seq !== loadSeq.current) return null;
       const lost = syncPublicModelFlag(data.hasModel) || (!data.hasModel && Boolean(readStoredPublicModel()));

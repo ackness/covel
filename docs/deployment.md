@@ -46,13 +46,42 @@ docker run --rm -p 127.0.0.1:3300:3300 \
 In `--public` mode:
 
 - Each visitor gets an isolated in-memory runtime backed by browser IndexedDB saves.
-- Visitor-supplied API keys stay in the visitor's browser, are held strictly in ephemeral server memory while playing, are never written to persistent server storage, and rehydrate automatically across server restarts.
-- `COVEL_PUBLIC_MODEL_ORIGINS` (or repeatable `--allow-model <url|default>`) controls which HTTPS provider origins visitors may use (`default` enables OpenAI, Anthropic, and Google). Leaving it unset runs in demo-only mode.
+- The browser encrypts visitor model settings and API keys in localStorage using a non-exportable AES-GCM key in IndexedDB. It migrates older entries on load and restores the configuration after server restarts. The server holds credentials only in memory. Without Web Crypto or IndexedDB, new credentials work only for the session. Use HTTPS and a trusted site. Scripts running on the same origin can still use the browser key.
+- Set `COVEL_PUBLIC_MODEL_ORIGINS` or repeat `--allow-model` to control visitor endpoints. Leave it unset for demo-only mode.
 - The default `CMD` enables `--trust-proxy` for deployments behind a trusted reverse proxy (Cloudflare, Caddy, nginx). Put TLS and gzip/brotli at the proxy layer, disable proxy buffering on SSE streams (`/games/:id/events`), and bind the host port to `127.0.0.1` so clients cannot bypass the proxy. Without a reverse proxy, override `CMD` without `--trust-proxy` (for example, `docker run --rm -p 3300:3300 covel --port 3300`).
+
+### Visitor models
+
+In **Settings → Models**, select a preset or enter a base URL, choose the API type and model, test the connection and save. Each visitor uses one text model at a time. Supported formats are OpenAI-compatible Chat Completions, OpenAI Responses, Anthropic Messages, Google Gemini and Vercel AI Gateway. Host plugins are private only.
+
+OpenAI, Claude and Gemini start with a lightweight model. Pick another tier from the examples or use **Fetch models** to query the selected endpoint again. Long lists are searchable. Refreshing leaves the current model unchanged. A listed model may still require account access. If the provider has no list endpoint, enter the ID manually. OpenRouter and Vercel AI Gateway allow public catalog lookup without a key. Qwen and GLM subscriptions require authorization before lookup, testing or saving.
+
+To follow releases within one model family, search the OpenRouter list for `latest` and select a [model alias](https://openrouter.ai/docs/guides/features/latest-resolution) such as `~openai/gpt-luna-latest`. OpenRouter chooses the version according to your access and routing policy.
+
+Combine options with commas. The built-in `default` list can expand on upgrade. To keep a fixed allowlist, specify only explicit HTTPS bases.
+
+- `default` includes DeepSeek, OpenAI, Anthropic, Google, OpenRouter, Groq and the four subscription entries below. Explicit HTTPS bases such as `https://gateway.example.com/team/v1` restrict the origin and path prefix.
+- `custom` allows any public HTTPS base URL and supersedes the origin allowlist. Omit credentials, queries and fragments. The site server makes the model requests and rejects private DNS addresses and redirects. Omit this option to restrict outbound destinations.
+- `relay` lets the browser call models on the player’s machine (e.g. `http://127.0.0.1:11434/v1` or `http://localhost:1234/v1`) or LAN (private IPv4 or `.local` over trusted HTTPS). Local keys are optional. Allow the exact site origin, including scheme and port, in the model server’s CORS settings (e.g. `https://demo.covel.cc`). Grant local network permission when prompted and keep the tab open during play.
+
+Prompts and replies still pass through the site server. Any key entered is held in server memory during play. Use only a site you trust. Disable reverse proxy response buffering for `/models/discover`, `/models/test` and `/games` routes and allow chunk delivery via `POST /models/relay`.
+
+### Subscription plans
+
+These presets use OpenAI-compatible endpoints in mainland China. Match the key to its plan. Covel never retries a failed subscription request against a metered endpoint.
+
+| Plan | Base URL | Conditions |
+| --- | --- | --- |
+| [Qwen Coding Plan](https://help.aliyun.com/zh/model-studio/base-url) | `https://coding.dashscope.aliyuncs.com/v1` | Alibaba Cloud limits the plan to interactive use in designated tools and excludes custom application backends. |
+| [Qwen Token Plan](https://help.aliyun.com/zh/model-studio/token-plan-permissions-and-usage) | `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` | The same backend restriction applies. Coding Plan keys are separate. |
+| [GLM Coding Plan](https://docs.bigmodel.cn/cn/coding-plan/tool/others) | `https://open.bigmodel.cn/api/coding/paas/v4` | Zhipu restricts the plan to approved tools. Covel is absent from the list. |
+| [MiniMax M Plan](https://platform.minimax.cn/docs/m-plan/faq) | `https://api.minimax.cn/v1` | A subscription key uses plan quota and credits. A standard API key incurs pay-as-you-go charges. |
+
+Covel calls public models through its server. Obtain explicit permission from the provider for this use before confirming authorization in public model settings for Qwen or GLM. The confirmation records your declaration and grants no permissions. Changing the endpoint or protocol resets it. OpenRouter and Groq use their own API keys.
 
 ### Render Blueprint (Public Trial)
 
-The repository includes a root [`render.yaml`](../render.yaml) Blueprint that builds [`Dockerfile`](../Dockerfile), binds `0.0.0.0:10000`, probes `GET /healthz`, caps V8 old space at `256 MB` for Render's 512 MB free tier, enables `COVEL_PUBLIC_MODEL_ORIGINS=default` (OpenAI, Anthropic, and Google), and displays Render's automatic `RENDER_GIT_COMMIT` beside `COVEL_PUBLIC_REPO`. Connect the repository via **New → Blueprint** on the Render Dashboard (update `COVEL_PUBLIC_REPO` if deploying from a fork).
+The repository includes a root [`render.yaml`](../render.yaml) Blueprint that builds [`Dockerfile`](../Dockerfile), binds `0.0.0.0:10000`, probes `GET /healthz`, caps V8 old space at `256 MB` for Render's 512 MB free tier, enables `COVEL_PUBLIC_MODEL_ORIGINS=custom,relay`, and displays Render's automatic `RENDER_GIT_COMMIT` beside `COVEL_PUBLIC_REPO`. Connect the repository via **New → Blueprint** on the Render Dashboard (update `COVEL_PUBLIC_REPO` if deploying from a fork).
 
 ### Private Self-Hosted Container
 
@@ -75,7 +104,7 @@ docker run --rm --env-file .env -p 127.0.0.1:3300:3300 covel
 
 ## Model Configuration & CLI Play
 
-To connect real models in the web or desktop app, open **Settings → Models**, pick a provider (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, Vercel AI Gateway, Ollama, or any OpenAI-compatible endpoint), and enter your API key. Keys entered in the UI are saved in a restricted sidecar file beside `models.json` rather than inside `models.json`. To reference an environment variable instead (such as `OPENAI_API_KEY`), set the provider's `"key"` field to the environment variable name directly in `models.json`.
+To connect real models in the private web or desktop app, open **Settings → Models**, pick a provider (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, Vercel AI Gateway, Ollama, or any OpenAI-compatible endpoint), and enter your API key. Keys entered in the UI are saved in a restricted sidecar file beside `models.json` rather than inside `models.json`. To reference an environment variable instead (such as `OPENAI_API_KEY`), set the provider's `"key"` field to the environment variable name directly in `models.json`.
 
 For terminal play, run `node cli/play.ts` (use `node cli/play.ts --help` for `--world`, `--gameplay`, `--language`, `--restore`, `--demo`, and related flags) and `node cli/pack.ts --help` for pack management.
 
@@ -92,7 +121,7 @@ For terminal play, run `node cli/play.ts` (use `node cli/play.ts --help` for `--
 | `--worlds` / `--themes` | All | bundled `worlds/`, `themes/` | Override built-in worlds or themes directories |
 | `--public` | Public | `false` (`Dockerfile` pins it) | Isolated in-memory visitor pool; zero visitor persistence on server disk; authoring and pack installs disabled |
 | `--trust-proxy` | Public | `false` (`Dockerfile` `CMD` enables it) | Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a front reverse proxy |
-| `--allow-model <url\|default>` / `COVEL_PUBLIC_MODEL_ORIGINS` | Public | unset (demo only) | HTTPS provider allowlist (repeatable flag or comma-separated env; `default` enables OpenAI, Anthropic, Google) |
+| `--allow-model <url\|default\|custom\|relay>` / `COVEL_PUBLIC_MODEL_ORIGINS` | Public | unset (demo only) | Visitor model options (repeatable flag or comma-separated environment variable) |
 | `COVEL_BUILD_COMMIT` / `COVEL_PUBLIC_REPO` | All | `COVEL_BUILD_COMMIT` / `RENDER_GIT_COMMIT` / `GIT_SHA` / `SOURCE_COMMIT` / `GITHUB_SHA` / `build-info.json` / `git HEAD`, `https://github.com/ackness/covel` | Commit hash and clean HTTPS repository URL shown in **Settings → General** (and the public deployment notice bar) |
 | `COVEL_UPDATE_SOURCE` / `COVEL_UPDATE_URL` / `COVEL_NO_UPDATE_CHECK` | Private / Desktop | `github`, unset, unset | Override update channel (`github` or `custom` HTTPS CDN / Cloudflare R2 base URL) or disable passive startup checks (`1`) |
 | `COVEL_HEALTH_FILE` | All | unset (`/tmp/covel-health.json` in Docker) | Exclusive readiness marker written on startup for `node web/healthcheck.ts` against `GET /healthz` |

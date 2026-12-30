@@ -1,16 +1,19 @@
 import { ChevronDown, Plus, PlugZap, RefreshCw, Trash2 } from "lucide-react";
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
-import { postApi, type Start } from "@/api/client.ts";
+import { localModelBase } from "../../../../web/shared/model-relay.ts";
+import { fetchModelList, postApi, type ModelList, type Start } from "@/api/client.ts";
 import { ActionBar } from "@/components/ActionBar.tsx";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { EmptyState, PanelSection, SettingRow, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
+import { ModelSuggestions, ProviderPlanNotice, ProviderPresetGroups } from "@/components/ProviderPresets.tsx";
 import { SecretInput } from "@/components/SecretInput.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button, IconButton } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
 import { Input } from "@/components/ui/input.tsx";
-import { Select, SelectContent, SelectField, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { Select, SelectContent, SelectField, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { Switch } from "@/components/ui/switch.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import type {
   DirectProviderType,
@@ -29,7 +32,9 @@ import {
   findProviderPreset,
   isPresetUrlForOtherType,
   presetModelsForCapability,
+  DIRECT_PROVIDER_TYPES,
   PROVIDER_PRESETS,
+  providerPlanFor,
   taskCapability,
   type ProviderPreset,
 } from "@/lib/model-presets.ts";
@@ -38,6 +43,7 @@ import {
   clearPublicModel,
   clearPublicModelFeedback,
   hasRawStoredPublicModel,
+  publicKeyFor,
   readStoredPublicModel,
   subscribeStoredPublicModel,
 } from "@/lib/public-model-store.ts";
@@ -64,17 +70,7 @@ const PROTOCOL_TASKS = new Map([
 
 const BUILTIN_TASKS = new Map([...TEXT_TASKS, ...PROTOCOL_TASKS]);
 
-const DIRECT_PROVIDER_TYPES: readonly [DirectProviderType, string, string][] = [
-  ["openai-compatible", "provider_openai_compatible", "https://api.example.com/v1"],
-  ["openai", "provider_openai", "https://api.openai.com/v1"],
-  ["anthropic", "provider_anthropic", "https://api.anthropic.com/v1"],
-  ["google", "provider_google", "https://generativelanguage.googleapis.com/v1beta"],
-  ["vercel", "provider_vercel", "https://ai-gateway.vercel.sh/v4/ai"],
-];
-
 const FEATURED_PRESETS = PROVIDER_PRESETS.filter((p) => p.featured);
-const CLOUD_PRESETS = PROVIDER_PRESETS.filter((p) => p.category === "cloud");
-const LOCAL_PRESETS = PROVIDER_PRESETS.filter((p) => p.category === "local");
 const EFFORTS: readonly ReasoningEffort[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const EFFORT_EMPTY = "__covel_effort_unset__";
 const ACCOUNT_AUTO = "__covel_account_auto__";
@@ -103,17 +99,6 @@ function providerKeyHintKey(p: Pick<DraftProvider, "keySource" | "hasKey">, loca
   if (p.keySource === "env") return "key_env_hint";
   if (p.hasKey) return "key_saved_hint";
   return local ? "provider_local_key_hint" : "key_none_hint";
-}
-
-function providerSampleModels(
-  p: Pick<DraftProvider, "type">,
-  rec: { status: string; models: string[] } | undefined,
-  pluginInfo: ProviderPluginView | undefined,
-  preset: ProviderPreset | undefined,
-): readonly string[] {
-  if (rec?.status === "ok") return rec.models.slice(0, 6);
-  if (p.type === "plugin") return (pluginInfo?.defaultModels ?? []).slice(0, 6);
-  return (preset?.models ?? []).slice(0, 4);
 }
 
 type DraftProvider = {
@@ -224,22 +209,24 @@ function snapshotModels(
   });
 }
 
-function PublicModelsPanel({
-  pm,
-  registerDirtyGuard,
-}: {
+function PublicModelsPanel({ pm, registerDirtyGuard }: {
   pm: PublicModelsView;
   registerDirtyGuard?: (guard: DirtyGuard | null) => void;
 }) {
-  const { refreshStart, clearModelLost, t } = useApp();
+  const { refreshStart, clearModelLost, language, t } = useApp();
   const { toast } = useToast();
   const stored = readStoredPublicModel();
-  const activeOrStored = pm.active ?? (stored ? { ...stored, hasKey: true } : undefined);
+  const activeOrStored = pm.active ?? stored;
 
-  const choices = activeOrStored && !pm.allowed.some((a) => a.url === activeOrStored.url)
-    ? [...pm.allowed, { url: activeOrStored.url, type: activeOrStored.type }]
-    : pm.allowed;
-  const initial = activeOrStored ?? { type: choices[0]!.type, url: choices[0]!.url, model: "", hasKey: false };
+  const editable = pm.custom || pm.relay;
+  const first = pm.allowed[0]!;
+  const initial = activeOrStored ?? { ...first, model: findProviderPreset(first)?.model ?? "" };
+  const options = pm.allowed.map((a) => ({ value: a.url, label: findProviderPreset(a)?.label ?? a.url }));
+  const access = editable
+    ? t(pm.custom ? "public_model_custom" : "public_model_restricted")
+    : t("public_model_allowed", { names: new Intl.ListFormat(language).format(options.map((o) => o.label)) });
+  if (editable) options.push({ value: "custom", label: t("provider_preset_custom") });
+  else if (!options.some((o) => o.value === initial.url)) options.push({ value: initial.url, label: initial.url });
 
   const [url, setUrl] = useState(initial.url);
   const [type, setType] = useState<DirectProviderType>(initial.type);
@@ -255,28 +242,50 @@ function PublicModelsPanel({
     return () => ac.abort();
   }, []);
 
+  const [planAuthorized, setPlanAuthorized] = useState(false);
+  const requiresAuthorization = providerPlanFor(url)?.requiresAuthorization;
+  const pendingAuthorization = requiresAuthorization && !planAuthorized;
   const matchedPreset = findProviderPreset({ type, url });
   const exampleModels = matchedPreset?.models ?? [];
-  const hasActive = Boolean(pm.active?.hasKey);
-  const hasAnyKey = hasActive || hasRawStoredPublicModel();
-  const sameActive = Boolean(hasActive && pm.active?.url === url && pm.active?.type === type);
-  const sameStored = Boolean(stored && stored.url === url && stored.type === type);
-  const hasKeyForSelected = sameActive || sameStored;
-
-  const [testState, runTest, testing] = useActionState<TestState, FormData>(async () => {
-    if (!model.trim()) return { status: "error", message: `${t("invalid_input")}: ${t("price_model")}` };
-    const liveStored = readStoredPublicModel();
-    const effectiveKey = apiKey.trim() || (liveStored && liveStored.url === url && liveStored.type === type ? liveStored.apiKey : "");
-    const res = await postApi<{ ok: true } | { ok: false; error: string }>("/models/test", {
-      type,
-      url,
-      model: model.trim(),
-      ...(effectiveKey ? { apiKey: effectiveKey } : {}),
-    });
-    if ("ok" in res && res.ok) return { status: "ok", message: t("test_ok") };
-    const msg = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable");
-    return { status: "error", message: msg };
-  }, { status: "idle", message: "" });
+  const local = pm.relay && localModelBase(url.trim());
+  const canClear = pm.active || hasRawStoredPublicModel();
+  const sameActive = Boolean(pm.active?.hasKey && pm.active.url === url && pm.active?.type === type);
+  const sameStored = Boolean(stored?.apiKey && stored.url === url && stored.type === type);
+  const [probe, setProbe] = useState<"test" | "discover">();
+  const [list, setList] = useState<ModelList>();
+  const testing = probe !== undefined;
+  const [connected, setConnected] = useState(false);
+  const resetFeedback = () => { setConnected(false); setStatusError(""); };
+  const changeKey = (key: string) => {
+    setList(undefined);
+    setApiKey(key);
+  };
+  const changeEndpoint = (next: string, protocol = type) => {
+    resetFeedback();
+    setPlanAuthorized(false);
+    changeKey("");
+    setType(protocol);
+    setUrl(next);
+  };
+  const runProbe = async (action: "test" | "discover") => {
+    resetFeedback();
+    if (!url.trim() || (action === "test" && !model.trim())) return setStatusError(t("invalid_input"));
+    const key = apiKey.trim() || publicKeyFor(url.trim(), type);
+    const target = { type, url: url.trim(), ...(planAuthorized ? { planAuthorized } : {}), ...(key ? { apiKey: key } : {}) };
+    const relay = local ? { type, url: target.url, apiKey: key } : undefined;
+    setProbe(action);
+    if (action === "discover") {
+      setList(undefined);
+      const res = await fetchModelList(target, relay);
+      if (res.ok) setList(res);
+      else setStatusError(typeof res.error === "string" ? res.error : res.error.message);
+    } else {
+      const res = await postApi<{ ok: true } | { ok: false; error: string }>("/models/test", { ...target, model: model.trim() }, undefined, relay);
+      if (res.ok) setConnected(true);
+      else setStatusError(typeof res.error === "string" ? res.error : res.error.message);
+    }
+    setProbe(undefined);
+  };
 
   const isDirty = url !== baseline.url || type !== baseline.type || model.trim() !== baseline.model || apiKey !== "";
 
@@ -289,7 +298,9 @@ function PublicModelsPanel({
   const finishPublic = async (res: Awaited<ReturnType<typeof applyPublicModel>>, cleared: boolean) => {
     if ("ok" in res && res.ok) {
       setApiKey("");
-      setBaseline({ url, type, model: model.trim() });
+      const savedUrl = res.publicModels.active?.url ?? url;
+      setUrl(savedUrl);
+      setBaseline({ url: savedUrl, type, model: model.trim() });
       if (cleared) clearModelLost();
       const refreshed = await refreshStart();
       if (!cleared && refreshed?.hasModel) clearModelLost();
@@ -307,133 +318,125 @@ function PublicModelsPanel({
   };
 
   const handleApply = async () => {
-    if (!model.trim() || (!apiKey.trim() && !hasKeyForSelected)) return setStatusError(t("invalid_input"));
+    if (!url.trim() || !model.trim() || (!local && !apiKey.trim() && !sameActive && !sameStored)) return setStatusError(t("invalid_input"));
     setBusy(true);
     setStatusError("");
-    await finishPublic(
-      await applyPublicModel({ type, url, model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }),
-      false,
-    );
+    await finishPublic(await applyPublicModel({ type, url, model, apiKey, planAuthorized }), false);
   };
   const handleClear = async () => {
     setBusy(true);
-    setStatusError("");
+    resetFeedback();
+    setPlanAuthorized(false);
+    setList(undefined);
     await finishPublic(await clearPublicModel(), true);
   };
 
   return (
     <PanelSection
       title={t("models")}
-      action={hasActive ? <StatusBadge tone="success">{t("current")}</StatusBadge> : undefined}
+      action={pm.active ? <StatusBadge tone="success">{t("current")}</StatusBadge> : undefined}
     >
-      <Alert variant="info">{t("public_model_note")}</Alert>
+      <Alert variant="info" title={t("public_model_limits")} className="wrap-anywhere">
+        <p>{access} {t(pm.relay ? "public_model_relay_on" : "public_model_relay_off")}</p>
+        <p>{t("public_model_private")}</p>
+        <p>{local ? t("public_relay_note", { names: location.origin }) : t("public_model_note")}</p>
+      </Alert>
 
       <SurfaceCard className="space-y-3">
-        <div className="space-y-1.5">
-          <label htmlFor="pub-model-url" className="text-xs font-medium text-foreground">{t("provider_url")}</label>
-          <SelectField
-            id="pub-model-url"
-            aria-label={t("provider_url")}
-            value={url}
-            options={choices.map((entry) => ({ value: entry.url, label: entry.url }))}
-            onValueChange={(next) => {
-              if (next === url) return;
-              setUrl(next);
-              setApiKey("");
-              const match = choices.find((c) => c.url === next);
-              if (match) setType(match.type);
-            }}
-          />
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <fieldset className="min-w-0 space-y-3" disabled={testing || busy} onChange={resetFeedback}>
           <div className="space-y-1.5">
-            <label htmlFor="pub-model-type" className="text-xs font-medium text-foreground">{t("provider_type")}</label>
+            <label htmlFor="pub-model-preset" className="text-xs font-medium text-foreground">{t(editable ? "providers" : "provider_url")}</label>
             <SelectField
-              id="pub-model-type"
-              aria-label={t("provider_type")}
-              value={type}
-              options={DIRECT_PROVIDER_TYPES.filter(
-                ([val]) => !isPresetUrlForOtherType(url, val) || choices.some((c) => c.type === val),
-              ).map(([val, labelKey]) => ({ value: val, label: t(labelKey) }))}
+              id="pub-model-preset"
+              value={options.some((o) => o.value === url) ? url : "custom"}
+              options={options}
               onValueChange={(next) => {
-                const nextType = next as DirectProviderType;
-                if (nextType === type) return;
-                setType(nextType);
-                setApiKey("");
-                const currentMatch = choices.find((c) => c.url === url);
-                if (isPresetUrlForOtherType(url, nextType) || (currentMatch && currentMatch.type !== nextType)) {
-                  const targetChoice = choices.find((c) => c.type === nextType);
-                  if (targetChoice) setUrl(targetChoice.url);
-                }
+                const entry = pm.allowed.find((c) => c.url === next) ?? (initial.url === next ? initial : undefined);
+                changeEndpoint(entry?.url ?? "", entry?.type ?? "openai-compatible");
+                setModel(entry ? findProviderPreset(entry)?.model ?? "" : "");
               }}
             />
           </div>
+          {editable ? (
+            <div className="space-y-1.5">
+              <label htmlFor="pub-model-url" className="text-xs font-medium text-foreground">{t("provider_url")}</label>
+              <Input id="pub-model-url" type="url" value={url} placeholder="https://api.example.com/v1"
+                onChange={(event) => changeEndpoint(event.target.value)} />
+              {!local && <p className="text-xs text-muted-foreground">{t(pm.custom ? "public_custom_note" : "public_relay_only")}</p>}
+            </div>
+          ) : <p className="wrap-anywhere font-mono text-xs text-muted-foreground">{url}</p>}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label htmlFor="pub-model-type" className="text-xs font-medium text-foreground">{t("provider_type")}</label>
+              <SelectField
+                id="pub-model-type"
+                value={type}
+                options={DIRECT_PROVIDER_TYPES.map(([value, key]) => ({
+                  value, label: t(value === "openai" || value === "openai-compatible" ? key + "_protocol" : key),
+                }))}
+                onValueChange={(next) => changeEndpoint(url, next as DirectProviderType)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="pub-model-id" className="text-xs font-medium text-foreground">{t("price_model")}</label>
+              <Input
+                id="pub-model-id"
+                value={model}
+                placeholder={matchedPreset?.model ?? t("public_model_placeholder")}
+                aria-label={t("price_model")}
+                onChange={(e) => setModel(e.target.value)}
+              />
+            </div>
+          </div>
 
+          <ProviderPlanNotice url={url} />
+          {requiresAuthorization && (
+            <SettingRow label={t("provider_plan_authorized")} htmlFor="pub-plan-consent" compact
+              control={<Switch id="pub-plan-consent" checked={planAuthorized} onCheckedChange={(checked) => { setPlanAuthorized(checked); setList(undefined); }} />} />
+          )}
           <div className="space-y-1.5">
-            <label htmlFor="pub-model-id" className="text-xs font-medium text-foreground">
-              {t("price_model")}
-            </label>
-            <Input
-              id="pub-model-id"
-              value={model}
-              placeholder={matchedPreset?.model ?? t("public_model_placeholder")}
-              aria-label={t("price_model")}
-              onChange={(e) => setModel(e.target.value)}
+            <label htmlFor="pub-model-key" className="text-xs font-medium text-foreground">{t("api_key")}</label>
+            <SecretInput
+              id="pub-model-key"
+              value={apiKey}
+              placeholder={sameStored ? t("public_key_active_hint") : sameActive ? t("public_key_session_hint") : t(local ? "provider_local_key_hint" : "public_key_placeholder")}
+              aria-label={t("api_key")}
+              showLabel={t("show_secret")}
+              hideLabel={t("hide_secret")}
+              clearLabel={t("clear")}
+              onClear={() => { resetFeedback(); changeKey(""); }}
+              onChange={(e) => changeKey(e.target.value)}
             />
           </div>
-        </div>
-
-        {exampleModels.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="text-[11px] text-muted-foreground">{`${t("model_examples")}:`}</span>
-            {exampleModels.map((id) => (
-              <Button key={id} type="button" size="xs" variant={model.trim() === id ? "primary" : "outline"} onClick={() => setModel(id)}>
-                {id}
-              </Button>
-            ))}
-          </div>
-        ) : null}
-
-        <div className="space-y-1.5">
-          <label htmlFor="pub-model-key" className="text-xs font-medium text-foreground">
-            {t("api_key")}
-          </label>
-          <SecretInput
-            id="pub-model-key"
-            value={apiKey}
-            placeholder={sameStored ? t("public_key_active_hint") : sameActive ? t("public_key_session_hint") : t("public_key_placeholder")}
-            aria-label={t("api_key")}
-            showLabel={t("show_secret")}
-            hideLabel={t("hide_secret")}
-            clearLabel={t("clear")}
-            onClear={() => setApiKey("")}
-            onChange={(e) => setApiKey(e.target.value)}
-          />
-        </div>
+          <Button size="xs" variant="outline" loading={probe === "discover"} disabled={!url.trim() || pendingAuthorization}
+            onClick={() => void runProbe("discover")}>
+            <RefreshCw aria-hidden="true" />
+            {t("fetch_models")}
+          </Button>
+          <ModelSuggestions key={list ? "live" : "preset"} examples={exampleModels} list={list} selected={model.trim()}
+            onPick={(id) => { resetFeedback(); setModel(id); }} />
+        </fieldset>
       </SurfaceCard>
 
       {statusError ? <Alert variant="destructive">{statusError}</Alert> : null}
-      {testState.status === "ok" ? <Alert variant="success">{testState.message}</Alert> : null}
-      {testState.status === "error" ? <Alert variant="destructive">{testState.message}</Alert> : null}
+      {connected ? <Alert variant="success">{t("test_ok")}</Alert> : null}
 
       <ActionBar
+        sticky
         dirty={isDirty}
         dirtyLabel={t("unsaved_changes")}
         end={
           <>
-            <form action={runTest}>
-              <Button type="submit" variant="secondary" size="sm" loading={testing} disabled={busy}>
-                <PlugZap aria-hidden="true" />
-                {testing ? t("testing") : t("test_connection")}
-              </Button>
-            </form>
-            {hasAnyKey ? (
+            <Button onClick={() => void runProbe("test")} variant="secondary" size="sm" loading={probe === "test"} disabled={busy || testing || pendingAuthorization}>
+              <PlugZap aria-hidden="true" />
+              {probe === "test" ? t("testing") : t("test_connection")}
+            </Button>
+            {canClear ? (
               <Button variant="destructive" size="sm" disabled={busy || testing} onClick={() => void handleClear()}>
-                {t("public_model_clear")}
+                {t(pm.active && !pm.active.hasKey ? "public_model_remove" : "public_model_clear")}
               </Button>
             ) : null}
-            <Button variant="primary" size="sm" loading={busy} disabled={testing} onClick={() => void handleApply()}>
+            <Button variant="primary" size="sm" loading={busy} disabled={testing || pendingAuthorization} onClick={() => void handleApply()}>
               {t("public_model_apply")}
             </Button>
           </>
@@ -643,6 +646,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
         ) : (
           <EmptyState
             title={t("no_model_demo")}
+            description={info.publicMode ? t("public_model_demo_only") : undefined}
             action={
               info.publicMode && hasRawStoredPublicModel() ? (
                 <Button variant="destructive" size="sm" onClick={() => void clearPublicModelFeedback({ clearModelLost, refreshStart, toast, t })}>
@@ -840,11 +844,11 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
 
   const fetchProviderModels = async (p: DraftProvider) => {
     const provName = p.name.trim();
-    if (!provName || p.type === "vercel" || (p.type === "openai-compatible" && !p.url.trim()) || (p.type === "plugin" && !p.plugin)) return;
+    if (!provName || (p.type === "openai-compatible" && !p.url.trim()) || (p.type === "plugin" && !p.plugin)) return;
     const seq = (discoverSeqRef.current[p.uid] ?? 0) + 1;
     discoverSeqRef.current[p.uid] = seq;
     setDiscovered((prev) => ({ ...prev, [p.uid]: { status: "loading", models: [] } }));
-    const res = await postApi<{ ok: true; models: string[]; truncated?: true } | { ok: false; error: string }>("/models/discover", {
+    const res = await fetchModelList({
       provider: provName,
       type: p.type,
       ...(p.type === "plugin"
@@ -1030,24 +1034,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
               <SelectTrigger aria-label={t("provider_preset_more")} className="h-7 w-auto min-w-[7.5rem] px-2.5 text-xs">
                 <SelectValue placeholder={t("provider_preset_more")} />
               </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectLabel>{t("provider_preset_cloud")}</SelectLabel>
-                  {CLOUD_PRESETS.map((preset) => (
-                    <SelectItem key={preset.id} value={preset.id} className="text-xs">
-                      {preset.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-                <SelectGroup>
-                  <SelectLabel>{t("provider_preset_local")}</SelectLabel>
-                  {LOCAL_PRESETS.map((preset) => (
-                    <SelectItem key={preset.id} value={preset.id} className="text-xs">
-                      {preset.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
+              <SelectContent><ProviderPresetGroups /></SelectContent>
             </Select>
             <Button
               variant="outline"
@@ -1083,22 +1070,20 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
             const rec = discovered[p.uid];
             const canDiscover = Boolean(
               p.name.trim() &&
-              p.type !== "vercel" &&
               (p.type !== "openai-compatible" || p.url.trim()) &&
               (p.type !== "plugin" || p.plugin),
             );
-            const sampleModels = providerSampleModels(p, rec, pluginInfo, preset);
+            const prefix = p.name.trim() + "/";
+            const examples = p.type === "plugin" ? pluginInfo?.defaultModels : preset?.models;
 
             return (
               <SurfaceCard key={p.uid} className="space-y-2.5">
                 <div className="flex items-center gap-2">
                   <Input value={p.name} placeholder={t("provider_name")} aria-label={t("provider_name")} onChange={(e) => patchProvider(p.uid, { name: e.target.value })} />
-                  {p.type !== "vercel" ? (
-                    <Button variant="outline" size="xs" disabled={!canDiscover || saving} loading={rec?.status === "loading"} onClick={() => void fetchProviderModels(p)}>
-                      <RefreshCw aria-hidden="true" />
-                      {t("fetch_models")}
-                    </Button>
-                  ) : null}
+                  <Button variant="outline" size="xs" disabled={!canDiscover || saving} loading={rec?.status === "loading"} onClick={() => void fetchProviderModels(p)}>
+                    <RefreshCw aria-hidden="true" />
+                    {t("fetch_models")}
+                  </Button>
                   <IconButton variant="ghost" size="icon-sm" aria-label={t("delete")} onClick={() => void removeProvider(p)}>
                     <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
                   </IconButton>
@@ -1168,11 +1153,12 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                   ) : (
                     <div className="space-y-1">
                       <span className="text-xs text-muted-foreground">{t("provider_url")}</span>
-                      <Input type="url" value={p.url} placeholder={urlHint(p.type)} aria-label={t("provider_url")} onChange={(e) => patchProvider(p.uid, { url: e.target.value })} />
+                      <Input type="url" value={p.url} placeholder={urlHint(p.type)} aria-label={t("provider_url")} onChange={(e) => patchProvider(p.uid, { url: e.target.value, apiKey: "", hasKey: false, keySource: "none" })} />
                     </div>
                   )}
                 </div>
 
+                {p.type !== "plugin" && <ProviderPlanNotice url={p.url} />}
                 {p.type === "plugin" ? (
                   pluginInfo && (pluginInfo.accounts.length > 0 || p.account) ? (
                     <div className="space-y-1">
@@ -1204,27 +1190,10 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                   />
                 )}
 
-                {sampleModels.length > 0 && p.name.trim() ? (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="text-[11px] text-muted-foreground">{`${t("model_examples")}:`}</span>
-                    {sampleModels.map((id) => {
-                      const ref = `${p.name.trim()}/${id}`;
-                      return (
-                        <Button
-                          key={id}
-                          type="button"
-                          size="xs"
-                          variant={defaultTaskModel === ref ? "primary" : "ghost"}
-                          onClick={() => setTasks((prev) => prev.map((tk) => (tk.key === "default" ? { ...tk, model: ref } : tk)))}
-                        >
-                          {id}
-                        </Button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-
-                {rec?.status === "ok" ? <p className="covel-tabular text-xs text-muted-foreground">{t("models_found", { count: rec.truncated ? `${rec.models.length}+` : rec.models.length })}</p> : null}
+                {p.name.trim() && <ModelSuggestions key={rec?.status} examples={examples ?? []}
+                  list={rec?.status === "ok" ? rec : undefined} disabled={saving}
+                  selected={defaultTaskModel.startsWith(prefix) ? defaultTaskModel.slice(prefix.length) : ""}
+                  onPick={(id) => setTasks((prev) => prev.map((tk) => tk.key === "default" ? { ...tk, model: prefix + id } : tk))} />}
                 {rec?.status === "error" && rec.error ? <p className="text-xs text-destructive">{rec.error}</p> : null}
               </SurfaceCard>
             );

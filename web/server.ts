@@ -39,6 +39,8 @@ import { debugRetentionSchema, type DebugStore } from "../plugins/debug-jsonl/in
 import { estimateCost, scrubKey } from "../cli/model-shared.ts";
 import { createUpdateService, resolveBuildInfo } from "./build-info.ts";
 import type { Branch, BuildInfo, NarrationPhase, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
+import { relayReply } from "./model-relay.ts";
+import { localModelBase } from "./shared/model-relay.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
@@ -442,7 +444,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
     }
     const providerPluginViews = !visitors && providerPlugins ? await providerPlugins.listViews(language) : undefined;
     const visitorModel = activeSession?.getModelView();
-    const publicModels = visitors && visitors.allowedModels.length > 0 ? { allowed: visitors.allowedModels, rev: activeSession?.getModelRev() ?? visitors.poolEpoch, ...(visitorModel ? { active: visitorModel } : {}) } : undefined;
+    const publicModels = visitors?.modelPolicy ? { ...visitors.modelPolicy, rev: activeSession?.getModelRev() ?? visitors.poolEpoch, ...(visitorModel ? { active: visitorModel } : {}) } : undefined;
     const hasModel = visitors ? Boolean(visitorModel) : modelConfigError ? false : modelsPath ? Boolean(modelConfig.text.default) : Boolean(options.hasModel);
     const games = activeKernel
       ? (await activeKernel.list()).map(({ game, time, origin, title }) => {
@@ -499,7 +501,22 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
 
     let session: VisitorSession | undefined;
     try {
-      visitors?.checkRequest(request);
+      const acceptReply = visitors?.checkRequest(request);
+      if (request.method === "POST" && url.pathname === "/models/relay" && visitors?.relay) {
+        if (!acceptReply) return sendJson(response, { ok: false });
+        const part = await body(request, relayReply, 512 * 1024).catch(async (error) => { await acceptReply(undefined); throw error; });
+        return sendJson(response, { ok: await acceptReply(part) });
+      }
+      if (request.method === "GET" && url.pathname === "/models/relay-worker.js" && visitors?.relay) {
+        const target = localModelBase(url.searchParams.get("origin") ?? "");
+        if (!target) throw fail("not_allowed", "Invalid local model origin");
+        const script = await readFile(join(import.meta.dirname, "relay-worker.js"));
+        response.writeHead(200, {
+          "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff",
+          "content-security-policy": `default-src 'none'; connect-src ${target.origin}; frame-ancestors 'none'`,
+        }).end(script);
+        return;
+      }
       if (request.method === "GET") {
         if (area === "start" && id === undefined) {
           if (visitors) session = visitors.lookup(request);
@@ -613,12 +630,6 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         assets.delete(decode(id));
         return sendJson(response, null);
       }
-      if (request.method === "POST" && url.pathname === "/models/discover") {
-        denyPublic();
-        if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
-        const input = await body(request, discoverModelsSchema);
-        return sendJson(response, await trackMediaJob(response, true, (signal) => discoverModels(modelsPath, input, { fetch: options.testFetch, signal, providerPlugins })));
-      }
       if (request.method === "POST" && area === "provider-plugins" && id) {
         denyPublic();
         if (!providerPlugins) throw fail("unavailable", "Provider plugins are not enabled here");
@@ -641,28 +652,23 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         }
         throw fail("not_found", "No such address");
       }
-      if (request.method === "POST" && (url.pathname === "/models" || url.pathname === "/models/test")) {
+      if (request.method === "POST" && (url.pathname === "/models" || url.pathname === "/models/test" || url.pathname === "/models/discover")) {
         if (visitors) {
-          if (visitors.allowedModels.length === 0) throw fail("not_allowed", "Disabled on a public server");
+          if (!visitors.modelPolicy) throw fail("not_allowed", "Disabled on a public server");
           const raw = await body(request, z.unknown());
           session = visitors.lookup(request);
-          if (url.pathname === "/models/test") {
+          if (url.pathname !== "/models") {
             if (response.destroyed) return;
-            const abort = new AbortController();
-            const onClose = () => { if (!response.writableEnded) abort.abort(); };
-            response.on("close", onClose);
-            try {
-              const result = await visitors.testVisitorModel(raw, session, abort.signal);
-              if (!response.destroyed && !response.writableEnded) sendJson(response, result);
-              return;
-            } finally { response.off("close", onClose); }
+            const result = await trackMediaJob(response, true, (signal) => visitors.probeVisitorModel(raw, url.pathname === "/models/discover", session, signal));
+            if (!response.destroyed && !response.writableEnded) sendJson(response, result);
+            return;
           }
           const parsed = visitors.parseVisitorModel(raw, session);
-          if (!parsed) { session?.setModel(undefined); return sendJson(response, { ok: true, publicModels: { allowed: visitors.allowedModels, rev: session?.getModelRev() ?? visitors.poolEpoch }, hasModel: false }); }
+          if (!parsed) { session?.setModel(undefined); return sendJson(response, { ok: true, publicModels: { ...visitors.modelPolicy, rev: session?.getModelRev() ?? visitors.poolEpoch }, hasModel: false }); }
           if (!session) session = visitors.acquire(request, response);
           session.setModel(parsed);
           const active = session.getModelView();
-          return sendJson(response, { ok: true, publicModels: { allowed: visitors.allowedModels, rev: session.getModelRev(), ...(active ? { active } : {}) }, hasModel: Boolean(active) });
+          return sendJson(response, { ok: true, publicModels: { ...visitors.modelPolicy, rev: session.getModelRev(), ...(active ? { active } : {}) }, hasModel: Boolean(active) });
         }
         if (url.pathname === "/models") {
           if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
@@ -673,6 +679,11 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             hasTranscribe: Boolean(modelConfig.text.transcribe),
             hasImage: Boolean(modelConfig.text.image) && Boolean(assets),
           });
+        }
+        if (url.pathname === "/models/discover") {
+          if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
+          const input = await body(request, discoverModelsSchema);
+          return sendJson(response, await trackMediaJob(response, true, (signal) => discoverModels(modelsPath, input, { fetch: options.testFetch, signal, providerPlugins })));
         }
         return sendJson(response, await testModelConnection(modelsPath, await body(request, testModelSchema), { fetch: options.testFetch, providerPlugins }));
       }
@@ -1017,14 +1028,16 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
   }
 
   const server = createServer((request, response) => {
-    route(request, response).catch((error) => {
+    const run = () => route(request, response);
+    const task = visitors?.relay ? visitors.relay.run(request, response, run) : run();
+    task.catch((error) => {
       const failure = toFailure(error);
       if (failure.code === "internal") console.error(error);
       const safeMessage = failure.code === "internal" ? (visitors ? "Internal error" : "Something went wrong") : (safeProblem(failure.message) ?? failure.message);
-      if (response.headersSent) response.end();
+      if (response.headersSent && !response.getHeader("x-covel-stream")) response.end();
       else {
-        if (closing) response.setHeader("connection", "close");
-        if (visitors && failure.code === "rate_limited") response.setHeader("retry-after", String(visitors.retryAfterSeconds));
+        if (!response.headersSent && closing) response.setHeader("connection", "close");
+        if (!response.headersSent && visitors && failure.code === "rate_limited") response.setHeader("retry-after", String(visitors.retryAfterSeconds));
         sendJson(response, { ok: false, error: { ...failure, message: safeMessage } }, (visitors ? publicStatuses : statuses)[failure.code] ?? 500);
       }
     });
@@ -1170,6 +1183,10 @@ async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit
 }
 
 function sendJson(response: ServerResponse, value: unknown, status = 200): void {
+  if (response.headersSent && response.getHeader("x-covel-stream")) {
+    response.end(`data: ${JSON.stringify({ type: "result", value, status })}\n\n`);
+    return;
+  }
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
 }
 
