@@ -27,6 +27,7 @@ import { MAX_BOOK_BYTES, parseBook } from "../cli/book-import.ts";
 import { createStudioManager, createStudioReqSchema, type StudioManager } from "../cli/studio.ts";
 import { isEditablePluginPack, isEditableThemePack } from "../cli/studio-packs.ts";
 import { bookSourceSchema } from "../plugins/world-author/index.ts";
+import { activePlayerSettings, storedSettings } from "../cli/session.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import {
@@ -181,31 +182,6 @@ function playerDefaultsFor(given: Record<string, Record<string, Json>>, activePl
     if (Object.keys(allowed).length > 0) out[id] = allowed;
   }
   return out;
-}
-
-function storedSettings(game: Game): Record<string, Record<string, Json>> {
-  const steps = game.steps();
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const hit = steps[i]!.changes.find((c) => c.plugin === "kernel" && c.key === "settings");
-    if (hit) return hit.value as Record<string, Record<string, Json>>;
-  }
-  return {};
-}
-
-/** Reads only player-editable settings of active plugins on the current branch, never exposing world secrets. */
-function activePlayerSettings(game: Game, activeIds: readonly string[], packs: Packs): Record<string, Record<string, Json>> | undefined {
-  const stored = storedSettings(game);
-  const out: Record<string, Record<string, Json>> = {};
-  for (const id of activeIds) {
-    const schema = packs.plugins.get(id)?.settings;
-    if (!schema) continue;
-    const playerKeys = Object.entries(schema.shape).filter(([, field]) => hasPlayerMeta(field as z.ZodType)).map(([k]) => k);
-    if (playerKeys.length === 0) continue;
-    const raw = Object.hasOwn(stored, id) ? stored[id]! : {}, parsed = schema.safeParse(raw);
-    const source = (parsed.success ? parsed.data : raw) as Record<string, Json>;
-    out[id] = Object.fromEntries(playerKeys.filter((k) => source[k] !== undefined).map((k) => [k, source[k]!]));
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 async function prepareNewGame(input: z.output<typeof newGame>, targetPacks: Packs) {

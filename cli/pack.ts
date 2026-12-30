@@ -1,21 +1,22 @@
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { fail, pick, translate } from "#kernel";
 import { readBookFile } from "./book-import.ts";
 import { checkPack } from "./check.ts";
-import { addTrustedSource, installFromCatalog, installFromGitHub, installFromZip, readTrustedSources, removeInstalledPack, removeTrustedSource, updateInstalledPack } from "./install.ts";
-import { ZIP_LIMITS } from "./zip.ts";
+import { addTrustedSource, installFromCatalog, installFromGitHub, installFromZip, readLocalZip, readTrustedSources, removeInstalledPack, removeTrustedSource, updateInstalledPack } from "./install.ts";
 import { describe, findPacks, missing, problem, required } from "./packs.ts";
 import { snapshot, trustFile, trustHint } from "./plugins.ts";
 import { createProviderPluginManager } from "./provider-plugins.ts";
 import { packHelp, programOptions, resolveTrustGames } from "./program.ts";
 import { readTexts } from "./texts.ts";
 import { grantPermission } from "./trust.ts";
+import { listDisplayPacks, printJson } from "./terminal.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld } from "./world-author.ts";
 
-const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id> | install <source> | update <slug> | remove <slug> | sources [add|remove <source>] | create [prompt] | revise <id> <request> | translate <id> <lang>
+const packUsage = () => `Usage: ${process.env.COVEL_CLI_INVOKED ? "covel pack" : "node cli/pack.ts"} [options] list | check <folder> | trust <id> | install <source> | update <slug> | remove <slug> | sources [add|remove <source>] | create [prompt] | revise <id> <request> | translate <id> <lang>
   list                       List packs without running their code
   check <folder>             Check a pack with fixed answers
   trust <id>                 Allow this version of a plugin to run in the sandbox
@@ -37,10 +38,14 @@ ${packHelp}
   --zip <file>               ZIP file for updating a local pack
   --language <tag>           Content language tag (auto-detected when --book is used)`;
 
-async function run() {
+export async function runPack(argv = process.argv.slice(2)) {
   const { values, positionals: [action, target, more] } = parseArgs({
+    args: argv,
     options: {
-      help: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+      json: { type: "boolean", default: false },
+      demo: { type: "boolean" },
+      safe: { type: "boolean" },
       games: programOptions.games,
       packs: programOptions.packs,
       models: { type: "string" },
@@ -55,26 +60,31 @@ async function run() {
     },
     allowPositionals: true,
   });
-  if (values.help) return console.log(help);
+  if (values.help) return console.log(packUsage());
   const stateGames = resolveTrustGames({ games: values.games, models: values.models, packs: values.packs });
-  const language = Intl.DateTimeFormat().resolvedOptions().locale;
+  const language = values.language?.trim() || process.env.COVEL_LANGUAGE?.trim() || Intl.DateTimeFormat().resolvedOptions().locale;
   if (action === "sources") {
     if (!target) {
       const s = readTrustedSources(stateGames);
+      if (values.json) return printJson({ ok: true, ...s });
       for (const item of s.defaults) console.log("default", item);
       for (const item of s.custom) console.log("custom", item);
       return;
     }
-    if (target === "add" && more) { addTrustedSource(stateGames, more); console.log("added", more); return; }
-    if (target === "remove" && more) { removeTrustedSource(stateGames, more); console.log("removed", more); return; }
-    throw new Error(help);
+    if (target === "add" && more) {
+      addTrustedSource(stateGames, more);
+      if (values.json) return printJson({ ok: true, added: more });
+      console.log("added", more);
+      return;
+    }
+    if (target === "remove" && more) {
+      removeTrustedSource(stateGames, more);
+      if (values.json) return printJson({ ok: true, removed: more });
+      console.log("removed", more);
+      return;
+    }
+    throw new Error(packUsage());
   }
-  const readLocalZip = (file: string) => {
-    const full = resolve(file), st = statSync(full);
-    if (!st.isFile()) throw fail("invalid_input", "Not a regular file");
-    if (st.size > ZIP_LIMITS.maxArchiveBytes) throw fail("pack_too_large", "ZIP archive exceeds maximum size");
-    return readFileSync(full);
-  };
   if (action === "install" && target && !more) {
     const rec = target.toLowerCase().endsWith(".zip") && !/^https?:\/\//i.test(target)
       ? installFromZip({ zipBytes: readLocalZip(target), packsDir: values.packs, gamesPath: stateGames, slug: values.id, name: basename(target), subpath: values.subpath })
@@ -95,8 +105,9 @@ async function run() {
     return;
   }
   if ((action === "create" && (target || values.book) && !more) || ((action === "revise" || action === "translate") && target && more)) {
+    if (values.demo) throw fail("not_allowed", `pack ${action} requires a configured model and cannot run under --demo`);
     const modelsPath = values.models ?? programOptions.models.default;
-    const providerPlugins = stateGames !== ":memory:" ? createProviderPluginManager({ gamesPath: stateGames, modelsPath }) : undefined;
+    const providerPlugins = !values.safe && stateGames !== ":memory:" ? createProviderPluginManager({ gamesPath: stateGames, modelsPath }) : undefined;
     try {
       await providerPlugins?.reload(findPacks(values));
       if (action === "create") {
@@ -125,21 +136,54 @@ async function run() {
       await providerPlugins?.dispose();
     }
   }
-  const folder = action === "check" && target ? resolve(target) : undefined;
+  const rawFolder = action === "check" && target ? resolve(target) : undefined;
+  const folder = rawFolder && existsSync(rawFolder) ? realpathSync(rawFolder) : rawFolder;
   const packs = findPacks(values, folder);
   if (action === "check" && folder && !more) {
     if (packs.errors.has(folder)) {
-      console.error(packs.errors.get(folder));
+      const err = packs.errors.get(folder)!;
+      if (values.json) printJson({ ok: false, folder, problems: [err] });
+      else console.error(err);
       process.exitCode = 1;
       return;
     }
     const { problems } = await checkPack(packs, folder, stateGames);
+    if (values.json) {
+      printJson({ ok: problems.length === 0, folder, problems });
+      if (problems.length) process.exitCode = 1;
+      return;
+    }
     for (const line of problems) console.error(line);
     if (problems.length) process.exitCode = 1;
+    else console.log(`OK: ${basename(folder)}`);
     return;
   }
   const { trusted } = trustFile(stateGames);
   if (action === "list" && !target) {
+    const displays = listDisplayPacks(packs, values.packs);
+    if (values.json) {
+      printJson({
+        ok: true,
+        plugins: [...packs.plugins.values()].map((p) => ({
+          id: p.id,
+          title: describe(p, language).title,
+          external: p.external,
+          scope: p.scope,
+          trusted: !p.external || Boolean(trusted[p.id]),
+          ...(p.problem ? { problem: p.problem } : {}),
+        })),
+        worlds: [...packs.worlds.values()].map((w) => ({
+          id: w.id,
+          title: describe(w, language).title,
+          ...(w.extends ? { extends: w.extends } : {}),
+          ...(missing(packs, w.plugins) ? { missing: missing(packs, w.plugins) } : {}),
+        })),
+        themes: [...packs.themes.values()].map(({ id, title }) => ({ id, title: pick(title, language) ?? id })),
+        displays: displays.map(({ pack }) => ({ id: pack.id, title: pack.title ?? pack.id })),
+        errors: Object.fromEntries(packs.errors),
+      });
+      return;
+    }
     for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
     for (const p of packs.plugins.values()) {
       if (p.external && !trusted[p.id]) p.problem = "not trusted. " + trustHint(p, stateGames);
@@ -148,6 +192,7 @@ async function run() {
     for (const w of packs.worlds.values())
       console.log(w.extends ? `extension of ${w.extends}` : "world", w.id, describe(w, language).title, missing(packs, w.plugins) ?? "");
     for (const { id, title } of packs.themes.values()) console.log("theme", id, pick(title, language) ?? id);
+    for (const { pack } of displays) console.log("display", pack.id, pack.title ?? pack.id);
     return;
   }
   if (action === "trust" && target && !more) {
@@ -167,7 +212,9 @@ async function run() {
     try {
       const q = p.scope === "host"
         ? (translate(texts, language, "trust_host_plugin") ?? "This host provider plugin runs in Node outside the sandbox. Type yes to allow this version.")
-        : translate(texts, language, "trust_plugin", { names: p.uses.join(", ") || "-" })!;
+        : p.uses.length === 0
+          ? translate(texts, language, "trust_plugin_none")!
+          : translate(texts, language, "trust_plugin", { names: p.uses.join(", ") })!;
       if (await prompt.question(q + " ") !== "yes") return;
     } finally {
       prompt.close();
@@ -175,10 +222,12 @@ async function run() {
     grantPermission(packs, stateGames, { id: p.id, digest, uses: p.uses, slot: p.slot ?? null, scope: p.scope });
     return;
   }
-  throw new Error(help);
+  throw new Error(packUsage());
 }
 
-run().catch((error) => {
-  console.error(problem(error));
-  process.exitCode = 1;
-});
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  runPack().catch((error) => {
+    console.error(problem(error));
+    process.exitCode = 1;
+  });
+}

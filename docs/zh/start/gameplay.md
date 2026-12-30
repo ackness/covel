@@ -30,10 +30,10 @@
 
 ```sh
 # 以群像模式启动雾港，并去掉持续状态插件
-node cli/play.ts --world mistport --gameplay ensemble --without official.watch
+covel play --world mistport --gameplay ensemble --without official.watch
 
 # 启动提灯冢并指定明确的插件清单（支持逗号分隔或重复传参）
-node cli/play.ts --world lantern-barrow --plugins official.narrator,official.bookkeeper,official.sheet
+covel play --world lantern-barrow --plugins official.narrator,official.bookkeeper,official.sheet
 ```
 
 存在互斥冲突、未授权的外部插件或空插件集合时，会在建档前直接拒绝。

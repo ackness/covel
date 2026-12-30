@@ -58,6 +58,16 @@ export type NewGame = {
   settings?: Record<string, Record<string, Json>>;
 };
 
+export type PlayerMethod = {
+  name: string;
+  plugin: string;
+  effect: "read" | "write";
+  description?: string;
+  input: Json;
+  output: Json;
+  conflict?: string[];
+};
+
 export type Game = {
   id: string;
   /**
@@ -72,6 +82,8 @@ export type Game = {
   /** Runs the step a handoff is still waiting for, if any. */
   resume(): Promise<Result | undefined>;
   views(viewer?: string): Promise<(Shown & { place: Place })[]>;
+  /** Player-callable methods currently reachable on this game, sharing kernel routing rules. */
+  methods(): PlayerMethod[];
   /** What could take part in this game, and what does. */
   plugins(): { id: string; on: boolean; provides: string[] }[];
   canChange(): boolean;
@@ -435,6 +447,42 @@ export function createKernel(options: {
     }
 
     const providers = (contract: string) => [builtin, ...active()].filter((p) => p.provides.has(contract));
+    const schemaJson = (schema: z.ZodType, io: "input" | "output"): Json =>
+      plain(z.toJSONSchema(schema, { io, unrepresentable: "any" }) as Json);
+
+    function listPlayerMethods(): PlayerMethod[] {
+      const byContract = new Map<string, Plugin[]>();
+      for (const plugin of [builtin, ...active()]) {
+        for (const contractName of plugin.provides.keys()) {
+          const list = byContract.get(contractName);
+          if (list) list.push(plugin);
+          else byContract.set(contractName, [plugin]);
+        }
+      }
+      const out: PlayerMethod[] = [];
+      for (const [contractName, found] of byContract) {
+        const isMain = contractName === main.name;
+        const target = isMain ? find(holder()) : found[0];
+        if (!target || !target.provides.has(contractName)) continue;
+        const conflict = !isMain && found.length > 1 ? found.map((p) => p.id) : undefined;
+        const { contract, methods: impl } = target.provides.get(contractName)!;
+        for (const [methodName, spec] of Object.entries(contract.methods)) {
+          if (!(spec.callers ?? ["plugin"]).includes("player")) continue;
+          if (!conflict && typeof impl[methodName] !== "function") continue;
+          if (conflict && !found.some((p) => typeof p.provides.get(contractName)?.methods[methodName] === "function")) continue;
+          out.push({
+            name: `${contractName}/${methodName}`,
+            plugin: target.id,
+            effect: spec.effect,
+            ...(spec.description ? { description: spec.description } : {}),
+            input: schemaJson(spec.input, "input"),
+            output: schemaJson(spec.output, "output"),
+            ...(conflict ? { conflict } : {}),
+          });
+        }
+      }
+      return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    }
 
     /** Finds "contract@1/method" and checks who is calling. A contract with several providers needs to be told which one. */
     function resolve(name: string, caller: Caller, provider?: Plugin): Target {
@@ -832,6 +880,7 @@ export function createKernel(options: {
           }
           return all.some(({ place, block }) => place === "focus" && block.type !== "sound") ? all.filter(({ place }) => place !== "ideas") : all;
         }),
+      methods: listPlayerMethods,
       plugins: () => {
         const on = history.get(KERNEL, "plugins") as string[];
         return [...installed.values()].filter(({ scope }) => scope === "game").map(({ id, provides }) => ({ id, on: on.includes(id), provides: [...provides.keys()] }));

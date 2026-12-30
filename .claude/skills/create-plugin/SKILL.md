@@ -20,11 +20,11 @@ Build a focused game plugin that runs cleanly in Covel's QuickJS sandbox. Keep [
    - Import only `#kernel`, `#contracts/*`, `zod`, and relative files inside the pack folder. Keep source pure ASCII, all lasting data in plugin state, all text in `texts/<lang>/` with matching ICU placeholders, and `index.ts` free of Node/network/filesystem APIs.
 4. **Type-check, trust, and run the pack check.** Use a temporary `--games` path when testing so you do not touch the user's saves:
    - Optionally type-check `index.ts` with `pnpm exec tsc -p <folder>` using the standalone `tsconfig.json` from [`docs/plugins.md`](../../../docs/plugins.md).
-   - Review the code and declared `uses` contracts, then record consent and check:
+   - Review the code and declared `uses` contracts, then record consent and check (using `covel` or `node cli/pack.ts`):
      ```sh
-     node cli/pack.ts trust <plugin-id> --packs <parent> --games <temp-db>
-     node cli/pack.ts check <folder> --packs <parent> --games <temp-db>
+     covel pack trust <plugin-id> --packs <parent> --games <temp-db>
+     covel pack check <folder> --packs <parent> --games <temp-db>
      ```
    - Fix every diagnostic until `check` exits `0` with no output.
-5. **Play once with fixed answers and keep tests lean in L1.** Confirm the plugin's state change, view output, and `/undo` across every supported language (`node cli/play.ts --demo --new --world <folder> --packs <parent> --games <temp-db> --language en`). For in-repo plugins, fold assertions into the matching existing domain test in fast L1 `storageMemory()` unit tests using `tests/plugin-harness.ts` (`createPluginHarness`) and compact local builders when 3+ cases share identical setups—never duplicate SQLite/CLI/Playwright boilerplate.
+5. **Play once with fixed answers and keep tests lean in L1.** Confirm the plugin's state change, view output, custom `player` contract discovery (`covel inspect --game <id> --packs <parent> --games <temp-db> --json`), and `/undo` across every supported language (`covel play --demo --new --world <folder> --packs <parent> --games <temp-db> --language en`, or single-step `covel new` / `covel call` / `covel play --stdio`). For in-repo plugins, fold assertions into the matching existing domain test in fast L1 `storageMemory()` unit tests using `tests/plugin-harness.ts` (`createPluginHarness`) and compact local builders when 3+ cases share identical setups—never duplicate SQLite/CLI/Playwright boilerplate.
 6. **Summarize.** Report the plugin folder, contracts provided/used, check and play results, and any remaining questions.

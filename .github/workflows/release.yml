@@ -310,6 +310,10 @@ jobs:
           COVEL_UPDATE_PRIVATE_KEY: ${{ secrets.COVEL_UPDATE_PRIVATE_KEY }}
           COVEL_UPDATE_PUBLIC_KEY: ${{ vars.COVEL_UPDATE_PUBLIC_KEY }}
         run: node desktop/scripts/pack-runtime.ts sign --out release-electron
+      - name: Build standalone headless CLI archive
+        run: |
+          node scripts/pack-cli.ts --out release-cli
+          cp release-cli/covel-cli-*.tar.gz release-electron/
       - name: Verify desktop artifact set and write SHA256SUMS.txt
         id: pack
         shell: bash
@@ -345,6 +349,7 @@ jobs:
             "covel-runtime-manifest.json"
             "covel-runtime-code-${version}.tar.gz"
             "covel-runtime-full-${version}.tar.gz"
+            "covel-cli-${version}.tar.gz"
           )
           for f in "${expected[@]}"; do
             test -f "release-electron/$f" || { echo "::error::Missing expected release artifact: $f"; exit 1; }
@@ -352,7 +357,7 @@ jobs:
           (
             cd release-electron
             shopt -s nullglob
-            sum_files=(*.dmg *.zip *.exe covel-runtime-*.tar.gz covel-runtime-manifest.json covel-changelog.json)
+            sum_files=(*.dmg *.zip *.exe covel-runtime-*.tar.gz covel-cli-*.tar.gz covel-runtime-manifest.json covel-changelog.json)
             if [[ -f covel-runtime-manifest.json.sig ]]; then
               sum_files+=(covel-runtime-manifest.json.sig)
             fi
@@ -369,6 +374,7 @@ jobs:
             release-electron/*.zip
             release-electron/*.exe
             release-electron/covel-runtime-*.tar.gz
+            release-electron/covel-cli-*.tar.gz
             release-electron/covel-changelog.json
             release-electron/covel-runtime-manifest.json
             release-electron/covel-runtime-manifest.json.sig
@@ -488,6 +494,7 @@ jobs:
             release/electron/*.zip
             release/electron/*.exe
             release/electron/covel-runtime-*.tar.gz
+            release/electron/covel-cli-*.tar.gz
             release/electron/covel-changelog.json
             release/electron/covel-runtime-manifest.json
             release/electron/covel-runtime-manifest.json.sig

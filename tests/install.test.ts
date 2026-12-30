@@ -24,6 +24,7 @@ import {
   withPackLock,
 } from "../cli/install.ts";
 import { findPacks } from "../cli/packs.ts";
+import { installPluginSpec, resolvePluginAddSpec } from "../cli/plugin-cli.ts";
 import { loadPlugins, trustFile } from "../cli/plugins.ts";
 import { createProgram, resolveTrustGames } from "../cli/program.ts";
 import { grantPermission, inspectPermissions } from "../cli/trust.ts";
@@ -443,5 +444,184 @@ test("web /packs API: auth/CSRF, V1/size/untrusted refusals, A7 consent, non-blo
   clean.add(() => visitors.disposeAll());
   const pubWeb = await startWeb(clean, { public: visitors });
   assert.deepEqual([(await pubWeb.get<Start>("/start")).body.canInstallPacks, (await pubWeb.get("/packs")).status, (await pubWeb.post("/packs/remove", { slug: "x" })).status], [false, 403, 403]);
+});
+
+test("covel plugin spec resolution, repo+name install fallback, --home, config, init, and Agent Skills sync", async (t) => {
+  const clean = cleanup(t);
+  const root = await tempDir(clean, "covel-plugin-dev-");
+  const home = join(root, "home");
+  const packsDir = join(home, "packs");
+  const gamesPath = join(home, "games.db");
+
+  // 1. Pure spec resolution matrix (official shorthand, repo+plugin, GitHub URL, ZIP, catalog).
+  assert.deepEqual(resolvePluginAddSpec("atlas"), {
+    kind: "github", spec: "covel-ai/covel-plugins", subpath: "plugins/atlas", fallbackSubpaths: [], defaultSlug: "atlas",
+  });
+  assert.deepEqual(resolvePluginAddSpec("covel.openai-codex@v0.1.0"), {
+    kind: "github", spec: "covel-ai/covel-plugins@v0.1.0", subpath: "plugins/openai-codex", fallbackSubpaths: [], defaultSlug: "openai-codex",
+  });
+  assert.deepEqual(resolvePluginAddSpec("covel-ai/covel-plugins/schedules@main"), {
+    kind: "github", spec: "covel-ai/covel-plugins@main", subpath: "plugins/schedules", fallbackSubpaths: [], defaultSlug: "schedules",
+  });
+  assert.deepEqual(resolvePluginAddSpec("alice/rpg-packs/weather@v2"), {
+    kind: "github", spec: "alice/rpg-packs@v2", subpath: "plugins/weather", fallbackSubpaths: ["weather"], defaultSlug: "weather",
+  });
+  assert.deepEqual(resolvePluginAddSpec("./local.zip"), { kind: "zip", path: "./local.zip" });
+  assert.deepEqual(resolvePluginAddSpec("https://api.covel.cc/v1/catalog", { entry: "atlas" }), {
+    kind: "catalog", catalogUrl: "https://api.covel.cc/v1/catalog", entryId: "atlas",
+  });
+  assert.throws(() => resolvePluginAddSpec("https://api.covel.cc/v1/catalog"), { code: "invalid_input" });
+
+  // 2. Repo+name install tries plugins/<name> then falls back to <name> using a single ZIP download.
+  const marker = join(root, "never-ran.txt");
+  const thirdPartyZip = makeTestZip([
+    { name: "rpg-packs-main/weather/plugin.json", data: JSON.stringify({ id: "alice.weather", title: { en: "Weather" }, summary: { en: "Rain" }, uses: [] }) },
+    { name: "rpg-packs-main/weather/index.ts", data: 'import { definePlugin } from "#kernel"; export default definePlugin({ id: "alice.weather" });\n' },
+  ]);
+  addTrustedSource(gamesPath, "github:alice/*");
+  let fetches = 0;
+  const mockFetch: typeof fetch = async (input) => {
+    fetches++;
+    if (String(input).startsWith("https://codeload.github.com/alice/rpg-packs/zip/")) {
+      return new Response(new Uint8Array(thirdPartyZip), { status: 200, headers: { "content-type": "application/zip" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const installed = await installPluginSpec(resolvePluginAddSpec("alice/rpg-packs/weather@main"), { packsDir, gamesPath, fetch: mockFetch });
+  assert.equal(fetches, 1);
+  assert.equal(installed.slug, "weather");
+  assert.equal(installed.pluginId, "alice.weather");
+  assert.equal(installed.source.kind === "github" ? installed.source.subpath : "", "weather");
+  assert.equal(existsSync(marker), false);
+
+  // 3. End-to-end CLI: --home + plugin (add/list/trust/revoke/remove/sources) + config + init + skills.
+  const covelCli = (args: string[], input = "") =>
+    spawnSync(process.execPath, [join(import.meta.dirname, "../cli/covel.ts"), ...args], { input, encoding: "utf8" });
+
+  const localZip = join(root, "local-plug.zip");
+  await writeFile(localZip, makeV3PluginPackZip({ root: "lp", id: "ann.localplug", versionTag: "v1", marker }));
+  const addRes = covelCli(["--home", home, "plugin", "add", localZip, "--id", "lp", "--json"]);
+  assert.equal(addRes.status, 0, addRes.stderr);
+  assert.equal(JSON.parse(addRes.stdout).installed.pluginId, "ann.localplug");
+  assert.equal(existsSync(marker), false);
+
+  const listUntrusted = JSON.parse(covelCli(["--home", home, "plugin", "list", "--json"]).stdout) as { external: { id: string; status: string }[] };
+  assert.equal(listUntrusted.external.find((p) => p.id === "ann.localplug")?.status, "untrusted");
+
+  const trustRes = covelCli(["--home", home, "plugin", "trust", "ann.localplug"], "yes\n");
+  assert.equal(trustRes.status, 0, trustRes.stderr);
+  const listTrusted = JSON.parse(covelCli(["--home", home, "plugin", "list", "--json"]).stdout) as { external: { id: string; status: string }[] };
+  assert.equal(listTrusted.external.find((p) => p.id === "ann.localplug")?.status, "trusted");
+
+  assert.equal(covelCli(["--home", home, "plugin", "revoke", "ann.localplug", "--json"]).status, 0);
+  const listRevoked = JSON.parse(covelCli(["--home", home, "plugin", "list", "--json"]).stdout) as { external: { id: string; status: string }[] };
+  assert.equal(listRevoked.external.find((p) => p.id === "ann.localplug")?.status, "untrusted");
+  assert.equal(covelCli(["--home", home, "plugin", "remove", "lp", "--json"]).status, 0);
+
+  // skills sync & config inspect.
+  const syncRes = covelCli(["--home", home, "skills", "sync", "--json"]);
+  assert.equal(syncRes.status, 0, syncRes.stderr);
+  assert.deepEqual(JSON.parse(syncRes.stdout).synced, ["create-world", "create-plugin"]);
+  assert.equal(existsSync(join(home, ".agents/skills/create-world/SKILL.md")), true);
+  assert.equal(existsSync(join(home, ".agents/skills/create-world/references/authors.md")), true);
+  assert.equal(existsSync(join(home, ".agents/skills/create-plugin/SKILL.md")), true);
+
+  // Missing env var referenced by models.json is surfaced by covel config (without leaking secrets).
+  await writeFile(
+    join(home, "models.json"),
+    JSON.stringify({ providers: { gw: { url: "https://example.com/v1", key: "COVEL_TEST_MISSING_ENV_KEY" } }, text: { default: "gw/m1" } }),
+  );
+  const cfgText = covelCli(["--home", home, "config"]);
+  assert.equal(cfgText.status, 0, cfgText.stderr);
+  assert.match(cfgText.stdout, /missing env: COVEL_TEST_MISSING_ENV_KEY/);
+  assert.match(cfgText.stdout, /game=\(none\)/);
+  const cfgRes = covelCli(["--home", home, "config", "--json"]);
+  assert.equal(cfgRes.status, 0, cfgRes.stderr);
+  const cfg = JSON.parse(cfgRes.stdout) as {
+    home: string;
+    models: { missingEnv?: string[]; providers: { missingEnv?: string }[] };
+    skills: { entries: { upToDate: boolean }[] };
+  };
+  assert.equal(cfg.home, home);
+  assert.deepEqual(cfg.models.missingEnv, ["COVEL_TEST_MISSING_ENV_KEY"]);
+  assert.equal(cfg.models.providers[0]?.missingEnv, "COVEL_TEST_MISSING_ENV_KEY");
+  assert.equal(cfg.skills.entries.every((e) => e.upToDate), true);
+
+  // init world & init plugin scaffold valid packs with bundled Agent Skills and pass pack check!
+  const worldOut = join(root, "frost-harbor");
+  const initWorld = covelCli(["init", "world", worldOut, "--json"]);
+  assert.equal(initWorld.status, 0, initWorld.stderr);
+  assert.equal(existsSync(join(worldOut, ".agents/skills/create-world/SKILL.md")), true);
+  const checkWorld = covelCli(["--home", home, "pack", "check", worldOut]);
+  assert.equal(checkWorld.status, 0, checkWorld.stderr);
+
+  const plugParent = join(root, "dev-plugs");
+  const plugOut = join(plugParent, "timer");
+  const initPlug = covelCli(["init", "plugin", plugOut, "--id", "demo.timer", "--json"]);
+  assert.equal(initPlug.status, 0, initPlug.stderr);
+  assert.match(JSON.parse(initPlug.stdout).nextSteps[0], /^covel plugin trust demo\.timer/);
+  assert.equal(existsSync(join(plugOut, ".agents/skills/create-plugin/SKILL.md")), true);
+  assert.equal(covelCli(["--home", home, "plugin", "trust", "demo.timer", "--packs", plugParent], "yes\n").status, 0);
+  const checkPlug = covelCli(["--home", home, "pack", "check", plugOut, "--packs", plugParent]);
+  assert.equal(checkPlug.status, 0, checkPlug.stderr);
+
+  // Custom unmanaged user skills are never overwritten by covel skills sync.
+  const customRoot = join(root, "custom-skills-dir");
+  const customWorldSkill = join(customRoot, ".agents/skills/create-world/SKILL.md");
+  await mkdir(join(customRoot, ".agents/skills/create-world"), { recursive: true });
+  await writeFile(customWorldSkill, "# My custom world skill\n");
+  const customSync = covelCli(["--home", home, "skills", "sync", customRoot, "--json"]);
+  assert.equal(customSync.status, 0, customSync.stderr);
+  assert.deepEqual(JSON.parse(customSync.stdout).skipped, ["create-world"]);
+  assert.deepEqual(JSON.parse(customSync.stdout).synced, ["create-plugin"]);
+  assert.equal(await readFile(customWorldSkill, "utf8"), "# My custom world skill\n");
+
+  // pack create refuses --demo so offline demo mode never invokes real models.
+  const demoPackCreate = covelCli(["--home", home, "pack", "create", "A misty harbor", "--demo", "--json"]);
+  assert.equal(demoPackCreate.status, 1);
+  assert.equal(JSON.parse(demoPackCreate.stdout).error.code, "not_allowed");
+
+  // Error-boundary checks: missing local ZIP -> not_found; init onto existing regular file -> conflict.
+  const missingZip = covelCli(["--home", home, "plugin", "add", join(root, "nope.zip"), "--json"]);
+  assert.equal(missingZip.status, 1);
+  assert.equal(JSON.parse(missingZip.stdout).error.code, "not_found");
+  const blockingFile = join(root, "existing-file.txt");
+  await writeFile(blockingFile, "keep");
+  const initConflict = covelCli(["init", "world", blockingFile, "--json"]);
+  assert.equal(initConflict.status, 1);
+  assert.equal(JSON.parse(initConflict.stdout).error.code, "conflict");
+
+  // install.sh is POSIX-only (Linux/macOS); verify fail-closed guards on non-Windows hosts.
+  if (process.platform !== "win32") {
+    const installer = join(import.meta.dirname, "../install.sh");
+    const pfx = join(root, "inst-pfx");
+    const binDir = join(pfx, "bin");
+    const libDir = join(pfx, "lib/covel");
+    await mkdir(binDir, { recursive: true });
+    await mkdir(join(libDir, "versions/0.0.1"), { recursive: true });
+    await symlink("versions/0.0.1", join(libDir, "current"));
+    const sentinel = join(root, "sentinel.txt");
+    await writeFile(sentinel, "untouched");
+    await symlink(sentinel, join(binDir, "covel"));
+    const badVer = spawnSync("bash", [installer], {
+      env: { ...process.env, PREFIX: pfx, COVEL_HOME: home, COVEL_VERSION: "../escape" },
+      encoding: "utf8",
+    });
+    assert.notEqual(badVer.status, 0);
+    assert.match(badVer.stderr, /invalid release version/);
+    const earlyRefusal = spawnSync("bash", [installer], {
+      env: { ...process.env, PREFIX: pfx, COVEL_HOME: home, COVEL_VERSION: "0.1.0-rc1", COVEL_RELEASE_BASE_URL: "file:///nonexistent" },
+      encoding: "utf8",
+    });
+    assert.notEqual(earlyRefusal.status, 0);
+    assert.match(earlyRefusal.stderr, /unmanaged/);
+    const badUninstall = spawnSync("bash", [installer, "--uninstall"], {
+      env: { ...process.env, PREFIX: pfx, COVEL_HOME: home },
+      encoding: "utf8",
+    });
+    assert.notEqual(badUninstall.status, 0);
+    assert.match(badUninstall.stderr, /unmanaged/);
+    assert.equal(await readFile(sentinel, "utf8"), "untouched");
+  }
 });
 });

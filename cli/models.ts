@@ -3,7 +3,7 @@ import { z } from "zod";
 import { fail } from "#kernel";
 import { image } from "#contracts/image";
 import { speech } from "#contracts/speech";
-import type { ModelProviderView, ModelsView } from "../web/messages.ts";
+import type { ModelProviderView, ModelsView } from "./shared.ts";
 export type { ModelProviderView, ModelsView };
 import { generatePicture, synthesizeSpeech, transcribeAudio, type MediaAssetSink } from "../plugins/media-models/index.ts";
 import { testConnection } from "../plugins/models/index.ts";

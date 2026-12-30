@@ -33,13 +33,16 @@ node web/serve.ts
 
 Open `http://localhost:3300`. Without a model configured, Covel runs in offline demo mode using fixed responses. To connect real models, open **Settings → Models** and add a provider (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, Vercel AI Gateway, Ollama, or any OpenAI-compatible URL).
 
-### From the terminal (CLI)
+### From the terminal (standalone headless CLI)
+
+Install the frontend-free `covel` CLI on Linux or macOS (auto-bootstraps a private Node 26 runtime when needed):
 
 ```sh
-node cli/play.ts --demo --new --world mistport --language en
+curl -fsSL https://raw.githubusercontent.com/ackness/covel/main/install.sh | bash
+covel --demo --new --world mistport --language en
 ```
 
-Drop `--demo` once your models are configured in `~/.covel/models.json`. Run `node cli/play.ts --help` for all flags.
+From a source checkout, run `export PATH="$PWD/bin:$PATH"` to use `covel` directly (`node cli/play.ts` and `node cli/pack.ts` also keep working). Drop `--demo` once your models are configured in `~/.covel/models.json` (`covel models check` validates the file). Run `covel --help` for all commands, including `inspect`, `call`, and `--stdio`.
 
 ### Desktop or public browser demo
 
@@ -58,15 +61,21 @@ Inside any web or desktop session you can switch freely without restarting:
 
 | Task | Command |
 | --- | --- |
-| Play a bundled world in demo mode | `node cli/play.ts --demo --new --world lantern-barrow` |
-| Override gameplay preset or plugins | `node cli/play.ts --world mistport --gameplay ensemble` |
-| List discovered packs (without running code) | `node cli/pack.ts list` |
-| Validate a world, theme, or plugin pack | `node cli/pack.ts check ~/.covel/packs/my-world` |
-| Authorize a plugin pack before execution | `node cli/pack.ts trust ann.clock` |
-| Generate a pure-data world by talking | `node cli/pack.ts create "A lighthouse town in winter" --id frost-light` |
-| Install a community pack from GitHub | `node cli/pack.ts install covel-ai/example-pack@main` |
+| Play a bundled world in demo mode | `covel play --demo --new --world lantern-barrow` |
+| Override gameplay preset or plugins | `covel play --world mistport --gameplay ensemble` |
+| Inspect active paths, models & skills config | `covel config` |
+| Scaffold a starter world or plugin (with Agent Skills) | `covel init world ./my-world` / `covel init plugin ./timer --id demo.timer` |
+| Sync standard `.agents/skills/` to latest CLI version | `covel skills sync .` |
+| Install an official or community plugin | `covel plugin add atlas` / `covel plugin add owner/repo/name` |
+| Discover every player-callable plugin method | `covel inspect --game smoke --json` |
+| Call any contract method directly (scripts/tests) | `covel call check@1/roll dice=2d6 --game smoke --json` |
+| Run a persistent NDJSON agent/test session | `covel play --game smoke --demo --stdio` |
+| List discovered packs (without running code) | `covel pack list` |
+| Validate a world, theme, or plugin pack | `covel pack check ~/.covel/packs/my-world` |
+| Authorize a plugin pack before execution | `covel plugin trust ann.clock` |
+| Generate a pure-data world by talking | `covel pack create "A lighthouse town in winter" --id frost-light` |
 
-See [CLI, Models & Saves](../reference/cli-and-models.md) for every flag and in-game slash command.
+See [CLI, Models & Saves](../reference/cli-and-models.md) for the standalone installer, NDJSON `--stdio` protocol, every subcommand, and in-game slash commands.
 
 ## Where to go next
 
