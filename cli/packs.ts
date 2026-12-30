@@ -2,9 +2,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { fail, pick, translate, type Texts } from "#kernel";
-import type { SchemaNode, ThemeSettingMeta } from "../web/messages.ts";
+import { sanitizeColor, type SchemaNode, type ThemeSettingMeta } from "./shared.ts";
 import { pluginProviderProtocols, providerCapabilities, providerUrlSchema } from "./model-shared.ts";
-import { sanitizeColor } from "../web/shared/appearance.ts";
 
 export const worldsFolder = join(import.meta.dirname, "../worlds");
 export const themesFolder = join(import.meta.dirname, "../themes");
@@ -289,8 +288,21 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
       errors.set(folder, problem(error));
     }
   }
+  const themesRoot = options.themes ?? themesFolder;
+  const builtinThemeMeta = join(import.meta.dirname, "themes-meta.json");
+  if (!existsSync(themesRoot) && !options.themes && existsSync(builtinThemeMeta)) {
+    try {
+      const raw = JSON.parse(readFileSync(builtinThemeMeta, "utf8")) as Record<string, unknown>;
+      for (const [id, spec] of Object.entries(raw)) {
+        themeId.parse(id);
+        themes.set(id, { folder: builtinThemeMeta, id, ...themeManifest.parse(spec) });
+      }
+    } catch (error) {
+      errors.set(builtinThemeMeta, problem(error));
+    }
+  }
   const seen = new Set<string>();
-  for (const root of [pluginsFolder, options.worlds ?? worldsFolder, options.themes ?? themesFolder, options.packs]) {
+  for (const root of [pluginsFolder, options.worlds ?? worldsFolder, themesRoot, options.packs]) {
     if (!root || !existsSync(root)) continue;
     try {
       for (const dir of readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {

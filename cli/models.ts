@@ -9,7 +9,7 @@ import type {
   ModelCatalogHintView,
   ModelProviderView,
   ModelsView,
-} from "../web/messages.ts";
+} from "./shared.ts";
 export type { ModelProviderView, ModelsView };
 import { generatePicture, synthesizeSpeech, transcribeAudio, type MediaAssetSink } from "../plugins/media-models/index.ts";
 import { testConnection } from "../plugins/models/index.ts";

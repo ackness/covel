@@ -13,6 +13,7 @@ COPY web-ui/package.json web-ui/pnpm-lock.yaml web-ui/pnpm-workspace.yaml ./web-
 RUN pnpm --dir web-ui install --frozen-lockfile --ignore-scripts
 COPY kernel ./kernel
 COPY contracts ./contracts
+COPY cli/shared.ts ./cli/shared.ts
 COPY web/messages.ts ./web/messages.ts
 COPY web/shared ./web/shared
 COPY web-ui/index.html web-ui/tsconfig.json web-ui/vite.config.ts ./web-ui/

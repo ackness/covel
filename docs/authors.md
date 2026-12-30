@@ -106,17 +106,17 @@ Check [Plugin & Visibility Matrix](reference/plugins.md#field-visibility-matrix)
 
 ## Check, play & troubleshooting
 
-Run from the repository root (pure-data worlds need no `trust` step):
+Run with the standalone `covel` CLI (or `export PATH="$PWD/bin:$PATH"` from a source checkout; pure-data worlds need no `trust` step):
 
 ```sh
-node cli/pack.ts list
-node cli/pack.ts check ~/.covel/packs/pass
-node cli/play.ts --demo --new --world pass --language en
+covel pack list
+covel pack check ~/.covel/packs/pass
+covel play --demo --new --world pass --language en
 # Test an extension layered on top of a bundled world:
-node cli/play.ts --demo --new --world mistport --with visitors
+covel play --demo --new --world mistport --with visitors
 ```
 
-`cli/pack.ts check` exits silently on success after validating schemas, cross-language references, images, and running one demo opening + player turn. Restart `web/serve.ts` to refresh newly added packs.
+`covel pack check` prints `OK: <folder>` on success after validating schemas, cross-language references, images, and running one demo opening + player turn. Restart `web/serve.ts` to refresh newly added packs.
 
 | Error message | What to fix |
 | --- | --- |

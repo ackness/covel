@@ -9,7 +9,8 @@ All personal saves, model settings, installed packs, assets, backups, and update
 - `games.db` — append-only SQLite step-tree saves (shared by Web, CLI, and Desktop)
 - `studio.db` — Pack Studio drafts and sessions
 - `models.json` — model provider endpoints and role assignments (API keys stored by env var name or in a restricted sidecar file beside `models.json`)
-- `packs/` — installed or authored worlds, themes, and plugins
+- `packs/` — installed or authored worlds, themes, and plugins (shared across CLI, Desktop, and local Web; inspect or target another home via `covel --home <dir> config` / `covel --home <dir> plugin add ...`)
+- `.agents/skills/` — standard Agent Skills (`create-world`, `create-plugin`) synced automatically by `install.sh` and `covel skills sync`
 - `assets/` — local generated/uploaded media assets
 - `backups/` — automatic pre-update SQLite snapshots (Desktop)
 - `update.json` — update channel preference (`github` or `custom` CDN / Cloudflare R2)
@@ -102,11 +103,23 @@ node --env-file=.env web/serve.ts
 docker run --rm --env-file .env -p 127.0.0.1:3300:3300 covel
 ```
 
-## Model Configuration & CLI Play
+## Standalone Headless CLI & Model Configuration
 
-To connect real models in the private web or desktop app, open **Settings → Models**, pick a provider (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, Vercel AI Gateway, Ollama, or any OpenAI-compatible endpoint), and enter your API key. Keys entered in the UI are saved in a restricted sidecar file beside `models.json` rather than inside `models.json`. To reference an environment variable instead (such as `OPENAI_API_KEY`), set the provider's `"key"` field to the environment variable name directly in `models.json`.
+Install the frontend-free `covel` CLI bundle (`covel-cli-<version>.tar.gz`, excluding `web/`, `web-ui/`, `themes/` CSS/fonts, and `desktop/`) on Linux or macOS (`x64` / `arm64`):
 
-For terminal play, run `node cli/play.ts` (use `node cli/play.ts --help` for `--world`, `--gameplay`, `--language`, `--restore`, `--demo`, and related flags) and `node cli/pack.ts --help` for pack management.
+```sh
+curl -fsSL https://raw.githubusercontent.com/ackness/covel/main/install.sh | bash
+```
+
+- Program files install under `${PREFIX:-$HOME/.local}/lib/covel/` (`versions/<version>/`, atomic `current` symlink) with a managed shim at `${PREFIX:-$HOME/.local}/bin/covel`. Saves, models, packs, and synced Agent Skills remain separate in `${COVEL_HOME:-$HOME/.covel}` (and are automatically shared with the Desktop app and local Web server).
+- Each install or upgrade automatically syncs the bundled Agent Skills (`create-world`, `create-plugin`) into `${COVEL_HOME:-$HOME/.covel}/.agents/skills/`. Use `covel --home <dir> ...` to inspect config (`covel config`) or manage packs (`covel plugin add ...`) for a mounted Docker volume or portable directory.
+- If `node >= 26` is missing on `PATH`, `install.sh` downloads and SHA-256-verifies a private Node 26 runtime under `$PREFIX/lib/covel/node/` without modifying your system Node.
+- Installer env overrides: `PREFIX`, `COVEL_VERSION`, `COVEL_RELEASE_BASE_URL`, `COVEL_NODE_VERSION`, `COVEL_NODE_BASE_URL`, and `COVEL_NODE`. Run `bash install.sh --uninstall` to remove the managed program files while preserving `${COVEL_HOME:-$HOME/.covel}`.
+- To package a headless CLI archive from source, run `node scripts/pack-cli.ts --out <dir>`.
+
+To connect real models in the private web or desktop app, open **Settings → Models**, pick a provider (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, Vercel AI Gateway, Ollama, or any OpenAI-compatible endpoint), and enter your API key. Keys entered in the UI are saved in a restricted sidecar file beside `models.json` rather than inside `models.json`. In headless CLI setups, edit `~/.covel/models.json` (setting `"key"` to an environment variable name such as `OPENAI_API_KEY`) and validate with `covel models check`.
+
+See [CLI, Models & Saves](reference/cli-and-models.md) for the full `covel` command tree (`play`, `new`, `screen`, `view`, `inspect`, `call`, `say`, `pick`, `resume`, `steps`, `games`, `models`, `plugin`, `init`, `skills`, `config`, `pack`) and NDJSON `--stdio` protocol.
 
 ## CLI Flags & Environment Variables (Web Server)
 
@@ -139,6 +152,6 @@ Store the private key only in GitHub Actions Secret `COVEL_UPDATE_PRIVATE_KEY` a
 
 ## Security Notes
 
-- External plugins require explicit consent (`node cli/pack.ts trust <id>` or **Settings → Permissions**) and execute in a QuickJS sandbox with no Node, filesystem, or network APIs.
+- External plugins require explicit consent (`covel pack trust <id>` or **Settings → Permissions**) and execute in a QuickJS sandbox with no Node, filesystem, or network APIs.
 - External and custom themes are pure CSS/JSON (never scripts) and are guarded by a 4-layer Safe Mode (`?safe=1`, 5× `Escape`, 15-second trial, and DOM visibility sentinel).
 - For public internet deployments, combine `--public` with OS/container isolation and a reverse proxy.

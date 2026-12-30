@@ -25,7 +25,7 @@ Covel combines a tiny three-concept kernel (`plugin` · `contract` · `step`) wi
 | **Atomic step log & branching** | Every committed **step** writes state changes and story output together (one player action may commit multiple steps across handoffs). Undo, rewrite, compare replies, jump to any node, and fork independent saves without desyncing dice, inventory, or quests. |
 | **Prefix-stable prompt caching** | System prompts, world lore, and tools stay fixed at game start while changing state appends as `[facts]` deltas on the newest turn until episode compaction runs. With Developer Mode enabled, **Settings → Developer** inspects cumulative and per-call cached tokens and cost whenever your provider reports usage. |
 | **Read & Stage views + safe themes** | Worlds with scene views switch between **Stage (visual novel)** and **Read (interactive fiction & RPG)** mid-session. Theme Packs are **pure CSS + JSON (zero scripts)** with a 4-layer Safe Mode (`?safe=1`, 5× `Escape` within 2s, 15s external trial, 300ms visibility sentinel). |
-| **Simple plugins & agent-friendly authoring** | Every world manifest and plugin setting is Zod / JSON Schema-validated. Author packs conversationally in **Pack Studio** or hand `docs/authors.md`, `docs/plugins.md`, and bundled coding-agent skills (`create-world`, `create-plugin`) to an AI agent, then verify offline with `node cli/pack.ts check <folder>`. |
+| **Simple plugins & agent-friendly authoring** | Every world manifest and plugin setting is Zod / JSON Schema-validated. Author packs conversationally in **Pack Studio** or hand `docs/authors.md`, `docs/plugins.md`, and bundled coding-agent skills (`create-world`, `create-plugin`) to an AI agent, then verify offline with `covel pack check <folder>`. |
 | **Native multilingual design** | Built-in **English, Simplified Chinese, Japanese, and Russian** UIs (ICU MessageFormat). Story language and reader UI language are independent; adding a new language requires only data files. |
 
 ## Two ways to play
@@ -75,7 +75,7 @@ export default definePlugin({
 ```
 
 - **Zero-trust external code**: listing packs reads data only; external plugin code runs only after explicit approval of its contracts, optional slot, and SHA-256 digest, inside an isolated QuickJS VM with no filesystem or network access.
-- **Agent-native workflow**: hand [`docs/authors.md`](docs/authors.md), [`docs/plugins.md`](docs/plugins.md), or `.claude/skills/{create-world,create-plugin}` to your coding agent, or build interactively in **Pack Studio**, then validate openings across every language offline with `node cli/pack.ts check <folder>`.
+- **Agent-native workflow**: hand [`docs/authors.md`](docs/authors.md), [`docs/plugins.md`](docs/plugins.md), or `.claude/skills/{create-world,create-plugin}` to your coding agent, or build interactively in **Pack Studio**, then validate openings across every language offline with `covel pack check <folder>`.
 
 ## Four worlds, four visual languages
 
@@ -95,7 +95,7 @@ Themes change structure, typography, and atmosphere across Dark and Light modes 
 - **Nonlinear story tree** — undo committed steps, rewrite your input, compare alternate replies side-by-side, jump back to earlier moments, fork any branch into an independent save, and search across full compacted history.
 - **Prefix-friendly narration & model routing** — narrators stream a single long text pass without tools while a short-context bookkeeper (`review@1`) settles state afterward; assign separate models to narration, judging, speech, transcription, and illustrations, and inspect cached tokens, latency, and estimated cost in **Settings → Developer** when Developer Mode is enabled.
 - **Bring any model, self-host anywhere** — start immediately in offline demo mode, or connect OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, Vercel AI Gateway, local Ollama, or any OpenAI-compatible endpoint in **Settings → Models** (third-party APIs may charge according to their provider rates). Personal saves default to local SQLite in `~/.covel/`, with PostgreSQL for self-hosting and browser-local IndexedDB saves in `--public` trial mode.
-- **Desktop, Web, CLI & Docker in four languages** — native macOS (Apple Silicon) and Windows x64 builds with portable mode and switchable GitHub or Custom CDN updates; terminal play (`node cli/play.ts`); Docker deployment; and built-in English, Simplified Chinese, Japanese, and Russian interfaces.
+- **Desktop, Web, standalone headless CLI & Docker in four languages** — native macOS (Apple Silicon) and Windows x64 builds with portable mode and switchable GitHub or Custom CDN updates; a standalone frontend-free `covel` CLI (REPL, one-shot `--json` commands, NDJSON `--stdio` protocol, and universal `inspect`/`call` across all plugins); Docker deployment; and built-in English, Simplified Chinese, Japanese, and Russian interfaces.
 
 ## Bundled worlds
 
@@ -113,6 +113,27 @@ Try **[demo.covel.cc](https://demo.covel.cc/)** with zero installation—saves s
 ### Desktop app
 
 Download the macOS (Apple Silicon) or Windows x64 installer or portable build from **[GitHub Releases](https://github.com/ackness/covel/releases)**. Your saves, model configs, and packs live cleanly in `~/.covel/` (or `covel-data/` beside the Windows portable executable).
+
+### Standalone headless CLI (no frontend required)
+
+Install the frontend-free `covel` CLI on Linux or macOS (auto-bootstraps private Node 26 if needed, keeping saves in `~/.covel/`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ackness/covel/main/install.sh | bash
+covel --demo --new --world mistport
+```
+
+Inspect and invoke any official or sandboxed plugin contract directly from the terminal or scripts—without a browser or proxy wrapper—or manage shared `~/.covel/` plugins and Agent Skills for Desktop, Web, and Docker (`--home <dir>`):
+
+```sh
+covel config                                       # inspect active paths, models, sources & Agent Skills
+covel plugin add atlas && covel plugin trust covel.atlas
+covel init world ./my-world                        # scaffolds starter world + .agents/skills/
+covel new --world mistport --game smoke --demo --json
+covel inspect --game smoke --json
+covel call check@1/roll dice=2d6 --game smoke --json
+covel play --game smoke --demo --stdio             # persistent NDJSON v1 mode for agents & custom TUIs
+```
 
 ### Run from source or self-host with Docker
 
@@ -133,7 +154,7 @@ docker run --rm -p 127.0.0.1:3300:3300 -e COVEL_PUBLIC_MODEL_ORIGINS=default cov
 
 In public mode, `default` lists DeepSeek, OpenAI, Anthropic, Google, OpenRouter, Groq and subscription options for Qwen, GLM and MiniMax. Check the [plan restrictions and authorization requirements](docs/deployment.md) before use. Set `custom,relay` to allow custom public HTTPS providers and browser access to local and LAN models.
 
-Once open, play immediately in demo mode or configure your provider in **Settings → Models**. Prefer the terminal? Run `node cli/play.ts` (`node cli/play.ts --help` for world, gameplay, and restore flags). For server flags, password protection, `.env.example`, PostgreSQL storage, private Docker hosting, reverse proxies, and update channels, see **[Deployment & Configuration](docs/deployment.md)**.
+Once open, play immediately in demo mode or configure your provider in **Settings → Models**. Prefer the terminal from a source checkout? Add `export PATH="$PWD/bin:$PATH"` and run `covel` (`covel --help` for REPL, `--stdio`, `inspect`, `call`, and `pack` commands; `node cli/play.ts` also remains available). For server flags, password protection, `.env.example`, PostgreSQL storage, private Docker hosting, reverse proxies, and update channels, see **[Deployment & Configuration](docs/deployment.md)**.
 
 ## Create & extend
 

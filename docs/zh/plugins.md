@@ -100,23 +100,31 @@ export default definePlugin({
 
 外部插件运行在受限子进程的 QuickJS（WASM）沙箱中，没有 Node API、文件系统或网络访问能力。
 
-- **显式授权**：`node cli/pack.ts trust <id>` 将 `uses` 与覆盖所有模块和 `texts/` 文件（`.json`/`.md`）的 SHA-256 摘要写入 `trusted.json`。任意修改都会使授权失效，需重新确认。
+- **显式授权**：`covel pack trust <id>` 将 `uses` 与覆盖所有模块和 `texts/` 文件（`.json`/`.md`）的 SHA-256 摘要写入 `trusted.json`。任意修改都会使授权失效，需重新确认。
 - **`kernel@1` 边界**：外部插件**仅允许**调用 `kernel@1/handoff`（传自身 ID 接管或省略交还控制权）。连续交接 5 次会自动中止该回合。
 - **敏感契约**：`model@1`、`agent@1` 与 `watch@1` 在权限页标记为可能产生费用；`facts@1` 与 `values@1` 可能接触剧情秘密。
 - **硬性运行上限**（见 `dev/spec.md` §5）：代码与文案总计 ≤ **1 MB**；单次无中断 CPU **1 秒** / 总计 CPU **10 秒** / 含等待总时长 **10 分钟**；快照线性内存 **16 MB** / VM **64 MB**；单条消息 **1 MB**；JSON 深度 ≤ **24**；单次调用最多 **256** 次请求（并发 **32**）；最多 **16** 个并发 VM；单条译文 ≤ **20,000** 字符。避开 `then`、`toJSON`、`constructor` 等保留方法名与递归 Schema。
 
-## 类型检查、校验与调试
+## 类型检查、校验与 CLI 调试
 
-在仓库根目录授权、校验并试玩：
+使用独立安装的 `covel`（或在源码目录执行 `export PATH="$PWD/bin:$PATH"`）直接授权、校验并试玩：
 
 ```sh
-node cli/pack.ts list
-node cli/pack.ts trust ann.clock
-node cli/pack.ts check ~/.covel/packs/watch
-node cli/play.ts --demo --new --world watch --language zh
+covel pack list
+covel pack trust ann.clock
+covel pack check ~/.covel/packs/watch
+covel play --demo --new --world watch --language zh
 ```
 
-输入一次行动后应看到 `第 2 天` 与已完成目标，再顺手测一下 `/undo` 和 `/quit`。注意 `check` 只跑开场和一轮演示回合，后续状态转换仍需自行玩通。
+外部插件只要在自定义契约里声明 `callers: ["player"]`，就会自动通过内核的 `game.methods()` 被 CLI 发现和调用，无需修改 CLI 代码：
+
+```sh
+covel new --world watch --game smoke --demo --json
+covel inspect --game smoke --json          # 自动列出你插件的 player 契约方法与 Schema
+covel call <contract@1/method> '<json>' --game smoke --demo --json
+```
+
+输入一次行动后应看到 `第 2 天` 与已完成目标，再顺手测一下 `/inspect`、`/call`、`/undo` 和 `/quit`。注意 `check` 只跑开场和一轮演示回合，后续状态转换仍需自行玩通。
 
 Node 会直接剥离类型执行。如需单独做 TypeScript 类型检查，在插件目录保存下面的 `tsconfig.json`（替换 `/path/to/covel` 为仓库绝对路径），然后运行 `pnpm exec tsc -p ~/.covel/packs/watch`：
 

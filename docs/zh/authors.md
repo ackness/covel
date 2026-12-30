@@ -106,17 +106,17 @@ cp -R templates/world ~/.covel/packs/pass
 
 ## 校验、试玩与常见报错
 
-在仓库根目录执行（纯数据世界包无需 `trust` 授权）：
+使用独立 `covel` CLI（或在源码目录执行 `export PATH="$PWD/bin:$PATH"`；纯数据世界包无需 `trust` 授权）：
 
 ```sh
-node cli/pack.ts list
-node cli/pack.ts check ~/.covel/packs/pass
-node cli/play.ts --demo --new --world pass --language zh
+covel pack list
+covel pack check ~/.covel/packs/pass
+covel play --demo --new --world pass --language zh
 # 在内置世界上叠加测试扩展包：
-node cli/play.ts --demo --new --world mistport --with visitors
+covel play --demo --new --world mistport --with visitors
 ```
 
-`cli/pack.ts check` 校验通过时静默退出（会检查 Schema、跨语言引用、图片文件，并跑通开场与一轮演示回合）。重启 `web/serve.ts` 即可刷新新添加的资源包。
+`covel pack check` 校验通过时输出 `OK: <folder>`（会检查 Schema、跨语言引用、图片文件，并跑通开场与一轮演示回合）。重启 `web/serve.ts` 即可刷新新添加的资源包。
 
 | 报错信息 | 排查方向 |
 | --- | --- |

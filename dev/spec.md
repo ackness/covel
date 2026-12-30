@@ -85,11 +85,22 @@ type Step = {
 - `game.call(name, input, request?, seen?, actor?)` records the actor in `Step.call.from.id` for player steps. A repeat of the same stored call by the same actor and request ID returns its result even after restart. A step that changed and showed nothing can run again. New calls with `seen` must match the global head.
 - `game.stop(request?, actor?)` cancels a named request only for that actor, even while queued. With no arguments the host stops the running step.
 - `game.views(viewer?)` projects read-only views for one reader via `view@1/show(null)`. The shared log, events and saves remain unfiltered.
+- `game.methods()` returns pure-data descriptors (`{ name, plugin, effect, description?, input, output, conflict? }`) for every currently reachable `player`-callable method across `kernel@1`, active game/host plugins, and sandboxed QuickJS plugins—sharing kernel routing rules (current `main@1` holder only, unimplemented optional methods omitted, multi-provider conflicts flagged explicitly, JSON Schema generated via Zod `toJSONSchema`).
 - Kernel error codes: `invalid_input`, `not_found`, `not_allowed`, `conflict`, `unavailable`, `expired` (the caller saw an older step), `cancelled` (the player stopped it), `internal`. Program and HTTP boundaries add specific codes such as `invalid_save`, `v1_save`, `rate_limited`, and `save_too_large`. The message is for developers; clients translate the code.
 - Calls between plugins only go to the debug record. Everything the model has seen must be in the log.
 - Unknown content is skipped if it is marked as ignorable; otherwise the game does not open and says what is missing.
 
 ## 4. Clients
+
+Covel ships two complete first-class clients over the same kernel boundary: the Web server (`web/server.ts` + `web-ui/`) and the standalone headless `covel` CLI (`bin/covel`, `cli/covel.ts`, `cli/session.ts`—packaged via `scripts/pack-cli.ts` without `web/`, `web-ui/`, `themes/` CSS/fonts, or `desktop/`, using a generated metadata-only `cli/themes-meta.json` for `checkPack` validation and installable via `install.sh`).
+
+### Standalone CLI (`covel`)
+
+- **Interactive REPL** (`covel` / `covel play`) & **unified terminal layer** (`cli/terminal.ts`): renders `view@1` blocks with consistent `focus -> ideas -> scene -> panel` choice numbering, strips split VT/OSC/CSI/C0/C1/BiDi control sequences, supports declarative pure-data display packs (`--display <id|path>`, `display.json`) plus `--safe` fallback, and adds universal `/inspect` and `/call` (JSON or schema-typed `key=value`) alongside high-frequency slash shortcuts.
+- **One-shot commands (`--json`)**: `covel new`, `screen`, `view`, `inspect`, `call`, `say`, `pick`, `resume`, `steps`, `games`, `plugin` (`list`/`search`/`add`/`trust`/`revoke`/`update`/`remove`/`sources` supporting official shorthands and `owner/repo/name[@ref]`), `init` (`world`/`plugin` scaffolding with bundled standard `.agents/skills/`), `skills` (`list`/`sync`/`path`, auto-synced by `install.sh` into `${COVEL_HOME}/.agents/skills/`), `config`, `models`, `pack` (global flags including `--home <dir>` accepted before or after subcommands). Read-only commands (`screen`, `view`, `inspect`, `steps`, `config`) never auto-resume; machine commands never implicitly create a save on an unknown `--game` ID.
+- **Persistent NDJSON v1 (`covel play --stdio`, `cli/stdio.ts`)**: line-delimited JSON requests (`screen`, `view`, `inspect`, `call`, `resume`, `steps`, out-of-band `stop`) on `stdin`, streaming `generating_story`, `preview`, `settling`, `discard`, `step`, `screen` (on reload), and one terminal `result` (with global head `seen`, optional `views`, and separate `handoffError`) per request on `stdout` so external TUI clients and agents can render Covel's standardized JSON without touching secrets or raw internal state; diagnostics write to `stderr` only.
+
+### Web server (`web/server.ts` + `web-ui/`)
 
 Only two things; `web/server.ts` offers them to the page in `web-ui/`:
 

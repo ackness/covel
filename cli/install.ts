@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { CovelError, fail, pick } from "#kernel";
@@ -592,6 +592,20 @@ export function commitPreparedPack(prepared: PreparedPack, opts: { packsDir: str
       return { record, affectedPluginIds: [...new Set([...prevPluginIds, ...(meta.pluginId ? [meta.pluginId] : [])])] };
     } finally { if (existsSync(stageDir)) try { rmSync(stageDir, { recursive: true, force: true }); } catch {} }
   });
+}
+
+export function readLocalZip(file: string): Buffer {
+  const full = resolve(file);
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = statSync(full);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw fail("not_found", `ZIP file not found: ${file}`);
+    throw error;
+  }
+  if (!st.isFile()) throw fail("invalid_input", "Not a regular file");
+  if (st.size > ZIP_LIMITS.maxArchiveBytes) throw fail("pack_too_large", "ZIP archive exceeds maximum size");
+  return readFileSync(full);
 }
 
 export function prepareZipPack(opts: { zipBytes: Buffer; slug?: string; name?: string; subpath?: string; replace?: boolean; expectedRecord?: InstalledPackRecord }): PreparedPack {

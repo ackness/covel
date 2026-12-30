@@ -1,138 +1,79 @@
 import type { Failure, Json, ReadableBlock } from "#kernel";
 
-export type SchemaNode = {
-  type?: string | string[];
-  title?: string;
-  description?: string;
-  default?: Json;
-  enum?: Json[];
-  const?: Json;
-  minimum?: number;
-  maximum?: number;
-  exclusiveMinimum?: number;
-  exclusiveMaximum?: number;
-  multipleOf?: number;
-  minLength?: number;
-  maxLength?: number;
-  minItems?: number;
-  maxItems?: number;
-  items?: SchemaNode;
-  properties?: Record<string, SchemaNode>;
-  required?: string[];
-  anyOf?: SchemaNode[];
-  oneOf?: SchemaNode[];
-  additionalProperties?: boolean | SchemaNode;
-  player?: boolean;
-  grows?: boolean;
+import type {
+  CacheMode,
+  ConnectionDiagnosticsView,
+  DirectProviderType,
+  DiscoveredModelDetailView,
+  ExternalPluginPermission,
+  HostPluginHttpPermission,
+  HostPluginPermissionsView,
+  HostPluginProviderView,
+  ModelCatalogHintView,
+  ModelParamsView,
+  ModelPriceView,
+  ModelProviderView,
+  ModelSpecView,
+  ModelsView,
+  NarrationPhase,
+  PermissionStatus,
+  PluginSlot,
+  PriceTierView,
+  ProviderAccountView,
+  ProviderAuthMethodView,
+  ProviderCapability,
+  ProviderPluginProtocol,
+  ProviderPluginView,
+  ProviderType,
+  ProviderUsageView,
+  ProviderUsageWindowView,
+  ReasoningEffort,
+  SchemaNode,
+  ThemeSettingMeta,
+  ThemeSettingTarget,
+  ThemeSettingUnit,
+  WorldEditorState,
+} from "../cli/shared.ts";
+
+export type {
+  CacheMode,
+  ConnectionDiagnosticsView,
+  DirectProviderType,
+  DiscoveredModelDetailView,
+  ExternalPluginPermission,
+  HostPluginHttpPermission,
+  HostPluginPermissionsView,
+  HostPluginProviderView,
+  ModelCatalogHintView,
+  ModelParamsView,
+  ModelPriceView,
+  ModelProviderView,
+  ModelSpecView,
+  ModelsView,
+  NarrationPhase,
+  PermissionStatus,
+  PluginSlot,
+  PriceTierView,
+  ProviderAccountView,
+  ProviderAuthMethodView,
+  ProviderCapability,
+  ProviderPluginProtocol,
+  ProviderPluginView,
+  ProviderType,
+  ProviderUsageView,
+  ProviderUsageWindowView,
+  ReasoningEffort,
+  SchemaNode,
+  ThemeSettingMeta,
+  ThemeSettingTarget,
+  ThemeSettingUnit,
+  WorldEditorState,
 };
 
 /** What the server and the page say to each other. Everything is already in the reader's language. */
 
 export type Choice = { id: string; title: string; summary: string; problem?: string };
 export type GameplayPackView = { id: string; title: string; summary: string; main: string; plugins: string[] };
-export type WorldEditorState = {
-  slug: string;
-  version: string;
-  language: string;
-  languages: string[];
-  title: string;
-  summary: string;
-  main: string;
-  first?: string;
-  theme?: string;
-  plugins: string[];
-  settings: Record<string, Record<string, Json>>;
-  schemas: Record<string, SchemaNode>;
-};
-
-export type DirectProviderType = "openai-compatible" | "openai" | "anthropic" | "google" | "vercel";
-export type ProviderType = DirectProviderType | "plugin";
-export type ProviderCapability = "text" | "decision" | "image" | "speech" | "transcribe";
-export type ProviderPluginProtocol = "openai-responses" | "openai-chat" | "anthropic" | "google";
-
-export type PermissionStatus = "trusted" | "untrusted" | "changed";
-type PluginSlot = "main" | "combat";
-
-export type HostPluginHttpPermission = { origin: string; methods: string[] };
-export type HostPluginPermissionsView = {
-  secrets?: boolean;
-  http?: HostPluginHttpPermission[];
-  loopback?: { path: string; ports: number[] };
-};
-export type HostPluginProviderView = {
-  id: string;
-  label: string;
-  protocol: ProviderPluginProtocol;
-  baseUrl: string;
-  capabilities: ProviderCapability[];
-  defaultModels: string[];
-};
-
-export type ExternalPluginPermission = {
-  id: string;
-  title: string;
-  summary: string;
-  pack: string;
-  scope?: "game" | "host";
-  slot?: PluginSlot;
-  uses: string[];
-  sensitive: string[];
-  hostPermissions?: HostPluginPermissionsView;
-  provider?: HostPluginProviderView;
-  status: PermissionStatus;
-  digest?: string;
-  problem?: string;
-  editable?: boolean;
-};
-
-export type ProviderAuthMethodView = {
-  id: string;
-  kind: "oauth" | "device" | "import";
-  label: string;
-  description?: string;
-  inputPlaceholder?: string;
-};
-
-export type ProviderAccountView = {
-  id: string;
-  label: string;
-  status: "ready" | "expiring" | "needs_reauth";
-  isDefault: boolean;
-  email?: string;
-  plan?: string;
-  expiresAt?: string;
-  updatedAt?: string;
-};
-
-export type ProviderUsageWindowView = {
-  name: string;
-  usedPercent?: number;
-  remainingPercent?: number;
-  resetAt?: string;
-};
-
-export type ProviderUsageView = {
-  summary: string;
-  plan?: string;
-  limitReached?: boolean;
-  windows: ProviderUsageWindowView[];
-};
-
-export type ProviderPluginView = {
-  pluginId: string;
-  sourceId: string;
-  providerId: string;
-  title: string;
-  label: string;
-  protocol: ProviderPluginProtocol;
-  baseUrl: string;
-  capabilities: ProviderCapability[];
-  defaultModels: string[];
-  authMethods: ProviderAuthMethodView[];
-  accounts: ProviderAccountView[];
-  ready: boolean;
-  problem?: string;
-};
 
 export type InstalledPackView = {
   slug: string;
@@ -157,90 +98,6 @@ export type CatalogPackView = {
 };
 
 export type TrustedSourcesView = { defaults: string[]; custom: string[]; all: string[] };
-
-export type ModelProviderView = {
-  name: string;
-  type: ProviderType;
-  url: string;
-  hasKey: boolean;
-  keySource: "env" | "file" | "plugin" | "none";
-  plugin?: string;
-  account?: string;
-};
-
-export type ReasoningEffort = "provider-default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-
-export type ModelParamsView = {
-  reasoningEffort?: ReasoningEffort;
-  maxOutputTokens?: number;
-  temperature?: number;
-  topP?: number;
-  topK?: number;
-  presencePenalty?: number;
-  frequencyPenalty?: number;
-  seed?: number;
-  stopSequences?: string[];
-};
-
-export type CacheMode = "auto" | "implicit" | "anthropic" | "none";
-
-export type PriceTierView = {
-  aboveTokens: number;
-  input: number;
-  output: number;
-  cached?: number;
-  cacheWrite?: number;
-};
-
-export type ModelPriceView = {
-  input: number;
-  output: number;
-  cached?: number;
-  cacheWrite?: number;
-  tiers?: PriceTierView[];
-};
-
-export type ModelSpecView = {
-  contextTokens?: number;
-  maxOutputTokens?: number;
-  compactCapTokens?: number;
-  cacheMode?: CacheMode;
-};
-
-export type ModelCatalogHintView = {
-  contextTokens?: number;
-  maxOutputTokens?: number;
-  compactCapTokens?: number;
-  cacheMode?: CacheMode;
-  autoCompactAtChars?: number;
-  price?: ModelPriceView;
-  specSource?: "manual" | "catalog";
-  priceSource?: "manual" | "catalog";
-};
-
-export type DiscoveredModelDetailView = {
-  contextTokens?: number;
-  maxOutputTokens?: number;
-  price?: ModelPriceView;
-};
-
-export type ConnectionDiagnosticsView = {
-  protocol: DirectProviderType;
-  cacheMode: Exclude<CacheMode, "auto">;
-  usageReported: boolean;
-  cacheReported: boolean;
-  catalogMatch?: boolean;
-  contextTokens?: number;
-};
-
-export type ModelsView = {
-  providers: ModelProviderView[];
-  text: Record<string, string>;
-  params?: Record<string, ModelParamsView>;
-  specs?: Record<string, ModelSpecView>;
-  prices?: Record<string, ModelPriceView>;
-  catalogHints?: Record<string, ModelCatalogHintView>;
-};
 
 export type NetworkView = {
   proxyUrl: string;
@@ -269,20 +126,6 @@ export type DebugReportView = {
   calls: DebugCallView[]; games: string[]; retention: DebugRetentionView; file: boolean;
   totals: { calls: number; failed: number; input: number; cached: number; cacheWrite?: number; output: number; cacheShare: number; ms: number; reportedCalls?: number; pricedCalls?: number; cost?: number };
 };
-
-export type ThemeSettingTarget = { cssVar: string; attr?: undefined } | { attr: string; cssVar?: undefined };
-
-export type ThemeSettingUnit = "" | "px" | "rem" | "em" | "%";
-
-export type ThemeSettingMeta = (
-  | { type: "boolean"; default: boolean }
-  | { type: "number"; default: number; min: number; max: number; step?: number; unit?: ThemeSettingUnit }
-  | { type: "enum"; options: string[]; default: string; optionLabels?: Record<string, string> }
-  | { type: "color"; default: string }
-) & {
-  label: string;
-  description?: string;
-} & ThemeSettingTarget;
 
 export type ForkedFrom = { game: string; step: number };
 
@@ -411,7 +254,6 @@ export type ShownStep = {
   versions?: ReplyVersion[];
 };
 
-export type NarrationPhase = "generating_story" | "settling";
 export type ScreenEvent =
   | { type: "removed" }
   | { type: "idle" }

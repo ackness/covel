@@ -1269,3 +1269,45 @@ test("ctx.caller, ctx.step, appendOnly len/slice, and keyed map put/del/entry/co
   assert.equal(gl.step(-1), undefined);
   assert.equal(gl.step(headSeq + 10), undefined);
 });
+
+test("game.methods() exposes player-callable schemas, tracks baton handoffs, skips optional/private methods, and flags conflicts", async () => {
+  const probe = defineContract("probe@1", {
+    methods: {
+      ping: { description: "Ping", input: z.object({ n: z.int().default(1) }), output: z.int(), effect: "read", callers: ["player"] },
+      opt: { input: z.null(), output: z.null(), effect: "read", callers: ["player"], optional: true },
+      internal: { input: z.null(), output: z.null(), effect: "read", callers: ["plugin"] },
+    },
+  });
+  const dup = defineContract("dup@1", {
+    methods: { act: { input: z.null(), output: z.null(), effect: "write", callers: ["player"] } },
+  });
+  const hostA = definePlugin({ id: "test.main-a", uses: { kernel: kernelContract } })
+    .provide(main, {
+      ...idle,
+      async respond({ text }, ctx) {
+        if (text === "pass") await ctx.use.kernel.handoff({ to: "test.main-b", data: null });
+        return null;
+      },
+    })
+    .provide(probe, { ping: async ({ n }) => n, internal: async () => null })
+    .provide(dup, { act: async () => null });
+  const hostB = definePlugin({ id: "test.main-b" })
+    .provide(main, { ...idle, respond: async () => null })
+    .provide(dup, { act: async () => null });
+
+  const { game } = await newGame([hostA, hostB]);
+  const list = game.methods();
+  const byName = new Map(list.map((m) => [m.name, m]));
+  assert.equal(byName.get("main@1/respond")?.plugin, "test.main-a");
+  assert.equal(byName.get("kernel@1/undo")?.plugin, "kernel");
+  assert.equal(byName.get("probe@1/ping")?.effect, "read");
+  assert.equal((byName.get("probe@1/ping")?.input as { type?: string }).type, "object");
+  assert.equal(byName.has("probe@1/opt"), false);
+  assert.equal(byName.has("probe@1/internal"), false);
+  assert.equal(byName.has("main@1/takeOver"), false);
+  assert.deepEqual(byName.get("dup@1/act")?.conflict, ["test.main-a", "test.main-b"]);
+
+  // Baton handoff updates main@1/respond owner dynamically.
+  assert.equal((await game.call("main@1/respond", { text: "pass" })).ok, true);
+  assert.equal(game.methods().find((m) => m.name === "main@1/respond")?.plugin, "test.main-b");
+});

@@ -1,4 +1,7 @@
+import { hasDangerousCss, sanitizeColor } from "../../cli/shared.ts";
 import type { ThemeSettingMeta } from "../messages.ts";
+
+export { hasDangerousCss, sanitizeColor };
 
 export const DEFAULT_THEME_ID = "default";
 export const FONT_PRESETS = ["default", "sans", "serif", "classic", "mono"] as const;
@@ -63,7 +66,6 @@ const APPLIED_VARS = [
 ] as const;
 
 const REMOTE_RE = /url\s*\(|@import|https?:|data:|javascript:|expression\s*\(/i;
-const DANGEROUS_RE = /url\s*\(|@import|https?:|data:|javascript:|expression\s*\(|[;{}<>\\]|\/\*|\*\/|[\x00-\x1f\x7f]/i;
 const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 const NUM = "\\d{1,3}(?:\\.\\d+)?";
 const ALPHA = "(?:0|1|0?\\.\\d+|\\d{1,3}%)";
@@ -93,28 +95,6 @@ const inRange = (s: string | undefined, max: number) => s !== undefined && Numbe
 const validAlpha = (a: string | undefined) => a === undefined || (a.endsWith("%") ? Number(a.slice(0, -1)) <= 100 : Number(a) <= 1);
 const parseAlpha = (a: string | undefined) => a === undefined ? 1 : Math.max(0, Math.min(1, a.endsWith("%") ? Number(a.slice(0, -1)) / 100 : Number(a)));
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
-
-function validFuncColor(trimmed: string): boolean {
-  const rgb = RGB_COMMA.exec(trimmed) ?? RGB_SPACE.exec(trimmed);
-  if (rgb) return (rgb[1] ? inRange(rgb[1], 255) && inRange(rgb[2], 255) && inRange(rgb[3], 255) : inRange(rgb[4], 100) && inRange(rgb[5], 100) && inRange(rgb[6], 100)) && validAlpha(rgb[7]);
-  const hsl = HSL_COMMA.exec(trimmed) ?? HSL_SPACE.exec(trimmed);
-  return Boolean(hsl && inRange(hsl[1], 360) && inRange(hsl[2], 100) && inRange(hsl[3], 100) && validAlpha(hsl[4]));
-}
-
-export const hasDangerousCss = (value: string): boolean => DANGEROUS_RE.test(value);
-
-/** Accepts strictly safe hex (#rgb/#rrggbb) or numeric rgb()/hsl() colors, rejecting URLs or CSS syntax. */
-export function sanitizeColor(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 48 || hasDangerousCss(trimmed)) return undefined;
-  const hex = HEX_RE.exec(trimmed);
-  if (hex) {
-    const d = hex[1]!.toLowerCase();
-    return d.length === 3 ? `#${d[0]}${d[0]}${d[1]}${d[1]}${d[2]}${d[2]}` : `#${d}`;
-  }
-  return validFuncColor(trimmed) ? trimmed.toLowerCase() : undefined;
-}
 
 function parseColorRgba(raw: string | undefined): Rgba | undefined {
   if (!raw) return undefined;
