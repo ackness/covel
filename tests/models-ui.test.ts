@@ -54,20 +54,28 @@ test("saveModels enforces 0600/Windows ACL, isolates sibling files, drops keys o
   const changed = saveModels(envPath, { providers: [{ name: "main", url: "https://other.example.test/v1" }], text: { default: "main/demo-1" } });
   assert.deepEqual([changed.providers[0]!.hasKey, changed.providers[0]!.keySource, readModelsConfig(envPath)?.providers.main?.key], [false, "none", undefined]);
 
-  // Extra roles (author), params & prices survive partial saves and clear cleanly.
+  // Extra roles (author), params, specs & tiered prices survive partial saves, populate catalogHints, and clear cleanly.
   const pPath = join(dir, "params.json");
-  writeFileSync(pPath, JSON.stringify({ providers: { main: { url: "https://api.example.test/v1" } }, text: { default: "main/base", author: "main/author-1", judge: "main/judge-1" } }));
+  writeFileSync(pPath, JSON.stringify({ providers: { main: { url: "https://api.deepseek.com/v1" } }, text: { default: "main/deepseek-chat", author: "main/author-1", judge: "main/judge-1" } }));
   const saved = saveModels(pPath, {
-    providers: [{ name: "main", url: "https://api.example.test/v1" }],
-    text: { default: "main/base", combat: "main/tactician", judge: "" },
+    providers: [{ name: "main", url: "https://api.deepseek.com/v1" }],
+    text: { default: "main/deepseek-chat", combat: "main/tactician", judge: "" },
     params: { default: { reasoningEffort: "low", maxOutputTokens: 2048, temperature: 0.7 }, combat: { reasoningEffort: "high", temperature: 0.2, stopSequences: ["DONE"] } },
-    prices: { "main/base": { input: 0.5, cached: 0.1, output: 1.5 } },
+    specs: { "main/deepseek-chat": { contextTokens: 128000, compactCapTokens: 80000, cacheMode: "implicit" } },
+    prices: { "main/deepseek-chat": { input: 0.5, cached: 0.1, cacheWrite: 0.6, output: 1.5, tiers: [{ aboveTokens: 200000, input: 1, output: 3 }] } },
   });
   assert.deepEqual([saved.text.author, saved.text.judge, saved.text.combat], ["main/author-1", undefined, "main/tactician"]);
-  const partial = saveModels(pPath, { providers: [{ name: "main", url: "https://api.example.test/v1" }], text: { default: "main/base" } });
-  assert.deepEqual([partial.text.combat, partial.params?.combat?.reasoningEffort, partial.prices?.["main/base"]?.output], ["main/tactician", "high", 1.5]);
-  const cleared = saveModels(pPath, { providers: [{ name: "main", url: "https://api.example.test/v1" }], text: { default: "main/base", combat: "" }, params: { default: {}, combat: {} }, prices: {} });
-  assert.deepEqual([cleared.text.combat, cleared.params, cleared.prices], [undefined, undefined, undefined]);
+  assert.deepEqual(saved.specs?.["main/deepseek-chat"], { contextTokens: 128000, compactCapTokens: 80000, cacheMode: "implicit" });
+  assert.deepEqual(saved.prices?.["main/deepseek-chat"]?.tiers, [{ aboveTokens: 200000, input: 1, output: 3 }]);
+  assert.equal(saved.catalogHints?.["main/deepseek-chat"]?.specSource, "manual");
+  assert.equal(saved.catalogHints?.["main/deepseek-chat"]?.autoCompactAtChars, 240_000);
+  assert.equal(describeModels(pPath, undefined, "zh").catalogHints?.["main/deepseek-chat"]?.autoCompactAtChars, 120_000);
+  const partial = saveModels(pPath, { providers: [{ name: "main", url: "https://api.deepseek.com/v1" }], text: { default: "main/deepseek-chat" } });
+  assert.deepEqual([partial.text.combat, partial.params?.combat?.reasoningEffort, partial.specs?.["main/deepseek-chat"]?.compactCapTokens, partial.prices?.["main/deepseek-chat"]?.output], ["main/tactician", "high", 80000, 1.5]);
+  const cleared = saveModels(pPath, { providers: [{ name: "main", url: "https://api.deepseek.com/v1" }], text: { default: "main/deepseek-chat", combat: "" }, params: { default: {}, combat: {} }, specs: {}, prices: {} });
+  assert.deepEqual([cleared.text.combat, cleared.params, cleared.specs, cleared.prices], [undefined, undefined, undefined, undefined]);
+  assert.equal(cleared.catalogHints?.["main/deepseek-chat"]?.specSource, "catalog");
+  assert.equal(cleared.catalogHints?.["main/deepseek-chat"]?.priceSource, "catalog");
   assert.throws(() => saveModels(pPath, { providers: [{ name: "main", url: "https://api.example.test/v1" }], text: { default: "main/base" }, params: { default: { temperature: 5 } } }));
   assert.deepEqual(saveModels(pPath, { providers: [], text: { default: "" } }), { providers: [], text: {} });
   assert.deepEqual([readModelsConfig(pPath), readSavedKeys(pPath)], [undefined, {}]);
@@ -107,7 +115,10 @@ test("testModelConnection, type/URL key binding, empty env fallback, bad URLs/re
     seen.push({ url: String(u), apiKey: new Headers(i?.headers).get("x-api-key") });
     return new Response(JSON.stringify({ type: "message", id: "m1", role: "assistant", model: "claude-sonnet-4-5", content: [{ type: "text", text: "OK" }], stop_reason: "end_turn", usage: { input_tokens: 2, output_tokens: 1 } }), { status: 200, headers: { "content-type": "application/json" } });
   };
-  assert.deepEqual(await testModelConnection(agPath, { provider: "claude", type: "anthropic", model: "claude-sonnet-4-5" }, { fetch: antFetch }), { ok: true });
+  assert.deepEqual(await testModelConnection(agPath, { provider: "claude", type: "anthropic", model: "claude-sonnet-4-5" }, { fetch: antFetch }), {
+    ok: true,
+    diagnostics: { protocol: "anthropic", cacheMode: "anthropic", usageReported: true, cacheReported: false, catalogMatch: true, contextTokens: 1000000 },
+  });
   await testModelConnection(agPath, { provider: "claude", type: "anthropic", model: "claude-sonnet-4-5", url: "https://other.test/v1" }, { fetch: antFetch });
   saveModels(agPath, { providers: [{ name: "claude", type: "anthropic", url: "https://proxy.test/v1", apiKey: "proxy-key-123456" }], text: { default: "claude/claude-sonnet-4-5", judge: "" } });
   await testModelConnection(agPath, { provider: "claude", type: "anthropic", url: "", model: "claude-sonnet-4-5" }, { fetch: antFetch });
@@ -234,6 +245,31 @@ test("discoverModels and POST /models/discover handle direct protocols, reject r
   const rVercel = await discoverModels(modelsPath, { provider: "vc", type: "vercel", apiKey: "vk-1" }, { fetch: fakeFetch });
   assert.deepEqual(rVercel, { ok: true, models: ["openai/gpt-6-luna"] });
   assert.equal(seen.at(-1)?.auth, "Bearer vk-1");
+
+  // discoverModels extracts optional modelDetails (context, output, $/1M pricing) while ignoring negative dynamic prices.
+  const metaFetch: typeof fetch = (async (u) => {
+    const url = String(u);
+    if (url === "https://openrouter.ai/api/v1/models") {
+      return Response.json({
+        data: [
+          { id: "anthropic/claude-sonnet-5.6", context_length: 1000000, top_provider: { max_completion_tokens: 64000 }, pricing: { prompt: "0.000003", completion: "0.000015", input_cache_read: "0.0000003", input_cache_write: "0.00000375" } },
+          { id: "openrouter/auto", context_length: 128000, pricing: { prompt: "-1", completion: "-1" } },
+        ],
+      });
+    }
+    return Response.json({ models: [{ name: "models/gemini-2.5-pro", inputTokenLimit: 1048576, outputTokenLimit: 65536 }] });
+  }) as typeof fetch;
+  const rOr = await discoverModels(modelsPath, { provider: "or", url: "https://openrouter.ai/api/v1", apiKey: "ok" }, { fetch: metaFetch });
+  assert.equal(rOr.ok, true);
+  if (rOr.ok) {
+    assert.deepEqual(rOr.modelDetails?.["anthropic/claude-sonnet-5.6"], {
+      contextTokens: 1000000, maxOutputTokens: 64000,
+      price: { input: 3, output: 15, cached: 0.3, cacheWrite: 3.75 },
+    });
+    assert.deepEqual(rOr.modelDetails?.["openrouter/auto"], { contextTokens: 128000 });
+  }
+  const rGm = await discoverModels(modelsPath, { provider: "gm", type: "google", apiKey: "gk" }, { fetch: metaFetch });
+  assert.equal(rGm.ok && rGm.modelDetails?.["gemini-2.5-pro"]?.contextTokens === 1048576 && rGm.modelDetails?.["gemini-2.5-pro"]?.maxOutputTokens === 65536, true);
 
   const live = await startProgramWeb(t, { models: modelsPath }, { testFetch: fakeFetch });
   const httpRes = await live.post("/models/discover", { provider: "ds" });
@@ -638,7 +674,7 @@ test("host provider plugin lifecycle: manifest-bound consent, 0600 vault, reques
 
   // 6. Test connection shapes request (instructions, store:false, stream:true, omits temperature/max_output_tokens) & aggregates SSE.
   const testOk = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", model: "gpt-6.3-astra" });
-  assert.deepEqual([testOk.status, testOk.body], [200, { ok: true }]);
+  assert.deepEqual([testOk.status, testOk.body.ok, testOk.body.diagnostics?.protocol, testOk.body.diagnostics?.usageReported], [200, true, "openai", true]);
   const firstCall = upstreamCalls.at(-1)!;
   assert.equal(firstCall.url, "https://api.codex.test/backend-api/codex/responses");
   assert.equal(firstCall.account, "acc-1");
@@ -651,12 +687,12 @@ test("host provider plugin lifecycle: manifest-bound consent, 0600 vault, reques
   // 7. 401 refresh retry bumps generation and retries cleanly; 429 fails over to acc-2; upstream secret echo is scrubbed.
   fail401Once = true;
   const refreshed = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", model: "gpt-6.3-astra" });
-  assert.deepEqual([refreshed.status, refreshed.body], [200, { ok: true }]);
+  assert.deepEqual([refreshed.status, refreshed.body.ok], [200, true]);
   assert.match(upstreamCalls.at(-1)!.auth, /-refreshed-2$/);
 
   rateLimitAcc1 = true;
   const failover = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", model: "gpt-6.3-astra" });
-  assert.deepEqual([failover.status, failover.body], [200, { ok: true }]);
+  assert.deepEqual([failover.status, failover.body.ok], [200, true]);
   assert.equal(upstreamCalls.at(-1)!.account, "acc-2");
   rateLimitAcc1 = false;
 
@@ -708,13 +744,13 @@ test("host provider plugin lifecycle: manifest-bound consent, 0600 vault, reques
   await new Promise((r) => setTimeout(r, 15));
   const reloadDone = web.prog.providerPlugins!.reload(findPacks({ packs: packsDir }));
   const [resInflight] = await Promise.all([inflightTest, reloadDone]);
-  assert.deepEqual([resInflight.status, resInflight.body], [200, { ok: true }]);
+  assert.deepEqual([resInflight.status, resInflight.body.ok], [200, true]);
   const postReloadVault = JSON.parse(readFileSync(vaultPath, "utf8")) as { accounts: { id: string; generation: number; accessToken: string }[] };
   const acc1After = postReloadVault.accounts.find((a) => a.id === "acc-1")!;
   assert.equal(acc1After.generation, 3, "hot reload must drain and commit in-flight refresh instead of dropping it");
   assert.match(acc1After.accessToken, /-refreshed-3$/);
   const afterReloadTest = await web.post("/models/test", { provider: "codex", type: "plugin", plugin: "test.codex/codex", account: "acc-1", model: "gpt-6.3-astra" });
-  assert.deepEqual([afterReloadTest.status, afterReloadTest.body], [200, { ok: true }]);
+  assert.deepEqual([afterReloadTest.status, afterReloadTest.body.ok], [200, true]);
   assert.match(upstreamCalls.at(-1)!.auth, /-refreshed-3$/);
 
   // 9b. A pre-reload request that receives 429 AFTER reload completed must NOT failover/resolveRequest on the disposed instance.
@@ -766,7 +802,7 @@ test("host provider plugin lifecycle: manifest-bound consent, 0600 vault, reques
   release401Gate!();
   const [stale401Res, new401Res] = await Promise.all([stale401Req, new401Req]);
   assert.equal(stale401Res.body.ok, false, "closing old instance must not piggyback on new instance refreshLocks");
-  assert.deepEqual([new401Res.status, new401Res.body], [200, { ok: true }]);
+  assert.deepEqual([new401Res.status, new401Res.body.ok], [200, true]);
 
   // 9e. Unloading while createScopedFetch buffers an async body (both Request and URL string forms) must block baseFetch.
   for (const probe of ["probe-slow-body", "probe-slow-url"] as const) {

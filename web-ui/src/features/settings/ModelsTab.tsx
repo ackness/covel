@@ -16,9 +16,15 @@ import { Select, SelectContent, SelectField, SelectTrigger, SelectValue } from "
 import { Switch } from "@/components/ui/switch.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import type {
+  CacheMode,
+  ConnectionDiagnosticsView,
   DirectProviderType,
+  DiscoveredModelDetailView,
+  ModelCatalogHintView,
   ModelParamsView,
   ModelPriceView,
+  ModelSpecView,
+  PriceTierView,
   ProviderCapability,
   ProviderPluginView,
   ProviderType,
@@ -72,8 +78,16 @@ const BUILTIN_TASKS = new Map([...TEXT_TASKS, ...PROTOCOL_TASKS]);
 
 const FEATURED_PRESETS = PROVIDER_PRESETS.filter((p) => p.featured);
 const EFFORTS: readonly ReasoningEffort[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const CACHE_MODE_OPTIONS: readonly CacheMode[] = ["auto", "implicit", "anthropic", "none"];
 const EFFORT_EMPTY = "__covel_effort_unset__";
 const ACCOUNT_AUTO = "__covel_account_auto__";
+const CACHE_UNSET = "__covel_cache_unset__";
+
+function fmtCompactK(n: number): string {
+  if (n >= 1_000_000) return `${Math.round((n / 1_000_000) * 10) / 10}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(n);
+}
 
 const NUM_PARAMS: readonly [
   keyof Omit<ModelParamsView, "reasoningEffort" | "stopSequences">,
@@ -115,7 +129,20 @@ type DraftProvider = {
 type DraftParams = Record<string, string>;
 type DraftStop = { uid: number; value: string };
 type DraftTask = { uid: number; key: string; origKey?: string; labelKey?: string; model: string; params: DraftParams; stops: DraftStop[] };
-type DraftPrice = { uid: number; model: string; input: string; cached: string; output: string };
+type DraftTier = { uid: number; aboveTokens: string; input: string; cached: string; output: string };
+type DraftModelEntry = {
+  uid: number;
+  model: string;
+  contextTokens: string;
+  maxOutputTokens: string;
+  compactCapTokens: string;
+  cacheMode: CacheMode | "";
+  input: string;
+  cached: string;
+  cacheWrite: string;
+  output: string;
+  tiers: DraftTier[];
+};
 type TestState = { status: "idle" | "ok" | "error"; task?: string; message: string };
 
 function toDraftParams(params?: ModelParamsView): DraftParams {
@@ -185,27 +212,52 @@ function buildTasks(config: Start["modelConfig"]): DraftTask[] {
   });
 }
 
-function buildPrices(config: Start["modelConfig"]): DraftPrice[] {
-  return Object.entries(config.prices ?? {}).map(([model, p]) => ({
-    uid: nextUid(),
-    model,
-    input: String(p.input),
-    cached: p.cached !== undefined ? String(p.cached) : "",
-    output: String(p.output),
-  }));
+function buildModelEntries(config: Start["modelConfig"]): DraftModelEntry[] {
+  const keys = new Set([...Object.keys(config.specs ?? {}), ...Object.keys(config.prices ?? {})]);
+  return Array.from(keys, (model) => {
+    const s = config.specs?.[model];
+    const p = config.prices?.[model];
+    return {
+      uid: nextUid(),
+      model,
+      contextTokens: s?.contextTokens !== undefined ? String(s.contextTokens) : "",
+      maxOutputTokens: s?.maxOutputTokens !== undefined ? String(s.maxOutputTokens) : "",
+      compactCapTokens: s?.compactCapTokens !== undefined ? String(s.compactCapTokens) : "",
+      cacheMode: s?.cacheMode ?? "",
+      input: p ? String(p.input) : "",
+      cached: p?.cached !== undefined ? String(p.cached) : "",
+      cacheWrite: p?.cacheWrite !== undefined ? String(p.cacheWrite) : "",
+      output: p ? String(p.output) : "",
+      tiers: (p?.tiers ?? []).map((tier) => ({
+        uid: nextUid(),
+        aboveTokens: String(tier.aboveTokens),
+        input: String(tier.input),
+        cached: tier.cached !== undefined ? String(tier.cached) : "",
+        output: String(tier.output),
+      })),
+    };
+  });
+}
+
+function emptyModelEntry(): DraftModelEntry {
+  return { uid: nextUid(), model: "", contextTokens: "", maxOutputTokens: "", compactCapTokens: "", cacheMode: "", input: "", cached: "", cacheWrite: "", output: "", tiers: [] };
 }
 
 function snapshotModels(
   providers: readonly DraftProvider[],
   tasks: readonly DraftTask[],
   removedTasks: readonly string[],
-  prices: readonly DraftPrice[],
+  entries: readonly DraftModelEntry[],
 ): string {
   return JSON.stringify({
     p: providers.map(({ name, type, url, apiKey, plugin, account }) => [name.trim(), type, url.trim(), apiKey, plugin ?? "", account ?? ""]),
     t: tasks.map(({ key, model, params, stops }) => [key.trim(), model.trim(), params, stops.map((s) => s.value)]),
     r: removedTasks,
-    c: prices.map(({ model, input, cached, output }) => [model.trim(), input.trim(), cached.trim(), output.trim()]),
+    c: entries.map(({ model, contextTokens, maxOutputTokens, compactCapTokens, cacheMode, input, cached, cacheWrite, output, tiers }) => [
+      model.trim(), contextTokens.trim(), maxOutputTokens.trim(), compactCapTokens.trim(), cacheMode,
+      input.trim(), cached.trim(), cacheWrite.trim(), output.trim(),
+      tiers.map((tier) => [tier.aboveTokens.trim(), tier.input.trim(), tier.cached.trim(), tier.output.trim()]),
+    ]),
   });
 }
 
@@ -561,19 +613,19 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
   const [initialState] = useState(() => {
     const p = info ? buildProviders(info.modelConfig) : [];
     const tk = info ? buildTasks(info.modelConfig) : [];
-    const pr = info ? buildPrices(info.modelConfig) : [];
-    return { providers: p, tasks: tk, prices: pr, snap: snapshotModels(p, tk, [], pr) };
+    const pr = info ? buildModelEntries(info.modelConfig) : [];
+    return { providers: p, tasks: tk, entries: pr, snap: snapshotModels(p, tk, [], pr) };
   });
   const [providers, setProviders] = useState<DraftProvider[]>(initialState.providers);
   const [tasks, setTasks] = useState<DraftTask[]>(initialState.tasks);
   const [removedTasks, setRemovedTasks] = useState<string[]>([]);
-  const [prices, setPrices] = useState<DraftPrice[]>(initialState.prices);
+  const [entries, setEntries] = useState<DraftModelEntry[]>(initialState.entries);
   const [baselineSnap, setBaselineSnap] = useState<string>(initialState.snap);
   const [pricesOpen, setPricesOpen] = useState(false);
   const [presetSelectValue, setPresetSelectValue] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-  const [discovered, setDiscovered] = useState<Record<number, { status: "loading" | "ok" | "error"; models: string[]; truncated?: boolean; error?: string }>>({});
+  const [discovered, setDiscovered] = useState<Record<number, { status: "loading" | "ok" | "error"; models: string[]; modelDetails?: Record<string, DiscoveredModelDetailView>; truncated?: boolean; error?: string }>>({});
   const discoverSeqRef = useRef<Record<number, number>>({});
 
   const providerPlugins = info?.providerPlugins ?? [];
@@ -593,7 +645,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
     if (!provName || !modelName || !draft || (draft.type === "openai-compatible" && !url) || (draft.type === "plugin" && !draft.plugin)) {
       return { status: "error", task: taskKey, message: `${t("invalid_input")} (${taskLabel})` };
     }
-    const res = await postApi<{ ok: true } | { ok: false; error: string }>("/models/test", {
+    const res = await postApi<{ ok: true; diagnostics?: ConnectionDiagnosticsView } | { ok: false; error: string }>("/models/test", {
       provider: provName,
       type: draft.type,
       model: modelName,
@@ -602,14 +654,20 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
         : { url, ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}) }),
       ...(kind !== "text" ? { kind } : {}),
     });
-    if ("ok" in res && res.ok) return { status: "ok", task: taskKey, message: t("test_ok") };
+    if ("ok" in res && res.ok) {
+      const diag = res.diagnostics;
+      const msg = diag
+        ? `${t("test_ok")} (${diag.protocol} | ${t(diag.cacheReported ? "test_diag_cache_reported" : "test_diag_cache_unreported")})`
+        : t("test_ok");
+      return { status: "ok", task: taskKey, message: msg };
+    }
     const msg = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable");
     return { status: "error", task: taskKey, message: msg };
   }, { status: "idle", message: "" });
 
   const isDirty = useMemo(
-    () => Boolean(info?.canEditModels) && snapshotModels(providers, tasks, removedTasks, prices) !== baselineSnap,
-    [info?.canEditModels, providers, tasks, removedTasks, prices, baselineSnap],
+    () => Boolean(info?.canEditModels) && snapshotModels(providers, tasks, removedTasks, entries) !== baselineSnap,
+    [info?.canEditModels, providers, tasks, removedTasks, entries, baselineSnap],
   );
 
   useEffect(() => {
@@ -712,26 +770,68 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
       text[key] = task.model.trim();
       params[key] = parsed;
     }
+    const cleanSpecs: Record<string, ModelSpecView> = {};
     const cleanPrices: Record<string, ModelPriceView> = {};
-    for (const p of prices) {
-      const model = p.model.trim();
-      if (!model && !p.input.trim() && !p.cached.trim() && !p.output.trim()) continue;
-      const input = Number(p.input.trim());
-      const output = Number(p.output.trim());
-      const cached = p.cached.trim() ? Number(p.cached.trim()) : undefined;
-      if (
-        !model ||
-        !p.input.trim() ||
-        !p.output.trim() ||
-        !Number.isFinite(input) ||
-        !Number.isFinite(output) ||
-        input < 0 ||
-        output < 0 ||
-        (cached !== undefined && (!Number.isFinite(cached) || cached < 0))
-      ) {
-        return setSaveError(`${t("invalid_input")} (${model || t("model_prices")})`);
+    const parseIntOpt = (raw: string, min: number, max: number) => {
+      const s = raw.trim();
+      if (!s) return undefined;
+      const n = Number(s);
+      return Number.isInteger(n) && n >= min && n <= max ? n : null;
+    };
+    const parseNumOpt = (raw: string) => {
+      const s = raw.trim();
+      if (!s) return undefined;
+      const n = Number(s);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    };
+    for (const e of entries) {
+      const model = e.model.trim();
+      const hasSpecInput = Boolean(e.contextTokens.trim() || e.maxOutputTokens.trim() || e.compactCapTokens.trim() || e.cacheMode);
+      const activeTiers = e.tiers.filter((tier) => tier.aboveTokens.trim() || tier.input.trim() || tier.cached.trim() || tier.output.trim());
+      const hasPriceInput = Boolean(e.input.trim() || e.cached.trim() || e.cacheWrite.trim() || e.output.trim() || activeTiers.length > 0);
+      if (!model && !hasSpecInput && !hasPriceInput) continue;
+      if (!model) return setSaveError(`${t("invalid_input")} (${t("model_specs_pricing")})`);
+      if (hasSpecInput) {
+        const contextTokens = parseIntOpt(e.contextTokens, 1024, 10_000_000);
+        const maxOutputTokens = parseIntOpt(e.maxOutputTokens, 1, 1_000_000);
+        const compactCapTokens = parseIntOpt(e.compactCapTokens, 2000, 1_000_000);
+        if (contextTokens === null || maxOutputTokens === null || compactCapTokens === null) {
+          return setSaveError(`${t("invalid_input")} (${model})`);
+        }
+        cleanSpecs[model] = {
+          ...(contextTokens !== undefined ? { contextTokens } : {}),
+          ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+          ...(compactCapTokens !== undefined ? { compactCapTokens } : {}),
+          ...(e.cacheMode ? { cacheMode: e.cacheMode } : {}),
+        };
       }
-      cleanPrices[model] = { input, output, ...(cached !== undefined ? { cached } : {}) };
+      if (hasPriceInput) {
+        const input = parseNumOpt(e.input);
+        const output = parseNumOpt(e.output);
+        const cached = parseNumOpt(e.cached);
+        const cacheWrite = parseNumOpt(e.cacheWrite);
+        if (input === undefined || input === null || output === undefined || output === null || cached === null || cacheWrite === null) {
+          return setSaveError(`${t("invalid_input")} (${model})`);
+        }
+        const tiers: PriceTierView[] = [];
+        for (const tier of activeTiers) {
+          const aboveTokens = parseIntOpt(tier.aboveTokens, 1000, 10_000_000);
+          const tIn = parseNumOpt(tier.input);
+          const tOut = parseNumOpt(tier.output);
+          const tCached = parseNumOpt(tier.cached);
+          if (!aboveTokens || tIn === undefined || tIn === null || tOut === undefined || tOut === null || tCached === null) {
+            return setSaveError(`${t("invalid_input")} (${model})`);
+          }
+          tiers.push({ aboveTokens, input: tIn, output: tOut, ...(tCached !== undefined ? { cached: tCached } : {}) });
+        }
+        cleanPrices[model] = {
+          input,
+          output,
+          ...(cached !== undefined ? { cached } : {}),
+          ...(cacheWrite !== undefined ? { cacheWrite } : {}),
+          ...(tiers.length > 0 ? { tiers } : {}),
+        };
+      }
     }
 
     setSaving(true);
@@ -739,18 +839,19 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
       providers: cleanProviders,
       text,
       params,
+      specs: cleanSpecs,
       prices: cleanPrices,
     });
     if ("ok" in res && res.ok) {
       const nextP = buildProviders(res.modelConfig);
       const nextT = buildTasks(res.modelConfig);
-      const nextC = buildPrices(res.modelConfig);
+      const nextC = buildModelEntries(res.modelConfig);
       setRemovedTasks([]);
       discoverSeqRef.current = {};
       setDiscovered({});
       setProviders(nextP);
       setTasks(nextT);
-      setPrices(nextC);
+      setEntries(nextC);
       setBaselineSnap(snapshotModels(nextP, nextT, [], nextC));
       const refreshed = await refreshStart();
       setSaving(false);
@@ -839,8 +940,35 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
     setProviders((prev) => prev.map((item) => (item.uid === uid ? { ...item, ...patch } : item)));
     clearDiscovered(uid);
   };
-  const patchPrice = (uid: number, patch: Partial<DraftPrice>) =>
-    setPrices((prev) => prev.map((item) => (item.uid === uid ? { ...item, ...patch } : item)));
+  const patchEntry = (uid: number, patch: Partial<DraftModelEntry>) =>
+    setEntries((prev) => prev.map((item) => (item.uid === uid ? { ...item, ...patch } : item)));
+
+  const fillFromHint = (ref: string, hint: ModelCatalogHintView) => {
+    setPricesOpen(true);
+    const nextFields: Omit<DraftModelEntry, "uid"> = {
+      model: ref,
+      contextTokens: hint.contextTokens !== undefined ? String(hint.contextTokens) : "",
+      maxOutputTokens: hint.maxOutputTokens !== undefined ? String(hint.maxOutputTokens) : "",
+      compactCapTokens: hint.compactCapTokens !== undefined ? String(hint.compactCapTokens) : "",
+      cacheMode: hint.cacheMode ?? "",
+      input: hint.price ? String(hint.price.input) : "",
+      cached: hint.price?.cached !== undefined ? String(hint.price.cached) : "",
+      cacheWrite: hint.price?.cacheWrite !== undefined ? String(hint.price.cacheWrite) : "",
+      output: hint.price ? String(hint.price.output) : "",
+      tiers: (hint.price?.tiers ?? []).map((tier) => ({
+        uid: nextUid(),
+        aboveTokens: String(tier.aboveTokens),
+        input: String(tier.input),
+        cached: tier.cached !== undefined ? String(tier.cached) : "",
+        output: String(tier.output),
+      })),
+    };
+    setEntries((prev) => {
+      const idx = prev.findIndex((item) => item.model.trim() === ref);
+      if (idx >= 0) return prev.map((item, i) => (i === idx ? { ...item, ...nextFields } : item));
+      return [...prev, { uid: nextUid(), ...nextFields }];
+    });
+  };
 
   const fetchProviderModels = async (p: DraftProvider) => {
     const provName = p.name.trim();
@@ -858,7 +986,17 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
     if (discoverSeqRef.current[p.uid] !== seq) return;
     setDiscovered((prev) => {
       if (discoverSeqRef.current[p.uid] !== seq) return prev;
-      if ("ok" in res && res.ok) return { ...prev, [p.uid]: { status: "ok", models: res.models, truncated: Boolean(res.truncated) } };
+      if ("ok" in res && res.ok) {
+        return {
+          ...prev,
+          [p.uid]: {
+            status: "ok",
+            models: res.models,
+            ...(res.modelDetails ? { modelDetails: res.modelDetails } : {}),
+            truncated: Boolean(res.truncated),
+          },
+        };
+      }
       const msg = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable");
       return { ...prev, [p.uid]: { status: "error", models: [], error: msg } };
     });
@@ -1249,49 +1387,190 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
 
       <Separator />
 
-      <Collapsible open={pricesOpen} onOpenChange={setPricesOpen}>
-        <div className="flex items-center justify-between gap-2">
-          <CollapsibleTrigger asChild>
-            <Button variant="ghost" size="sm" className="gap-2 px-2">
-              <span className="text-sm font-semibold text-foreground">
-                {prices.length > 0 ? `${t("model_prices")} (${prices.length})` : t("model_prices")}
-              </span>
-              <ChevronDown className={pricesOpen ? "size-4 rotate-180 transition-transform" : "size-4 transition-transform"} aria-hidden="true" />
-            </Button>
-          </CollapsibleTrigger>
-          <Button
-            variant="outline"
-            size="xs"
-            onClick={() => {
-              setPricesOpen(true);
-              setPrices((prev) => [...prev, { uid: nextUid(), model: "", input: "", cached: "", output: "" }]);
-            }}
-          >
-            <Plus aria-hidden="true" />
-            {t("add_price")}
-          </Button>
-        </div>
-        <CollapsibleContent className="space-y-2.5 pt-2.5">
-          {prices.map((p) => (
-            <SurfaceCard key={p.uid} className="space-y-2.5">
-              <div className="flex items-center gap-2">
-                <Input value={p.model} placeholder={t("role_placeholder")} aria-label={t("price_model")} onChange={(e) => patchPrice(p.uid, { model: e.target.value })} />
-                <IconButton variant="ghost" size="icon-sm" aria-label={t("delete")} onClick={() => setPrices((prev) => prev.filter((item) => item.uid !== p.uid))}>
-                  <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
-                </IconButton>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {(["input", "cached", "output"] as const).map((fieldKey) => (
-                  <div key={fieldKey} className="space-y-1">
-                    <span className="text-xs text-muted-foreground">{t(`price_${fieldKey}`)}</span>
-                    <Input type="number" min={0} step="0.01" className="covel-tabular h-8 text-xs" value={p[fieldKey]} placeholder={fieldKey === "cached" ? "-" : "0"} aria-label={t(`price_${fieldKey}`)} onChange={(e) => patchPrice(p.uid, { [fieldKey]: e.target.value })} />
+      {(() => {
+        const activeRefs = new Set<string>([
+          ...Object.keys(info.modelConfig.catalogHints ?? {}),
+          ...tasks.map((tk) => tk.model.trim()).filter(Boolean),
+        ]);
+        const hintRows: { ref: string; hint: ModelCatalogHintView; sourceKey: string }[] = [];
+        for (const ref of activeRefs) {
+          const fromServer = info.modelConfig.catalogHints?.[ref];
+          const slash = ref.indexOf("/");
+          const provName = slash > 0 ? ref.slice(0, slash) : "";
+          const modelId = slash > 0 ? ref.slice(slash + 1) : "";
+          const provDraft = provName ? providers.find((p) => p.name.trim() === provName) : undefined;
+          const discDetail = provDraft && modelId ? discovered[provDraft.uid]?.modelDetails?.[modelId] : undefined;
+          const merged: ModelCatalogHintView | undefined = fromServer || discDetail
+            ? {
+                ...(discDetail ?? {}),
+                ...(fromServer ?? {}),
+                ...(fromServer?.price ?? discDetail?.price ? { price: fromServer?.price ?? discDetail?.price } : {}),
+              }
+            : undefined;
+          if (!merged) continue;
+          const sourceKey = merged.specSource === "manual" || merged.priceSource === "manual"
+            ? "model_source_manual"
+            : fromServer
+              ? "model_source_catalog"
+              : "model_source_discovered";
+          hintRows.push({ ref, hint: merged, sourceKey });
+        }
+        return (
+          <Collapsible open={pricesOpen} onOpenChange={setPricesOpen}>
+            <div className="flex items-center justify-between gap-2">
+              <CollapsibleTrigger asChild>
+                <Button variant="ghost" size="sm" className="gap-2 px-2">
+                  <span className="text-sm font-semibold text-foreground">
+                    {entries.length > 0 ? `${t("model_specs_pricing")} (${entries.length})` : t("model_specs_pricing")}
+                  </span>
+                  <ChevronDown className={pricesOpen ? "size-4 rotate-180 transition-transform" : "size-4 transition-transform"} aria-hidden="true" />
+                </Button>
+              </CollapsibleTrigger>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  setPricesOpen(true);
+                  setEntries((prev) => [...prev, emptyModelEntry()]);
+                }}
+              >
+                <Plus aria-hidden="true" />
+                {t("add_price")}
+              </Button>
+            </div>
+            <CollapsibleContent className="space-y-2.5 pt-2.5">
+              {hintRows.length > 0 ? (
+                <div className="space-y-1.5">
+                  {hintRows.map(({ ref, hint, sourceKey }) => {
+                    const parts: string[] = [];
+                    if (hint.contextTokens) parts.push(t("model_ctx_short", { names: fmtCompactK(hint.contextTokens) }));
+                    if (hint.autoCompactAtChars) parts.push(t("model_auto_compact_short", { names: fmtCompactK(hint.autoCompactAtChars) }));
+                    if (hint.cacheMode) parts.push(t(`cache_mode_${hint.cacheMode}`));
+                    return (
+                      <div key={ref} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-secondary/20 px-2.5 py-1.5 text-xs">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-medium text-foreground">{ref}</span>
+                          <Badge variant="outline" className="text-[10px] font-normal">{t(sourceKey)}</Badge>
+                          {parts.length > 0 ? <span className="covel-tabular text-muted-foreground">{parts.join(" | ")}</span> : null}
+                        </div>
+                        <Button type="button" variant="ghost" size="xs" onClick={() => fillFromHint(ref, hint)}>
+                          {t("model_customize_fill")}
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {entries.map((p) => (
+                <SurfaceCard key={p.uid} className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <Input value={p.model} placeholder={t("role_placeholder")} aria-label={t("price_model")} onChange={(e) => patchEntry(p.uid, { model: e.target.value })} />
+                    <IconButton variant="ghost" size="icon-sm" aria-label={t("delete")} onClick={() => setEntries((prev) => prev.filter((item) => item.uid !== p.uid))}>
+                      <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
+                    </IconButton>
                   </div>
-                ))}
-              </div>
-            </SurfaceCard>
-          ))}
-        </CollapsibleContent>
-      </Collapsible>
+
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="space-y-1">
+                      <span className="text-xs text-muted-foreground">{t("model_context_tokens")}</span>
+                      <Input type="number" min={1024} step="1000" className="covel-tabular h-8 text-xs" value={p.contextTokens} placeholder="-" aria-label={t("model_context_tokens")} onChange={(e) => patchEntry(p.uid, { contextTokens: e.target.value })} />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-xs text-muted-foreground">{t("model_max_reply_tokens")}</span>
+                      <Input type="number" min={1} step="1000" className="covel-tabular h-8 text-xs" value={p.maxOutputTokens} placeholder="-" aria-label={t("model_max_reply_tokens")} onChange={(e) => patchEntry(p.uid, { maxOutputTokens: e.target.value })} />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-xs text-muted-foreground">{t("model_compact_cap")}</span>
+                      <Input type="number" min={2000} step="1000" className="covel-tabular h-8 text-xs" value={p.compactCapTokens} placeholder="-" aria-label={t("model_compact_cap")} onChange={(e) => patchEntry(p.uid, { compactCapTokens: e.target.value })} />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-xs text-muted-foreground">{t("model_cache_mode")}</span>
+                      <SelectField
+                        aria-label={t("model_cache_mode")}
+                        className="h-8 text-xs"
+                        value={p.cacheMode || CACHE_UNSET}
+                        options={[
+                          { value: CACHE_UNSET, label: "-" },
+                          ...CACHE_MODE_OPTIONS.map((m) => ({ value: m, label: t(`cache_mode_${m}`) })),
+                        ]}
+                        onValueChange={(val) => patchEntry(p.uid, { cacheMode: val === CACHE_UNSET ? "" : (val as CacheMode) })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {(["input", "cached", "cacheWrite", "output"] as const).map((fieldKey) => {
+                      const labelKey = fieldKey === "cacheWrite" ? "price_cache_write" : `price_${fieldKey}`;
+                      const optional = fieldKey === "cached" || fieldKey === "cacheWrite";
+                      return (
+                        <div key={fieldKey} className="space-y-1">
+                          <span className="text-xs text-muted-foreground">{t(labelKey)}</span>
+                          <Input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            className="covel-tabular h-8 text-xs"
+                            value={p[fieldKey]}
+                            placeholder={optional ? "-" : "0"}
+                            aria-label={t(labelKey)}
+                            onChange={(e) => patchEntry(p.uid, { [fieldKey]: e.target.value })}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-2 border-t border-border/50 pt-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-muted-foreground">{t("price_tiers")}</span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={p.tiers.length >= 6}
+                        onClick={() => patchEntry(p.uid, { tiers: [...p.tiers, { uid: nextUid(), aboveTokens: "", input: "", cached: "", output: "" }] })}
+                      >
+                        <Plus aria-hidden="true" />
+                        {t("add_price_tier")}
+                      </Button>
+                    </div>
+                    {p.tiers.map((tier) => {
+                      const patchTier = (patch: Partial<DraftTier>) =>
+                        patchEntry(p.uid, { tiers: p.tiers.map((item) => (item.uid === tier.uid ? { ...item, ...patch } : item)) });
+                      return (
+                        <div key={tier.uid} className="flex items-end gap-1.5">
+                          <div className="grid flex-1 grid-cols-2 gap-1.5 sm:grid-cols-4">
+                            <div className="space-y-1">
+                              <span className="text-[11px] text-muted-foreground">{t("price_tier_above")}</span>
+                              <Input type="number" min={1000} step="1000" className="covel-tabular h-8 text-xs" value={tier.aboveTokens} placeholder="200000" aria-label={t("price_tier_above")} onChange={(e) => patchTier({ aboveTokens: e.target.value })} />
+                            </div>
+                            <div className="space-y-1">
+                              <span className="text-[11px] text-muted-foreground">{t("price_tier_input")}</span>
+                              <Input type="number" min={0} step="0.01" className="covel-tabular h-8 text-xs" value={tier.input} placeholder="0" aria-label={t("price_tier_input")} onChange={(e) => patchTier({ input: e.target.value })} />
+                            </div>
+                            <div className="space-y-1">
+                              <span className="text-[11px] text-muted-foreground">{t("price_tier_cached")}</span>
+                              <Input type="number" min={0} step="0.01" className="covel-tabular h-8 text-xs" value={tier.cached} placeholder="-" aria-label={t("price_tier_cached")} onChange={(e) => patchTier({ cached: e.target.value })} />
+                            </div>
+                            <div className="space-y-1">
+                              <span className="text-[11px] text-muted-foreground">{t("price_tier_output")}</span>
+                              <Input type="number" min={0} step="0.01" className="covel-tabular h-8 text-xs" value={tier.output} placeholder="0" aria-label={t("price_tier_output")} onChange={(e) => patchTier({ output: e.target.value })} />
+                            </div>
+                          </div>
+                          <IconButton variant="ghost" size="icon-sm" aria-label={t("delete")} onClick={() => patchEntry(p.uid, { tiers: p.tiers.filter((item) => item.uid !== tier.uid) })}>
+                            <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
+                          </IconButton>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </SurfaceCard>
+              ))}
+            </CollapsibleContent>
+          </Collapsible>
+        );
+      })()}
 
       {saveError ? <Alert variant="destructive">{saveError}</Alert> : null}
       {testState.status === "ok" ? (

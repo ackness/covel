@@ -20,7 +20,7 @@
   "settings.note": "作者备注",
   "settings.note.description": "可选的局内写作备注，用于微调后续段落的氛围、节奏或关注点。",
   "settings.compactAt": "压缩阈值",
-  "settings.compactAt.description": "未压缩对话达到此字符数后，将早期段落浓缩为分段摘要。",
+  "settings.compactAt.description": "未压缩对话达到此字符数后，将早期段落浓缩为分段摘要；留空则按当前模型上下文自动设定。",
   "style_perspective_default": "叙事视角：恢复世界默认视角（除非世界另有规定，否则使用第二人称“你”）。",
   "style_perspective_first": "叙事视角：旁白使用第一人称（“我”）从玩家角色的视角叙述；对话保留各自人称，仍不要替玩家角色做决定或说话。",
   "style_perspective_second": "叙事视角：旁白使用第二人称（“你”）称呼玩家角色；对话保留各自人称，不要替玩家角色做决定或说话。",

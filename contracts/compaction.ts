@@ -1,18 +1,37 @@
 import { z } from "zod";
-import { keyed, type Ctx } from "#kernel";
+import { keyed, toFailure, type Ctx } from "#kernel";
 import { isContextLimit, messageChars, type Message } from "./model.ts";
 
 /** Keep at least the two most recent turn pairs verbatim, and wait until a chunk has accumulated. */
 export const KEEP_RECENT_PAIRS = 2;
 export const MIN_COMPACT_PAIRS = 6;
 export const MIN_BACKLOG_ENTRIES = 4;
+export const DEFAULT_COMPACT_AT_CHARS = 96_000;
 const MAX_COMPACT_EXCERPT_CHARS = 220_000;
 export const compactRetry = keyed(z.strictObject({ next: z.int().min(0), skip: z.int().min(1).max(4), limit: z.int().positive() }));
 export type RetryState = Pick<Ctx<{}, { compactRetry: typeof compactRetry }>["state"], "entry" | "put" | "del">;
 
-export const compactAtSchema = z.int().min(1000).max(500_000).default(96_000)
-  .describe("Compact older passages once uncompacted conversation length reaches this many characters")
+export const compactAtSchema = z.int().min(1000).max(500_000).nullable().default(null)
+  .describe("Compact older passages once uncompacted conversation length reaches this many characters; leave empty for automatic model-aware sizing")
   .meta({ player: true });
+
+export async function resolveCompactAt(
+  modelApi: { contextBudget?: (input: { purpose: string }) => Promise<{ compactAtChars: number } | null> },
+  explicit: number | null,
+  purpose = "narrate",
+  signal?: AbortSignal,
+): Promise<number> {
+  if (typeof explicit === "number") return explicit;
+  if (modelApi.contextBudget) {
+    try {
+      const hint = await modelApi.contextBudget({ purpose });
+      return hint?.compactAtChars ?? DEFAULT_COMPACT_AT_CHARS;
+    } catch (error) {
+      if (signal?.aborted || toFailure(error).code === "cancelled") throw error;
+    }
+  }
+  return DEFAULT_COMPACT_AT_CHARS;
+}
 
 /** Immutable episode/act summary covering complete 0-based turn pairs `[from, until)` in a narrator's talk stream. */
 export const episodeSummarySchema = z.strictObject({
@@ -178,6 +197,21 @@ async function runSummaryModel(
 export function uncompactedPairCount(talk: readonly Message[], stored: readonly StoredSummary[]): number {
   const covered = selectCoveringSummaries(stored).at(-1)?.until ?? 0;
   return Math.floor(talk.slice(1 + covered * 2).length / 2);
+}
+
+export function uncompactedChars(talk: readonly Message[], stored: readonly StoredSummary[]): number {
+  const covered = selectCoveringSummaries(stored).at(-1)?.until ?? 0;
+  return messageChars(talk.slice(1 + covered * 2));
+}
+
+export function isCandidateValid(
+  candidate: EpisodeSummary | null | undefined,
+  talk: readonly Message[],
+  stored: readonly StoredSummary[],
+): candidate is EpisodeSummary {
+  if (!candidate || candidate.depth !== 1 || !candidate.text.trim()) return false;
+  const covered = selectCoveringSummaries(stored).at(-1)?.until ?? 0;
+  return candidate.from === covered && candidate.until > candidate.from && 1 + candidate.until * 2 <= talk.length;
 }
 
 /** Summaries are immutable. Never trim raw talk or include narrator-only facts. */

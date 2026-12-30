@@ -209,7 +209,7 @@ test("AI SDK providers, redirects, CONNECT TLS, outer proxy SNI, and dual-cert v
     text: { default: "oa/m1", narrate: "an/claude-test", judge: "gg/gemini-test" },
   });
   saveNetwork(modelsPath, { proxyUrl: `http://proxyuser:ProxyPass99@127.0.0.1:${proxy.port}`, noProxy: [], useEnv: false });
-  assert.deepEqual(await testModelConnection(modelsPath, { provider: "oa", model: "m1" }), { ok: true });
+  assert.equal((await testModelConnection(modelsPath, { provider: "oa", model: "m1" })).ok, true);
 
   const plugin = models(() => ({
     config: JSON.parse(readFileSync(modelsPath, "utf8")),

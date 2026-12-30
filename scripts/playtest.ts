@@ -2,6 +2,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { pick, type Game, type Json, type ReadableBlock } from "#kernel";
+import { estimateCost } from "../cli/model-shared.ts";
+import { readModelsConfig } from "../cli/models.ts";
 import { createProgram, formPayload, loadWorld, programOptions, solveForm, type ReadableForm } from "../cli/program.ts";
 
 /**
@@ -134,7 +136,7 @@ type Text = {
   name: string;
   ms: number;
   input: { purpose: string; messages: { role: string; text: string }[]; tools: unknown[] };
-  result: { ok: boolean; value?: { text?: string; usage: Record<"input" | "cached" | "output", number> } };
+  result: { ok: boolean; value?: { model?: string; text?: string; usage: { input: number; cached: number; cacheWrite?: number; output: number } } };
 };
 const records = readFileSync(debug, "utf8")
   .trimEnd()
@@ -142,7 +144,18 @@ const records = readFileSync(debug, "utf8")
   .filter(Boolean)
   .map((line) => JSON.parse(line) as Text);
 const requests = records.filter((record) => record.name === "model@1/text" && record.result.ok);
-const sum = (key: "input" | "cached" | "output") => requests.reduce((n, r) => n + (r.result.value?.usage[key] ?? 0), 0);
+const sum = (key: "input" | "cached" | "cacheWrite" | "output") => requests.reduce((n, r) => n + (r.result.value?.usage[key] ?? 0), 0);
+const cacheWrite = sum("cacheWrite");
+const modelsConfig = (() => { try { return readModelsConfig(args.models); } catch { return undefined; } })();
+let costTotal = 0, pricedCalls = 0;
+if (modelsConfig) {
+  for (const r of requests) {
+    const val = r.result.value;
+    if (!val?.model) continue;
+    const c = estimateCost(modelsConfig, val.model, val.usage);
+    if (c !== undefined) { costTotal += c; pricedCalls++; }
+  }
+}
 const median = (purpose: string) => {
   const ms = requests.filter((r) => r.input.purpose === purpose).map((r) => r.ms).sort((a, b) => a - b);
   return ms[Math.floor(ms.length / 2)];
@@ -228,7 +241,8 @@ const summary = {
   brokenPrefixes: told.filter((request, i) => !extendsPrevious(request, i)).length,
   fights: fights(),
   missedFights,
-  tokens: { input: sum("input"), cached: sum("cached"), output: sum("output"), lastInput: told.at(-1)?.result.value?.usage.input },
+  tokens: { input: sum("input"), cached: sum("cached"), ...(cacheWrite > 0 ? { cacheWrite } : {}), output: sum("output"), lastInput: told.at(-1)?.result.value?.usage.input },
+  ...(pricedCalls > 0 ? { cost: costTotal } : {}),
   compaction: {
     count: events.length,
     events,

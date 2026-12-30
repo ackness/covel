@@ -182,17 +182,64 @@ export type ModelParamsView = {
   stopSequences?: string[];
 };
 
+export type CacheMode = "auto" | "implicit" | "anthropic" | "none";
+
+export type PriceTierView = {
+  aboveTokens: number;
+  input: number;
+  output: number;
+  cached?: number;
+  cacheWrite?: number;
+};
+
 export type ModelPriceView = {
   input: number;
   output: number;
   cached?: number;
+  cacheWrite?: number;
+  tiers?: PriceTierView[];
+};
+
+export type ModelSpecView = {
+  contextTokens?: number;
+  maxOutputTokens?: number;
+  compactCapTokens?: number;
+  cacheMode?: CacheMode;
+};
+
+export type ModelCatalogHintView = {
+  contextTokens?: number;
+  maxOutputTokens?: number;
+  compactCapTokens?: number;
+  cacheMode?: CacheMode;
+  autoCompactAtChars?: number;
+  price?: ModelPriceView;
+  specSource?: "manual" | "catalog";
+  priceSource?: "manual" | "catalog";
+};
+
+export type DiscoveredModelDetailView = {
+  contextTokens?: number;
+  maxOutputTokens?: number;
+  price?: ModelPriceView;
+};
+
+export type ConnectionDiagnosticsView = {
+  protocol: DirectProviderType;
+  cacheMode: Exclude<CacheMode, "auto">;
+  usageReported: boolean;
+  cacheReported: boolean;
+  catalogMatch?: boolean;
+  contextTokens?: number;
 };
 
 export type ModelsView = {
   providers: ModelProviderView[];
   text: Record<string, string>;
   params?: Record<string, ModelParamsView>;
+  specs?: Record<string, ModelSpecView>;
   prices?: Record<string, ModelPriceView>;
+  catalogHints?: Record<string, ModelCatalogHintView>;
 };
 
 export type NetworkView = {
@@ -215,12 +262,12 @@ export type DebugRetentionView = { days: number; maxRecords: number };
 export type DebugCallDetailView = { messages?: { role: string; text: string }[]; tools?: string[]; reasoning?: string; output?: string };
 export type DebugCallView = {
   id: number; time: string; game: string; step: number; purpose: string; model: string;
-  ok: boolean; error?: string; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number;
+  ok: boolean; error?: string; input: number; cached: number; cacheWrite?: number; output: number; cacheShare: number; cacheReported?: boolean; ms: number; cost?: number;
   detail?: DebugCallDetailView;
 };
 export type DebugReportView = {
   calls: DebugCallView[]; games: string[]; retention: DebugRetentionView; file: boolean;
-  totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; reportedCalls?: number; pricedCalls?: number; cost?: number };
+  totals: { calls: number; failed: number; input: number; cached: number; cacheWrite?: number; output: number; cacheShare: number; ms: number; reportedCalls?: number; pricedCalls?: number; cost?: number };
 };
 
 export type ThemeSettingTarget = { cssVar: string; attr?: undefined } | { attr: string; cssVar?: undefined };

@@ -26,7 +26,7 @@
   "settings.note": "Author's note",
   "settings.note.description": "Optional note guiding tone, focus, or pacing for upcoming passages.",
   "settings.compactAt": "Compact threshold",
-  "settings.compactAt.description": "Compact older passages once uncompacted conversation length reaches this many characters.",
+  "settings.compactAt.description": "Compact older passages once uncompacted conversation length reaches this many characters; leave empty for automatic model-aware sizing.",
   "style_perspective_default": "Narrative perspective: return to the world's default style (second person \"you\" unless the world specifies otherwise).",
   "style_perspective_first": "Narrative perspective: write narration in first person (\"I\") from the player character's viewpoint. Keep dialogue in each speaker's own person, and never decide or speak for the player.",
   "style_perspective_second": "Narrative perspective: write narration in second person (\"you\") for the player character. Keep dialogue in each speaker's own person, and never decide or speak for the player.",

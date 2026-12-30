@@ -490,7 +490,7 @@ test("visitor subscriptions require authorization for discovery, tests and saves
     assert.equal(saved.status, 200);
     const list = await post("/models/discover", { url, planAuthorized: true }, { cookie: cookiePair(saved) });
     assert.deepEqual(await list.json(), { ok: true, models: ["~openai/gpt-luna-latest", "alpha"] });
-    assert.deepEqual(await (await post("/models/test", approved)).json(), { ok: true });
+    assert.equal(((await (await post("/models/test", approved)).json()) as { ok: boolean }).ok, true);
     assert.deepEqual(calls.splice(0), [url + "/models", url + "/chat/completions"]);
   }
   const router = { url: "https://openrouter.ai/api/v1" };
@@ -587,7 +587,7 @@ test("public visitor session keys: isolation, host env safety, scrubbing, discon
 
   // /models/test ok, 401 key scrub, and client disconnect abort.
   const secretA = "tok-alpha-SuperSecret-9876543210";
-  assert.deepEqual(await (await post("/models/test", { type: "openai-compatible", url: mock.url, model: "demo-gpt", apiKey: secretA })).json(), { ok: true });
+  assert.equal(((await (await post("/models/test", { type: "openai-compatible", url: mock.url, model: "demo-gpt", apiKey: secretA })).json()) as { ok: boolean }).ok, true);
   assert.equal(mock.received.at(-1)?.auth, `Bearer ${secretA}`);
   const test401 = (await (await post("/models/test", { type: "openai-compatible", url: mock.url, model: "echo-401", apiKey: secretA })).json()) as { ok: false; error: string };
   assert.equal(test401.ok, false);

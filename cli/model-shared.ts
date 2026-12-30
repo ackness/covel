@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CovelError, fail, toFailure } from "#kernel";
+import catalogJson from "./model-catalog.json" with { type: "json" };
 
 export const directProviderTypes = ["openai-compatible", "openai", "anthropic", "google", "vercel"] as const;
 export type DirectProviderType = (typeof directProviderTypes)[number];
@@ -52,12 +53,47 @@ export const modelParamsSchema = z.strictObject({
   seed: z.int().optional(), stopSequences: z.array(z.string().min(1)).max(16).optional(),
 });
 export type ModelParams = z.infer<typeof modelParamsSchema>;
-export const modelPriceSchema = z.strictObject({ input: z.number().min(0), output: z.number().min(0), cached: z.number().min(0).optional() });
+export const priceTierSchema = z.strictObject({
+  aboveTokens: z.int().min(1000).max(10_000_000),
+  input: z.number().min(0),
+  output: z.number().min(0),
+  cached: z.number().min(0).optional(),
+  cacheWrite: z.number().min(0).optional(),
+});
+export type PriceTier = z.infer<typeof priceTierSchema>;
+export const modelPriceSchema = z.strictObject({
+  input: z.number().min(0),
+  output: z.number().min(0),
+  cached: z.number().min(0).optional(),
+  cacheWrite: z.number().min(0).optional(),
+  tiers: z.array(priceTierSchema).max(6).optional(),
+});
 export type ModelPrice = z.infer<typeof modelPriceSchema>;
+export const cacheModes = ["auto", "implicit", "anthropic", "none"] as const;
+export type CacheMode = (typeof cacheModes)[number];
+export const modelSpecSchema = z.strictObject({
+  contextTokens: z.int().min(1024).max(10_000_000).optional(),
+  maxOutputTokens: z.int().min(1).max(1_000_000).optional(),
+  compactCapTokens: z.int().min(2000).max(1_000_000).optional(),
+  cacheMode: z.enum(cacheModes).optional(),
+});
+export type ModelSpec = z.infer<typeof modelSpecSchema>;
+export type ModelCatalogEntry = {
+  contextTokens: number;
+  maxOutputTokens?: number;
+  compactCapTokens?: number;
+  cacheMode?: Exclude<CacheMode, "auto">;
+  price?: ModelPrice;
+};
+export type ModelCatalog = {
+  version: 1;
+  providers: Record<string, Record<string, ModelCatalogEntry>>;
+};
 export const modelsSchema = z.strictObject({
   providers: z.record(z.string(), providerSchema),
   text: z.object({ default: z.string() }).catchall(z.string()),
   params: z.record(z.string(), modelParamsSchema).optional(),
+  specs: z.record(z.string(), modelSpecSchema).optional(),
   prices: z.record(z.string(), modelPriceSchema).optional(),
 }).refine((c) => Object.values(c.text).every((v) => Boolean(parseModelRef(v, c.providers))), "Model references must use a known provider/model");
 export type ModelsConfig = z.infer<typeof modelsSchema>;
@@ -100,6 +136,148 @@ export function resolveParams(config: Pick<ModelsConfig, "params">, purpose: str
   return cleanParams({ ...base, ...own });
 }
 
+const MODEL_CATALOG = catalogJson as unknown as ModelCatalog;
+const CATALOG_HOSTS: Readonly<Record<string, string>> = Object.freeze({
+  "api.openai.com": "openai",
+  "api.anthropic.com": "anthropic",
+  "generativelanguage.googleapis.com": "google",
+  "ai-gateway.vercel.sh": "vercel",
+  "api.deepseek.com": "deepseek",
+  "dashscope.aliyuncs.com": "dashscope",
+  "dashscope-intl.aliyuncs.com": "dashscope",
+  "coding.dashscope.aliyuncs.com": "dashscope",
+  "token-plan.cn-beijing.maas.aliyuncs.com": "dashscope",
+  "openrouter.ai": "openrouter",
+  "api.groq.com": "groq",
+  "api.moonshot.cn": "moonshot",
+  "api.moonshot.ai": "moonshot",
+  "open.bigmodel.cn": "zhipu",
+  "api.z.ai": "zhipu",
+  "api.minimax.cn": "minimax",
+  "api.minimax.io": "minimax",
+  "api.x.ai": "xai",
+  "api.mistral.ai": "mistral",
+  "ark.cn-beijing.volces.com": "volcengine",
+  "api.siliconflow.cn": "siliconflow",
+  "api.siliconflow.com": "siliconflow",
+  "api.together.xyz": "together",
+  "api.fireworks.ai": "fireworks",
+});
+const GATEWAY_VENDOR_SLUGS: Readonly<Record<string, string>> = Object.freeze({
+  openai: "openai",
+  anthropic: "anthropic",
+  google: "google",
+  deepseek: "deepseek",
+  qwen: "dashscope",
+  dashscope: "dashscope",
+  groq: "groq",
+  moonshotai: "moonshot",
+  moonshot: "moonshot",
+  "z-ai": "zhipu",
+  "zai-org": "zhipu",
+  zhipu: "zhipu",
+  minimax: "minimax",
+  "x-ai": "xai",
+  xai: "xai",
+  mistralai: "mistral",
+  mistral: "mistral",
+});
+const DATED_MODEL_SUFFIX = /(?:-\d{4}-\d{2}-\d{2}|-\d{8}|@\d{8})$/;
+
+/** Drops unset fields from a manual model spec block. */
+export function cleanSpec(spec?: ModelSpec): ModelSpec {
+  if (!spec) return {};
+  return {
+    ...(spec.contextTokens !== undefined ? { contextTokens: spec.contextTokens } : {}),
+    ...(spec.maxOutputTokens !== undefined ? { maxOutputTokens: spec.maxOutputTokens } : {}),
+    ...(spec.compactCapTokens !== undefined ? { compactCapTokens: spec.compactCapTokens } : {}),
+    ...(spec.cacheMode !== undefined ? { cacheMode: spec.cacheMode } : {}),
+  };
+}
+
+/** Normalizes a price block, omitting unset optional fields and sorting long-context tiers ascending. */
+export function cleanPrice(price: ModelPrice): ModelPrice {
+  const tiers = price.tiers?.length
+    ? [...price.tiers]
+        .sort((a, b) => a.aboveTokens - b.aboveTokens)
+        .map((t) => ({
+          aboveTokens: t.aboveTokens,
+          input: t.input,
+          output: t.output,
+          ...(t.cached !== undefined ? { cached: t.cached } : {}),
+          ...(t.cacheWrite !== undefined ? { cacheWrite: t.cacheWrite } : {}),
+        }))
+    : undefined;
+  return {
+    input: price.input,
+    output: price.output,
+    ...(price.cached !== undefined ? { cached: price.cached } : {}),
+    ...(price.cacheWrite !== undefined ? { cacheWrite: price.cacheWrite } : {}),
+    ...(tiers ? { tiers } : {}),
+  };
+}
+
+/** Maps a provider config to a canonical offline catalog slug only for verified official hosts/types. */
+export function inferCatalogProvider(provider: { type?: ProviderType; url?: string } | undefined): string | undefined {
+  if (!provider || provider.type === "plugin") return undefined;
+  const type = provider.type ?? "openai-compatible";
+  if (provider.url) {
+    const host = URL.parse(provider.url)?.hostname.toLowerCase();
+    return host && Object.hasOwn(CATALOG_HOSTS, host) ? CATALOG_HOSTS[host] : undefined;
+  }
+  return type === "openai" || type === "anthropic" || type === "google" || type === "vercel" ? type : undefined;
+}
+
+function lookupInBucket(slug: string, rawId: string): ModelCatalogEntry | undefined {
+  const bucket = Object.hasOwn(MODEL_CATALOG.providers, slug) ? MODEL_CATALOG.providers[slug] : undefined;
+  if (!bucket) return undefined;
+  const find = (id: string): ModelCatalogEntry | undefined => {
+    if (!id) return undefined;
+    if (Object.hasOwn(bucket, id)) return bucket[id];
+    const lower = id.toLowerCase();
+    for (const [k, v] of Object.entries(bucket)) if (k.toLowerCase() === lower) return v;
+    return undefined;
+  };
+  const exact = find(rawId);
+  if (exact) return exact;
+  const stripped = rawId.replace(DATED_MODEL_SUFFIX, "");
+  if (stripped !== rawId) {
+    const hit = find(stripped);
+    if (hit) return hit;
+  }
+  if (rawId.endsWith("-latest")) return find(rawId.slice(0, -"-latest".length));
+  return undefined;
+}
+
+/** Looks up a model in the pruned offline catalog with dated-snapshot and gateway vendor/model fallback. */
+export function lookupCatalogModel(providerSlug: string | undefined, modelId: string): ModelCatalogEntry | undefined {
+  if (!providerSlug || !modelId) return undefined;
+  const direct = lookupInBucket(providerSlug, modelId);
+  if (direct) return direct;
+  if (providerSlug !== "openrouter" && providerSlug !== "vercel") return undefined;
+  const slash = modelId.indexOf("/");
+  if (slash <= 0) return undefined;
+  const vendor = modelId.slice(0, slash).toLowerCase();
+  const subId = modelId.slice(slash + 1);
+  const mapped = Object.hasOwn(GATEWAY_VENDOR_SLUGS, vendor) ? GATEWAY_VENDOR_SLUGS[vendor] : undefined;
+  if (!mapped) return undefined;
+  const vendorHit = lookupInBucket(mapped, subId);
+  if (vendorHit) return vendorHit;
+  if (mapped === "anthropic") {
+    const hyphenated = subId.replace(/(\d+)\.(\d+)/g, "$1-$2");
+    if (hyphenated !== subId) return lookupInBucket("anthropic", hyphenated);
+  }
+  return undefined;
+}
+
+function lookupCatalogForRef(providers: ModelsConfig["providers"] | undefined, modelRef: string): ModelCatalogEntry | undefined {
+  if (!providers) return undefined;
+  const parsed = parseModelRef(modelRef, providers);
+  if (!parsed) return undefined;
+  const slug = inferCatalogProvider(providers[parsed.providerName]);
+  return lookupCatalogModel(slug, parsed.modelId);
+}
+
 /** Finds configured per-1M-token prices by exact "provider/model" or bare "model" name. */
 export function resolvePrice(config: Pick<ModelsConfig, "prices"> | undefined, modelName: string): ModelPrice | undefined {
   const prices = config?.prices;
@@ -109,12 +287,99 @@ export function resolvePrice(config: Pick<ModelsConfig, "prices"> | undefined, m
   return bare && Object.hasOwn(prices, bare) ? prices[bare] : undefined;
 }
 
-/** Computes USD cost from token usage and configured prices, or undefined when unpriced. */
-export function estimateCost(config: Pick<ModelsConfig, "prices"> | undefined, modelName: string, usage: { input: number; cached: number; output: number }): number | undefined {
-  const price = resolvePrice(config, modelName);
+/** Resolves manual model specs overlaid onto any verified offline catalog match (manual wins). */
+export function resolveModelSpec(
+  config: Partial<Pick<ModelsConfig, "providers" | "specs">> | undefined,
+  modelRef: string,
+): (ModelSpec & { source: "manual" | "catalog" }) | undefined {
+  const specs = config?.specs;
+  const slash = modelRef.indexOf("/"), bare = slash > 0 ? modelRef.slice(slash + 1) : "";
+  const rawManual = specs
+    ? (Object.hasOwn(specs, modelRef) ? specs[modelRef] : (bare && Object.hasOwn(specs, bare) ? specs[bare] : undefined))
+    : undefined;
+  const manual = cleanSpec(rawManual);
+  const hasManual = Object.keys(manual).length > 0;
+  const cat = lookupCatalogForRef(config?.providers, modelRef);
+  const fromCatalog: ModelSpec | undefined = cat
+    ? cleanSpec({
+        contextTokens: cat.contextTokens,
+        maxOutputTokens: cat.maxOutputTokens,
+        compactCapTokens: cat.compactCapTokens,
+        cacheMode: cat.cacheMode,
+      })
+    : undefined;
+  if (hasManual && fromCatalog) return { ...fromCatalog, ...manual, source: "manual" };
+  if (hasManual) return { ...manual, source: "manual" };
+  if (fromCatalog) return { ...fromCatalog, source: "catalog" };
+  return undefined;
+}
+
+/** Resolves per-1M-token pricing: manual config.prices first, then verified offline catalog match. */
+export function resolveModelPrice(
+  config: Partial<Pick<ModelsConfig, "providers" | "prices">> | undefined,
+  modelRef: string,
+): (ModelPrice & { source: "manual" | "catalog" }) | undefined {
+  const manual = resolvePrice(config, modelRef);
+  if (manual) return { ...manual, source: "manual" };
+  const cat = lookupCatalogForRef(config?.providers, modelRef);
+  return cat?.price ? { ...cat.price, source: "catalog" } : undefined;
+}
+
+/** Computes USD cost from token usage, long-context tiers, and manual or catalog pricing; undefined when unpriced. */
+export function estimateCost(
+  config: (Pick<ModelsConfig, "prices"> & Partial<Pick<ModelsConfig, "providers">>) | undefined,
+  modelName: string,
+  usage: { input: number; cached: number; cacheWrite?: number; output: number },
+): number | undefined {
+  const price = resolveModelPrice(config, modelName);
   if (!price) return undefined;
-  const cached = Math.min(Math.max(0, usage.cached), Math.max(0, usage.input));
-  return (Math.max(0, usage.input - cached) * price.input + cached * (price.cached ?? price.input) + Math.max(0, usage.output) * price.output) / 1_000_000;
+  const input = Math.max(0, usage.input);
+  let rate: { input: number; output: number; cached?: number; cacheWrite?: number } = price;
+  if (price.tiers?.length) {
+    let bestAbove = -1;
+    for (const tier of price.tiers) {
+      if (input > tier.aboveTokens && tier.aboveTokens > bestAbove) {
+        bestAbove = tier.aboveTokens;
+        rate = tier;
+      }
+    }
+  }
+  const cached = Math.min(Math.max(0, usage.cached), input);
+  const cacheWrite = Math.min(Math.max(0, usage.cacheWrite ?? 0), Math.max(0, input - cached));
+  const uncached = Math.max(0, input - cached - cacheWrite);
+  const output = Math.max(0, usage.output);
+  return (
+    uncached * rate.input +
+    cached * (rate.cached ?? rate.input) +
+    cacheWrite * (rate.cacheWrite ?? rate.input) +
+    output * rate.output
+  ) / 1_000_000;
+}
+
+/** Computes a conservative auto-compaction character threshold from verified context window & tier cliffs, or null when unknown. */
+export function computeAutoCompactAtChars(
+  config: Pick<ModelsConfig, "providers" | "text" | "specs" | "prices"> | undefined,
+  purpose = "narrate",
+  language = "en",
+): number | null {
+  if (!config) return null;
+  const ref = Object.hasOwn(config.text, purpose) ? config.text[purpose] : config.text.default;
+  if (!ref) return null;
+  const spec = resolveModelSpec(config, ref);
+  if (!spec?.contextTokens) return null;
+  const price = resolveModelPrice(config, ref);
+  const usableInput = spec.maxOutputTokens && spec.maxOutputTokens < spec.contextTokens
+    ? Math.max(4_000, spec.contextTokens - Math.min(spec.maxOutputTokens, Math.floor(spec.contextTokens * 0.25)))
+    : spec.contextTokens;
+  const firstTierAbove = price?.tiers?.length ? Math.min(...price.tiers.map((t) => t.aboveTokens)) : undefined;
+  const cap = spec.compactCapTokens ?? 160_000;
+  const targetTokens = Math.min(
+    Math.floor(usableInput * 0.80),
+    firstTierAbove ? Math.floor(firstTierAbove * 0.85) : Infinity,
+    cap,
+  );
+  const charsPerToken = /^(?:zh|ja|ko)\b/i.test(language) ? 1.5 : 3.0;
+  return Math.min(500_000, Math.max(8_000, Math.round((targetTokens * charsPerToken) / 1000) * 1000));
 }
 
 export function keyNeedles(apiKey?: string): string[] {

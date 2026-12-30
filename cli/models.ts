@@ -3,27 +3,42 @@ import { z } from "zod";
 import { fail } from "#kernel";
 import { image } from "#contracts/image";
 import { speech } from "#contracts/speech";
-import type { ModelProviderView, ModelsView } from "../web/messages.ts";
+import type {
+  ConnectionDiagnosticsView,
+  DiscoveredModelDetailView,
+  ModelCatalogHintView,
+  ModelProviderView,
+  ModelsView,
+} from "../web/messages.ts";
 export type { ModelProviderView, ModelsView };
 import { generatePicture, synthesizeSpeech, transcribeAudio, type MediaAssetSink } from "../plugins/media-models/index.ts";
 import { testConnection } from "../plugins/models/index.ts";
 import {
   cleanParams,
+  cleanPrice,
+  cleanSpec,
   cleanWith,
+  computeAutoCompactAtChars,
   describeUpstreamError,
   directProviderTypes,
   effectiveProviderUrl,
+  inferCatalogProvider,
+  lookupCatalogModel,
   modelParamsSchema,
   modelPriceSchema,
+  modelSpecSchema,
   modelsSchema,
   parseModelRef,
   pluginSourceIdSchema,
   providerTypes,
   providerUrlSchema,
+  resolveModelPrice,
+  resolveModelSpec,
   resolveProviderAuth,
   type DirectProviderType,
   type ModelParams,
   type ModelPrice,
+  type ModelSpec,
   type ModelsConfig,
   type ProviderType,
   type SavedKey,
@@ -62,6 +77,7 @@ export const saveModelsSchema = z.strictObject({
   ),
   text: z.record(purposeKey, z.string().trim()),
   params: z.record(purposeKey, modelParamsSchema).optional(),
+  specs: z.record(priceKey, modelSpecSchema).optional(),
   prices: z.record(priceKey, modelPriceSchema).optional(),
 });
 
@@ -124,7 +140,7 @@ export function inspectModelsConfig(modelsPath?: string): { config?: ModelsConfi
 
 export const resolveProviderKey = resolveProviderAuth;
 
-export function describeModels(modelsPath?: string, providerPlugins?: ProviderPluginManager): ModelsView {
+export function describeModels(modelsPath?: string, providerPlugins?: ProviderPluginManager, language = "en"): ModelsView {
   const config = readModelsConfig(modelsPath);
   if (!config) return { providers: [], text: {} };
   const saved = modelsPath ? readSavedKeys(modelsPath) : {};
@@ -151,11 +167,29 @@ export function describeModels(modelsPath?: string, providerPlugins?: ProviderPl
       keySource: source,
     };
   });
+  const catalogHints: Record<string, ModelCatalogHintView> = {};
+  for (const ref of new Set(Object.values(config.text))) {
+    const spec = resolveModelSpec(config, ref);
+    const price = resolveModelPrice(config, ref);
+    const autoCompactAtChars = computeAutoCompactAtChars({ ...config, text: { default: ref } }, "default", language);
+    if (!spec && !price && autoCompactAtChars === null) continue;
+    const { source: specSource, ...specFields } = spec ?? {};
+    const { source: priceSource, ...priceFields } = price ?? {};
+    catalogHints[ref] = {
+      ...specFields,
+      ...(autoCompactAtChars !== null ? { autoCompactAtChars } : {}),
+      ...(price ? { price: priceFields as ModelPrice } : {}),
+      ...(specSource ? { specSource } : {}),
+      ...(priceSource ? { priceSource } : {}),
+    };
+  }
   return {
     providers,
     text: { ...config.text },
     ...(config.params && Object.keys(config.params).length > 0 ? { params: config.params } : {}),
+    ...(config.specs && Object.keys(config.specs).length > 0 ? { specs: config.specs } : {}),
     ...(config.prices && Object.keys(config.prices).length > 0 ? { prices: config.prices } : {}),
+    ...(Object.keys(catalogHints).length > 0 ? { catalogHints } : {}),
   };
 }
 
@@ -229,18 +263,30 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
   }
   const params = Object.keys(mergedParams).length > 0 ? mergedParams : undefined;
 
+  let specs: Record<string, ModelSpec> | undefined = oldConfig?.specs;
+  if (input.specs !== undefined) {
+    const cleaned: Record<string, ModelSpec> = {};
+    for (const [key, value] of Object.entries(input.specs)) {
+      const name = key.trim();
+      if (!name) continue;
+      const spec = cleanSpec(value);
+      if (Object.keys(spec).length > 0) cleaned[name] = spec;
+    }
+    specs = Object.keys(cleaned).length > 0 ? cleaned : undefined;
+  }
+
   let prices: Record<string, ModelPrice> | undefined = oldConfig?.prices;
   if (input.prices !== undefined) {
     const cleaned: Record<string, ModelPrice> = {};
     for (const [key, value] of Object.entries(input.prices)) {
       const name = key.trim();
       if (!name) continue;
-      cleaned[name] = { input: value.input, output: value.output, ...(value.cached !== undefined ? { cached: value.cached } : {}) };
+      cleaned[name] = cleanPrice(value);
     }
     prices = Object.keys(cleaned).length > 0 ? cleaned : undefined;
   }
 
-  const config = modelsSchema.parse({ providers, text, ...(params ? { params } : {}), ...(prices ? { prices } : {}) });
+  const config = modelsSchema.parse({ providers, text, ...(params ? { params } : {}), ...(specs ? { specs } : {}), ...(prices ? { prices } : {}) });
   commitFilePair([
     { path: modelsPath, content: `${JSON.stringify(config, null, 2)}\n` },
     { path: keysPathOf(modelsPath), content: `${JSON.stringify(nextKeys, null, 2)}\n`, mode: 0o600 },
@@ -336,7 +382,7 @@ export async function testModelConnection(
   modelsPath: string | undefined,
   raw: z.input<typeof testModelSchema>,
   options: { fetch?: typeof fetch; timeout?: number; providerPlugins?: ProviderPluginManager } = {},
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; diagnostics?: ConnectionDiagnosticsView } | { ok: false; error: string }> {
   const input = testModelSchema.parse(raw);
   const target = resolveEndpointTarget(modelsPath, input, options.fetch, options.providerPlugins);
   if (!target.ok) return target;
@@ -364,29 +410,74 @@ export async function testModelConnection(
       return { ok: false, error: cleanWith(target.scrub, target.apiKey)(error instanceof Error ? error.message : String(error)) };
     }
   }
-  return testConnection({
+  let savedConfig: ModelsConfig | undefined;
+  try { savedConfig = readModelsConfig(modelsPath); } catch {}
+  const ref = `${input.provider}/${input.model}`;
+  const manualSpec = savedConfig?.specs
+    ? (Object.hasOwn(savedConfig.specs, ref) ? savedConfig.specs[ref] : (Object.hasOwn(savedConfig.specs, input.model) ? savedConfig.specs[input.model] : undefined))
+    : undefined;
+  const res = await testConnection({
     provider: input.provider,
     model: input.model,
     type: target.type,
     url: target.url,
     apiKey: target.apiKey,
+    cacheMode: manualSpec?.cacheMode,
     kind,
     fetch: target.fetch,
     scrub: target.scrub,
     timeout: options.timeout,
   });
+  if (!res.ok || !res.diagnostics) return res;
+  const catalogHit = lookupCatalogModel(inferCatalogProvider({ type: target.type, url: target.url }), input.model);
+  const contextTokens = manualSpec?.contextTokens ?? catalogHit?.contextTokens;
+  return {
+    ok: true,
+    diagnostics: {
+      ...res.diagnostics,
+      ...(catalogHit ? { catalogMatch: true } : {}),
+      ...(contextTokens ? { contextTokens } : {}),
+    },
+  };
 }
 
 const MAX_DISCOVER_BYTES = 2 * 1024 * 1024;
 const MAX_DISCOVER_PAGES = 4;
 const MAX_DISCOVER_MODELS = 500;
 
+const parsePerTokenToPerMillion = (v: unknown): number | undefined => {
+  const n = typeof v === "number" ? v : (typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e12) / 1e6 : undefined;
+};
+const parsePosInt = (v: unknown, min: number, max: number): number | undefined => {
+  const n = typeof v === "number" ? v : (typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : NaN);
+  return Number.isFinite(n) && n >= min && n <= max ? Math.floor(n) : undefined;
+};
+function extractDiscoveredDetail(r: Record<string, unknown>): DiscoveredModelDetailView | undefined {
+  const top = r.top_provider && typeof r.top_provider === "object" && !Array.isArray(r.top_provider) ? (r.top_provider as Record<string, unknown>) : undefined;
+  const contextTokens = parsePosInt(r.context_length ?? r.inputTokenLimit ?? r.context_window, 1024, 10_000_000);
+  const maxOutputTokens = parsePosInt(top?.max_completion_tokens ?? r.outputTokenLimit ?? r.max_completion_tokens ?? r.max_output_tokens, 1, 1_000_000);
+  const pricing = r.pricing && typeof r.pricing === "object" && !Array.isArray(r.pricing) ? (r.pricing as Record<string, unknown>) : undefined;
+  let price: ModelPrice | undefined;
+  if (pricing) {
+    const input = parsePerTokenToPerMillion(pricing.prompt ?? pricing.input);
+    const output = parsePerTokenToPerMillion(pricing.completion ?? pricing.output);
+    if (input !== undefined && output !== undefined) {
+      const cached = parsePerTokenToPerMillion(pricing.input_cache_read ?? pricing.cachedInputTokens ?? pricing.cache_read);
+      const cacheWrite = parsePerTokenToPerMillion(pricing.input_cache_write ?? pricing.cacheCreationInputTokens ?? pricing.cache_write);
+      price = { input, output, ...(cached !== undefined ? { cached } : {}), ...(cacheWrite !== undefined ? { cacheWrite } : {}) };
+    }
+  }
+  if (!contextTokens && !maxOutputTokens && !price) return undefined;
+  return { ...(contextTokens ? { contextTokens } : {}), ...(maxOutputTokens ? { maxOutputTokens } : {}), ...(price ? { price } : {}) };
+}
+
 /** Lists available model IDs from one configured or draft provider endpoint (private mode only, no redirects, bounded size/pages). */
 export async function discoverModels(
   modelsPath: string | undefined,
   raw: z.input<typeof discoverModelsSchema>,
   options: { fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; providerPlugins?: ProviderPluginManager } = {},
-): Promise<{ ok: true; models: string[]; truncated?: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; models: string[]; modelDetails?: Record<string, DiscoveredModelDetailView>; truncated?: true } | { ok: false; error: string }> {
   const input = discoverModelsSchema.parse(raw);
   const config = readModelsConfig(modelsPath);
   const existing = config && Object.hasOwn(config.providers, input.provider) ? config.providers[input.provider] : undefined;
@@ -404,7 +495,7 @@ export async function discoverModels(
 /** Query only the supplied transport and base. Visitor calls never resolve host credentials or plugins. */
 export async function discoverEndpointModels(
   target: DirectEndpoint, options: { timeout?: number; signal?: AbortSignal; textOnly?: boolean },
-): Promise<{ ok: true; models: string[]; truncated?: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; models: string[]; modelDetails?: Record<string, DiscoveredModelDetailView>; truncated?: true } | { ok: false; error: string }> {
   const clean = cleanWith(target.scrub, target.apiKey);
   const base = target.url.replace(/\/+$/, "");
   const headers: Record<string, string> = { accept: "application/json" };
@@ -424,6 +515,7 @@ export async function discoverEndpointModels(
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   const doFetch = target.fetch ?? globalThis.fetch;
   const found = new Map<string, number>();
+  const modelDetails: Record<string, DiscoveredModelDetailView> = {};
   let cursor: string | undefined, truncated = false;
   try {
     for (let page = 0; page < MAX_DISCOVER_PAGES; page++) {
@@ -459,6 +551,8 @@ export async function discoverEndpointModels(
         const date = typeof r.created_at === "string" ? Date.parse(r.created_at) : NaN;
         const created = typeof r.created === "number" ? r.created * 1000 : date;
         found.set(id, Number.isFinite(created) ? created : 0);
+        const detail = extractDiscoveredDetail(r);
+        if (detail) modelDetails[id] = detail;
       }
       if (truncated) break;
       if (target.type === "anthropic" && data.has_more === true && typeof data.last_id === "string" && data.last_id && data.last_id !== cursor) {
@@ -472,7 +566,12 @@ export async function discoverEndpointModels(
       }
     }
     const models = [...found.keys()].sort((a, b) => found.get(b)! - found.get(a)! || a.localeCompare(b));
-    return { ok: true, models, ...(truncated ? { truncated: true } : {}) };
+    return {
+      ok: true,
+      models,
+      ...(Object.keys(modelDetails).length > 0 ? { modelDetails } : {}),
+      ...(truncated ? { truncated: true } : {}),
+    };
   } catch (error) {
     return { ok: false, error: clean(describeUpstreamError(error, signal)) };
   }

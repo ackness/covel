@@ -7,7 +7,11 @@ import { decision } from "#contracts/decision";
 import { model } from "#contracts/model";
 import { readTexts } from "../cli/texts.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
-import { defaultProviderUrls, estimateCost, models, modelsSchema, resolvePrice, testConnection } from "../plugins/models/index.ts";
+import {
+  computeAutoCompactAtChars, defaultProviderUrls, estimateCost, inferCatalogProvider, lookupCatalogModel,
+  models, modelsSchema, resolveModelPrice, resolveModelSpec, resolvePrice, testConnection,
+} from "../plugins/models/index.ts";
+import { pruneLitellmCatalog } from "../scripts/update-model-catalog.ts";
 import narrator from "../plugins/narrator/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { tempDir } from "./http-harness.ts";
@@ -396,7 +400,7 @@ test("anthropic and google providers route natively, stream text/tools/cache, an
 
   let gTestUrl = "";
   const gOk = await testConnection({ provider: "gem", type: "google", model: "gemini-2.5-flash", apiKey: googKey, fetch: async (u) => { gTestUrl = String(u); return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "OK" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 1 } }), { status: 200, headers: { "content-type": "application/json" } }); } });
-  assert.deepEqual([gTestUrl, gOk], [`${defaultProviderUrls.google}/models/gemini-2.5-flash:generateContent`, { ok: true }]);
+  assert.deepEqual([gTestUrl, gOk], [`${defaultProviderUrls.google}/models/gemini-2.5-flash:generateContent`, { ok: true, diagnostics: { protocol: "google", cacheMode: "implicit", usageReported: true, cacheReported: false } }]);
   assert.equal(modelsSchema.safeParse({ providers: { o: { type: "openai-compatible" } }, text: { default: "o/m" } }).success, false);
   assert.equal(modelsSchema.safeParse({ providers: { a: { type: "anthropic" }, g: { type: "google" } }, text: { default: "a/m" } }).success, true);
 });
@@ -516,4 +520,135 @@ test("supportsParallelText checks live config before fallback capability", async
   assert.equal(await check(withSerial), false, "unconfigured source with non-parallel fallback returns false");
   assert.equal(await check(models(() => ({}))), false, "unconfigured source with no fallback returns false");
   assert.equal(await check(models(() => ({}), { fallback: parallelFallback })), true, "unconfigured source delegates to parallel-capable fallback");
+});
+
+test("offline catalog, LiteLLM pruning, tiered/cacheWrite pricing, contextBudget, and multi-protocol caching/telemetry", async () => {
+  // 1. Verified catalog provider inference (never guesses unknown relays, localhost, or plugin providers).
+  assert.equal(inferCatalogProvider({ type: "anthropic" }), "anthropic");
+  assert.equal(inferCatalogProvider({ type: "openai" }), "openai");
+  assert.equal(inferCatalogProvider({ type: "google" }), "google");
+  assert.equal(inferCatalogProvider({ type: "vercel" }), "vercel");
+  assert.equal(inferCatalogProvider({ url: "https://api.deepseek.com/v1" }), "deepseek");
+  assert.equal(inferCatalogProvider({ url: "https://dashscope.aliyuncs.com/compatible-mode/v1" }), "dashscope");
+  assert.equal(inferCatalogProvider({ url: "https://openrouter.ai/api/v1" }), "openrouter");
+  assert.equal(inferCatalogProvider({ url: "http://127.0.0.1:11434/v1" }), undefined);
+  assert.equal(inferCatalogProvider({ url: "https://my-relay.example/v1" }), undefined);
+  assert.equal(inferCatalogProvider({ type: "anthropic", url: "http://proxy.test/v1" }), undefined);
+  assert.equal(inferCatalogProvider({ type: "plugin" }), undefined);
+
+  // 2. Catalog lookup: exact, dated snapshot stripping, gateway vendor/model & dot-version Claude fallback.
+  assert.equal(lookupCatalogModel("deepseek", "deepseek-chat")?.contextTokens, 128000);
+  assert.equal(lookupCatalogModel("anthropic", "claude-sonnet-4-5-20250929")?.contextTokens, 1000000);
+  assert.equal(lookupCatalogModel("openai", "gpt-4o-2024-11-20")?.contextTokens, 128000);
+  assert.equal(lookupCatalogModel("openrouter", "anthropic/claude-sonnet-5.6")?.contextTokens, 1000000);
+  assert.equal(lookupCatalogModel("vercel", "openai/gpt-6.3-astra")?.contextTokens, 1000000);
+  assert.equal(lookupCatalogModel("openrouter", "qwen/qwen3-max")?.price?.tiers?.[0]?.aboveTokens, 256000);
+  assert.equal(lookupCatalogModel("deepseek", "openai/gpt-4o"), undefined);
+
+  // 3. pruneLitellmCatalog strips non-chat/regional clones, deduplicates dated snapshots, converts per-token costs & tiers.
+  const pruned = pruneLitellmCatalog({
+    sample_spec: { max_tokens: 4096 },
+    "openai/gpt-4o": { litellm_provider: "openai", mode: "chat", max_input_tokens: 128000, max_output_tokens: 16384, input_cost_per_token: 0.0000025, output_cost_per_token: 0.00001, cache_read_input_token_cost: 0.00000125 },
+    "openai/gpt-4o-2024-11-20": { litellm_provider: "openai", mode: "chat", max_input_tokens: 128000, max_output_tokens: 16384, input_cost_per_token: 0.0000025, output_cost_per_token: 0.00001 },
+    "text-embedding-3-large": { litellm_provider: "openai", mode: "embedding", max_input_tokens: 8191, input_cost_per_token: 0.00000013, output_cost_per_token: 0 },
+    "us.anthropic.claude-sonnet-4": { litellm_provider: "bedrock_converse", mode: "chat", max_input_tokens: 200000, input_cost_per_token: 0.000003, output_cost_per_token: 0.000015 },
+    "claude-sonnet-4-5": {
+      litellm_provider: "anthropic", mode: "chat", max_input_tokens: 1000000, max_output_tokens: 64000,
+      input_cost_per_token: 0.000003, output_cost_per_token: 0.000015, cache_read_input_token_cost: 0.0000003, cache_creation_input_token_cost: 0.00000375,
+      input_cost_per_token_above_200k_tokens: 0.000006, output_cost_per_token_above_200k_tokens: 0.0000225,
+      cache_read_input_token_cost_above_200k_tokens: 0.0000006, cache_creation_input_token_cost_above_200k_tokens: 0.0000075,
+    },
+  });
+  assert.deepEqual(Object.keys(pruned.providers), ["anthropic", "openai"]);
+  assert.deepEqual(Object.keys(pruned.providers.openai!), ["gpt-4o"]);
+  assert.deepEqual(pruned.providers.anthropic!["claude-sonnet-4-5"]?.price, {
+    input: 3, output: 15, cached: 0.3, cacheWrite: 3.75,
+    tiers: [{ aboveTokens: 200000, input: 6, output: 22.5, cached: 0.6, cacheWrite: 7.5 }],
+  });
+
+  // 4. Precedence, tiered cost, cacheWrite, and auto-compaction character budget.
+  const cfg = {
+    providers: {
+      ant: { type: "anthropic" as const },
+      ds: { url: "https://api.deepseek.com/v1" },
+      local: { url: "http://127.0.0.1:11434/v1" },
+    },
+    text: { default: "ant/claude-sonnet-5-6", judge: "ds/deepseek-chat", localRole: "local/qwen3" },
+    specs: { "ant/claude-sonnet-5-6": { compactCapTokens: 100_000 } },
+  };
+  assert.deepEqual(resolveModelSpec(cfg, "ant/claude-sonnet-5-6"), {
+    contextTokens: 1000000, maxOutputTokens: 64000, compactCapTokens: 100_000, cacheMode: "anthropic", source: "manual",
+  });
+  assert.equal(resolveModelSpec(cfg, "local/qwen3"), undefined);
+  assert.equal(resolveModelPrice(cfg, "local/qwen3"), undefined);
+  assert.equal(estimateCost(cfg, "local/qwen3", { input: 1000, cached: 0, output: 500 }), undefined);
+
+  // Under 200k tier: base Anthropic rate ($3 in, $0.3 cached, $3.75 write, $15 out).
+  const baseAnt = estimateCost(cfg, "ant/claude-sonnet-5-6", { input: 100_000, cached: 20_000, cacheWrite: 30_000, output: 10_000 })!;
+  assert.ok(Math.abs(baseAnt - ((50_000 * 3 + 20_000 * 0.3 + 30_000 * 3.75 + 10_000 * 15) / 1_000_000)) < 1e-12);
+  // Above 200k tier: long-context rate ($6 in, $0.6 cached, $7.5 write, $22.5 out).
+  const highAnt = estimateCost(cfg, "ant/claude-sonnet-5-6", { input: 250_000, cached: 100_000, cacheWrite: 50_000, output: 10_000 })!;
+  assert.ok(Math.abs(highAnt - ((100_000 * 6 + 100_000 * 0.6 + 50_000 * 7.5 + 10_000 * 22.5) / 1_000_000)) < 1e-12);
+
+  // computeAutoCompactAtChars: manual compactCapTokens=100k -> 300k chars (en) / 150k chars (zh); unknown local -> null.
+  assert.equal(computeAutoCompactAtChars(cfg, "narrate", "en"), 300_000);
+  assert.equal(computeAutoCompactAtChars(cfg, "narrate", "zh-CN"), 150_000);
+  assert.equal(computeAutoCompactAtChars(cfg, "localRole", "en"), null);
+
+  // model@1/contextBudget delegates to fallback when unconfigured and computes budget when configured.
+  const budgetFallback = definePlugin({ id: "test.budget-fb", scope: "host" }).provide(model, {
+    contextBudget: async () => ({ compactAtChars: 42_000 }),
+    text: async () => ({ model: "fb", text: "", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } }),
+  });
+  const liveModels = models(cfg);
+  assert.deepEqual(await liveModels.provides.get("model@1")!.methods.contextBudget!({ purpose: "narrate" }, { language: "en" }), { compactAtChars: 300_000 });
+  assert.equal(await liveModels.provides.get("model@1")!.methods.contextBudget!({ purpose: "localRole" }, { language: "en" }), null);
+  const fbModels = models(() => ({}), { fallback: budgetFallback });
+  assert.deepEqual(await fbModels.provides.get("model@1")!.methods.contextBudget!({ purpose: "narrate" }, { language: "en" }), { compactAtChars: 42_000 });
+
+  // 5. Anthropic prompt caching enabled by default and disabled when specs.cacheMode === "none", plus cacheWrite extraction.
+  const antBodies: any[] = [];
+  const antCacheSse =
+    anthropicEvent("message_start", { type: "message_start", message: { id: "m1", model: "claude-sonnet-5-6", role: "assistant", usage: { input_tokens: 100, cache_read_input_tokens: 40, cache_creation_input_tokens: 60 }, content: [] } }) +
+    anthropicEvent("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }) +
+    anthropicEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hi" } }) +
+    anthropicEvent("content_block_stop", { type: "content_block_stop", index: 0 }) +
+    anthropicEvent("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } }) +
+    anthropicEvent("message_stop", { type: "message_stop" });
+  const antCacheP = models(
+    {
+      providers: { a: { type: "anthropic", key: "TEST_KEY" } },
+      text: { default: "a/claude-sonnet-5-6", uncached: "a/claude-haiku-5-5" },
+      specs: { "a/claude-haiku-5-5": { cacheMode: "none" } },
+    },
+    { fetch: async (_u, i) => { antBodies.push(JSON.parse(String(i?.body))); return new Response(antCacheSse, { status: 200, headers: { "content-type": "text/event-stream" } }); } },
+  );
+  const antCall = (purpose: string) => antCacheP.provides.get("model@1")!.methods.text!({ purpose, preview: false, messages: [{ role: "system", text: "Rules." }, { role: "user", text: "Go." }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal }) as Promise<any>;
+  const rCached = await antCall("narrate");
+  await antCall("uncached");
+  assert.deepEqual(antBodies[0].cache_control, { type: "ephemeral" });
+  assert.equal("cache_control" in antBodies[1], false);
+  assert.deepEqual(rCached.usage, { input: 200, cached: 40, cacheWrite: 60, output: 5, cacheReported: true });
+
+  // 6. Multi-protocol OpenAI-compatible cache telemetry: DeepSeek prompt_cache_hit_tokens, prompt_tokens_details, and unreported relay.
+  const usagePayloads = [
+    { prompt_tokens: 1000, completion_tokens: 50, prompt_cache_hit_tokens: 800, prompt_cache_miss_tokens: 200 },
+    { prompt_tokens: 500, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 300 } },
+    { prompt_tokens: 400, completion_tokens: 10 },
+  ];
+  let idx = 0;
+  const dsP = models(
+    { providers: { d: { url: "https://api.deepseek.com/v1", key: "TEST_KEY" } }, text: { default: "d/deepseek-chat" } },
+    {
+      fetch: async () => {
+        const u = usagePayloads[idx++]!;
+        const body = chunk({ content: "ok" }) + `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "deepseek-chat", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: u })}\n\ndata: [DONE]\n\n`;
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    },
+  );
+  const dsAsk = () => dsP.provides.get("model@1")!.methods.text!({ purpose: "narrate", preview: false, messages: [{ role: "user", text: "hi" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal }) as Promise<any>;
+  assert.deepEqual((await dsAsk()).usage, { input: 1000, cached: 800, output: 50, cacheReported: true });
+  assert.deepEqual((await dsAsk()).usage, { input: 500, cached: 300, output: 20, cacheReported: true });
+  assert.deepEqual((await dsAsk()).usage, { input: 400, cached: 0, output: 10, cacheReported: false });
 });

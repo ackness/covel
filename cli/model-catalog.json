@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "providers": {
+    "openai": {
+      "gpt-4o": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 2.5, "output": 10, "cached": 1.25 } },
+      "gpt-4o-mini": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.15, "output": 0.6, "cached": 0.075 } },
+      "gpt-4.1": { "contextTokens": 1047576, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 2, "output": 8, "cached": 0.5 } },
+      "gpt-4.1-mini": { "contextTokens": 1047576, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.4, "output": 1.6, "cached": 0.1 } },
+      "gpt-4.1-nano": { "contextTokens": 1047576, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.1, "output": 0.4, "cached": 0.025 } },
+      "gpt-5": { "contextTokens": 400000, "maxOutputTokens": 128000, "cacheMode": "implicit", "price": { "input": 1.25, "output": 10, "cached": 0.125, "tiers": [{ "aboveTokens": 256000, "input": 2.5, "output": 15, "cached": 0.25 }] } },
+      "gpt-5-mini": { "contextTokens": 400000, "maxOutputTokens": 128000, "cacheMode": "implicit", "price": { "input": 0.25, "output": 2, "cached": 0.025 } },
+      "gpt-5-nano": { "contextTokens": 400000, "maxOutputTokens": 128000, "cacheMode": "implicit", "price": { "input": 0.05, "output": 0.4, "cached": 0.005 } },
+      "o3": { "contextTokens": 200000, "maxOutputTokens": 100000, "cacheMode": "implicit", "price": { "input": 2, "output": 8, "cached": 0.5 } },
+      "o3-mini": { "contextTokens": 200000, "maxOutputTokens": 100000, "cacheMode": "implicit", "price": { "input": 1.1, "output": 4.4, "cached": 0.55 } },
+      "o4-mini": { "contextTokens": 200000, "maxOutputTokens": 100000, "cacheMode": "implicit", "price": { "input": 1.1, "output": 4.4, "cached": 0.275 } },
+      "gpt-6-luna": { "contextTokens": 256000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.3, "output": 1.5, "cached": 0.03 } },
+      "gpt-6.1-terra": { "contextTokens": 400000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 1, "output": 5, "cached": 0.1, "tiers": [{ "aboveTokens": 256000, "input": 2, "output": 10, "cached": 0.2 }] } },
+      "gpt-6.2-sol": { "contextTokens": 1000000, "maxOutputTokens": 128000, "cacheMode": "implicit", "price": { "input": 1.75, "output": 10, "cached": 0.175, "tiers": [{ "aboveTokens": 256000, "input": 3.5, "output": 15, "cached": 0.35 }] } },
+      "gpt-6.3-astra": { "contextTokens": 1000000, "maxOutputTokens": 128000, "cacheMode": "implicit", "price": { "input": 2.5, "output": 15, "cached": 0.25, "tiers": [{ "aboveTokens": 256000, "input": 5, "output": 22.5, "cached": 0.5 }] } }
+    },
+    "anthropic": {
+      "claude-3-5-haiku": { "contextTokens": 200000, "maxOutputTokens": 8192, "cacheMode": "anthropic", "price": { "input": 0.8, "output": 4, "cached": 0.08, "cacheWrite": 1 } },
+      "claude-3-5-sonnet": { "contextTokens": 200000, "maxOutputTokens": 8192, "cacheMode": "anthropic", "price": { "input": 3, "output": 15, "cached": 0.3, "cacheWrite": 3.75 } },
+      "claude-3-7-sonnet": { "contextTokens": 200000, "maxOutputTokens": 64000, "cacheMode": "anthropic", "price": { "input": 3, "output": 15, "cached": 0.3, "cacheWrite": 3.75 } },
+      "claude-sonnet-4-0": { "contextTokens": 200000, "maxOutputTokens": 64000, "cacheMode": "anthropic", "price": { "input": 3, "output": 15, "cached": 0.3, "cacheWrite": 3.75 } },
+      "claude-opus-4-0": { "contextTokens": 200000, "maxOutputTokens": 32000, "cacheMode": "anthropic", "price": { "input": 15, "output": 75, "cached": 1.5, "cacheWrite": 18.75 } },
+      "claude-haiku-4-5": { "contextTokens": 200000, "maxOutputTokens": 64000, "cacheMode": "anthropic", "price": { "input": 1, "output": 5, "cached": 0.1, "cacheWrite": 1.25 } },
+      "claude-sonnet-4-5": { "contextTokens": 1000000, "maxOutputTokens": 64000, "cacheMode": "anthropic", "price": { "input": 3, "output": 15, "cached": 0.3, "cacheWrite": 3.75, "tiers": [{ "aboveTokens": 200000, "input": 6, "output": 22.5, "cached": 0.6, "cacheWrite": 7.5 }] } },
+      "claude-opus-4-5": { "contextTokens": 200000, "maxOutputTokens": 64000, "cacheMode": "anthropic", "price": { "input": 5, "output": 25, "cached": 0.5, "cacheWrite": 6.25 } },
+      "claude-haiku-5-5": { "contextTokens": 200000, "maxOutputTokens": 64000, "cacheMode": "anthropic", "price": { "input": 1, "output": 5, "cached": 0.1, "cacheWrite": 1.25 } },
+      "claude-sonnet-5-6": { "contextTokens": 1000000, "maxOutputTokens": 64000, "cacheMode": "anthropic", "price": { "input": 3, "output": 15, "cached": 0.3, "cacheWrite": 3.75, "tiers": [{ "aboveTokens": 200000, "input": 6, "output": 22.5, "cached": 0.6, "cacheWrite": 7.5 }] } },
+      "claude-opus-5-6": { "contextTokens": 1000000, "maxOutputTokens": 64000, "cacheMode": "anthropic", "price": { "input": 5, "output": 25, "cached": 0.5, "cacheWrite": 6.25, "tiers": [{ "aboveTokens": 200000, "input": 10, "output": 37.5, "cached": 1, "cacheWrite": 12.5 }] } },
+      "claude-fable-5-2": { "contextTokens": 200000, "maxOutputTokens": 32000, "cacheMode": "anthropic", "price": { "input": 2.5, "output": 12, "cached": 0.25, "cacheWrite": 3.125 } }
+    },
+    "google": {
+      "gemini-2.0-flash": { "contextTokens": 1048576, "maxOutputTokens": 8192, "cacheMode": "implicit", "price": { "input": 0.1, "output": 0.4, "cached": 0.025 } },
+      "gemini-2.5-flash-lite": { "contextTokens": 1048576, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.1, "output": 0.4, "cached": 0.025 } },
+      "gemini-2.5-flash": { "contextTokens": 1048576, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.3, "output": 2.5, "cached": 0.075 } },
+      "gemini-2.5-pro": { "contextTokens": 1048576, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 1.25, "output": 10, "cached": 0.3125, "tiers": [{ "aboveTokens": 200000, "input": 2.5, "output": 15, "cached": 0.625 }] } },
+      "gemini-3.8-flash": { "contextTokens": 1048576, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.3, "output": 2.5, "cached": 0.075 } },
+      "gemini-helium": { "contextTokens": 1048576, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.15, "output": 0.6, "cached": 0.0375 } },
+      "gemini-4-hydrogen": { "contextTokens": 1048576, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.4, "output": 2.4, "cached": 0.1 } },
+      "gemini-4-neon": { "contextTokens": 1048576, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 1.5, "output": 10, "cached": 0.375, "tiers": [{ "aboveTokens": 256000, "input": 3, "output": 15, "cached": 0.75 }] } },
+      "gemini-4-carbon": { "contextTokens": 1048576, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 2.5, "output": 15, "cached": 0.625, "tiers": [{ "aboveTokens": 256000, "input": 5, "output": 22.5, "cached": 1.25 }] } }
+    },
+    "deepseek": {
+      "deepseek-chat": { "contextTokens": 128000, "maxOutputTokens": 8192, "cacheMode": "implicit", "price": { "input": 0.28, "output": 0.42, "cached": 0.028 } },
+      "deepseek-reasoner": { "contextTokens": 128000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.28, "output": 0.42, "cached": 0.028 } },
+      "deepseek-flash": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.14, "output": 0.28, "cached": 0.014 } },
+      "deepseek-v4.1-flash": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.14, "output": 0.28, "cached": 0.014 } },
+      "deepseek-v4-pro": { "contextTokens": 128000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.55, "output": 2.19, "cached": 0.055 } }
+    },
+    "dashscope": {
+      "qwen-turbo": { "contextTokens": 1000000, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.05, "output": 0.2, "cached": 0.01 } },
+      "qwen-plus": { "contextTokens": 1000000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.4, "output": 1.2, "cached": 0.08, "tiers": [{ "aboveTokens": 256000, "input": 1.2, "output": 3.6, "cached": 0.24 }] } },
+      "qwen-max": { "contextTokens": 131072, "maxOutputTokens": 8192, "cacheMode": "implicit", "price": { "input": 1.6, "output": 6.4, "cached": 0.32 } },
+      "qwen3-32b": { "contextTokens": 131072, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.25, "output": 1, "cached": 0.05 } },
+      "qwen3-235b-a22b": { "contextTokens": 131072, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.7, "output": 2.8, "cached": 0.14 } },
+      "qwen3-max": { "contextTokens": 1000000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 1.2, "output": 6, "cached": 0.24, "tiers": [{ "aboveTokens": 256000, "input": 2.4, "output": 12, "cached": 0.48 }] } },
+      "qwen3.6-plus": { "contextTokens": 1000000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.35, "output": 1.4, "cached": 0.07, "tiers": [{ "aboveTokens": 256000, "input": 0.7, "output": 2.8, "cached": 0.14 }] } },
+      "qwen3.7-plus": { "contextTokens": 1000000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.4, "output": 1.6, "cached": 0.08, "tiers": [{ "aboveTokens": 256000, "input": 0.8, "output": 3.2, "cached": 0.16 }] } },
+      "qwen3.8-flash": { "contextTokens": 1000000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.1, "output": 0.4, "cached": 0.02, "tiers": [{ "aboveTokens": 256000, "input": 0.2, "output": 0.8, "cached": 0.04 }] } },
+      "qwen3.8-omni-flash": { "contextTokens": 256000, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.15, "output": 0.6, "cached": 0.03 } },
+      "qwen3.8-max": { "contextTokens": 1000000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 1.2, "output": 6, "cached": 0.24, "tiers": [{ "aboveTokens": 256000, "input": 2.4, "output": 12, "cached": 0.48 }] } },
+      "qwen4-max": { "contextTokens": 1000000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 1.6, "output": 8, "cached": 0.32, "tiers": [{ "aboveTokens": 256000, "input": 3.2, "output": 16, "cached": 0.64 }] } }
+    },
+    "openrouter": {
+      "deepseek/deepseek-v4.1-flash": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.16, "output": 0.32, "cached": 0.016 } }
+    },
+    "vercel": {
+      "deepseek/deepseek-v4.1-flash": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.16, "output": 0.32, "cached": 0.016 } },
+      "typesafe/jev-latest": { "contextTokens": 128000, "maxOutputTokens": 4096, "cacheMode": "none", "price": { "input": 0.5, "output": 2 } }
+    },
+    "groq": {
+      "llama-3.1-8b-instant": { "contextTokens": 131072, "maxOutputTokens": 8192, "cacheMode": "none", "price": { "input": 0.05, "output": 0.08 } },
+      "llama-3.3-70b-versatile": { "contextTokens": 131072, "maxOutputTokens": 32768, "cacheMode": "none", "price": { "input": 0.59, "output": 0.79 } },
+      "openai/gpt-oss-20b": { "contextTokens": 131072, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.075, "output": 0.3, "cached": 0.0375 } },
+      "openai/gpt-oss-120b": { "contextTokens": 131072, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.15, "output": 0.6, "cached": 0.075 } },
+      "qwen/qwen3.8-27b": { "contextTokens": 131072, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.2, "output": 0.6, "cached": 0.05 } }
+    },
+    "moonshot": {
+      "moonshot-v1-128k": { "contextTokens": 131072, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 1.6, "output": 1.6, "cached": 0.4 } },
+      "kimi-k2": { "contextTokens": 131072, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.6, "output": 2.5, "cached": 0.15 } },
+      "kimi-k2-0905-preview": { "contextTokens": 262144, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.6, "output": 2.5, "cached": 0.15 } },
+      "kimi-k2-thinking": { "contextTokens": 262144, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.6, "output": 2.5, "cached": 0.15 } },
+      "kimi-k3.1-pro": { "contextTokens": 262144, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.8, "output": 3.2, "cached": 0.2 } },
+      "kimi-k3.2-flash": { "contextTokens": 262144, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.2, "output": 0.8, "cached": 0.05 } }
+    },
+    "zhipu": {
+      "glm-4.5": { "contextTokens": 131072, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.6, "output": 2.2, "cached": 0.11 } },
+      "glm-4.5-air": { "contextTokens": 131072, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.2, "output": 1.1, "cached": 0.03 } },
+      "glm-4.6": { "contextTokens": 200000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.6, "output": 2.2, "cached": 0.11 } },
+      "glm-5.3": { "contextTokens": 200000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.5, "output": 2, "cached": 0.1 } },
+      "glm-5.3-flash": { "contextTokens": 200000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.15, "output": 0.6, "cached": 0.03 } },
+      "glm-5.4": { "contextTokens": 256000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.8, "output": 3.2, "cached": 0.16 } }
+    },
+    "minimax": {
+      "MiniMax-M1": { "contextTokens": 1000000, "maxOutputTokens": 40000, "cacheMode": "implicit", "price": { "input": 0.4, "output": 2.2, "cached": 0.1 } },
+      "MiniMax-M2": { "contextTokens": 204800, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.3, "output": 1.2, "cached": 0.03 } },
+      "MiniMax-M3.1-Flash": { "contextTokens": 204800, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.15, "output": 0.6, "cached": 0.03 } },
+      "MiniMax-M4": { "contextTokens": 256000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 0.5, "output": 2, "cached": 0.1 } }
+    },
+    "xai": {
+      "grok-3": { "contextTokens": 131072, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 3, "output": 15, "cached": 0.75 } },
+      "grok-3-mini": { "contextTokens": 131072, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.3, "output": 0.5, "cached": 0.075 } },
+      "grok-4": { "contextTokens": 256000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 3, "output": 15, "cached": 0.75 } },
+      "grok-4.6": { "contextTokens": 256000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 2, "output": 10, "cached": 0.5 } },
+      "grok-4.7": { "contextTokens": 256000, "maxOutputTokens": 65536, "cacheMode": "implicit", "price": { "input": 2.5, "output": 12.5, "cached": 0.625, "tiers": [{ "aboveTokens": 128000, "input": 5, "output": 25, "cached": 1.25 }] } }
+    },
+    "mistral": {
+      "mistral-large-latest": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "none", "price": { "input": 2, "output": 6 } },
+      "mistral-medium-latest": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "none", "price": { "input": 0.4, "output": 2 } },
+      "mistral-small-latest": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "none", "price": { "input": 0.1, "output": 0.3 } },
+      "mistral-5-flash": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "none", "price": { "input": 0.15, "output": 0.45 } },
+      "codestral-latest": { "contextTokens": 256000, "maxOutputTokens": 32768, "cacheMode": "none", "price": { "input": 0.3, "output": 0.9 } }
+    },
+    "volcengine": {
+      "doubao-seed-1-6": { "contextTokens": 256000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.2, "output": 1.2, "cached": 0.04 } },
+      "doubao-seed-2-1-pro": { "contextTokens": 256000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.3, "output": 1.5, "cached": 0.06 } },
+      "doubao-seed-evolving": { "contextTokens": 256000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.25, "output": 1.2, "cached": 0.05 } }
+    },
+    "siliconflow": {
+      "deepseek-ai/DeepSeek-V3": { "contextTokens": 128000, "maxOutputTokens": 8192, "cacheMode": "implicit", "price": { "input": 0.28, "output": 1.12, "cached": 0.07 } },
+      "deepseek-ai/DeepSeek-R1": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.55, "output": 2.19, "cached": 0.14 } },
+      "deepseek-ai/DeepSeek-V4-Flash": { "contextTokens": 128000, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.14, "output": 0.28, "cached": 0.035 } },
+      "deepseek-ai/DeepSeek-V4-Pro": { "contextTokens": 128000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.55, "output": 2.19, "cached": 0.14 } },
+      "zai-org/glm-5.3-flash": { "contextTokens": 200000, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.15, "output": 0.6, "cached": 0.03 } }
+    },
+    "together": {
+      "deepseek-ai/DeepSeek-V3": { "contextTokens": 131072, "maxOutputTokens": 8192, "cacheMode": "none", "price": { "input": 1.25, "output": 1.25 } },
+      "deepseek-ai/DeepSeek-R1": { "contextTokens": 131072, "maxOutputTokens": 16384, "cacheMode": "none", "price": { "input": 3, "output": 7 } },
+      "deepseek-ai/DeepSeek-V4.1-Flash": { "contextTokens": 131072, "maxOutputTokens": 16384, "cacheMode": "none", "price": { "input": 0.2, "output": 0.4 } },
+      "zai-org/glm-5.3": { "contextTokens": 131072, "maxOutputTokens": 32768, "cacheMode": "none", "price": { "input": 0.6, "output": 2.2 } },
+      "meta-llama/Llama-3.3-70B-Instruct-Turbo": { "contextTokens": 131072, "maxOutputTokens": 16384, "cacheMode": "none", "price": { "input": 0.88, "output": 0.88 } }
+    },
+    "fireworks": {
+      "accounts/fireworks/models/deepseek-v3": { "contextTokens": 131072, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.9, "output": 0.9, "cached": 0.45 } },
+      "accounts/fireworks/models/deepseek-v4p1-flash-1017": { "contextTokens": 131072, "maxOutputTokens": 16384, "cacheMode": "implicit", "price": { "input": 0.2, "output": 0.4, "cached": 0.1 } },
+      "accounts/fireworks/models/glm-5p3": { "contextTokens": 131072, "maxOutputTokens": 32768, "cacheMode": "implicit", "price": { "input": 0.6, "output": 2.2, "cached": 0.3 } }
+    }
+  }
+}

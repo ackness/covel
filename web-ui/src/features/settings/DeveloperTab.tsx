@@ -200,7 +200,7 @@ export function DeveloperTab() {
 
             <MeterBar
               label={`${t("debug_cache")} (${t("debug_input", { count: report.totals.input })} / ${t("debug_output", { count: report.totals.output })})`}
-              valueText={`${report.totals.cached} (${report.totals.cacheShare}%)`}
+              valueText={`${report.totals.cached} (${report.totals.cacheShare}%)${report.totals.cacheWrite && report.totals.cacheWrite > 0 ? ` ${t("debug_cache_write", { count: report.totals.cacheWrite })}` : ""}`}
               share={report.totals.input > 0 ? Math.min(1, report.totals.cached / report.totals.input) : 0}
             />
           </SurfaceCard>
@@ -212,22 +212,27 @@ export function DeveloperTab() {
 
         {report && report.calls.length > 0 ? (
           <div className="divide-y divide-border/70 border-t border-border/70">
-            {report.calls.map((c) => (
-              <div key={`${c.game}:${c.step}:${c.id}:${c.time}`} className="space-y-1 py-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                    <strong className="text-xs font-semibold text-foreground">{c.purpose}</strong>
-                    {c.model ? <Badge variant="secondary" className="covel-tabular font-mono">{c.model}</Badge> : null}
-                    {!c.ok ? <StatusBadge tone="danger">{c.error ? t(c.error) : t("unavailable")}</StatusBadge> : null}
+            {report.calls.map((c) => {
+              const cacheLabel = c.cacheReported === false
+                ? t("debug_cache_unreported")
+                : `${t("debug_cache")} ${c.cacheShare}%${c.cacheWrite && c.cacheWrite > 0 ? ` (${t("debug_cache_write", { count: c.cacheWrite })})` : ""}`;
+              return (
+                <div key={`${c.game}:${c.step}:${c.id}:${c.time}`} className="space-y-1 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <strong className="text-xs font-semibold text-foreground">{c.purpose}</strong>
+                      {c.model ? <Badge variant="secondary" className="covel-tabular font-mono">{c.model}</Badge> : null}
+                      {!c.ok ? <StatusBadge tone="danger">{c.error ? t(c.error) : t("unavailable")}</StatusBadge> : null}
+                    </div>
+                    <span className="covel-tabular text-xs text-muted-foreground">{fmtTime(c.time, language)}</span>
                   </div>
-                  <span className="covel-tabular text-xs text-muted-foreground">{fmtTime(c.time, language)}</span>
+                  <div className="covel-tabular text-xs text-muted-foreground">
+                    {`${t("debug_input", { count: c.input })} / ${t("debug_output", { count: c.output })} | ${cacheLabel} | ${c.ms} ms | ${fmtCost(c.cost)}`}
+                  </div>
+                  <TraceDetailDisclosure detail={c.detail} t={t} />
                 </div>
-                <div className="covel-tabular text-xs text-muted-foreground">
-                  {`${t("debug_input", { count: c.input })} / ${t("debug_output", { count: c.output })} | ${t("debug_cache")} ${c.cacheShare}% | ${c.ms} ms | ${fmtCost(c.cost)}`}
-                </div>
-                <TraceDetailDisclosure detail={c.detail} t={t} />
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : null}
       </PanelSection>

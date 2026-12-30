@@ -26,7 +26,7 @@
   "settings.note": "作者メモ",
   "settings.note.description": "今後の描写の雰囲気・焦点・テンポを調整する任意のメモ。",
   "settings.compactAt": "圧縮しきい値",
-  "settings.compactAt.description": "未圧縮の会話がこの文字数に達すると、過去の場面をエピソード要約にまとめます。",
+  "settings.compactAt.description": "未圧縮の会話がこの文字数に達すると、過去の場面をエピソード要約にまとめます。空欄にするとモデルに合わせて自動調整します。",
   "style_perspective_default": "視点：世界の既定の視点に戻してください（世界に別の指定がない限り二人称）。",
   "style_perspective_first": "視点：地の文はプレイヤーキャラクターの一人称で書いてください。会話は各話者の人称を保ち、プレイヤーの行動や台詞を勝手に決めないでください。",
   "style_perspective_second": "視点：地の文はプレイヤーキャラクターを二人称で呼んでください。会話は各話者の人称を保ち、プレイヤーの行動や台詞を勝手に決めないでください。",

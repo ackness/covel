@@ -293,7 +293,7 @@ test("generatePicture & synthesizeSpeech providers, ambient key isolation, valid
     ["https://api.openai.com/v1/responses", "Bearer oai-conn-secret-123456", ""],
   ]);
   for (const r of [i1, i2, i3]) assert.deepEqual([r.pending, r.mime, Buffer.from(r.imageBase64!, "base64")], [false, "image/png", TINY_PNG]);
-  assert.deepEqual([s1.model, s1.mime, Buffer.from(s1.audioBase64!, "base64"), conn], ["oai/tts-1", "audio/wav", WAV, { ok: true }]);
+  assert.deepEqual([s1.model, s1.mime, Buffer.from(s1.audioBase64!, "base64"), conn.ok], ["oai/tts-1", "audio/wav", WAV, true]);
 
   // 2. Missing roles (incl. purpose: "default") and unsupported providers refuse with 0 hits & 0 assets.
   let hits = 0;

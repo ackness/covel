@@ -5,7 +5,7 @@
   "opening_title": "Choose how the story begins",
   "opening_choose": "Pick one of the openings first.",
   "settings.compactAt": "Compact threshold",
-  "settings.compactAt.description": "Compact older passages once uncompacted conversation length reaches this many characters.",
+  "settings.compactAt.description": "Compact older passages once uncompacted conversation length reaches this many characters; leave empty for automatic model-aware sizing.",
   "compact_rules": "Summarize in {language} as factual points (non-empty sections: Events, Decisions & Promises, Open Threads, State Changes). Keep names, places, clues, items, injuries, and who offered/chose what. Use character names or third-person pronouns only; never use [spectator], [player], \"player\", or \"protagonist\", infer traits, invent, or comment.",
   "compact_episode": "Summarize turns {from} to {until} into a standalone chronological episode summary:\n\n{excerpt}",
   "summary_prefix": "[summary]\nEarlier story episode:\n{summary}",

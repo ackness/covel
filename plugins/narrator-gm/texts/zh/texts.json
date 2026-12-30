@@ -4,7 +4,7 @@
   "opening_title": "选择故事的开端",
   "opening_choose": "请先选择一个开端。",
   "settings.compactAt": "压缩阈值",
-  "settings.compactAt.description": "未压缩对话达到此字符数后，将早期段落浓缩为分段摘要。",
+  "settings.compactAt.description": "未压缩对话达到此字符数后，将早期段落浓缩为分段摘要；留空则按当前模型上下文自动设定。",
   "compact_rules": "用 {language} 将这段跑团互动浓缩为客观要点摘要（省略对白复述与重复细节）。按需分为四个简短小节（空节省略）：关键事件、决定与承诺、未解伏笔、状态变化。保留人名、地名、线索、物品、关系、伤势，以及谁提议、谁选择及结果。使用角色名、小队名或第三人称代词，绝不写 [gm]、[player]、“玩家”或“主角”；不推断固定性格，不编造、不评论。",
   "compact_episode": "请将第 {from} 至第 {until} 回合浓缩为一段独立且按时间顺序排列的分段摘要：\n\n{excerpt}",
   "summary_prefix": "[summary]\n前情分段摘要：\n{summary}",

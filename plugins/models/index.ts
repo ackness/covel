@@ -9,9 +9,10 @@ import { definePlugin, fail, toFailure, type Json, type Plugin } from "#kernel";
 import { decision } from "#contracts/decision";
 import { CONTEXT_LIMIT, model } from "#contracts/model";
 import {
-  cleanParams, cleanWith, describeUpstreamError, effectiveProviderUrl, errorChain, findCovelError, formatUpstream,
-  keyNeedles, readSource, resolveOrFail, resolveParams, resolveProviderSpec, temporary,
-  type DirectProviderType, type ModelsConfig, type ModelsSource, type ResolvePluginProvider, type SavedKey,
+  cleanParams, cleanWith, computeAutoCompactAtChars, describeUpstreamError, effectiveProviderUrl, errorChain,
+  findCovelError, formatUpstream, inferCatalogProvider, keyNeedles, lookupCatalogModel, readSource, resolveModelSpec,
+  resolveOrFail, resolveParams, resolveProviderSpec, temporary,
+  type CacheMode, type DirectProviderType, type ModelsConfig, type ModelsSource, type ResolvePluginProvider, type SavedKey,
 } from "../../cli/model-shared.ts";
 
 export * from "../../cli/model-shared.ts";
@@ -23,20 +24,76 @@ const IDLE_TIMEOUT = 90_000, MAX_STREAM_TIMEOUT = 30 * 60_000, TIMEOUT = 180_000
 const SUGGEST_TIMEOUT = 8_000;
 const CONCISE_PURPOSES = new Set(["judge", "suggest", "compact"]);
 
+const obj = (v: unknown): Record<string, unknown> | undefined =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+const firstNum = (...values: unknown[]): number | undefined => {
+  for (const v of values) if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v;
+  return undefined;
+};
 const hasNum = (r: Record<string, unknown>, keys: readonly string[]) =>
   keys.some((k) => typeof r[k] === "number" && Number.isFinite(r[k]));
 function isUsageReported(usage: { inputTokens?: number; outputTokens?: number; raw?: unknown }): boolean {
   if (typeof usage.inputTokens !== "number" || typeof usage.outputTokens !== "number") return false;
-  const raw = usage.raw;
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    const r = raw as Record<string, unknown>;
-    if (Array.isArray(r.iterations) && r.iterations.length > 0) return true;
+  const raw = obj(usage.raw);
+  if (raw) {
+    if (Array.isArray(raw.iterations) && raw.iterations.length > 0) return true;
     return (
-      hasNum(r, ["prompt_tokens", "input_tokens", "promptTokenCount", "total_input_tokens", "inputTokens"]) &&
-      hasNum(r, ["completion_tokens", "output_tokens", "candidatesTokenCount", "thoughtsTokenCount", "total_output_tokens", "total_thought_tokens", "outputTokens"])
+      hasNum(raw, ["prompt_tokens", "input_tokens", "promptTokenCount", "total_input_tokens", "inputTokens"]) &&
+      hasNum(raw, ["completion_tokens", "output_tokens", "candidatesTokenCount", "thoughtsTokenCount", "total_output_tokens", "total_thought_tokens", "outputTokens"])
     );
   }
   return true;
+}
+
+type SdkUsageLike = {
+  inputTokens?: number;
+  outputTokens?: number;
+  inputTokenDetails?: { cacheReadTokens?: number; cacheWriteTokens?: number };
+  raw?: unknown;
+};
+
+/** Extracts normalized token usage & cache telemetry across OpenAI, DeepSeek, Anthropic, Google, and gateway payloads. */
+function extractUsage(usage: SdkUsageLike): TextOutput["usage"] {
+  if (!isUsageReported(usage)) return { input: 0, cached: 0, output: 0, reported: false, cacheReported: false };
+  const input = usage.inputTokens ?? 0;
+  const output = usage.outputTokens ?? 0;
+  const raw = obj(usage.raw);
+  const details = usage.inputTokenDetails;
+  if (raw) {
+    const promptDetails = obj(raw.prompt_tokens_details);
+    const inputDetails = obj(raw.input_tokens_details);
+    const rawCached = firstNum(
+      raw.prompt_cache_hit_tokens,
+      promptDetails?.cached_tokens,
+      inputDetails?.cached_tokens,
+      raw.cache_read_input_tokens,
+      raw.cachedContentTokenCount,
+      raw.total_cached_tokens,
+    );
+    const rawWrite = firstNum(
+      raw.cache_creation_input_tokens,
+      promptDetails?.cache_write_tokens,
+      inputDetails?.cache_write_tokens,
+    );
+    const rawHasCache = rawCached !== undefined || rawWrite !== undefined || firstNum(raw.prompt_cache_miss_tokens) !== undefined;
+    const sdkRead = firstNum(details?.cacheReadTokens);
+    const sdkWrite = firstNum(details?.cacheWriteTokens);
+    const cached = rawCached ?? sdkRead ?? 0;
+    const cacheWrite = rawWrite ?? (sdkWrite && sdkWrite > 0 ? sdkWrite : undefined);
+    const cacheReported = rawHasCache || Boolean(sdkRead && sdkRead > 0) || Boolean(sdkWrite && sdkWrite > 0);
+    return { input, cached, ...(cacheWrite && cacheWrite > 0 ? { cacheWrite } : {}), output, cacheReported };
+  }
+  const sdkRead = firstNum(details?.cacheReadTokens);
+  const sdkWrite = firstNum(details?.cacheWriteTokens);
+  const cacheReported = sdkRead !== undefined || sdkWrite !== undefined;
+  return { input, cached: sdkRead ?? 0, ...(sdkWrite && sdkWrite > 0 ? { cacheWrite: sdkWrite } : {}), output, cacheReported };
+}
+
+function effectiveCacheMode(type: DirectProviderType, specMode?: CacheMode): Exclude<CacheMode, "auto"> {
+  if (specMode && specMode !== "auto") return specMode;
+  if (type === "anthropic") return "anthropic";
+  if (type === "openai" || type === "google") return "implicit";
+  return "none";
 }
 
 // Validation errors can quote player text after the diagnostic.
@@ -122,7 +179,8 @@ function resolveTarget(config: ModelsConfig, keys: Record<string, SavedKey>, pur
   const { name, providerName, modelId, type, baseURL, apiKey, fetch: targetFetch, scrub, scrubTerms } = resolveProviderSpec(config, keys, purpose, true, {
     resolvePluginProvider, fetchOverride: fetchImpl, capability: "text",
   });
-  return { name, apiKey, scrub, scrubTerms, model: createModel({ type, name: providerName, model: modelId, url: baseURL, apiKey, fetch: targetFetch }), params: resolveParams(config, purpose) };
+  const cacheMode = effectiveCacheMode(type, resolveModelSpec(config, name)?.cacheMode);
+  return { name, type, cacheMode, apiKey, scrub, scrubTerms, model: createModel({ type, name: providerName, model: modelId, url: baseURL, apiKey, fetch: targetFetch }), params: resolveParams(config, purpose) };
 }
 
 function resolveDecisionTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch, resolvePluginProvider?: ResolvePluginProvider) {
@@ -134,17 +192,39 @@ function resolveDecisionTarget(config: ModelsConfig, keys: Record<string, SavedK
   return { name, apiKey, scrub, model: createDecisionModel({ type, name: providerName, model: modelId, url: baseURL, apiKey, fetch: targetFetch }), params };
 }
 
+export type ConnectionDiagnostics = {
+  protocol: DirectProviderType;
+  cacheMode: Exclude<CacheMode, "auto">;
+  usageReported: boolean;
+  cacheReported: boolean;
+  catalogMatch?: boolean;
+  contextTokens?: number;
+};
+
 /** Tests reachability and credentials for one text or decision provider/model through the Vercel AI SDK. */
 export async function testConnection(options: {
-  provider: string; model: string; type?: DirectProviderType; url?: string; apiKey?: string;
+  provider: string; model: string; type?: DirectProviderType; url?: string; apiKey?: string; cacheMode?: CacheMode;
   kind?: "text" | "decision"; fetch?: typeof fetch; scrub?: (text: string) => string; timeout?: number;
-}): Promise<{ ok: true } | { ok: false; error: string }> {
+}): Promise<{ ok: true; diagnostics?: ConnectionDiagnostics } | { ok: false; error: string }> {
   const abortSignal = AbortSignal.timeout(options.timeout ?? TEST_TIMEOUT);
+  const protocol: DirectProviderType = options.type ?? "openai-compatible";
   const init: TargetInit = { type: options.type, name: options.provider, model: options.model, url: options.url, apiKey: options.apiKey, fetch: options.fetch };
+  const catalogHit = lookupCatalogModel(inferCatalogProvider({ type: protocol, url: options.url }), options.model);
+  const cacheMode = effectiveCacheMode(protocol, options.cacheMode ?? catalogHit?.cacheMode);
   try {
-    if (options.kind === "decision") await experimental_decide({ model: createDecisionModel(init), state: "ping", questions: { ok: { type: "boolean", instructions: "Return true if the state is ping." } }, maxRetries: 0, abortSignal });
-    else await generateText({ model: createModel(init), prompt: "Reply with OK.", maxOutputTokens: 8, maxRetries: 0, abortSignal });
-    return { ok: true };
+    if (options.kind === "decision") {
+      await experimental_decide({ model: createDecisionModel(init), state: "ping", questions: { ok: { type: "boolean", instructions: "Return true if the state is ping." } }, maxRetries: 0, abortSignal });
+      return { ok: true };
+    }
+    const res = await generateText({
+      model: createModel(init), prompt: "Reply with OK.", maxOutputTokens: 8, maxRetries: 0, abortSignal,
+      ...(protocol === "anthropic" && cacheMode !== "none" ? { providerOptions: { anthropic: { cacheControl: { type: "ephemeral" as const } } } } : {}),
+    });
+    const usage = extractUsage(res.usage);
+    return {
+      ok: true,
+      diagnostics: { protocol, cacheMode, usageReported: usage.reported !== false, cacheReported: Boolean(usage.cacheReported) },
+    };
   } catch (error) { return { ok: false, error: cleanWith(options.scrub, options.apiKey)(describeUpstreamError(error, abortSignal)) }; }
 }
 
@@ -163,11 +243,17 @@ export function models(
       async supportsParallelText(_, ctx) {
         return Boolean(readSource(source).config) || await fallback?.supportsParallelText?.(null, ctx) === true;
       },
+      async contextBudget({ purpose }, ctx) {
+        const { config } = readSource(source);
+        if (!config) return ((await fallback?.contextBudget?.({ purpose }, ctx)) as { compactAtChars: number } | null | undefined) ?? null;
+        const compactAtChars = computeAutoCompactAtChars(config, purpose, ctx.language ?? "en");
+        return compactAtChars ? { compactAtChars } : null;
+      },
       async text(input, ctx) {
         const { config, keys = {}, fetch: sourceFetch, scrub, scrubTerms, signal: sourceSignal, resolvePluginProvider } = readSource(source);
         if (!config) { if (!fallback?.text) throw fail("unavailable", "No model is configured"); return (await fallback.text(input, ctx)) as TextOutput; }
         const { purpose, messages, tools, toolChoice, preview } = input;
-        const { name, apiKey, scrub: targetScrub, scrubTerms: targetNeedles, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch, resolvePluginProvider);
+        const { name, type, cacheMode, apiKey, scrub: targetScrub, scrubTerms: targetNeedles, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch, resolvePluginProvider);
         const { reasoningEffort, ...callParams } = params, names = new Map(tools.map((t) => [encode(t.name), t.name]));
         const maxMs = purpose === "suggest" ? SUGGEST_TIMEOUT : MAX_STREAM_TIMEOUT;
         const idleAbort = createIdleAbort(options.timeout ?? IDLE_TIMEOUT, maxMs, [ctx.signal, ...(sourceSignal ? [sourceSignal] : [])]);
@@ -194,6 +280,7 @@ export function models(
             model, abortSignal, maxRetries: 0, ...callParams,
             ...(eff ? { reasoning: eff } : {}),
             ...(mappedChoice ? { toolChoice: mappedChoice } : {}),
+            ...(type === "anthropic" && cacheMode !== "none" ? { providerOptions: { anthropic: { cacheControl: { type: "ephemeral" as const } } } } : {}),
             messages: messages.map(({ role, text }) => ({ role, content: text })), allowSystemInMessages: true,
             tools: Object.fromEntries(tools.map((t) => [encode(t.name), tool({ description: t.description, inputSchema: jsonSchema(t.input as JSONSchema7) })])),
           };
@@ -238,13 +325,10 @@ export function models(
           if (failure) throw failure;
           const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
           if (reason === "length" || reason === "content-filter" || reason === "error") throw fail("unavailable", `stopped in the middle: ${reason}`);
-          const reported = isUsageReported(usage);
           return {
             model: name, text: clean(text), ...(reasoning.trim() ? { reasoning } : {}),
             toolCalls: toolCalls.map((call) => ({ name: names.get(call.toolName) ?? call.toolName, input: apiKey || scrub || targetScrub ? scrubJson(call.input as Json, clean) : (call.input as Json) })),
-            usage: reported
-              ? { input: usage.inputTokens ?? 0, cached: usage.inputTokenDetails.cacheReadTokens ?? 0, output: usage.outputTokens ?? 0 }
-              : { input: 0, cached: 0, output: 0, reported: false },
+            usage: extractUsage(usage),
           };
         };
         try {
