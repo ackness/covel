@@ -3,6 +3,7 @@ import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { fail, pick, translate, type Texts } from "#kernel";
 import type { SchemaNode, ThemeSettingMeta } from "../web/messages.ts";
+import { pluginProviderProtocols, providerCapabilities, providerUrlSchema } from "./model-shared.ts";
 import { sanitizeColor } from "../web/shared/appearance.ts";
 
 export const worldsFolder = join(import.meta.dirname, "../worlds");
@@ -88,11 +89,57 @@ const worldThemeSettingValue = z.union([
   z.string().refine((v) => enumOption.safeParse(v).success || sanitizeColor(v) !== undefined, "Expected an enum option or safe CSS color"),
 ]);
 const worldThemeSettings = z.record(settingKey, worldThemeSettingValue).refine((m) => Object.keys(m).length <= 32, "Too many theme settings");
+const httpOriginSchema = z.string().refine((raw) => {
+  const u = URL.parse(raw);
+  if (!u || u.origin !== raw || u.username || u.password || u.search || u.hash) return false;
+  if (u.protocol === "https:") return true;
+  return u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname.toLowerCase());
+}, "Expected an https:// or loopback http:// origin");
+const hostHttpPermissionSchema = z.strictObject({
+  origin: httpOriginSchema,
+  methods: z.array(z.enum(["GET", "POST", "PUT", "DELETE"])).min(1).max(4),
+});
+export const hostPermissionsSchema = z.strictObject({
+  secrets: z.boolean().optional(),
+  http: z.array(hostHttpPermissionSchema).max(16).optional(),
+  loopback: z.strictObject({
+    path: z.string().regex(/^\/[A-Za-z0-9/_-]{1,64}$/, "Loopback path must start with /"),
+    ports: z.array(z.int().min(1024).max(65535)).min(1).max(4),
+  }).optional(),
+});
+export const hostProviderSpecSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "Provider id must be lowercase alphanumeric or hyphen"),
+  label: nonEmptyLocalized,
+  protocol: z.enum(pluginProviderProtocols),
+  baseUrl: providerUrlSchema.refine((raw) => {
+    const u = URL.parse(raw);
+    return Boolean(u && (u.protocol === "https:" || (u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname.toLowerCase()))));
+  }, "Provider baseUrl must use https:// or loopback http://"),
+  capabilities: z.array(z.enum(providerCapabilities)).min(1).max(8).default(["text"]),
+  defaultModels: z.array(z.string().trim().min(1).max(200)).max(32).default([]),
+});
 const description = named.extend({ summary: localized.default({}) });
 export const pluginManifest = description.extend({
   id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/), summary: localized,
+  scope: z.enum(["game", "host"]).default("game"),
   uses: z.array(z.string().regex(/^[a-z][a-z0-9-]*@\d+$/)).default([]),
   slot: z.enum(["main", "combat"]).optional(),
+  permissions: hostPermissionsSchema.optional(),
+  provider: hostProviderSpecSchema.optional(),
+}).superRefine((m, ctx) => {
+  if (m.scope === "host") {
+    if (!m.provider) ctx.addIssue({ code: "custom", path: ["provider"], message: "Host plugins must declare a provider" });
+    if (m.uses.length > 0) ctx.addIssue({ code: "custom", path: ["uses"], message: "Host provider plugins cannot declare game uses" });
+    if (m.slot) ctx.addIssue({ code: "custom", path: ["slot"], message: "Host provider plugins cannot declare a game slot" });
+    if (m.provider) {
+      const origin = new URL(m.provider.baseUrl).origin;
+      const allowed = m.permissions?.http?.some((h) => h.origin === origin && h.methods.includes("POST"));
+      if (!allowed) ctx.addIssue({ code: "custom", path: ["permissions", "http"], message: `permissions.http must allow POST to ${origin}` });
+    }
+  } else {
+    if (m.permissions) ctx.addIssue({ code: "custom", path: ["permissions"], message: "Only host plugins may declare host permissions" });
+    if (m.provider) ctx.addIssue({ code: "custom", path: ["provider"], message: "Only host plugins may declare a provider" });
+  }
 });
 const world = description.extend({
   extends: idName.optional(),
@@ -179,8 +226,8 @@ export function playerSettingsSchema(schema?: z.ZodObject<z.ZodRawShape>): Schem
 }
 
 type Entry = { folder: string; id: string };
-export type PluginEntry = Entry & z.infer<typeof pluginManifest> & {
-  external: boolean; problem?: string; provides?: string[]; texts?: Texts; settings?: z.ZodObject<z.ZodRawShape>;
+export type PluginEntry = Entry & Omit<z.infer<typeof pluginManifest>, "scope"> & {
+  scope?: "game" | "host"; external: boolean; problem?: string; provides?: string[]; texts?: Texts; settings?: z.ZodObject<z.ZodRawShape>;
 };
 export type Packs = ReturnType<typeof findPacks>;
 
@@ -190,7 +237,7 @@ export function pluginSlot(entry?: PluginEntry) {
 }
 
 export function describePlugins(packs: Packs, language: string) {
-  return [...packs.plugins.values()].filter((p) => !p.problem).map((p) => {
+  return [...packs.plugins.values()].filter((p) => !p.problem && p.scope !== "host").map((p) => {
     const texts = p.texts ?? {};
     const keys = Object.keys(texts.en ?? {}).filter((key) => key.startsWith("settings."));
     const labels = Object.fromEntries(keys.map((key) => [key, translate(texts, language, key)!]));
@@ -288,6 +335,7 @@ export function missing(packs: Packs, ids: string[]) {
   for (const id of ids) {
     const entry = packs.plugins.get(id);
     if (!entry) return `Plugin ${id} is not installed`;
+    if (entry.scope === "host") return `Plugin ${id} is a host provider plugin and cannot be used in a world`;
     if (entry.problem) return `${id}: ${entry.problem}`;
   }
 }

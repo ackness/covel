@@ -378,7 +378,7 @@ function validateStagePack(stageDir: string, packsDir: string, slug: string, all
       const p = readPluginManifest(stageDir);
       if (p.id.startsWith("official.") || builtin.plugins.has(p.id)) throw fail("not_allowed", `Plugin id "${p.id}" conflicts with a built-in plugin`);
       packFile(stageDir, "index.ts");
-      pluginDigest = snapshot(stageDir).digest; // Purely static; NEVER executes plugin code.
+      pluginDigest = snapshot(stageDir, p.scope === "host").digest; // Purely static; NEVER executes plugin code.
       pluginId = p.id;
       kinds.push("plugin");
       if (!hasWorld && !hasTheme) title = pick(p.title, "en") ?? title;

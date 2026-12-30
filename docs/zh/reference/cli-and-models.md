@@ -49,12 +49,13 @@
 
 ## 模型配置与 `decision@1`
 
-推荐在**设置 → 模型**中配置（密钥存入 `models.json` 旁受权限保护的侧车文件），也可直接编辑 `~/.covel/models.json`。若想从环境变量读取密钥，将 `"key"` 字段设为环境变量名即可（如 `"OPENAI_API_KEY"`）。
+推荐在**设置 → 模型**中配置（密钥存入 `models.json` 旁受权限保护的侧车文件），也可直接编辑 `~/.covel/models.json`。若想从环境变量读取密钥，将 `"key"` 字段设为环境变量名即可（如 `"DEEPSEEK_API_KEY"` 或 `"OPENAI_API_KEY"`）。
 
-- **支持的提供方类型**：`"openai"`、`"anthropic"`、`"google"`、`"vercel"`（Vercel AI Gateway，默认地址 `https://ai-gateway.vercel.sh/v4/ai`），以及 `"openai-compatible"`（OpenRouter、DeepSeek、通义千问、Ollama、本地网关）。
+- **支持的提供方类型**：`"openai"`、`"anthropic"`、`"google"`、`"vercel"`（Vercel AI Gateway，默认地址 `https://ai-gateway.vercel.sh/v4/ai`）、`"openai-compatible"`（默认预设 DeepSeek，以及通义千问、OpenRouter、Moonshot、智谱、火山方舟、硅基流动、xAI、Mistral、Groq、Together、Fireworks、Ollama、LM Studio、llama.cpp、vLLM、LiteLLM、Magpie 与自定义兼容网关），以及 `"plugin"`（仅私有模式生效、经显式授权的外部宿主机提供方插件，如 `covel-plugins` 中的 `covel.openai-codex`，凭据以 `0600` 权限隔离保存在 `plugin-secrets/`）。
 - 在**任务分工**中，给故事叙述（`narrate`）选一个文风合意的模型，给记账与判定（`judge`）选一个响应快、支持工具调用的模型。行动建议（`suggest`）留空时，点击**复制判定模型**即可填入当前选择。复制后两项仍可独立修改，保存后生效。
-- 历史摘要（`compact`）也可单独指定模型。未指定模型的文本任务（包括 `author` 和自定义的 `plan` 等）使用 `text.default`。`speech`、`transcribe`、`image` 和 `decision` 不使用默认模型。
-- **决策模型（`decision@1/decide`）**：针对共享 `state` 执行快速的 `choice`、`score`、`boolean` 结构化裁决。仅支持 `"openai"`、`"anthropic"`、`"google"` 或 `"vercel"`（`"openai-compatible"` 返回 `not_allowed`）。可在**设置 → 模型**点击内联按钮测试，或调用 `POST /models/test`（`kind: "decision"`）。`official.model-demo` 提供离线确定性回退。
+- 历史摘要（`compact`）也可单独指定模型。未指定模型的文本任务（包括 `author` 和自定义的 `plan` 等）使用 `text.default`。`decision`、`image`、`speech` 与 `transcribe` 协议任务不使用默认模型，均可直接在**设置 → 模型**测试，或调用 `POST /models/test`（`kind: "decision" | "image" | "speech" | "transcribe"`）。
+- **协议能力支持**：`"openai"`、`"google"` 与 `"vercel"` 支持全部五类协议（`text`、`decision`、`image`、`speech`、`transcribe`）；`"openai-compatible"` 支持 `text`、`image`、`speech`、`transcribe`；`"anthropic"` 支持 `text` 与 `decision`。
+- **决策模型（`decision@1/decide`）**：针对共享 `state` 执行快速的 `choice`、`score`、`boolean` 结构化裁决。支持 `"openai"`、`"anthropic"`、`"google"`、`"vercel"` 及声明 `decision` 能力的 `"plugin"`（`"openai-compatible"` 返回 `not_allowed`）。`official.model-demo` 提供离线确定性回退。
 
 ## 仅追加步骤树与派生独立存档（Fork）
 

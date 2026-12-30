@@ -11,7 +11,7 @@ import { CONTEXT_LIMIT, model } from "#contracts/model";
 import {
   cleanParams, cleanWith, describeUpstreamError, effectiveProviderUrl, errorChain, findCovelError, formatUpstream,
   keyNeedles, readSource, resolveOrFail, resolveParams, resolveProviderSpec, temporary,
-  type ModelsConfig, type ModelsSource, type ProviderType, type SavedKey,
+  type DirectProviderType, type ModelsConfig, type ModelsSource, type ResolvePluginProvider, type SavedKey,
 } from "../../cli/model-shared.ts";
 
 export * from "../../cli/model-shared.ts";
@@ -92,7 +92,7 @@ function scrubJson(value: Json, clean: (text: string) => string): Json {
   }));
 }
 
-type TargetInit = { type?: ProviderType; name: string; model: string; url?: string; apiKey?: string; fetch?: typeof fetch };
+type TargetInit = { type?: DirectProviderType; name: string; model: string; url?: string; apiKey?: string; fetch?: typeof fetch };
 type NativeProvider = { (model: string): LanguageModel; decisionModel(model: string): Experimental_DecisionModel };
 /** Explicit baseURL and apiKey prevent SDK fallbacks to ambient host environment variables or OIDC tokens. */
 function nativeProvider({ type, name, url, apiKey, fetch }: TargetInit): NativeProvider {
@@ -112,21 +112,31 @@ function createModel(o: TargetInit): LanguageModel {
 }
 const createDecisionModel = (o: TargetInit): Experimental_DecisionModel => nativeProvider(o).decisionModel(o.model);
 
-function resolveTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch) {
-  const { name, providerName, modelId, type, baseURL, apiKey } = resolveProviderSpec(config, keys, purpose, true);
-  return { name, apiKey, model: createModel({ type, name: providerName, model: modelId, url: baseURL, apiKey, fetch: fetchImpl }), params: resolveParams(config, purpose) };
+function combineScrubs(a?: (text: string) => string, b?: (text: string) => string): ((text: string) => string) | undefined {
+  if (!a || a === b) return b;
+  if (!b) return a;
+  return (text) => b(a(text));
 }
 
-function resolveDecisionTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch) {
+function resolveTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch, resolvePluginProvider?: ResolvePluginProvider) {
+  const { name, providerName, modelId, type, baseURL, apiKey, fetch: targetFetch, scrub, scrubTerms } = resolveProviderSpec(config, keys, purpose, true, {
+    resolvePluginProvider, fetchOverride: fetchImpl, capability: "text",
+  });
+  return { name, apiKey, scrub, scrubTerms, model: createModel({ type, name: providerName, model: modelId, url: baseURL, apiKey, fetch: targetFetch }), params: resolveParams(config, purpose) };
+}
+
+function resolveDecisionTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch, resolvePluginProvider?: ResolvePluginProvider) {
   const role = purpose !== "default" && Object.hasOwn(config.text, purpose) ? purpose : "decision";
-  const { name, providerName, modelId, type, baseURL, apiKey } = resolveProviderSpec(config, keys, role, false);
+  const { name, providerName, modelId, type, baseURL, apiKey, fetch: targetFetch, scrub } = resolveProviderSpec(config, keys, role, false, {
+    resolvePluginProvider, fetchOverride: fetchImpl, capability: "decision",
+  });
   const params = config.params && Object.hasOwn(config.params, role) ? cleanParams(config.params[role]) : {};
-  return { name, apiKey, model: createDecisionModel({ type, name: providerName, model: modelId, url: baseURL, apiKey, fetch: fetchImpl }), params };
+  return { name, apiKey, scrub, model: createDecisionModel({ type, name: providerName, model: modelId, url: baseURL, apiKey, fetch: targetFetch }), params };
 }
 
 /** Tests reachability and credentials for one text or decision provider/model through the Vercel AI SDK. */
 export async function testConnection(options: {
-  provider: string; model: string; type?: ProviderType; url?: string; apiKey?: string;
+  provider: string; model: string; type?: DirectProviderType; url?: string; apiKey?: string;
   kind?: "text" | "decision"; fetch?: typeof fetch; scrub?: (text: string) => string; timeout?: number;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const abortSignal = AbortSignal.timeout(options.timeout ?? TEST_TIMEOUT);
@@ -154,16 +164,25 @@ export function models(
         return Boolean(readSource(source).config) || await fallback?.supportsParallelText?.(null, ctx) === true;
       },
       async text(input, ctx) {
-        const { config, keys = {}, fetch: sourceFetch, scrub, scrubTerms, signal: sourceSignal } = readSource(source);
+        const { config, keys = {}, fetch: sourceFetch, scrub, scrubTerms, signal: sourceSignal, resolvePluginProvider } = readSource(source);
         if (!config) { if (!fallback?.text) throw fail("unavailable", "No model is configured"); return (await fallback.text(input, ctx)) as TextOutput; }
         const { purpose, messages, tools, toolChoice, preview } = input;
-        const { name, apiKey, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch);
+        const { name, apiKey, scrub: targetScrub, scrubTerms: targetNeedles, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch, resolvePluginProvider);
         const { reasoningEffort, ...callParams } = params, names = new Map(tools.map((t) => [encode(t.name), t.name]));
         const maxMs = purpose === "suggest" ? SUGGEST_TIMEOUT : MAX_STREAM_TIMEOUT;
         const idleAbort = createIdleAbort(options.timeout ?? IDLE_TIMEOUT, maxMs, [ctx.signal, ...(sourceSignal ? [sourceSignal] : [])]);
         const abortSignal = idleAbort.signal;
-        const clean = cleanWith(scrub, apiKey);
-        const allNeedles = [...new Set([...keyNeedles(apiKey), ...(scrubTerms ?? []).filter(Boolean)])].sort((a, b) => b.length - a.length);
+        const clean = cleanWith(combineScrubs(scrub, targetScrub), apiKey);
+        const baseNeedles = [...new Set([...keyNeedles(apiKey), ...(scrubTerms ?? []).filter(Boolean)])];
+        const sortedBase = baseNeedles.toSorted((a, b) => b.length - a.length);
+        let lastTargetRef: readonly string[] | undefined, cachedNeedles: readonly string[] = sortedBase;
+        const getNeedles = (): readonly string[] => {
+          const next = targetNeedles?.();
+          if (next === lastTargetRef) return cachedNeedles;
+          lastTargetRef = next;
+          cachedNeedles = next?.length ? [...new Set([...baseNeedles, ...next.filter(Boolean)])].sort((a, b) => b.length - a.length) : sortedBase;
+          return cachedNeedles;
+        };
         let autoReasoning = reasoningEffort === undefined && CONCISE_PURPOSES.has(purpose) && !noAutoReasoning.has(name);
         const buildRequest = () => {
           const eff = reasoningEffort === undefined ? (autoReasoning ? "low" : undefined) : reasoningEffort === "provider-default" ? undefined : reasoningEffort;
@@ -182,13 +201,20 @@ export function models(
         const emitReasoning = (c: string) => { if (c) { void ctx.emit?.("reasoning", c); options.onReasoning?.(c); } };
         const makeStream = (send: (s: string) => Promise<void> | void) => {
           let pending = "";
-          const flush = async (all = false) => {
+          const flush = async (all = false, needles = getNeedles()) => {
             if (!pending) return;
-            let cut = all ? pending.length : pending.length - suffixPrefixLen(pending, allNeedles);
-            for (let hit = !all; hit && cut > 0;) { hit = false; for (const n of allNeedles) { const idx = pending.indexOf(n, Math.max(0, cut - n.length + 1)); if (idx >= 0 && idx < cut && idx + n.length > cut) { cut = idx; hit = true; break; } } }
+            let cut = all ? pending.length : pending.length - suffixPrefixLen(pending, needles);
+            for (let hit = !all; hit && cut > 0;) { hit = false; for (const n of needles) { const idx = pending.indexOf(n, Math.max(0, cut - n.length + 1)); if (idx >= 0 && idx < cut && idx + n.length > cut) { cut = idx; hit = true; break; } } }
             if (cut > 0) { const piece = clean(pending.slice(0, cut)); pending = pending.slice(cut); if (piece) await send(piece); }
           };
-          return { push: async (t: string) => { if (!allNeedles.length && !scrub) await send(t); else { pending += t; await flush(false); } }, end: () => flush(true) };
+          return {
+            push: async (t: string) => {
+              const needles = getNeedles();
+              if (!needles.length && !scrub && !targetScrub) await send(t);
+              else { pending += t; await flush(false, needles); }
+            },
+            end: () => flush(true),
+          };
         };
         let output = false;
         const attempt = async () => {
@@ -215,7 +241,7 @@ export function models(
           const reported = isUsageReported(usage);
           return {
             model: name, text: clean(text), ...(reasoning.trim() ? { reasoning } : {}),
-            toolCalls: toolCalls.map((call) => ({ name: names.get(call.toolName) ?? call.toolName, input: apiKey || scrub ? scrubJson(call.input as Json, clean) : (call.input as Json) })),
+            toolCalls: toolCalls.map((call) => ({ name: names.get(call.toolName) ?? call.toolName, input: apiKey || scrub || targetScrub ? scrubJson(call.input as Json, clean) : (call.input as Json) })),
             usage: reported
               ? { input: usage.inputTokens ?? 0, cached: usage.inputTokenDetails.cacheReadTokens ?? 0, output: usage.outputTokens ?? 0 }
               : { input: 0, cached: 0, output: 0, reported: false },
@@ -243,10 +269,10 @@ export function models(
     })
     .provide(decision, {
       async decide(input, ctx) {
-        const { config, keys = {}, fetch: sourceFetch, scrub, signal: sourceSignal } = readSource(source);
+        const { config, keys = {}, fetch: sourceFetch, scrub, signal: sourceSignal, resolvePluginProvider } = readSource(source);
         if (!config) { if (!demoDecide) throw fail("unavailable", "No decision model is configured"); return (await demoDecide(input, ctx)) as DecisionOutput; }
-        const { name, apiKey, model: decisionModel, params: { reasoningEffort, maxOutputTokens } } = resolveOrFail(() => resolveDecisionTarget(config, keys, input.purpose, options.fetch ?? sourceFetch), cleanWith(scrub));
-        const clean = cleanWith(scrub, apiKey);
+        const { name, apiKey, scrub: targetScrub, model: decisionModel, params: { reasoningEffort, maxOutputTokens } } = resolveOrFail(() => resolveDecisionTarget(config, keys, input.purpose, options.fetch ?? sourceFetch, resolvePluginProvider), cleanWith(scrub));
+        const clean = cleanWith(combineScrubs(scrub, targetScrub), apiKey);
         const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT), ...(sourceSignal ? [sourceSignal] : [])]);
         try {
           const res = await experimental_decide({

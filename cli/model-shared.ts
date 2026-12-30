@@ -1,21 +1,47 @@
 import { z } from "zod";
 import { CovelError, fail, toFailure } from "#kernel";
 
-export const providerTypes = ["openai-compatible", "openai", "anthropic", "google", "vercel"] as const;
+export const directProviderTypes = ["openai-compatible", "openai", "anthropic", "google", "vercel"] as const;
+export type DirectProviderType = (typeof directProviderTypes)[number];
+export const providerTypes = [...directProviderTypes, "plugin"] as const;
 export type ProviderType = (typeof providerTypes)[number];
-export const defaultProviderUrls: Partial<Record<ProviderType, string>> = {
+export const providerCapabilities = ["text", "decision", "image", "speech", "transcribe"] as const;
+export type ProviderCapability = (typeof providerCapabilities)[number];
+export const pluginProviderProtocols = ["openai-responses", "openai-chat", "anthropic", "google"] as const;
+export type PluginProviderProtocol = (typeof pluginProviderProtocols)[number];
+export const pluginSourceIdSchema = z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+\/[a-z0-9][a-z0-9-]{0,63}$/, "Plugin source must be <pluginId>/<providerId>");
+export const defaultProviderUrls: Partial<Record<DirectProviderType, string>> = {
   openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com/v1",
   google: "https://generativelanguage.googleapis.com/v1beta", vercel: "https://ai-gateway.vercel.sh/v4/ai",
 };
-export const effectiveProviderUrl = (provider: { type?: ProviderType; url?: string }): string | undefined =>
-  provider.url || defaultProviderUrls[provider.type ?? "openai-compatible"];
+export const effectiveProviderUrl = (provider: { type?: ProviderType; url?: string }): string | undefined => {
+  const type = provider.type ?? "openai-compatible";
+  if (type === "plugin") return undefined;
+  return provider.url || defaultProviderUrls[type];
+};
 export const isSafeProviderUrl = (raw: string): boolean => {
   const u = URL.parse(raw);
   return Boolean(u && (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.search && !u.hash && !raw.includes("?") && !raw.includes("#"));
 };
 export const providerUrlSchema = z.url().refine(isSafeProviderUrl, "Provider url must be http(s) without credentials, query or fragment");
-export const providerSchema = z.strictObject({ type: z.enum(providerTypes).optional(), url: providerUrlSchema.optional(), key: z.string().optional() })
-  .refine((p) => (p.type ?? "openai-compatible") !== "openai-compatible" || Boolean(p.url), "OpenAI-compatible providers require a url");
+export const providerSchema = z.strictObject({
+  type: z.enum(providerTypes).optional(),
+  url: providerUrlSchema.optional(),
+  key: z.string().optional(),
+  plugin: pluginSourceIdSchema.optional(),
+  account: z.string().trim().min(1).max(128).optional(),
+}).superRefine((p, ctx) => {
+  const type = p.type ?? "openai-compatible";
+  if (type === "plugin") {
+    if (!p.plugin) ctx.addIssue({ code: "custom", path: ["plugin"], message: "Plugin providers require a plugin source id" });
+    if (p.url !== undefined) ctx.addIssue({ code: "custom", path: ["url"], message: "Plugin providers use the plugin endpoint" });
+    if (p.key !== undefined) ctx.addIssue({ code: "custom", path: ["key"], message: "Plugin providers manage credentials through the plugin" });
+  } else {
+    if (type === "openai-compatible" && !p.url) ctx.addIssue({ code: "custom", path: ["url"], message: "OpenAI-compatible providers require a url" });
+    if (p.plugin !== undefined) ctx.addIssue({ code: "custom", path: ["plugin"], message: "Only plugin providers may set plugin" });
+    if (p.account !== undefined) ctx.addIssue({ code: "custom", path: ["account"], message: "Only plugin providers may set account" });
+  }
+});
 
 export const reasoningEfforts = ["provider-default", "none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ReasoningEffort = (typeof reasoningEfforts)[number];
@@ -35,10 +61,27 @@ export const modelsSchema = z.strictObject({
   prices: z.record(z.string(), modelPriceSchema).optional(),
 }).refine((c) => Object.values(c.text).every((v) => Boolean(parseModelRef(v, c.providers))), "Model references must use a known provider/model");
 export type ModelsConfig = z.infer<typeof modelsSchema>;
-export type SavedKey = { url: string; key: string; type?: ProviderType };
+export type SavedKey = { url: string; key: string; type?: DirectProviderType };
+export type PluginProviderTransport = {
+  wireType: Exclude<DirectProviderType, "vercel">;
+  baseURL: string;
+  fetch: typeof fetch;
+  capabilities: readonly ProviderCapability[];
+  scrub?: (text: string) => string;
+  scrubTerms?: () => readonly string[];
+};
+export type ResolvePluginProvider = (sourceId: string, accountId?: string, fetchOverride?: typeof fetch) => PluginProviderTransport;
 export type ModelsSource =
   | ModelsConfig
-  | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string; scrubTerms?: readonly string[]; signal?: AbortSignal });
+  | (() => {
+      config?: ModelsConfig;
+      keys?: Record<string, SavedKey>;
+      fetch?: typeof fetch;
+      scrub?: (text: string) => string;
+      scrubTerms?: readonly string[];
+      signal?: AbortSignal;
+      resolvePluginProvider?: ResolvePluginProvider;
+    });
 
 const PARAM_KEYS = ["reasoningEffort", "maxOutputTokens", "temperature", "topP", "topK", "presencePenalty", "frequencyPenalty", "seed"] as const;
 /** Drops unset fields and empty stop lists from a parameter block. */
@@ -97,22 +140,42 @@ export function resolveProviderAuth(name: string, provider: { type?: ProviderTyp
   return fromFile && targetUrl && fromFile.url === targetUrl && (fromFile.type ?? "openai-compatible") === type ? { apiKey: fromFile.key, source: "file" } : { apiKey: undefined, source: "none", ...(provider.key !== undefined ? { missingEnv: provider.key } : {}) };
 }
 
+export const protocolToWireType = (protocol: PluginProviderProtocol): Exclude<DirectProviderType, "vercel"> =>
+  protocol === "openai-responses" ? "openai" : protocol === "openai-chat" ? "openai-compatible" : protocol;
+
 /** Resolves a configured provider/model target and its auth without binding to any concrete AI SDK adapter. */
 export function resolveProviderSpec(
   config: Pick<ModelsConfig, "providers" | "text">,
   keys: Record<string, SavedKey>,
   purpose: string,
   fallbackDefault: boolean,
-): { name: string; providerName: string; modelId: string; type: ProviderType; baseURL: string; apiKey?: string } {
+  options: { resolvePluginProvider?: ResolvePluginProvider; fetchOverride?: typeof fetch; capability?: ProviderCapability } = {},
+): {
+  name: string; providerName: string; modelId: string; type: DirectProviderType; baseURL: string;
+  apiKey?: string; fetch?: typeof fetch; scrub?: (text: string) => string; scrubTerms?: () => readonly string[];
+} {
   const name = Object.hasOwn(config.text, purpose) ? config.text[purpose] : (fallbackDefault ? config.text.default : undefined);
   if (!name) throw fail("unavailable", `No model is configured for "${purpose}"`);
   const parsed = parseModelRef(name, config.providers);
   if (!parsed) throw fail("unavailable", `"${name}" for "${purpose}" does not start with a known provider`);
-  const provider = config.providers[parsed.providerName]!, baseURL = effectiveProviderUrl(provider);
+  const provider = config.providers[parsed.providerName]!;
+  const type = provider.type ?? "openai-compatible";
+  if (type === "plugin") {
+    if (!provider.plugin) throw fail("unavailable", `Provider "${parsed.providerName}" is missing a plugin source`);
+    if (!options.resolvePluginProvider) throw fail("unavailable", `Provider plugin "${provider.plugin}" is not loaded`);
+    const transport = options.resolvePluginProvider(provider.plugin, provider.account, options.fetchOverride);
+    const cap = options.capability ?? "text";
+    if (!transport.capabilities.includes(cap)) throw fail("not_allowed", `Provider plugin "${provider.plugin}" does not support ${cap}`);
+    return {
+      name, providerName: parsed.providerName, modelId: parsed.modelId, type: transport.wireType,
+      baseURL: transport.baseURL, fetch: transport.fetch, scrub: transport.scrub, scrubTerms: transport.scrubTerms,
+    };
+  }
+  const baseURL = effectiveProviderUrl(provider);
   if (!baseURL) throw fail("unavailable", `The provider "${parsed.providerName}" requires a url`);
   const { apiKey, missingEnv } = resolveProviderAuth(parsed.providerName, provider, keys);
   if (missingEnv !== undefined) throw fail("unavailable", `The provider "${parsed.providerName}" needs the environment variable ${missingEnv}`);
-  return { name, providerName: parsed.providerName, modelId: parsed.modelId, type: provider.type ?? "openai-compatible", baseURL, apiKey };
+  return { name, providerName: parsed.providerName, modelId: parsed.modelId, type, baseURL, apiKey, fetch: options.fetchOverride };
 }
 
 export type ApiCallErrorLike = Error & { statusCode?: number; responseHeaders?: Record<string, string>; isRetryable?: boolean };

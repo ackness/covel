@@ -7,6 +7,7 @@ import { readValues, values } from "#contracts/values";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { loadPlugins } from "./plugins.ts";
+import { validateHostProviderPack } from "./provider-plugins.ts";
 import { checkTexts } from "./texts.ts";
 import { imageName, missing, packFile, problem, required, validateThemeSettings, type Packs } from "./packs.ts";
 import { formPayload, loadWorld, solveForm, type ReadableForm } from "./program.ts";
@@ -164,6 +165,10 @@ export async function checkPack(packs: Packs, folder: string, gamesFile?: string
   const games: Game[] = [];
   const languages = new Set<string>();
   for (const p of selected.values()) {
+    if (p.scope === "host") {
+      problems.push(...(await validateHostProviderPack(p, gamesFile)));
+      continue;
+    }
     if (p.problem) problems.push(`${p.id}: ${p.problem}`);
     if (!p.external && p.texts) problems.push(...checkTexts(`${p.folder}/texts`, p.texts));
     if (p.external) for (const tag of Object.keys({ ...p.title, ...p.summary, ...p.texts })) languages.add(tag);

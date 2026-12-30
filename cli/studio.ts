@@ -14,6 +14,7 @@ import { formatBookReference } from "./book-import.ts";
 import { checkPack } from "./check.ts";
 import { loadGameplayPacks } from "./gameplay.ts";
 import { readLiveModelSource } from "./models.ts";
+import type { ProviderPluginManager } from "./provider-plugins.ts";
 import { findPacks, localizeThemeSettings, parseJson, themesFolder, worldsFolder, type ThemeSettingValue } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 import { loadWorld } from "./program.ts";
@@ -208,6 +209,7 @@ export type StudioManagerOptions = {
   packsDir: string;
   gamesPath?: string;
   modelsPath?: string;
+  providerPlugins?: ProviderPluginManager;
   modelPlugin?: Plugin;
   runCommit?: StudioCommitRunner;
   writeMeta?: (target: string, content: string) => void;
@@ -226,7 +228,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
   const studioTexts: Record<string, Texts> = existsSync(STUDIO_TEXTS_DIR) ? { "official.studio": readTexts(STUDIO_TEXTS_DIR) } : {};
   const previewCache = new Map<string, StudioPreviewResult>();
 
-  const makeLiveModel = (): Plugin => options.modelPlugin ?? models(readLiveModelSource(options.modelsPath), { fallback: modelDemo() });
+  const makeLiveModel = (): Plugin => options.modelPlugin ?? models(readLiveModelSource(options.modelsPath, options.providerPlugins), { fallback: modelDemo() });
   // Share built-in + user theme packs while strictly restricting preview/playtest plugins to built-in official plugins.
   const studioThemePacks = () => ({ ...builtinPacks, themes: findPacks({ packs: options.packsDir }).themes });
   const mergeTempWorld = (slug: string, tmpRoot: string) => {

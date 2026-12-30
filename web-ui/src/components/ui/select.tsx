@@ -95,6 +95,20 @@ export function SelectItem({ className, children, ...props }: ComponentProps<typ
   );
 }
 
+export function SelectGroup({ ...props }: ComponentProps<typeof SelectPrimitive.Group>) {
+  return <SelectPrimitive.Group data-slot="select-group" {...props} />;
+}
+
+export function SelectLabel({ className, ...props }: ComponentProps<typeof SelectPrimitive.Label>) {
+  return (
+    <SelectPrimitive.Label
+      data-slot="select-label"
+      className={cn("px-2.5 py-1 text-[11px] font-medium text-muted-foreground", className)}
+      {...props}
+    />
+  );
+}
+
 export function SelectField({
   value,
   onValueChange,

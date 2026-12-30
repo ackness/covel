@@ -72,7 +72,7 @@ export function PermissionsTab() {
     });
     const res = await postApi<PermissionUpdate>(
       withLanguage(kind === "grant" ? "/permissions/grant" : "/permissions/revoke", language),
-      kind === "grant" ? { id: perm.id, digest: perm.digest!, uses: perm.uses, slot: perm.slot ?? null } : { id: perm.id },
+      kind === "grant" ? { id: perm.id, digest: perm.digest!, uses: perm.uses, slot: perm.slot ?? null, ...(perm.scope ? { scope: perm.scope } : {}) } : { id: perm.id },
     );
     setBusyId(null);
     if ("error" in res) {
@@ -89,10 +89,14 @@ export function PermissionsTab() {
   };
 
   const handleGrant = async (perm: ExternalPluginPermission) => {
-    if (perm.status === "changed") {
+    if (perm.status === "changed" || perm.scope === "host") {
+      const description = [
+        ...(perm.status === "changed" ? [t("perm_confirm_changed")] : []),
+        ...(perm.scope === "host" ? [t("perm_host_warning")] : []),
+      ].join(" ");
       const ok = await confirm({
         title: perm.title,
-        description: t("perm_confirm_changed"),
+        description,
         confirmLabel: t("confirm"),
         cancelLabel: t("cancel"),
         variant: "primary",
@@ -143,7 +147,10 @@ export function PermissionsTab() {
               <SurfaceCard key={perm.id} className="space-y-2.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-foreground">{perm.title}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-semibold text-foreground">{perm.title}</span>
+                      {perm.scope === "host" ? <Badge variant="warning">{t("perm_scope_host")}</Badge> : null}
+                    </div>
                     <div className="covel-tabular font-mono text-xs text-muted-foreground">{`${perm.id} / ${perm.pack}`}</div>
                   </div>
                   <StatusBadge tone={STATUS_TONE[perm.status]}>{t(`perm_${perm.status}`)}</StatusBadge>
@@ -155,25 +162,61 @@ export function PermissionsTab() {
                   <Alert variant="warning">{t("perm_changed_warning")}</Alert>
                 ) : null}
 
-                {perm.slot ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground">{`${t("perm_slot")}:`}</span>
-                    <Badge variant="warning">{t(`perm_slot_${perm.slot}`)}</Badge>
+                {perm.scope === "host" ? (
+                  <div className="space-y-2">
+                    <Alert variant="warning">{t("perm_host_warning")}</Alert>
+                    {perm.provider ? (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-muted-foreground">{`${t("perm_host_provider")}:`}</span>
+                        <Badge variant="secondary">{perm.provider.label}</Badge>
+                        <code className="covel-tabular rounded-sm bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">{perm.provider.baseUrl}</code>
+                      </div>
+                    ) : null}
+                    {perm.hostPermissions?.http?.length ? (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-muted-foreground">{`${t("perm_host_http")}:`}</span>
+                        {perm.hostPermissions.http.map((rule) => (
+                          <Badge key={rule.origin} variant="warning">
+                            {`${rule.methods.join("/")} ${rule.origin}`}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : null}
+                    {perm.hostPermissions?.secrets ? (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <Badge variant="warning">{t("perm_host_secrets")}</Badge>
+                      </div>
+                    ) : null}
+                    {perm.hostPermissions?.loopback ? (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-muted-foreground">{`${t("perm_host_loopback")}:`}</span>
+                        <Badge variant="secondary">{`localhost:${perm.hostPermissions.loopback.ports.join("|")}${perm.hostPermissions.loopback.path}`}</Badge>
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
+                ) : (
+                  <>
+                    {perm.slot ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs text-muted-foreground">{`${t("perm_slot")}:`}</span>
+                        <Badge variant="warning">{t(`perm_slot_${perm.slot}`)}</Badge>
+                      </div>
+                    ) : null}
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-muted-foreground">{`${t("perm_contracts")}:`}</span>
-                  {perm.uses.length > 0 ? (
-                    perm.uses.map((name) => (
-                      <Badge key={name} variant={sensitive.has(name) ? "warning" : "secondary"}>
-                        {name}
-                      </Badge>
-                    ))
-                  ) : (
-                    <span className="text-xs text-muted-foreground">{t("perm_no_contracts")}</span>
-                  )}
-                </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-muted-foreground">{`${t("perm_contracts")}:`}</span>
+                      {perm.uses.length > 0 ? (
+                        perm.uses.map((name) => (
+                          <Badge key={name} variant={sensitive.has(name) ? "warning" : "secondary"}>
+                            {name}
+                          </Badge>
+                        ))
+                      ) : (
+                        <span className="text-xs text-muted-foreground">{t("perm_no_contracts")}</span>
+                      )}
+                    </div>
+                  </>
+                )}
 
                 {risks.length > 0 ? (
                   <div className="space-y-1">

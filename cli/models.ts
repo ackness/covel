@@ -11,14 +11,17 @@ import {
   cleanParams,
   cleanWith,
   describeUpstreamError,
+  directProviderTypes,
   effectiveProviderUrl,
   modelParamsSchema,
   modelPriceSchema,
   modelsSchema,
   parseModelRef,
+  pluginSourceIdSchema,
   providerTypes,
   providerUrlSchema,
   resolveProviderAuth,
+  type DirectProviderType,
   type ModelParams,
   type ModelPrice,
   type ModelsConfig,
@@ -26,9 +29,10 @@ import {
   type SavedKey,
 } from "./model-shared.ts";
 import { readBodyBuffer, readRegularJson } from "./host-io.ts";
+import type { ProviderPluginManager } from "./provider-plugins.ts";
 import { commitFilePair, createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
-const savedKeysSchema = z.record(z.string(), z.strictObject({ url: providerUrlSchema, key: z.string().min(1), type: z.enum(providerTypes).optional() }));
+const savedKeysSchema = z.record(z.string(), z.strictObject({ url: providerUrlSchema, key: z.string().min(1), type: z.enum(directProviderTypes).optional() }));
 const safeKey = (schema: z.ZodString) => schema.refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
 const purposeKey = safeKey(z.string().trim().min(1).max(64).regex(/^[\w.-]+$/));
 const priceKey = safeKey(z.string().trim().min(1).max(200));
@@ -41,8 +45,20 @@ export const saveModelsSchema = z.strictObject({
         type: z.enum(providerTypes).default("openai-compatible"),
         url: providerUrlSchema.optional(),
         apiKey: z.string().max(512).optional(),
+        plugin: pluginSourceIdSchema.optional(),
+        account: z.string().trim().min(1).max(128).optional(),
       })
-      .refine((p) => p.type !== "openai-compatible" || Boolean(p.url), "OpenAI-compatible providers require a url"),
+      .superRefine((p, ctx) => {
+        if (p.type === "plugin") {
+          if (!p.plugin) ctx.addIssue({ code: "custom", path: ["plugin"], message: "Plugin providers require a plugin source id" });
+          if (p.url !== undefined) ctx.addIssue({ code: "custom", path: ["url"], message: "Plugin providers use the plugin endpoint" });
+          if (p.apiKey?.trim()) ctx.addIssue({ code: "custom", path: ["apiKey"], message: "Plugin providers manage credentials through the plugin" });
+        } else {
+          if (p.type === "openai-compatible" && !p.url) ctx.addIssue({ code: "custom", path: ["url"], message: "OpenAI-compatible providers require a url" });
+          if (p.plugin !== undefined) ctx.addIssue({ code: "custom", path: ["plugin"], message: "Only plugin providers may set plugin" });
+          if (p.account !== undefined) ctx.addIssue({ code: "custom", path: ["account"], message: "Only plugin providers may set account" });
+        }
+      }),
   ),
   text: z.record(purposeKey, z.string().trim()),
   params: z.record(purposeKey, modelParamsSchema).optional(),
@@ -54,11 +70,13 @@ export const discoverModelsSchema = z.strictObject({
   type: z.enum(providerTypes).optional(),
   url: z.union([providerUrlSchema, z.literal("")]).optional(),
   apiKey: z.string().max(512).optional(),
+  plugin: pluginSourceIdSchema.optional(),
+  account: z.string().trim().min(1).max(128).optional(),
 });
 
 export const testModelSchema = discoverModelsSchema.extend({
   model: z.string().trim().min(1).max(200),
-  kind: z.enum(["text", "decision"]).optional(),
+  kind: z.enum(["text", "decision", "image", "speech", "transcribe"]).optional(),
 });
 
 const optionalGameId = z.string().trim().min(1).max(120).optional();
@@ -106,15 +124,28 @@ export function inspectModelsConfig(modelsPath?: string): { config?: ModelsConfi
 
 export const resolveProviderKey = resolveProviderAuth;
 
-export function describeModels(modelsPath?: string): ModelsView {
+export function describeModels(modelsPath?: string, providerPlugins?: ProviderPluginManager): ModelsView {
   const config = readModelsConfig(modelsPath);
   if (!config) return { providers: [], text: {} };
   const saved = modelsPath ? readSavedKeys(modelsPath) : {};
   const providers = Object.entries(config.providers).map(([name, provider]) => {
+    const type = provider.type ?? "openai-compatible";
+    if (type === "plugin") {
+      const info = provider.plugin ? providerPlugins?.getSourceInfo(provider.plugin) : undefined;
+      return {
+        name,
+        type: "plugin" as const,
+        url: info?.baseUrl ?? "",
+        hasKey: Boolean(info),
+        keySource: "plugin" as const,
+        ...(provider.plugin ? { plugin: provider.plugin } : {}),
+        ...(provider.account ? { account: provider.account } : {}),
+      };
+    }
     const { apiKey, source } = resolveProviderKey(name, provider, saved);
     return {
       name,
-      type: provider.type ?? "openai-compatible",
+      type,
       url: provider.url ?? "",
       hasKey: Boolean(apiKey),
       keySource: source,
@@ -128,7 +159,7 @@ export function describeModels(modelsPath?: string): ModelsView {
   };
 }
 
-export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSchema>): ModelsView {
+export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSchema>, providerPlugins?: ProviderPluginManager): ModelsView {
   const input = saveModelsSchema.parse(raw);
   const oldConfig = readModelsConfig(modelsPath);
   const oldKeys = readSavedKeys(modelsPath);
@@ -145,6 +176,14 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
   const nextKeys: Record<string, SavedKey> = {};
   for (const item of input.providers) {
     if (Object.hasOwn(providers, item.name)) throw fail("invalid_input", `Duplicate provider "${item.name}"`);
+    if (item.type === "plugin") {
+      providers[item.name] = {
+        type: "plugin",
+        plugin: item.plugin!,
+        ...(item.account ? { account: item.account } : {}),
+      };
+      continue;
+    }
     const targetUrl = effectiveProviderUrl({ type: item.type, url: item.url });
     if (!targetUrl) throw fail("invalid_input", `Provider "${item.name}" requires a url`);
     const prev = oldConfig && Object.hasOwn(oldConfig.providers, item.name) ? oldConfig.providers[item.name] : undefined;
@@ -206,22 +245,52 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
     { path: modelsPath, content: `${JSON.stringify(config, null, 2)}\n` },
     { path: keysPathOf(modelsPath), content: `${JSON.stringify(nextKeys, null, 2)}\n`, mode: 0o600 },
   ]);
-  return describeModels(modelsPath);
+  return describeModels(modelsPath, providerPlugins);
 }
 
 type ResolvedEndpoint =
-  | { ok: true; type: ProviderType; url: string; apiKey?: string; fetch?: typeof fetch; scrub: (text: string) => string }
+  | {
+      ok: true;
+      type: DirectProviderType;
+      url: string;
+      apiKey?: string;
+      fetch?: typeof fetch;
+      scrub: (text: string) => string;
+      pluginCapabilities?: readonly string[];
+    }
   | { ok: false; error: string };
+
+function resolvePluginRef(input: { provider: string; plugin?: string; account?: string }, existing: ModelsConfig["providers"][string] | undefined, providerPlugins?: ProviderPluginManager) {
+  const saved = existing?.type === "plugin" ? existing : undefined;
+  const pluginSource = input.plugin ?? saved?.plugin;
+  const account = input.account ?? (saved?.plugin === pluginSource ? saved?.account : undefined);
+  if (!pluginSource) return { ok: false as const, error: `Provider "${input.provider}" requires a plugin source` };
+  if (!providerPlugins) return { ok: false as const, error: `Provider plugin "${pluginSource}" is not loaded` };
+  return { ok: true as const, pluginSource, account, manager: providerPlugins };
+}
 
 function resolveEndpointTarget(
   modelsPath: string | undefined,
   input: z.output<typeof discoverModelsSchema>,
   fetchOverride?: typeof fetch,
+  providerPlugins?: ProviderPluginManager,
 ): ResolvedEndpoint {
   const config = readModelsConfig(modelsPath);
   const saved = modelsPath ? readSavedKeys(modelsPath) : {};
   const existing = config && Object.hasOwn(config.providers, input.provider) ? config.providers[input.provider] : undefined;
   const type = input.type ?? existing?.type ?? "openai-compatible";
+  const scrub = createProxyScrubber(modelsPath);
+  if (type === "plugin") {
+    const ref = resolvePluginRef(input, existing, providerPlugins);
+    if (!ref.ok) return ref;
+    try {
+      const transport = ref.manager.resolveTransport(ref.pluginSource, ref.account, fetchOverride);
+      const mergedScrub = transport.scrub ? (t: string) => transport.scrub!(scrub(t)) : scrub;
+      return { ok: true, type: transport.wireType, url: transport.baseURL, fetch: transport.fetch, scrub: mergedScrub, pluginCapabilities: transport.capabilities };
+    } catch (error) {
+      return { ok: false, error: ref.manager.scrub(scrub(error instanceof Error ? error.message : String(error))) };
+    }
+  }
   const existingSameType = existing && (existing.type ?? "openai-compatible") === type ? existing : undefined;
   const url =
     input.url !== undefined
@@ -239,7 +308,6 @@ function resolveEndpointTarget(
   if (resolved.missingEnv !== undefined) {
     return { ok: false, error: `The provider "${input.provider}" needs the environment variable ${resolved.missingEnv}` };
   }
-  const scrub = createProxyScrubber(modelsPath);
   let proxyFetch: typeof fetch | undefined;
   if (!fetchOverride) {
     try { proxyFetch = resolveProxyFetch(modelsPath); }
@@ -248,21 +316,64 @@ function resolveEndpointTarget(
   return { ok: true, type, url, apiKey: resolved.apiKey, fetch: fetchOverride ?? proxyFetch, scrub };
 }
 
+/** Builds a tiny valid 0.1s 8kHz 16-bit mono PCM WAV for transcription connectivity checks. */
+function silentWavSample(): Uint8Array {
+  const dataLen = 1600;
+  const buf = Buffer.alloc(44 + dataLen);
+  buf.write("RIFF", 0, "ascii");
+  buf.writeUInt32LE(36 + dataLen, 4);
+  buf.write("WAVEfmt ", 8, "ascii");
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(8000, 24);
+  buf.writeUInt32LE(16000, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36, "ascii");
+  buf.writeUInt32LE(dataLen, 40);
+  return new Uint8Array(buf);
+}
+
 export async function testModelConnection(
   modelsPath: string | undefined,
   raw: z.input<typeof testModelSchema>,
-  options: { fetch?: typeof fetch; timeout?: number } = {},
+  options: { fetch?: typeof fetch; timeout?: number; providerPlugins?: ProviderPluginManager } = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const input = testModelSchema.parse(raw);
-  const target = resolveEndpointTarget(modelsPath, input, options.fetch);
+  const target = resolveEndpointTarget(modelsPath, input, options.fetch, options.providerPlugins);
   if (!target.ok) return target;
+  const kind = input.kind ?? "text";
+  if (target.pluginCapabilities && !target.pluginCapabilities.includes(kind)) {
+    return { ok: false, error: `Provider plugin does not support ${kind}` };
+  }
+  if (kind === "speech" || kind === "image" || kind === "transcribe") {
+    const ref = `${input.provider}/${input.model}`;
+    const tempSource = () => ({
+      config: {
+        providers: { [input.provider]: { ...(target.type !== "openai-compatible" ? { type: target.type } : {}), url: target.url } },
+        text: { default: ref, [kind]: ref },
+      },
+      keys: target.apiKey ? { [input.provider]: { url: target.url, key: target.apiKey, ...(target.type !== "openai-compatible" ? { type: target.type } : {}) } } : {},
+      fetch: target.fetch,
+      scrub: target.scrub,
+    });
+    try {
+      if (kind === "speech") await synthesizeSpeech(tempSource, { text: "OK.", purpose: "speech" }, { timeout: options.timeout ?? 60_000 });
+      else if (kind === "image") await generatePicture(tempSource, { prompt: "A single dot.", purpose: "image" }, { timeout: options.timeout ?? 60_000 });
+      else await transcribeAudio(tempSource, { audio: silentWavSample(), mime: "audio/wav", purpose: "transcribe" }, { timeout: options.timeout ?? 60_000 });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: cleanWith(target.scrub, target.apiKey)(error instanceof Error ? error.message : String(error)) };
+    }
+  }
   return testConnection({
     provider: input.provider,
     model: input.model,
     type: target.type,
     url: target.url,
     apiKey: target.apiKey,
-    kind: input.kind,
+    kind,
     fetch: target.fetch,
     scrub: target.scrub,
     timeout: options.timeout,
@@ -277,10 +388,18 @@ const MAX_DISCOVER_MODELS = 500;
 export async function discoverModels(
   modelsPath: string | undefined,
   raw: z.input<typeof discoverModelsSchema>,
-  options: { fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+  options: { fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; providerPlugins?: ProviderPluginManager } = {},
 ): Promise<{ ok: true; models: string[]; truncated?: true } | { ok: false; error: string }> {
   const input = discoverModelsSchema.parse(raw);
-  const target = resolveEndpointTarget(modelsPath, input, options.fetch);
+  const config = readModelsConfig(modelsPath);
+  const existing = config && Object.hasOwn(config.providers, input.provider) ? config.providers[input.provider] : undefined;
+  const effectiveType = input.type ?? existing?.type ?? "openai-compatible";
+  if (effectiveType === "plugin") {
+    const ref = resolvePluginRef(input, existing, options.providerPlugins);
+    if (!ref.ok) return ref;
+    return ref.manager.discoverModels(ref.pluginSource, ref.account, { fetch: options.fetch, signal: options.signal });
+  }
+  const target = resolveEndpointTarget(modelsPath, input, options.fetch, options.providerPlugins);
   if (!target.ok) return target;
   if (target.type === "vercel") {
     return { ok: false, error: "Model discovery is not supported for Vercel AI Gateway; enter the model id manually" };
@@ -350,41 +469,50 @@ export async function discoverModels(
   }
 }
 
-/** Builds a live model source callback backed by `models.json`, saved keys, and proxy settings. */
-export function readLiveModelSource(modelsPath?: string) {
+const pluginResolverWithoutDupScrub = (providerPlugins: ProviderPluginManager) =>
+  (sourceId: string, accountId?: string, fetchOverride?: typeof fetch) => ({
+    ...providerPlugins.resolveTransport(sourceId, accountId, fetchOverride),
+    scrub: undefined,
+  });
+
+/** Builds a live model source callback backed by `models.json`, saved keys, proxy settings, and trusted host provider plugins. */
+export function readLiveModelSource(modelsPath?: string, providerPlugins?: ProviderPluginManager) {
   return () => {
     const config = readModelsConfig(modelsPath);
     if (!config) return {};
+    const proxyScrub = createProxyScrubber(modelsPath);
     return {
       config,
       keys: modelsPath ? readSavedKeys(modelsPath) : {},
       fetch: resolveProxyFetch(modelsPath),
-      scrub: createProxyScrubber(modelsPath),
+      scrub: providerPlugins ? (text: string) => providerPlugins.scrub(proxyScrub(text)) : proxyScrub,
+      ...(providerPlugins ? { scrubTerms: providerPlugins.scrubTerms(), resolvePluginProvider: pluginResolverWithoutDupScrub(providerPlugins) } : {}),
     };
   };
 }
 
-function mediaContext(modelsPath: string | undefined, emptyMessage: string, fetchOverride?: typeof fetch) {
+function mediaContext(modelsPath: string | undefined, emptyMessage: string, fetchOverride?: typeof fetch, providerPlugins?: ProviderPluginManager) {
   const config = readModelsConfig(modelsPath);
   if (!config) throw fail("unavailable", emptyMessage);
   const keys = modelsPath ? readSavedKeys(modelsPath) : {};
-  const scrub = createProxyScrubber(modelsPath);
+  const proxyScrub = createProxyScrubber(modelsPath);
+  const scrub = providerPlugins ? (text: string) => providerPlugins.scrub(proxyScrub(text)) : proxyScrub;
   let proxyFetch: typeof fetch | undefined;
   if (!fetchOverride) {
     try { proxyFetch = resolveProxyFetch(modelsPath); }
     catch (error) { throw fail("unavailable", scrub(error instanceof Error ? error.message : String(error))); }
   }
-  return () => ({ config, keys, fetch: proxyFetch, scrub });
+  return () => ({ config, keys, fetch: proxyFetch, scrub, ...(providerPlugins ? { resolvePluginProvider: pluginResolverWithoutDupScrub(providerPlugins) } : {}) });
 }
 
 /** Synthesizes speech for an explicit player request using configured models, keys, proxy and asset store. */
 export async function generateSpeechAsset(
   modelsPath: string | undefined,
   raw: z.input<typeof speakSchema>,
-  options: { assets?: MediaAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+  options: { assets?: MediaAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; providerPlugins?: ProviderPluginManager } = {},
 ) {
   const input = speakSchema.parse(raw);
-  const source = mediaContext(modelsPath, "No speech model is configured", options.fetch);
+  const source = mediaContext(modelsPath, "No speech model is configured", options.fetch, options.providerPlugins);
   return synthesizeSpeech(source, input, options);
 }
 
@@ -393,10 +521,10 @@ export async function transcribeAudioAsset(
   modelsPath: string | undefined,
   audio: Uint8Array,
   raw: z.input<typeof transcribeQuerySchema> = {},
-  options: { mime?: string; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+  options: { mime?: string; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; providerPlugins?: ProviderPluginManager } = {},
 ) {
   const input = transcribeQuerySchema.parse(raw);
-  const source = mediaContext(modelsPath, "No transcription model is configured", options.fetch);
+  const source = mediaContext(modelsPath, "No transcription model is configured", options.fetch, options.providerPlugins);
   return transcribeAudio(source, { audio, mime: options.mime, language: input.language, prompt: input.prompt, purpose: input.purpose }, options);
 }
 
@@ -404,9 +532,9 @@ export async function transcribeAudioAsset(
 export async function generateImageAsset(
   modelsPath: string | undefined,
   raw: z.input<typeof imageRequestSchema>,
-  options: { assets?: MediaAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+  options: { assets?: MediaAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; providerPlugins?: ProviderPluginManager } = {},
 ) {
   const input = imageRequestSchema.parse(raw);
-  const source = mediaContext(modelsPath, "No image model is configured", options.fetch);
+  const source = mediaContext(modelsPath, "No image model is configured", options.fetch, options.providerPlugins);
   return generatePicture(source, input, { ...options, allowAsync: true });
 }

@@ -167,6 +167,8 @@ export function isEditablePluginPack(folder: string, packsDir?: string): boolean
   if (!full) return false;
   try {
     if (!existsSync(join(full, "plugin.json")) || !existsSync(join(full, "index.ts")) || existsSync(join(full, "theme.json"))) return false;
+    const rawManifest = parseJson(readFileSync(join(full, "plugin.json"), "utf8"), join(full, "plugin.json"));
+    if (rawManifest && typeof rawManifest === "object" && (rawManifest as { scope?: unknown }).scope === "host") return false;
     for (const ent of readdirSync(full, { recursive: true, withFileTypes: true })) {
       if (ent.isSymbolicLink()) return false;
       if (!ent.isFile()) continue;
@@ -614,6 +616,7 @@ export function validatePluginDraftStatic(textFiles: ReadonlyMap<string, string>
     try {
       manifest = pluginManifest.parse(parseJson(rawManifest, "plugin.json"));
       if (manifest.id.startsWith("official.")) problems.push(`Plugin id "${manifest.id}" cannot use reserved "official." prefix`);
+      if (manifest.scope === "host") problems.push("Pack Studio only supports sandboxed game plugins (not scope: \"host\")");
     } catch (err) {
       problems.push(`plugin.json: ${toFailure(err).message}`);
     }

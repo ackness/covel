@@ -7,6 +7,7 @@ import { canonicalLanguage, createKernel, fail, isNavigationStep, kernel as cont
 import { inspectModelsConfig, readLiveModelSource } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
+import { createProviderPluginManager } from "./provider-plugins.ts";
 import { assetIdSchema } from "#contracts/assets";
 import { assetsPlugin, createAssetStore, type AssetStore } from "../plugins/assets/index.ts";
 import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
@@ -79,10 +80,12 @@ export async function createProgram(options: { games: string; models?: string; d
     while (bgJobs.size > 0) await Promise.allSettled([...bgJobs]);
   };
   let closePromise: Promise<void> | undefined;
-  const readModelSource = readLiveModelSource(options.models);
+  const providerPlugins = trustGames !== ":memory:" ? createProviderPluginManager({ gamesPath: trustGames, modelsPath: options.models }) : undefined;
+  const readModelSource = readLiveModelSource(options.models, providerPlugins);
   const mediaPlugin = mediaModels(readModelSource, { assets, shutdownSignal: shutdown.signal, trackJob });
   const assemble = async () => {
     const packs = findPacks(options);
+    await providerPlugins?.reload(packs);
     const modelPlugin = models(readModelSource, { fallback: demo(packs) });
     const { plugins, texts } = await loadPlugins(packs, trustGames);
     for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
@@ -98,6 +101,7 @@ export async function createProgram(options: { games: string; models?: string; d
     packs,
     assets,
     debug,
+    providerPlugins,
     gamesPath: trustGames !== ":memory:" ? trustGames : undefined,
     packsDir: options.packs,
     reload: assemble,
@@ -109,6 +113,7 @@ export async function createProgram(options: { games: string; models?: string; d
     close: () =>
       (closePromise ??= (async () => {
         await cancelBackground();
+        await providerPlugins?.dispose();
         if ("close" in store) await store.close();
       })()),
   };

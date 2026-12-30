@@ -24,7 +24,6 @@ One line each. Work out how to express it with the three concepts before startin
 - Pruning or naming branches in a save (add a pure metadata/compaction contract over the append-only step tree without mutating active steps; single-file export/restore and Fork as New Save already isolate clean lines)
 - Converting saves and plugin state between major versions (around the first public release)
 - Plugins in other languages: a separate process speaking the same JSON contract boundary, validated by the contract tests
-- Third-party OAuth / custom model provider source plugins (such as OpenAI Codex OAuth; until an out-of-sandbox host plugin boundary exists, connect via a local OpenAI-compatible gateway like Magpie or cc-switch)
 - Additional model abilities (`embed` vectors and optional `attachments: assetId[]` multimodal vision input on `model@1/text` reading `assets@1` inside `official.models`) if playtesting proves they beat text input and keyword search (`decision@1` and `transcribe@1` are already shipped)
 - Optional structured RPG tables (`table@1` plugin emitting `view@1` cards and `form` blocks) if a world outgrows typed `official.sheet` values and `official.journal` blocks
 - Client-side notification history and single-task replay (layer on top of existing SSE `failed`/`step` notices and idempotent `request` IDs rather than adding a kernel job queue or fourth concept)

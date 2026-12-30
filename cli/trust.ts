@@ -1,9 +1,9 @@
 import { basename, dirname } from "node:path";
 import { z } from "zod";
-import { fail } from "#kernel";
+import { fail, pick } from "#kernel";
 import type { ExternalPluginPermission } from "../web/messages.ts";
 import { commitFilePair } from "./host-io.ts";
-import { describe, pluginManifest, problem, readPluginManifest, type Packs } from "./packs.ts";
+import { describe, pluginManifest, problem, readPluginManifest, type Packs, type PluginEntry } from "./packs.ts";
 import { consent, snapshot, trustFile } from "./plugins.ts";
 
 /** Contracts that can spend money, seize the conversation, or read world secrets. */
@@ -12,7 +12,11 @@ export const SENSITIVE_CONTRACTS = new Set(["model@1", "agent@1", "watch@1", "na
 const contractName = z.string().regex(/^[a-z][a-z0-9-]*@\d+$/);
 export const pluginIdSchema = z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/);
 export const grantPermissionSchema = z.object({
-  id: pluginIdSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), uses: z.array(contractName), slot: pluginManifest.shape.slot.nullable(),
+  id: pluginIdSchema,
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  uses: z.array(contractName),
+  slot: pluginManifest.shape.slot.nullable(),
+  scope: z.enum(["game", "host"]).optional(),
 });
 export const revokePermissionSchema = z.object({ id: pluginIdSchema });
 
@@ -44,7 +48,27 @@ export function writeTrust(path: string, trusted: Record<string, string>): void 
 function readStatic(folder: string, expectedId: string) {
   const manifest = readPluginManifest(folder);
   if (manifest.id !== expectedId) throw new Error(`Plugin id changed on disk: expected ${expectedId}, found ${manifest.id}`);
-  return { manifest, digest: snapshot(folder).digest, uses: manifest.uses.toSorted() };
+  return { manifest, digest: snapshot(folder, manifest.scope === "host").digest, uses: manifest.uses.toSorted() };
+}
+
+function describeHostMeta(manifest: Pick<PluginEntry, "scope" | "permissions" | "provider">, language: string) {
+  if (manifest.scope !== "host") return {};
+  return {
+    scope: "host" as const,
+    ...(manifest.permissions ? { hostPermissions: manifest.permissions } : {}),
+    ...(manifest.provider
+      ? {
+          provider: {
+            id: manifest.provider.id,
+            label: pick(manifest.provider.label, language) ?? Object.values(manifest.provider.label)[0] ?? manifest.provider.id,
+            protocol: manifest.provider.protocol,
+            baseUrl: manifest.provider.baseUrl,
+            capabilities: [...manifest.provider.capabilities],
+            defaultModels: [...manifest.provider.defaultModels],
+          },
+        }
+      : {}),
+  };
 }
 
 /** Inspects installed outside plugins purely statically from disk (never executing plugin code). */
@@ -62,20 +86,24 @@ export function inspectPermissions(packs: Packs, gamesPath: string | undefined, 
     const pack = basename(entry.folder);
     try {
       const { manifest, digest, uses } = readStatic(entry.folder, entry.id);
-      const token = consent(digest, uses, manifest.slot);
+      const token = consent(digest, uses, manifest.slot, manifest.scope);
       const status = !recorded ? "untrusted" : recorded === token ? "trusted" : "changed";
       const loadProblem = entry.problem && !entry.problem.startsWith("not trusted") ? sanitizePathError(entry.problem, entry.folder, gamesPath) : undefined;
       const issue = trustError ?? loadProblem;
       out.push({
         ...describe({ id: entry.id, title: manifest.title, summary: manifest.summary }, language),
-        pack, uses, slot: manifest.slot, sensitive: [...new Set(uses.filter((name) => SENSITIVE_CONTRACTS.has(name)))], status, digest,
+        pack, scope: manifest.scope, uses, slot: manifest.slot,
+        sensitive: [...new Set(uses.filter((name) => SENSITIVE_CONTRACTS.has(name)))],
+        ...describeHostMeta(manifest, language),
+        status, digest,
         ...(issue ? { problem: issue } : {}),
       });
     } catch (error) {
       const uses = entry.uses.toSorted();
       out.push({
-        ...describe(entry, language), pack, uses,
+        ...describe(entry, language), pack, scope: entry.scope, uses,
         sensitive: [...new Set(uses.filter((name) => SENSITIVE_CONTRACTS.has(name)))],
+        ...describeHostMeta(entry, language),
         status: recorded ? "changed" : "untrusted",
         problem: sanitizePathError(problem(error), entry.folder, gamesPath),
       });
@@ -95,9 +123,10 @@ export function grantPermission(packs: Packs, gamesPath: string, rawInput: z.inf
   if (!entry.external) throw fail("not_allowed", `${input.id} is built in`);
   let fresh: ReturnType<typeof readStatic>;
   try { fresh = readStatic(entry.folder, entry.id); } catch (error) { throw fail("invalid_input", sanitizePathError(problem(error), entry.folder, gamesPath)); }
-  const expectedToken = consent(fresh.digest, fresh.uses, fresh.manifest.slot);
+  const reviewedScope = input.scope ?? entry.scope ?? "game";
+  const expectedToken = consent(fresh.digest, fresh.uses, fresh.manifest.slot, fresh.manifest.scope);
   const reviewedSlot = input.slot === undefined ? entry.slot : (input.slot ?? undefined);
-  if (expectedToken !== consent(input.digest, input.uses, reviewedSlot))
+  if (reviewedScope !== fresh.manifest.scope || expectedToken !== consent(input.digest, input.uses, reviewedSlot, reviewedScope))
     throw fail("conflict", "Plugin files, requested contracts or slot changed since inspection");
   const { path, trusted } = loadTrust(gamesPath);
   writeTrust(path, { ...trusted, [entry.id]: expectedToken });

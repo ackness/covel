@@ -453,7 +453,7 @@ test("TTS BGM ducking, illustration Lightbox, ModelsTab Vercel/Decision, GFM Mar
     testPayload = route.request().postDataJSON() as Record<string, unknown>;
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
   });
-  await dialog.getByRole("textbox", { name: "Decision" }).fill("vercel/typesafe-ai/jev");
+  await dialog.getByLabel(/^Decision/).fill("vercel/typesafe-ai/jev");
   await dialog.locator('[data-slot="test-decision-btn"]').click();
   await dialog.getByText("Connected").waitFor({ state: "visible" });
   assert.deepEqual(
@@ -465,11 +465,11 @@ test("TTS BGM ducking, illustration Lightbox, ModelsTab Vercel/Decision, GFM Mar
   await dialog.getByRole("textbox", { name: "Name" }).first().fill("main");
   await selectRadixOption(page, dialog.getByRole("combobox", { name: "API type" }).first(), "OpenAI-compatible");
   await dialog.getByRole("textbox", { name: "API address" }).first().fill(mock.baseUrl);
-  await dialog.getByRole("textbox", { name: "Default model" }).fill("main/mock-chat");
-  await dialog.getByRole("textbox", { name: "Decision" }).fill("");
-  await dialog.getByRole("textbox", { name: "Read aloud (speech)" }).fill("main/mock-tts");
-  await dialog.getByRole("textbox", { name: "Voice input (transcribe)" }).fill("main/mock-asr");
-  await dialog.getByRole("textbox", { name: "Illustration (image)" }).fill("main/mock-img");
+  await dialog.getByLabel("Default model").fill("main/mock-chat");
+  await dialog.getByLabel(/^Decision/).fill("");
+  await dialog.getByLabel("Read aloud (speech)").fill("main/mock-tts");
+  await dialog.getByLabel("Voice input (transcribe)").fill("main/mock-asr");
+  await dialog.getByLabel("Illustration (image)").fill("main/mock-img");
   await dialog.getByRole("button", { name: "Save" }).click();
   await page.locator('[data-slot="toast"]', { hasText: "Saved" }).waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Close" }).click();

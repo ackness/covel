@@ -361,7 +361,7 @@ test("SSRF defense: IPv4/IPv6 blocking, allowlist + Vercel Gateway parsing, DNS 
   for (const good of ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946", "2001:4860:4860::8888", "::ffff:93.184.216.34"])
     assert.equal(isBlockedIp(good), false, good);
 
-  assert.deepEqual(parseAllowedModels(["default"]).map((e) => e.type), ["openai", "anthropic", "google"]);
+  assert.deepEqual(parseAllowedModels(["default"]).map((e) => e.type), ["openai-compatible", "openai", "anthropic", "google"]);
   assert.equal(inferProviderType("ai-gateway.vercel.sh"), "vercel");
   assert.equal(inferProviderType("AI-GATEWAY.VERCEL.SH"), "vercel");
   const vercelAllowed = parseAllowedModels(["https://ai-gateway.vercel.sh/v4/ai"]);
@@ -713,7 +713,7 @@ test("clear aborts in-flight turns/backoff/tests, split-chunk & tool-arg scrubbi
     try { const r = await fetch(`${cliBase}/start`); if (r.ok) cliStart = (await r.json()) as Start; } catch {}
     if (!cliStart) await new Promise((r) => setTimeout(r, 100));
   }
-  assert.ok(cliStart?.publicMode && !cliStart.canEditModels && cliStart.publicModels?.allowed.length === 3);
+  assert.ok(cliStart?.publicMode && !cliStart.canEditModels && cliStart.publicModels?.allowed.length === 4);
   assert.equal(cliStart.publicBuild?.repository, "https://github.com/ackness/covel");
   assert.equal(cliStart.publicBuild?.commit, "abc1234deadbeef");
   assert.equal((await fetch(`${cliBase}/games`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "mistport", language: "en" }) })).status, 200);
