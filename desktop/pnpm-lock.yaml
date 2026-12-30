@@ -7,12 +7,12 @@ settings:
 overrides:
   plist>@xmldom/xmldom: 0.8.15
   brace-expansion@<1.1.21: 1.1.21
-  '@electron/universal@2>minimatch': 11.0.10
-  app-builder-lib>minimatch: 11.0.10
-  filelist@1>minimatch: 11.0.10
+  '@electron/universal@2>minimatch': 11.0.28
+  app-builder-lib>minimatch: 11.0.28
+  filelist@1>minimatch: 11.0.28
   cross-spawn@>=7.0.0 <7.1.2: 7.1.2
-  app-builder-lib>tar: 8.0.5
-  node-gyp@12.4.0>tar: 8.0.5
+  app-builder-lib>tar: 8.2.2
+  node-gyp@12.4.0>tar: 8.2.2
   semver@<5.7.3: 5.7.3
   semver@>=6.0.0 <6.3.2: 6.3.2
   semver@>=7.0.0 <7.8.6: 7.8.6
@@ -82,8 +82,8 @@ packages:
     engines: {node: '>=14.14'}
     hasBin: true
 
-  '@isaacs/nonrecursive-glob-match@1.1.8':
-    resolution: {integrity: sha512-sm3aWXfsWRV8Q8EN1QAabxPrKoHPkqaXmjtCyMQQTcHCUMwHlddg9BJLJ0dChVyQZ9yEgo7o+hT5SrP+QR06ag==}
+  '@isaacs/nonrecursive-glob-match@1.1.13':
+    resolution: {integrity: sha512-ap2HdFYRGVOtvlEWco4U6rroKG8eFIjVCZPggbCBzctGQ/b/U6AFpfYiQazEkpo7aHxf6e7rJjjuRttbcgCylQ==}
 
   '@malept/cross-spawn-promise@2.0.0':
     resolution: {integrity: sha512-1DpKU0Z5ThltBwjNySMC14g0CkbyhCaz9FkhxqNsZI6uAPJXFS8cMXlBKo26FJ8ZuW6S9GCMcR9IO5k2X5/9Fg==}
@@ -806,8 +806,8 @@ packages:
     resolution: {integrity: sha512-z0yWI+4FDrrweS8Zmt4Ej5HdJmky15+L2e6Wgn3+iK5fWzb6T3fhNFq2+MeTRb064c6Wr4N/wv0DzQTjNzHNGQ==}
     engines: {node: '>=10'}
 
-  minimatch@11.0.10:
-    resolution: {integrity: sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==}
+  minimatch@11.0.28:
+    resolution: {integrity: sha512-jtXG/cRrI1RoEbBqbbMYLA/+rXk52vFbsbo5wW4+YnBnUwhQHbVT0/mPgdfwTlKq2m2MGRrWKELY/UomAaL0VQ==}
     engines: {node: 20 || >=22}
 
   minimatch@3.1.5:
@@ -1042,8 +1042,8 @@ packages:
     resolution: {integrity: sha512-qpCAvRl9stuOHveKsn7HncJRvv501qIacKzQlO/+Lwxc9+0q2wLyv4Dfvt80/DPn2pqOBsJdDiogXGR9+OvwRw==}
     engines: {node: '>=8'}
 
-  tar@8.0.5:
-    resolution: {integrity: sha512-iYroSHv/iVs5Bfy7uXCZVTye64oecqEETP3jvxksDcJlf8E3hreHYyhT+Qu7b+JgniditLaQbk4ZujNAnPEX9w==}
+  tar@8.2.2:
+    resolution: {integrity: sha512-SD0n5qq4mQyn/g6I2TpxzUPzMiCquZOH2E6dRmJ/E9PfV6XFz9Al2lKnGjFIBEVG69k8xnkBCmw+RmD1y7M90w==}
     engines: {node: '>=22'}
 
   temp-file@3.4.0:
@@ -1241,7 +1241,7 @@ snapshots:
       debug: 4.4.3(supports-color@7.2.0)
       dir-compare: 4.2.0
       fs-extra: 11.4.1
-      minimatch: 11.0.10
+      minimatch: 11.0.28
       plist: 3.1.0
     transitivePeerDependencies:
       - supports-color
@@ -1257,7 +1257,7 @@ snapshots:
       - supports-color
     optional: true
 
-  '@isaacs/nonrecursive-glob-match@1.1.8': {}
+  '@isaacs/nonrecursive-glob-match@1.1.13': {}
 
   '@malept/cross-spawn-promise@2.0.0':
     dependencies:
@@ -1455,13 +1455,13 @@ snapshots:
       js-yaml: 4.3.3
       json5: 2.2.3
       lazy-val: 1.0.5
-      minimatch: 11.0.10
+      minimatch: 11.0.28
       pkijs: 3.4.3
       plist: 3.1.0
       proper-lockfile: 4.1.2
       resedit: 1.7.2
       semver: 7.8.6
-      tar: 8.0.5
+      tar: 8.2.2
       temp-file: 3.4.0
       tiny-async-pool: 1.3.0
       unzipper: 0.12.5
@@ -1777,7 +1777,7 @@ snapshots:
 
   filelist@1.0.6:
     dependencies:
-      minimatch: 11.0.10
+      minimatch: 11.0.28
 
   form-data@4.0.7:
     dependencies:
@@ -2022,9 +2022,9 @@ snapshots:
 
   mimic-response@3.1.0: {}
 
-  minimatch@11.0.10:
+  minimatch@11.0.28:
     dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.8
+      '@isaacs/nonrecursive-glob-match': 1.1.13
       brace-expansion: 5.1.6
 
   minimatch@3.1.5:
@@ -2055,7 +2055,7 @@ snapshots:
       nopt: 9.0.0
       proc-log: 6.1.0
       semver: 7.8.6
-      tar: 8.0.5
+      tar: 8.2.2
       tinyglobby: 0.2.17
       undici: 6.29.1
       which: 6.0.1
@@ -2257,7 +2257,7 @@ snapshots:
     dependencies:
       has-flag: 4.0.0
 
-  tar@8.0.5: {}
+  tar@8.2.2: {}
 
   temp-file@3.4.0:
     dependencies:

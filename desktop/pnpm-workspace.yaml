@@ -1,5 +1,5 @@
-# New releases wait 7 days before they can be installed.
-minimumReleaseAge: 10080
+# New releases wait 3 days before they can be installed.
+minimumReleaseAge: 4320
 blockExoticSubdeps: true
 verifyDepsBeforeRun: false
 
@@ -11,12 +11,12 @@ allowBuilds:
 overrides:
   "plist>@xmldom/xmldom": 0.8.15
   "brace-expansion@<1.1.21": 1.1.21
-  "@electron/universal@2>minimatch": 11.0.10
-  "app-builder-lib>minimatch": 11.0.10
-  "filelist@1>minimatch": 11.0.10
+  "@electron/universal@2>minimatch": 11.0.28
+  "app-builder-lib>minimatch": 11.0.28
+  "filelist@1>minimatch": 11.0.28
   "cross-spawn@>=7.0.0 <7.1.2": 7.1.2
-  "app-builder-lib>tar": 8.0.5
-  "node-gyp@12.4.0>tar": 8.0.5
+  "app-builder-lib>tar": 8.2.2
+  "node-gyp@12.4.0>tar": 8.2.2
   "semver@<5.7.3": 5.7.3
   "semver@>=6.0.0 <6.3.2": 6.3.2
   "semver@>=7.0.0 <7.8.6": 7.8.6
