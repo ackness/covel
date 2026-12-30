@@ -33,7 +33,7 @@ import { extractZipToDir, parseZip } from "../cli/zip.ts";
 import type { ExternalPluginPermission, InstalledPackView, Start } from "../web/messages.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 import { cleanup } from "./cleanup.ts";
-import { rawHttp, runCli, startMockHttp, startWeb, tempDir } from "./http-harness.ts";
+import { rawHttp, runCli, runNodeStdin, startMockHttp, startWeb, tempDir } from "./http-harness.ts";
 
 /** Minimal ZIP writer supporting compression, Unix modes, flags, spoofed sizes, data descriptors, and EOCD count. */
 export function makeTestZip(
@@ -484,7 +484,7 @@ test("world plugin links need an exact, confirmed download followed by independe
   const json = await runCli(["cli/pack.ts", "list", "--json", "--games", games, "--packs", packs]);
   const bay = JSON.parse(json.stdout).worlds.find((w: { id: string }) => w.id === "bay");
   assert.deepEqual(bay.missingPlugins, [{ id: "ann.light", spec, required: true }, { id: "ann.tide", spec: "stranger/tide", required: false }]);
-  const cli = spawnSync(process.execPath, ["cli/pack.ts", "--language", "en", "--games", games, "--packs", packs, "fetch-plugin", "bay", "ann.light"], { input: "no\n", encoding: "utf8" });
+  const cli = await runNodeStdin(["cli/pack.ts", "--language", "en", "--games", games, "--packs", packs, "fetch-plugin", "bay", "ann.light"], "no\n");
   assert.equal(cli.status, 0, cli.stderr);
   assert.ok(cli.stdout.includes(spec) && cli.stdout.includes("Type yes"));
   assert.equal(listInstalledPacks(packs, games).length, 1);
@@ -533,11 +533,12 @@ test("world plugin links need an exact, confirmed download followed by independe
   assert.deepEqual(listInstalledPacks(packs, games).map((p) => p.slug), ["light"]);
   assert.ok(trustFile(games).trusted["ann.light"]);
   installFromZip({ slug: "bay", packsDir: packs, gamesPath: games, zipBytes: archive({ "ann.fog": spec }) });
-  const fog = makeV3PluginPackZip({ id: "ann.fog", root: "tools-v1/packs/light", standalone: true });
-  const fakeFetch = `globalThis.fetch = async () => new Response(Buffer.from("${fog.toString("base64")}", "base64"));`;
-  const fetched = spawnSync(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(fakeFetch),
+  const fogZip = join(dir, "fog.zip");
+  await writeFile(fogZip, makeV3PluginPackZip({ id: "ann.fog", root: "tools-v1/packs/light", standalone: true }));
+  const fetchShim = "data:text/javascript," + encodeURIComponent('import{readFileSync}from"node:fs";globalThis.fetch=async()=>new Response(readFileSync(process.env.COVEL_TEST_ZIP));');
+  const fetched = await runNodeStdin(["--import", fetchShim,
     "cli/covel.ts", "pack", "fetch-plugin", "bay", "ann.fog", "--id", "custom", "--games", games, "--packs", packs],
-    { input: "yes\n", encoding: "utf8" });
+    "yes\n", undefined, { ...process.env, COVEL_TEST_ZIP: fogZip });
   assert.equal(fetched.status, 0, fetched.stderr);
   assert.equal(findPacks({ packs }).plugins.get("ann.fog")?.folder, join(packs, "custom"));
   assert.ok(!trustFile(games).trusted["ann.fog"]);
@@ -677,30 +678,30 @@ test("covel plugin spec resolution, repo+name install fallback, --home, config, 
 
   // 3. End-to-end CLI: --home + plugin (add/list/trust/revoke/remove/sources) + config + init + skills.
   const covelCli = (args: string[], input = "") =>
-    spawnSync(process.execPath, [join(import.meta.dirname, "../cli/covel.ts"), ...args], { input, encoding: "utf8" });
+    runNodeStdin([join(import.meta.dirname, "../cli/covel.ts"), ...args], input);
 
   const localZip = join(root, "local-plug.zip");
   await writeFile(localZip, makeV3PluginPackZip({ root: "lp", id: "ann.localplug", versionTag: "v1", marker }));
-  const addRes = covelCli(["--home", home, "plugin", "add", localZip, "--id", "lp", "--json"]);
+  const addRes = await covelCli(["--home", home, "plugin", "add", localZip, "--id", "lp", "--json"]);
   assert.equal(addRes.status, 0, addRes.stderr);
   assert.equal(JSON.parse(addRes.stdout).installed.pluginId, "ann.localplug");
   assert.equal(existsSync(marker), false);
 
-  const listUntrusted = JSON.parse(covelCli(["--home", home, "plugin", "list", "--json"]).stdout) as { external: { id: string; status: string }[] };
+  const listUntrusted = JSON.parse((await covelCli(["--home", home, "plugin", "list", "--json"])).stdout) as { external: { id: string; status: string }[] };
   assert.equal(listUntrusted.external.find((p) => p.id === "ann.localplug")?.status, "untrusted");
 
-  const trustRes = covelCli(["--home", home, "plugin", "trust", "ann.localplug"], "yes\n");
+  const trustRes = await covelCli(["--home", home, "plugin", "trust", "ann.localplug"], "yes\n");
   assert.equal(trustRes.status, 0, trustRes.stderr);
-  const listTrusted = JSON.parse(covelCli(["--home", home, "plugin", "list", "--json"]).stdout) as { external: { id: string; status: string }[] };
+  const listTrusted = JSON.parse((await covelCli(["--home", home, "plugin", "list", "--json"])).stdout) as { external: { id: string; status: string }[] };
   assert.equal(listTrusted.external.find((p) => p.id === "ann.localplug")?.status, "trusted");
 
-  assert.equal(covelCli(["--home", home, "plugin", "revoke", "ann.localplug", "--json"]).status, 0);
-  const listRevoked = JSON.parse(covelCli(["--home", home, "plugin", "list", "--json"]).stdout) as { external: { id: string; status: string }[] };
+  assert.equal((await covelCli(["--home", home, "plugin", "revoke", "ann.localplug", "--json"])).status, 0);
+  const listRevoked = JSON.parse((await covelCli(["--home", home, "plugin", "list", "--json"])).stdout) as { external: { id: string; status: string }[] };
   assert.equal(listRevoked.external.find((p) => p.id === "ann.localplug")?.status, "untrusted");
-  assert.equal(covelCli(["--home", home, "plugin", "remove", "lp", "--json"]).status, 0);
+  assert.equal((await covelCli(["--home", home, "plugin", "remove", "lp", "--json"])).status, 0);
 
   // skills sync & config inspect.
-  const syncRes = covelCli(["--home", home, "skills", "sync", "--json"]);
+  const syncRes = await covelCli(["--home", home, "skills", "sync", "--json"]);
   assert.equal(syncRes.status, 0, syncRes.stderr);
   assert.deepEqual(JSON.parse(syncRes.stdout).synced, ["create-world", "create-plugin"]);
   assert.equal(existsSync(join(home, ".agents/skills/create-world/SKILL.md")), true);
@@ -712,11 +713,11 @@ test("covel plugin spec resolution, repo+name install fallback, --home, config, 
     join(home, "models.json"),
     JSON.stringify({ providers: { gw: { url: "https://example.com/v1", key: "COVEL_TEST_MISSING_ENV_KEY" } }, text: { default: "gw/m1" } }),
   );
-  const cfgText = covelCli(["--home", home, "config"]);
+  const cfgText = await covelCli(["--home", home, "config"]);
   assert.equal(cfgText.status, 0, cfgText.stderr);
   assert.match(cfgText.stdout, /missing env: COVEL_TEST_MISSING_ENV_KEY/);
   assert.match(cfgText.stdout, /game=\(none\)/);
-  const cfgRes = covelCli(["--home", home, "config", "--json"]);
+  const cfgRes = await covelCli(["--home", home, "config", "--json"]);
   assert.equal(cfgRes.status, 0, cfgRes.stderr);
   const cfg = JSON.parse(cfgRes.stdout) as {
     home: string;
@@ -730,20 +731,20 @@ test("covel plugin spec resolution, repo+name install fallback, --home, config, 
 
   // init world & init plugin scaffold valid packs with bundled Agent Skills and pass pack check!
   const worldOut = join(root, "frost-harbor");
-  const initWorld = covelCli(["init", "world", worldOut, "--json"]);
+  const initWorld = await covelCli(["init", "world", worldOut, "--json"]);
   assert.equal(initWorld.status, 0, initWorld.stderr);
   assert.equal(existsSync(join(worldOut, ".agents/skills/create-world/SKILL.md")), true);
-  const checkWorld = covelCli(["--home", home, "pack", "check", worldOut]);
+  const checkWorld = await covelCli(["--home", home, "pack", "check", worldOut]);
   assert.equal(checkWorld.status, 0, checkWorld.stderr);
 
   const plugParent = join(root, "dev-plugs");
   const plugOut = join(plugParent, "timer");
-  const initPlug = covelCli(["init", "plugin", plugOut, "--id", "demo.timer", "--json"]);
+  const initPlug = await covelCli(["init", "plugin", plugOut, "--id", "demo.timer", "--json"]);
   assert.equal(initPlug.status, 0, initPlug.stderr);
   assert.match(JSON.parse(initPlug.stdout).nextSteps[0], /^covel plugin trust demo\.timer/);
   assert.equal(existsSync(join(plugOut, ".agents/skills/create-plugin/SKILL.md")), true);
-  assert.equal(covelCli(["--home", home, "plugin", "trust", "demo.timer", "--packs", plugParent], "yes\n").status, 0);
-  const checkPlug = covelCli(["--home", home, "pack", "check", plugOut, "--packs", plugParent]);
+  assert.equal((await covelCli(["--home", home, "plugin", "trust", "demo.timer", "--packs", plugParent], "yes\n")).status, 0);
+  const checkPlug = await covelCli(["--home", home, "pack", "check", plugOut, "--packs", plugParent]);
   assert.equal(checkPlug.status, 0, checkPlug.stderr);
 
   // Custom unmanaged user skills are never overwritten by covel skills sync.
@@ -751,24 +752,24 @@ test("covel plugin spec resolution, repo+name install fallback, --home, config, 
   const customWorldSkill = join(customRoot, ".agents/skills/create-world/SKILL.md");
   await mkdir(join(customRoot, ".agents/skills/create-world"), { recursive: true });
   await writeFile(customWorldSkill, "# My custom world skill\n");
-  const customSync = covelCli(["--home", home, "skills", "sync", customRoot, "--json"]);
+  const customSync = await covelCli(["--home", home, "skills", "sync", customRoot, "--json"]);
   assert.equal(customSync.status, 0, customSync.stderr);
   assert.deepEqual(JSON.parse(customSync.stdout).skipped, ["create-world"]);
   assert.deepEqual(JSON.parse(customSync.stdout).synced, ["create-plugin"]);
   assert.equal(await readFile(customWorldSkill, "utf8"), "# My custom world skill\n");
 
   // pack create refuses --demo so offline demo mode never invokes real models.
-  const demoPackCreate = covelCli(["--home", home, "pack", "create", "A misty harbor", "--demo", "--json"]);
+  const demoPackCreate = await covelCli(["--home", home, "pack", "create", "A misty harbor", "--demo", "--json"]);
   assert.equal(demoPackCreate.status, 1);
   assert.equal(JSON.parse(demoPackCreate.stdout).error.code, "not_allowed");
 
   // Error-boundary checks: missing local ZIP -> not_found; init onto existing regular file -> conflict.
-  const missingZip = covelCli(["--home", home, "plugin", "add", join(root, "nope.zip"), "--json"]);
+  const missingZip = await covelCli(["--home", home, "plugin", "add", join(root, "nope.zip"), "--json"]);
   assert.equal(missingZip.status, 1);
   assert.equal(JSON.parse(missingZip.stdout).error.code, "not_found");
   const blockingFile = join(root, "existing-file.txt");
   await writeFile(blockingFile, "keep");
-  const initConflict = covelCli(["init", "world", blockingFile, "--json"]);
+  const initConflict = await covelCli(["init", "world", blockingFile, "--json"]);
   assert.equal(initConflict.status, 1);
   assert.equal(JSON.parse(initConflict.stdout).error.code, "conflict");
 

@@ -218,8 +218,8 @@ export async function runCli(args: string[], opts: { env?: NodeJS.ProcessEnv; cw
 }
 
 /** Spawns Node with piped stdin/stdout/stderr for interactive CLI tests. */
-export async function runNodeStdin(args: string[], input = "", cwd?: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  const proc = spawn(process.execPath, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+export async function runNodeStdin(args: string[], input = "", cwd?: string, env?: NodeJS.ProcessEnv): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const proc = spawn(process.execPath, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   let stdout = "", stderr = "";
   proc.stdout.setEncoding("utf8");
   proc.stderr.setEncoding("utf8");
