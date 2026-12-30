@@ -7,14 +7,13 @@ import { canonicalLanguage, createKernel, fail, toFailure, translate, type Plugi
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { MAX_DATA_FILE_BYTES } from "../plugins/world-author/index.ts";
-import { commitEditablePackDir, dirIdentity, pickFreePackSlug, type CommitHooks, type EditablePackCommitResult } from "./install.ts";
-export { pickFreePackSlug };
+import { commitEditablePackDir, dirIdentity, type EditablePackCommitResult, type EditablePackOptions } from "./install.ts";
 import { findPacks, parseJson, pluginManifest, themeManifest, themesFolder, validateThemeSettings, type Packs, type ThemeSettingSpec, type ThemeSettingValue } from "./packs.ts";
 import { consent, digestFileTable, providedSlot } from "./plugins.ts";
 import { limit } from "./sandbox/limits.ts";
 import { readTexts } from "./texts.ts";
 import { SENSITIVE_CONTRACTS } from "./trust.ts";
-import { assertRealPacksDir, CODE_FILE, isFlatPackFiles, isRegularPackSubdir, type CommitWrap } from "./world-author.ts";
+import { assertRealPacksDir, CODE_FILE, isFlatPackFiles, isRegularPackSubdir } from "./world-author.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "..");
 const MAX_CSS_BYTES = 256 * 1024;
@@ -27,7 +26,7 @@ const PLUGIN_TEXT_PATH = /^texts\/[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*\/(?:texts\
 const REGEX_PREV = new Set(["", "(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "^", "~", "+", "-", "*", "%", "<", ">", "return", "throw", "case", "of", "in", "typeof", "void", "delete", "await", "yield"]);
 const KNOWN_CONTRACTS = new Set(globSync("contracts/*.ts", { cwd: REPO_ROOT }).map((p) => `#${p.replaceAll("\\", "/").replace(/\.ts$/, "")}`));
 
-export type TsToken = { k: "id" | "str" | "tpl" | "p"; v: string };
+type TsToken = { k: "id" | "str" | "tpl" | "p"; v: string };
 
 /** Lightweight TS/JS lexer handling comments, regex literals, quotes, and template interpolations without external AST deps. */
 export function tokenizeSource(source: string): TsToken[] {
@@ -811,15 +810,6 @@ export function copyPluginSnapshot(sourceDir: string, destDir: string): void {
   }
 }
 
-type SavePackOpts = {
-  mode: "create" | "update";
-  gamesFile?: string;
-  expectedVersion?: string;
-  commitWrap?: CommitWrap;
-  hooks?: CommitHooks;
-  beforeCommit?: () => void;
-};
-
 function listRecursiveFiles(folder: string): string[] {
   const files: string[] = [];
   for (const ent of readdirSync(folder, { recursive: true, withFileTypes: true })) {
@@ -834,7 +824,7 @@ export function stageThemeDraft(
   baseDir: string,
   textFiles: ReadonlyMap<string, string>,
   staticFiles: ReadonlySet<string>,
-  opts: SavePackOpts,
+  opts: EditablePackOptions,
 ): { commit: () => EditablePackCommitResult; cleanup: () => void } {
   ensureThemeSlug(slug);
   const checked = validateThemeDraft(textFiles, staticFiles);
@@ -878,7 +868,7 @@ export function stagePluginDraft(
   packsDir: string,
   slug: string,
   textFiles: ReadonlyMap<string, string>,
-  opts: SavePackOpts,
+  opts: EditablePackOptions,
 ): { commit: () => EditablePackCommitResult & { pluginId: string; digest: string; uses: string[]; needsConsent: true }; cleanup: () => void } {
   ensurePluginPackSlug(slug);
   const checked = validatePluginDraftStatic(textFiles);

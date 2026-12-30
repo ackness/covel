@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { EventEmitter } from "node:events";
@@ -17,7 +17,7 @@ import { createStudioManager } from "../cli/studio.ts";
 import { isEditablePluginPack, packFolderVersion, stageThemeDraft, validatePluginDraftStatic, validateThemeCss } from "../cli/studio-packs.ts";
 import { buildWorldInspectorPanels, extractWorldPreviewSample } from "../cli/studio-preview.ts";
 import { readTexts } from "../cli/texts.ts";
-import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldEditorState, readWorldPackData, saveWorldEditorData, saveWorldPackData } from "../cli/world-author.ts";
+import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldEditorState, readWorldPackData, saveWorldEditorData, stageAndValidate } from "../cli/world-author.ts";
 import { bookSourceSchema, worldManifestSchema } from "../plugins/world-author/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
@@ -498,17 +498,24 @@ test("security & atomicity: code/traversal/built-in/symlink refusals, static ass
   assert.equal(existsSync(join(packsDir, "broken")), false);
 
   const valid = readWorldPackData(packsDir, "bell-foundry");
-  await assert.rejects(saveWorldPackData(packsDir, "../escape", valid, { mode: "create" }), { code: "invalid_input" });
-  await assert.rejects(saveWorldPackData(packsDir, "mistport", valid, { mode: "create" }), { code: "not_allowed" });
-  await assert.rejects(saveWorldPackData(packsDir, "MISTPORT", valid, { mode: "create" }), { code: "not_allowed" });
-  await assert.rejects(saveWorldPackData(packsDir, "code-pack", { ...valid, files: { ...valid.files, "hack.js": "1" } }, { mode: "create" }), /ZodError|Only pure-data/);
+  await assert.rejects(stageAndValidate(packsDir, "../escape", valid, { mode: "create" }), { code: "invalid_input" });
+  await assert.rejects(stageAndValidate(packsDir, "mistport", valid, { mode: "create" }), { code: "not_allowed" });
+  await assert.rejects(stageAndValidate(packsDir, "MISTPORT", valid, { mode: "create" }), { code: "not_allowed" });
+  await assert.rejects(stageAndValidate(packsDir, "code-pack", { ...valid, files: { ...valid.files, "hack.js": "1" } }, { mode: "create" }), /ZodError|Only pure-data/);
   const duels = [...valid.manifest.plugins, "official.combat", "official.combat-dnd"];
-  await assert.rejects(saveWorldPackData(packsDir, "two-duels", { ...valid, manifest: { ...valid.manifest, plugins: duels } }, { mode: "create" }), /one combat/);
+  const conflict = await stageAndValidate(packsDir, "two-duels", { ...valid, manifest: { ...valid.manifest, plugins: duels } }, { mode: "create" });
+  assert.equal(conflict.ok, false);
+  assert.match(conflict.problems.join("\n"), /one combat/);
 
   await mkdir(join(packsDir, "rogue"), { recursive: true });
   await writeFile(join(packsDir, "rogue", "plugin.json"), JSON.stringify({ id: "ann.rogue", title: { en: "R" }, summary: { en: "R" } }));
   await writeFile(join(packsDir, "rogue", "index.ts"), 'import { definePlugin } from "#kernel"; export default definePlugin({ id: "ann.rogue" });');
-  await assert.rejects(saveWorldPackData(packsDir, "uses-rogue", { ...valid, manifest: { ...valid.manifest, plugins: [...valid.manifest.plugins, "ann.rogue"] } }, { mode: "create", gamesFile: gamesDb }), (e: Error) => !e.message.includes(dir) && /not trusted/.test(e.message));
+  const untrusted = await stageAndValidate(packsDir, "uses-rogue", {
+    ...valid, manifest: { ...valid.manifest, plugins: [...valid.manifest.plugins, "ann.rogue"] },
+  }, { mode: "create", gamesFile: gamesDb });
+  assert.equal(untrusted.ok, false);
+  assert.match(untrusted.problems.join("\n"), /not trusted/);
+  assert.ok(untrusted.problems.every((message) => !message.includes(dir)));
   await symlink(created.folder, join(packsDir, "link-pack"));
   assert.equal(isEditableWorldPack(join(packsDir, "link-pack"), packsDir), false);
   assert.throws(() => readWorldPackData(packsDir, "link-pack"), { code: "not_allowed" });
@@ -516,6 +523,13 @@ test("security & atomicity: code/traversal/built-in/symlink refusals, static ass
   await writeFile(join(created.folder, "notes.bin"), Buffer.from([1, 2, 3]));
   assert.equal(isEditableWorldPack(created.folder, packsDir), false);
   await rm(join(created.folder, "notes.bin"));
+
+  await assert.rejects(authorReviseWorld({
+    packsDir, gamesFile: gamesDb, slug: "bell-foundry", request: "Add watchman",
+    commitWrap: async () => { throw new Error("Cancelled before commit"); },
+  }), /Cancelled before commit/);
+  assert.equal((await readdir(dir)).some((name) => name.startsWith(".covel-author-")), false);
+  assert.equal(await readFile(join(created.folder, "world.en.md"), "utf8"), beforeMd);
 
   // Audio & font assets survive revise; concurrent save returns conflict; double rename keeps .prev backup; code-pack swap refused.
   await authorReviseWorld({ packsDir, gamesFile: gamesDb, slug: "bell-foundry", request: "Add watchman" });

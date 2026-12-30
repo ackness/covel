@@ -404,6 +404,14 @@ export function updateManagedPackDirId(opts: { packsDir: string; slug: string; g
   commitJsonFiles([{ path: storePath, content: `${JSON.stringify({ ...store, [opts.slug]: nextRec }, null, 2)}\n`, label: "installed.json" }], opts.hooks);
 }
 
+export type EditablePackOptions = {
+  mode: "create" | "update";
+  gamesFile?: string;
+  expectedVersion?: string;
+  hooks?: CommitHooks;
+  beforeCommit?: () => void;
+};
+
 export type EditablePackCommitResult = {
   id: string;
   folder: string;
@@ -413,17 +421,12 @@ export type EditablePackCommitResult = {
 };
 
 /** Atomically creates or replaces an editable pack directory under `withPackLock`, returning the lock-captured version. */
-export function commitEditablePackDir(opts: {
+export function commitEditablePackDir(opts: EditablePackOptions & {
   root: string;
   slug: string;
   staged: string;
   tmpRoot: string;
-  mode: "create" | "update";
   title: Record<string, string>;
-  gamesFile?: string;
-  expectedVersion?: string;
-  hooks?: CommitHooks;
-  beforeCommit?: () => void;
   checkEditable: (folder: string, root: string) => boolean;
   versionOf: (root: string, slug: string) => string;
   listFiles?: (folder: string) => string[];
