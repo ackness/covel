@@ -18,7 +18,7 @@ import { model, type Message } from "#contracts/model";
 import { narration } from "#contracts/narration";
 import { plot } from "#contracts/plot";
 import { signals } from "#contracts/watch";
-import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
+import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { castFromScene, matchDialogueLine, parseDialogue } from "../web/shared/dialogue.ts";
 import { cleanup, closeHttp } from "./cleanup.ts";
@@ -648,7 +648,7 @@ test("CLI /auto enforces 1..20 limit, stops on active focus/character baton, and
   );
   assert.equal(run.status, 0, run.stderr);
   assert.equal((run.stdout.match(/That input does not fit/g) ?? []).length, 2);
-  assert.equal((run.stdout.match(/\[spectator\] Continue the story\./g) ?? []).length, 3);
+  assert.equal((run.stdout.match(/Heard: Continue the story\./g) ?? []).length, 3);
 
   // 2. /auto stops on active focus choice (mist-harbour character creation).
   const stopped = spawnSync(
@@ -927,7 +927,7 @@ test("review@1 partial failures clear Guide stale ideas silently while surfacing
       return [];
     },
   });
-  const k = createKernel({ plugins: [storageMemory(), debugJsonl(tracePath), mockModel, flakyView, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const k = createKernel({ plugins: [storageMemory(), debugPlugin(createDebugStore({ tracePath })), mockModel, flakyView, ...official.plugins], texts: official.texts, random: () => 0.5 });
   const g = await k.create({
     id: "review-partial", main: "official.narrator",
     plugins: ["official.narrator", "official.guide", "official.bookkeeper", "official.sheet", "test.flaky-view"],
@@ -1036,7 +1036,7 @@ test("repeat: true continue option matches manual vs CLI /auto input across UI l
   );
   assert.equal(zhRun.status, 0, zhRun.stderr);
   // Both manual continue and /auto must send the exact English continue_prompt from the plugin, never Chinese UI text.
-  assert.equal((zhRun.stdout.match(/\[spectator\] Continue the story\./g) ?? []).length, 2);
+  assert.equal((zhRun.stdout.match(/Heard: Continue the story\./g) ?? []).length, 2);
   assert.doesNotMatch(zhRun.stdout, /\u7ee7\u7eed\u63a8\u8fdb\u6545\u4e8b/);
 });
 

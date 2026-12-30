@@ -22,7 +22,6 @@ import {
   parseNoProxy,
   parseProxyUrl,
   readEffectiveProxy,
-  readEnvProxy,
   resolveProxyFetch,
   saveNetwork,
   scrubProxySecrets,
@@ -110,7 +109,7 @@ test("proxy URL/NO_PROXY validation, scrubbing, 0600 credential persistence, sym
   assert.deepEqual([existsSync(networkPathOf(modelsPath)), existsSync(networkKeysPathOf(modelsPath))], [false, false]);
 
   const env = { HTTPS_PROXY: "http://envuser:EnvSecret@127.0.0.1:9999", NO_PROXY: ".local" };
-  assert.equal(readEnvProxy(env)?.httpsProxy?.password, "EnvSecret");
+  assert.equal(readEffectiveProxy(undefined, env)?.httpsProxy?.password, "EnvSecret");
   const envView = describeNetwork(modelsPath, env);
   assert.equal(envView.effectiveSource === "env" && envView.envProxy === "http://127.0.0.1:9999" && !/envuser|EnvSecret/.test(JSON.stringify(envView)), true);
   saveNetwork(modelsPath, { proxyUrl: "", noProxy: [], useEnv: false }, env);
@@ -334,7 +333,7 @@ test("407/401 scrubbing, NO_PROXY resilience, abortable & 32MiB pre-copy body ca
 
   // 2. Per-entry NO_PROXY (fe80::1%eth0), 64-entry truncation, and fail-closed invalid env proxy.
   const mixedEnv = { HTTP_PROXY: "http://127.0.0.1:7890", NO_PROXY: "localhost,fe80::1%eth0,127.0.0.1,10.0.0.0/8,bad host" };
-  assert.deepEqual(readEnvProxy(mixedEnv)?.noProxy, ["localhost", "127.0.0.1", "10.0.0.0/8"]);
+  assert.deepEqual(readEffectiveProxy(undefined, mixedEnv)?.noProxy, ["localhost", "127.0.0.1", "10.0.0.0/8"]);
   saveNetwork(modelsPath, { proxyUrl: "", noProxy: [], useEnv: true }, mixedEnv);
   assert.match(describeNetwork(modelsPath, mixedEnv).envWarning ?? "", /Ignored 2/);
   assert.equal(createProxyScrubber(modelsPath, mixedEnv)("ok"), "ok");

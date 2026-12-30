@@ -6,7 +6,7 @@ import { createKernel, definePlugin, main } from "#kernel";
 import { decision } from "#contracts/decision";
 import { model } from "#contracts/model";
 import { readTexts } from "../cli/texts.ts";
-import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
+import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import {
   computeAutoCompactAtChars, defaultProviderUrls, effectiveCacheMode, estimateCost, inferCatalogProvider, lookupCatalogModel,
   models, modelsSchema, resolveModelPrice, resolveModelSpec, resolvePrice, testConnection,
@@ -281,7 +281,7 @@ test("error mapping, key-fragment scrubbing, prose preservation, retries, cancel
   const k = createKernel({
     texts: { "official.narrator": readTexts(join(import.meta.dirname, "../plugins/narrator/texts")) },
     plugins: [
-      storageMemory(), debugJsonl(tracePath),
+      storageMemory(), debugPlugin(createDebugStore({ tracePath })),
       models({ providers: { one: { url: "http://one.test/v1", key: "COVEL_TEST_FRAGMENT_KEY" } }, text: { default: "one/m" } },
         { fetch: async () => new Response(JSON.stringify({ error: { message: "Invalid key ending in 9876" } }), { status: 401, headers: { "content-type": "application/json" } }) }),
       narrator,
