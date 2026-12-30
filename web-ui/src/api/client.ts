@@ -1,8 +1,9 @@
 import type { Failure, Json, Result } from "#kernel";
 import type {
-  Branch, BuildInfo, CatalogPackView, Choice, DebugReportView, ExternalPluginPermission, GameplayPackView,
-  HistoryEpisode, HistoryExpandResult, HistoryHit, HistorySearchResult, HistoryTurnView,
-  InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
+  Branch, BuildInfo, CacheMode, CatalogPackView, Choice, ConnectionDiagnosticsView, DebugReportView,
+  DiscoveredModelDetailView, ExternalPluginPermission, GameplayPackView, HistoryEpisode, HistoryExpandResult,
+  HistoryHit, HistorySearchResult, HistoryTurnView, InstalledPackView, ModelCatalogHintView, ModelPriceView,
+  ModelSpecView, ModelsView, NetworkView, PriceTierView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
   Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, UpdateStatusView, ViewBlock, WorldEditorState,
 } from "../../../web/messages.ts";
 import { browserRelay, type RelayConfig } from "@/lib/model-relay.ts";
@@ -19,9 +20,10 @@ import type { ActionDrafts, PendingEdit } from "@/lib/action-drafts.ts";
 export type Screen = Extract<ScreenEvent, { type: "screen" }>;
 export type ViewsEvent = Extract<ScreenEvent, { type: "views" }>;
 export type {
-  Branch, BuildInfo, CatalogPackView, Choice, DebugReportView, ExternalPluginPermission, GameplayPackView,
-  HistoryEpisode, HistoryExpandResult, HistoryHit, HistorySearchResult, HistoryTurnView,
-  InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
+  Branch, BuildInfo, CacheMode, CatalogPackView, Choice, ConnectionDiagnosticsView, DebugReportView,
+  DiscoveredModelDetailView, ExternalPluginPermission, GameplayPackView, HistoryEpisode, HistoryExpandResult,
+  HistoryHit, HistorySearchResult, HistoryTurnView, InstalledPackView, ModelCatalogHintView, ModelPriceView,
+  ModelSpecView, ModelsView, NetworkView, PriceTierView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
   Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, UpdateStatusView, ViewBlock, WorldEditorState,
 };
 
@@ -97,7 +99,12 @@ export async function postApi<T>(path: string, body: Json | File, signal?: Abort
   } finally { relay?.close(); }
 }
 
-export type ModelList = { ok: true; models: string[]; truncated?: true };
+export type ModelList = {
+  ok: true;
+  models: string[];
+  modelDetails?: Record<string, DiscoveredModelDetailView>;
+  truncated?: true;
+};
 export function fetchModelList(body: Json, relay?: RelayConfig) {
   return postApi<ModelList | { ok: false; error: string }>("/models/discover", body, undefined, relay);
 }

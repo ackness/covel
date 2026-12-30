@@ -37,6 +37,7 @@ import {
   writeSanitized,
   type CallOutcome,
   type DisplayPack,
+  type OperationCallbacks,
   type PlainFailure,
   type Program,
   type RenderedView,
@@ -82,7 +83,7 @@ Global options:
   --display <id|path>                          Declarative CLI display pack (default: $COVEL_DISPLAY; ignored under --safe)
   --safe                                       Safe Mode: disable display packs & third-party host providers ($COVEL_SAFE=1)
   --demo                                       Use offline deterministic demo model
-  --with-views                                 Include rendered views on call/say/pick/resume output
+  --with-views                                 Include rendered views on new/call/say/pick/resume output
   --json                                       Emit machine-readable JSON output
   --version, -v                                Print Covel CLI version
   --help, -h                                   Show help (pass after a subcommand for details)
@@ -142,6 +143,7 @@ const commonOptions = {
   help: { type: "boolean", short: "h" },
   demo: { type: "boolean" },
   json: { type: "boolean" },
+  "with-views": { type: "boolean", default: false },
   safe: { type: "boolean", default: envSafe },
   display: { type: "string", ...(envDisplay ? { default: envDisplay } : {}) },
   game: { type: "string", ...(envGame ? { default: envGame } : {}) },
@@ -175,7 +177,7 @@ async function cmdNew(argv: string[]): Promise<void> {
   --persona-name <name>  Player character name (when official.character is absent)
   --persona <text>       Player persona description
   --language <tag>       Game and reader language (default: $COVEL_LANGUAGE or locale)
-  --games / --models / --packs / --debug / --demo / --json`);
+  --games / --models / --packs / --debug / --with-views / --demo / --json`);
     return;
   }
   const program = await createProgram({ ...values, models: values.demo ? undefined : values.models });
@@ -342,21 +344,42 @@ async function runAndPrintTracked(
     safe?: boolean;
     packs?: string;
   },
-  exec: (onPreview?: (text: string) => void) => Promise<CallOutcome>,
+  exec: (cb: OperationCallbacks) => Promise<CallOutcome>,
 ): Promise<void> {
   const isJson = Boolean(opts.json);
   if (opts.withViews || !isJson) assertValidViewer(opts.viewer);
   if (!isJson && opts.headerLine) writeSanitized(`${opts.headerLine}\n`);
   let previewed = "";
   const stream = createStreamSanitizer();
-  const outcome = await exec(isJson ? undefined : (text) => {
-    if (!previewed) writeSanitized("\n");
-    previewed += text;
-    const clean = stream.push(text);
-    if (clean) process.stdout.write(clean);
+  const flushPreview = () => {
+    const tail = stream.flush();
+    if (tail) process.stdout.write(tail);
+    if (previewed) writeSanitized("\n");
+  };
+  const outcome = await exec(isJson ? {} : {
+    onPreview(text) {
+      if (!previewed) writeSanitized("\n");
+      previewed += text;
+      const clean = stream.push(text);
+      if (clean) process.stdout.write(clean);
+    },
+    onDiscard() {
+      flushPreview();
+      previewed = "";
+    },
+    onStep(step) {
+      flushPreview();
+      for (const shown of step.shows) {
+        if (shown.block.type === "text" && previewed.startsWith(shown.block.text)) {
+          previewed = previewed.slice(shown.block.text.length);
+          continue;
+        }
+        writeSanitized(`\n${formatBlockForTerminal(shown.block).lines.join("\n")}\n`);
+      }
+      previewed = "";
+    },
   });
-  const tail = stream.flush();
-  if (tail && !isJson) process.stdout.write(tail);
+  if (!isJson) flushPreview();
   const wantViews = opts.withViews || (!isJson && outcome.ok && (Boolean(opts.showViewsByDefault) || outcome.steps.length > 0));
   let views: RenderedView[] | undefined;
   let viewsError: PlainFailure | undefined;
@@ -377,16 +400,6 @@ async function runAndPrintTracked(
     });
   } else {
     const display = resolveDisplay(program, opts);
-    if (previewed) writeSanitized("\n");
-    for (const s of outcome.steps) {
-      for (const shown of s.shows) {
-        if (shown.block.type === "text" && previewed.startsWith(shown.block.text)) {
-          previewed = previewed.slice(shown.block.text.length);
-          continue;
-        }
-        writeSanitized(`\n${formatBlockForTerminal(shown.block).lines.join("\n")}\n`);
-      }
-    }
     if (opts.printValue && outcome.ok && outcome.value !== null && outcome.value !== undefined) printJson(outcome.value);
     else if (opts.silentOkLabel && outcome.ok && outcome.steps.length > 0 && outcome.steps.every((s) => s.shows.length === 0)) {
       writeSanitized(`OK (${opts.silentOkLabel}, step #${outcome.seen})\n`);
@@ -407,7 +420,6 @@ const callOptions = {
   seen: { type: "string" as const },
   actor: { type: "string" as const, default: "local" },
   viewer: { type: "string" as const, default: "local" },
-  "with-views": { type: "boolean" as const, default: false },
 };
 
 async function cmdCall(argv: string[], preset?: { name: string; input: Json; showViewsByDefault?: boolean }): Promise<void> {
@@ -460,7 +472,7 @@ async function cmdCall(argv: string[], preset?: { name: string; input: Json; sho
         safe: values.safe,
         packs: values.packs,
       },
-      (onPreview) => runTrackedCall(game, { name, input, language: values.language, request: values.request, seen, actor: values.actor, onPreview }),
+      (cb) => runTrackedCall(game, { name, input, language: values.language, request: values.request, seen, actor: values.actor, ...cb }),
     );
   } finally {
     await program.close();
@@ -494,7 +506,6 @@ async function cmdPick(argv: string[]): Promise<void> {
       request: { type: "string" },
       seen: { type: "string" },
       actor: { type: "string", default: "local" },
-      "with-views": { type: "boolean", default: false },
     },
     allowPositionals: true,
   });
@@ -535,7 +546,7 @@ async function cmdPick(argv: string[]): Promise<void> {
         safe: values.safe,
         packs: values.packs,
       },
-      (onPreview) => runTrackedCall(game, { name: picked.call, input: picked.input, language: values.language, request: values.request, seen, actor: values.actor, onPreview }),
+      (cb) => runTrackedCall(game, { name: picked.call, input: picked.input, language: values.language, request: values.request, seen, actor: values.actor, ...cb }),
     );
   } finally {
     await program.close();
@@ -545,7 +556,7 @@ async function cmdPick(argv: string[]): Promise<void> {
 async function cmdResume(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
-    options: { ...commonOptions, viewer: { type: "string", default: "local" }, "with-views": { type: "boolean", default: false } },
+    options: { ...commonOptions, viewer: { type: "string", default: "local" } },
   });
   if (values.help) {
     console.log(`Usage: covel resume --game <id> [options]
@@ -571,7 +582,7 @@ async function cmdResume(argv: string[]): Promise<void> {
         safe: values.safe,
         packs: values.packs,
       },
-      (onPreview) => runTrackedResume(game, { language: values.language, onPreview }),
+      (cb) => runTrackedResume(game, { language: values.language, ...cb }),
     );
   } finally {
     await program.close();

@@ -301,4 +301,37 @@ test("debug detail exposes scrubbed messages, tools, reasoning, and output while
   for (const forbidden of ["WORLD_SECRET_BACKSTORY_DO_NOT_LEAK", "Secret Debt", "CRYPT_SECRET", synthKey, "abcdefghij123456", synthPath, "HIDDEN_PLOT_SECRET_CONDITION", "HIDDEN_JUDGE_REASONING_SECRET", "secret-node"]) {
     assert.equal(serialized.includes(forbidden), false, forbidden);
   }
+
+  // cacheWrite & cacheReported persist cleanly, feed costOf with tiered/cacheWrite pricing, and preserve v1 backward compatibility.
+  const cwPath = join(dir, "debug-cache-write.json");
+  writeFileSync(cwPath, JSON.stringify({
+    version: 1,
+    retention: { days: 7, maxRecords: 500 },
+    calls: [{ id: 1, time: now, game: "g-cw", step: 1, purpose: "narrate", model: "ant/claude-sonnet-5-6", ok: true, input: 100, cached: 20, output: 10, cacheShare: 20, ms: 40 }],
+  }));
+  const cwStore = createDebugStore({ path: cwPath });
+  cwStore.record({
+    time: now, game: "g-cw", step: 2, id: 2, parent: null, plugin: "official.models", name: "model@1/text",
+    input: { purpose: "narrate", messages: [{ role: "user", text: "hi" }] },
+    result: { ok: true, value: { model: "ant/claude-sonnet-5-6", text: "ok", toolCalls: [], usage: { input: 250_000, cached: 100_000, cacheWrite: 50_000, output: 10_000, cacheReported: true } } },
+    ms: 100,
+  });
+  cwStore.record({
+    time: now, game: "g-cw", step: 3, id: 3, parent: null, plugin: "official.models", name: "model@1/text",
+    input: { purpose: "judge", messages: [{ role: "user", text: "ok" }] },
+    result: { ok: true, value: { model: "relay/m1", text: "ok", toolCalls: [], usage: { input: 500, cached: 0, output: 50, cacheReported: false } } },
+    ms: 30,
+  });
+  const cwCfg = { providers: { ant: { type: "anthropic" as const }, relay: { url: "http://relay.local/v1" } }, text: { default: "ant/claude-sonnet-5-6" } };
+  for (const rep of [cwStore, createDebugStore({ path: cwPath })].map((s) => s.report({ game: "g-cw", costOf: (m, u) => estimateCost(cwCfg, m, u) }))) {
+    const c1 = rep.calls.find((c) => c.id === 1)!;
+    const c2 = rep.calls.find((c) => c.id === 2)!;
+    const c3 = rep.calls.find((c) => c.id === 3)!;
+    assert.deepEqual([c1.cacheWrite, c1.cacheReported], [undefined, undefined]);
+    assert.deepEqual([c2.cacheWrite, c2.cacheReported], [50_000, true]);
+    assert.deepEqual([c3.cacheWrite, c3.cacheReported, c3.cost], [undefined, false, undefined]);
+    assert.equal(rep.totals.cacheWrite, 50_000);
+    const expectedC2 = (100_000 * 6 + 100_000 * 0.6 + 50_000 * 7.5 + 10_000 * 22.5) / 1_000_000;
+    assert.ok(Math.abs((c2.cost ?? 0) - expectedC2) < 1e-12);
+  }
 });

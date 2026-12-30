@@ -15,6 +15,13 @@ export const isContextLimit = (error: unknown) =>
 export const model = defineContract("model@1", {
   methods: {
     supportsParallelText: { input: z.null(), output: z.boolean(), effect: "read", optional: true },
+    contextBudget: {
+      description: "Read-only auto-compaction character budget hint for a purpose, or null when unknown.",
+      input: z.object({ purpose: z.string().default("narrate") }),
+      output: z.object({ compactAtChars: z.int().min(1000).max(500_000) }).nullable(),
+      effect: "read",
+      optional: true,
+    },
     text: {
       description: "Continue a conversation. The caller runs the tool calls it gets back.",
       input: z.object({
@@ -33,7 +40,14 @@ export const model = defineContract("model@1", {
         text: z.string(),
         reasoning: z.string().optional(),
         toolCalls: z.array(z.object({ name: z.string(), input: json })),
-        usage: z.object({ input: z.number(), cached: z.number(), output: z.number(), reported: z.boolean().optional() }),
+        usage: z.object({
+          input: z.number(),
+          cached: z.number(),
+          cacheWrite: z.number().optional(),
+          output: z.number(),
+          reported: z.boolean().optional(),
+          cacheReported: z.boolean().optional(),
+        }),
       }),
       // Costs money, so a view may not call it.
       effect: "write",

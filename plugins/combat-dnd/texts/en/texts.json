@@ -65,6 +65,8 @@
   "watch_poisoned_untilLongRest": "An explicit cure or a long rest removes the poison",
   "long_rest_poisoned": "Long rest: HP fully restored. You are still poisoned ({dice}/{maxDice} hit dice).",
   "pending": "pending",
-  "encounter@1/rest": "Apply a completed short or long rest before any later check or fight. Recovery and time passage follow the world's rules. Do not skip the same time again.",
+  "combat@1/start.attack": "d20 attack bonus (not raw damage); a common enemy has about 3",
+  "encounter@1/rest": "Apply a completed short or long rest before any later check or fight. Recovery and time passage follow the world's rules; do not duplicate time via time@1/skip or HP/resource recovery via items@1/use or sheet@1/change.",
+  "encounter@1/rest.kind": "Rest type: short or long",
   "settings.poison": "Poison duration"
 }

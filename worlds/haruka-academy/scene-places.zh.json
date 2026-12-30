@@ -50,7 +50,7 @@
   {
     "id": "sakurazaka-seawall",
     "name": "樱坂海堤",
-    "aliases": ["海堤", "樱坂", "堤岸"],
+    "aliases": ["海堤", "樱坂", "堤岸", "防波堤", "樱坂防波堤"],
     "about": "樱花坡下的混凝土防波堤，放学后总有学生并肩坐在这里，看渡轮缓缓穿过青砾湾。",
     "image": "haruka-academy/sakurazaka-seawall-day.webp",
     "images": [
@@ -70,5 +70,26 @@
       { "id": "night", "image": "haruka-academy/shopping-street-night.webp" }
     ],
     "mood": "温暖烟火气"
+  },
+  {
+    "id": "gymnasium",
+    "name": "体育馆",
+    "aliases": ["大体育馆", "舞台", "礼堂"],
+    "about": "挑高木地板与折叠看台围出宽阔空间，文化祭临时舞台已经搭起，轻音部正借这里试音排练。",
+    "mood": "空旷木地板与音箱余响"
+  },
+  {
+    "id": "student-council-room",
+    "name": "学生会室",
+    "aliases": ["学生会", "学生会办公室", "审查室"],
+    "about": "主教学楼里整洁紧凑的办公室，桌上摞着社团部室台账、文化祭场地规划与神子枝遥的旧楼整修档案。",
+    "mood": "纸页翻动与安静专注"
+  },
+  {
+    "id": "broadcast-room",
+    "name": "广播室",
+    "aliases": ["校内广播室", "播音室", "广播台"],
+    "about": "紧邻“海风来信”木信箱的玻璃隔间，摆着老式调音台、磁带架和准备在黄昏念出的校园来信稿。",
+    "mood": "黄昏柔光与麦克风轻响"
   }
 ]

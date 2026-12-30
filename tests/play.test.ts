@@ -590,6 +590,31 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
     ],
   });
   assert.match(mixedBaseForm.lines[0]!, /a=1\[0\.\.5,base=1\].*b=2\[0\.\.5,base=2\]/);
+  const localizedForm = formatBlockForTerminal({
+    type: "form", title: "Attributes", submit: "Finish", call: "character@1/allocate", nest: "scores", input: {}, inline: false,
+    fields: [
+      { kind: "number", name: "might", label: "\u529b\u91cf", value: 8, min: 8, max: 15, step: 1 },
+      { kind: "text", name: "name", label: "\u540d\u53f7 / \u79f0\u547c", value: "\u827e\u6587" },
+    ],
+  });
+  assert.match(localizedForm.lines[0]!, /might\(\u529b\u91cf\)=8\[8\.\.15\] name\(\u540d\u53f7 \/ \u79f0\u547c\)="\u827e\u6587"/);
+  const emptyValCard = formatBlockForTerminal({
+    type: "card", title: "Origin", rows: [{ name: "Undertow local", value: "" }, { name: "Note", value: "Ready" }],
+  });
+  assert.equal(emptyValCard.lines.join("\n"), "[Origin] Undertow local | Note: Ready");
+  await mkdir(join(packsDir, "preset"), { recursive: true });
+  await writeFile(join(packsDir, "preset/world.json"), JSON.stringify({
+    title: { en: "Preset World" }, main: "official.narrator", first: "official.character", plugins: ["official.character", "official.narrator"],
+    settings: { "official.character": { profile: { presets: [{ label: "Quick Rowan", fields: { name: "Rowan" } }] } } },
+  }));
+  const newWithViews = await runCovel(["new", "--world", "preset", "--with-views", "--game", "gpreset"]);
+  assert.equal(newWithViews.status, 0, newWithViews.stderr);
+  assert.match(newWithViews.stdout, /1\. Quick Rowan/);
+  const pickedStart = await runCovel(["pick", "1", "--game", "gpreset"]);
+  assert.equal(pickedStart.status, 0, pickedStart.stderr);
+  const profileIdx = pickedStart.stdout.indexOf("Name: Rowan");
+  const openingIdx = pickedStart.stdout.indexOf("(demo)");
+  assert.ok(profileIdx >= 0 && openingIdx > profileIdx, pickedStart.stdout);
   const fakeAllocateGame = {
     methods: () => [{
       name: "character@1/allocate",

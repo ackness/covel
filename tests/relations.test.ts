@@ -54,10 +54,13 @@ test("relations hide secrets, localize panels, keep prompt prefix stable, and up
   // Alias match, new person, hidden entity reveal, edge supersede, prefix stability, remove, and invalid self-relation refusal.
   const t1 = await h.turn(
     "Broker truce", "Guild and Salt Fangs pause.",
-    { name: "relations@1/set", input: { from: "Archivist", to: "Iron Meg", label: "Informant", attitude: "friendly", mutual: true, toKind: "person" } },
+    { name: "relations@1/set", input: { from: "Archivist", to: "Iron Meg", label: "Informant", attitude: "friendly", mutual: true, toKind: "person", note: "Shared dock patrol." } },
     { name: "relations@1/set", input: { from: "guild", to: "salt", label: "Uneasy truce", attitude: "tense", mutual: true } },
     { name: "relations@1/set", input: { from: "salt", to: "Sunken Bell", label: "Smuggling pact", attitude: "ally", mutual: true } },
   );
+  const judge1 = h.asked.find((r) => r.purpose === "judge")!.messages.at(-1)!.text;
+  assert.match(judge1, /Su Yao -> Tide Guild: Archivist \(ally\) - Keeps the ledgers\./);
+  assert.doesNotMatch(judge1, /Sunken Bell|Secret pact/);
   assert.deepEqual(t1.narrateMessages.slice(0, openMsgs.length), openMsgs);
   assert.equal(t1.narrator, "[player] Broker truce");
   assert.deepEqual(t1.messages, [
@@ -70,6 +73,8 @@ test("relations hide secrets, localize panels, keep prompt prefix stable, and up
   assert.equal(after.edges.filter((e) => e.from === "guild" && e.to === "salt").length, 1);
 
   const t2 = await h.turn("Truce breaks", "Broken.", { name: "relations@1/remove", input: { from: "Tide Guild", to: "Salt Fangs" } });
+  const judge2 = h.asked.filter((r) => r.purpose === "judge").at(-1)!.messages.at(-1)!.text;
+  assert.match(judge2, /Su Yao <-> Iron Meg: Informant \(friendly\) - Shared dock patrol\./);
   assert.match(t2.narrator, /Uneasy truce/);
   assert.ok(!(await h.list()).edges.some((e) => e.from === "guild" && e.to === "salt"));
 

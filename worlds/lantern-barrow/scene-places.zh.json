@@ -2,10 +2,17 @@
   {
     "id": "crooked-antler",
     "name": "歪角鹿酒馆",
-    "aliases": ["酒馆", "客栈", "灰苇村"],
+    "aliases": ["歪角鹿", "酒馆", "客栈"],
     "about": "暖黄油灯与橡木壁炉驱散沼泽寒气，村里的流言、赏金与行囊补给都在此汇聚。",
     "image": { "image": "crooked-stag-tavern.webp" },
     "mood": "温暖"
+  },
+  {
+    "id": "greyreed-village",
+    "name": "灰苇村",
+    "aliases": ["村子", "村长家", "磨坊", "黎明礼拜堂", "礼拜堂", "山巅古灯"],
+    "about": "倚着沼泽边缘的冷雨村落，三十来户茅舍、水磨坊、村长石楼与黎明礼拜堂散落在提灯古冢脚下。",
+    "mood": "阴冷"
   },
   {
     "id": "lampkeepers-cottage",
@@ -34,9 +41,23 @@
     "mood": "紧绷"
   },
   {
+    "id": "bone-hall",
+    "name": "骸骨堂",
+    "aliases": ["骨室", "八角骨室"],
+    "about": "码满百年前旧村骨殖的八角形地下墓室，石板下藏着配重机关。",
+    "mood": "紧绷"
+  },
+  {
+    "id": "flooded-chamber",
+    "name": "水淹墓室",
+    "aliases": ["积水墓室", "黑水墓室", "水闸墓室"],
+    "about": "漫着齐膝深冰冷黑水的低洼石室，锈蚀铁链顺着暗流没入深处水闸。",
+    "mood": "阴寒"
+  },
+  {
     "id": "choir-gallery",
-    "name": "合唱回廊",
-    "aliases": ["咏叹厅", "石棺回廊"],
+    "name": "合唱廊",
+    "aliases": ["合唱回廊", "咏叹厅", "石棺回廊"],
     "about": "兜帽石像列立的拱顶地穴，幽蓝吊灯与贴地雾气在低吟中轻轻晃动。",
     "image": { "image": "choir-gallery.webp" },
     "foreground": { "image": "fg-crypt-mist.webp" },

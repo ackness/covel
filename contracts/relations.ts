@@ -24,7 +24,7 @@ export const relations = defineContract("relations@1", {
   methods: {
     set: {
       description:
-        "Record or update a relationship between two people or factions when this passage clearly establishes or changes how they relate (alliance, rivalry, debt, patronage, enmity). Skip passing remarks, speculation, or unchanged relations.",
+        "Record or update a relationship between two people or factions only when this passage clearly establishes or changes how they relate (alliance, rivalry, debt, patronage, enmity). Existing ids must match the exact person in the passage; never borrow an unrelated id from another list. Use exact names for new people. Skip one-off advice, passing remarks, unchanged relations, and speculative trait labels.",
       input: z.object({
         from: z.string().trim().min(1).max(80).describe("Name or id of the first person or faction"),
         to: z.string().trim().min(1).max(80).describe("Name or id of the second person or faction"),

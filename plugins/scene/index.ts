@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { definePlugin, every, fail, view, type Ctx, type Text } from "#kernel";
+import { definePlugin, every, fail, toFailure, view, type Ctx, type Text } from "#kernel";
 import { activity, requireUnlocked } from "#contracts/activity";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { scene, type PresentPerson, type SceneState } from "#contracts/scene";
 import { readValues, values } from "#contracts/values";
-import { signals, watch } from "#contracts/watch";
+import { signals, watch, type WatchRecord } from "#contracts/watch";
 
 const uniqueIds = (items: { id: string }[]) => new Set(items.map((i) => i.id.toLowerCase())).size === items.length;
 const nonEmpty = z.string().trim().min(1);
@@ -112,10 +112,19 @@ function resolvePlaceMedia(ctx: C, place: PlaceDef | undefined, timeOfDay: strin
 }
 
 // Match canonical ids only. A shared alias or an absence elsewhere cannot exclude another actor.
-async function available(ctx: C, place: string | null, people: string[]) {
-  if (!place || !people.length || !ctx.use.watches[0]) return people;
-  const active = await ctx.use.watches[0].list({});
-  return people.filter(id => !active.some(w => w.target === id && w.absentFrom?.includes(place)));
+async function available(ctx: C, place: string | null, people: string[], verify?: readonly string[]) {
+  const tracker = ctx.use.watches[0];
+  if (!place || !people.length || !tracker) return people;
+  const filter = (active: WatchRecord[]) => people.filter(id => !active.some(w => w.target === id && w.absentFrom?.includes(place)));
+  const kept = filter(await tracker.list({}));
+  if (ctx.caller !== "model" || !verify?.length) return kept;
+  const blocked = [...new Set(verify)].filter(id => people.includes(id) && !kept.includes(id));
+  let clearedAny = false;
+  for (const target of blocked) {
+    try { if (await tracker.verifyAbsence({ target, place })) clearedAny = true; }
+    catch (error) { if (toFailure(error).code !== "unavailable") throw error; break; }
+  }
+  return clearedAny ? filter(await tracker.list({})) : kept;
 }
 
 function withCast(before: Stored, present: string[]) {
@@ -231,14 +240,14 @@ export default definePlugin({ id: "official.scene", uses, state, settings })
       const nextPlace = found?.id ?? place;
       const moved = nextPlace !== before.place;
       const nextPresent = present !== undefined ? [...new Set(present.map((item) => resolvePersonId(ctx, item)))] : moved ? [] : [...before.present];
-      const cast = withCast(before, await available(ctx, nextPlace, nextPresent));
+      const cast = withCast(before, await available(ctx, nextPlace, nextPresent, present !== undefined ? nextPresent : undefined));
       const nextMood = mood !== undefined ? (mood || null) : moved && found?.mood ? found.mood : before.mood;
       return commitState(ctx, before, { ...cast, place: nextPlace, mood: nextMood, timeOfDay: timeOfDay ?? before.timeOfDay });
     },
     async cast({ enter, leave, expressions, mood }, ctx) {
       const before = await readStored(ctx);
       const entering = enter.map(item => resolvePersonId(ctx, item));
-      const present = await available(ctx, before.place, [...new Set([...before.present, ...entering])]);
+      const present = await available(ctx, before.place, [...new Set([...before.present, ...entering])], entering);
       if (entering.some(id => !present.includes(id))) throw fail("not_allowed", "An ongoing absence prevents entering this place");
       const leaving = new Set(leave.map((item) => resolvePersonId(ctx, item)));
       const next = withCast(before, present.filter(id => !leaving.has(id)));
@@ -284,15 +293,16 @@ export default definePlugin({ id: "official.scene", uses, state, settings })
     },
     async check(_, ctx) {
       const { places, cast } = ctx.settings;
-      const { state: curr } = await resolveScene(ctx);
+      const { state: curr, fromClock } = await resolveScene(ctx);
       if (!places.length && !cast.length && !curr.place && !curr.present.length) return "";
       const fmtExpr = (e: { id: string; name?: string }) => (e.name && e.name !== e.id ? `${e.id}:${e.name}` : e.id);
       const rules = [
         ctx.t("rules"),
         places.length && ctx.t("places_list", { list: places.map((p) => (p.aliases.length ? `${p.id} (${p.name}; ${p.aliases.join(", ")})` : `${p.id} (${p.name})`)).join(", ") }),
         cast.length && ctx.t("cast_list", { list: cast.map((p) => (p.expressions.length ? `${p.id} (${p.name}; ${p.expressions.map(fmtExpr).join("/")})` : `${p.id} (${p.name})`)).join(", ") }),
+        cast.length && ctx.t("cast_only"),
       ].filter(Boolean).join("\n");
-      return { rules, current: summarize(ctx, curr, true, true) };
+      return { rules, current: summarize(ctx, curr, true, !fromClock) };
     },
   })
   .provide(view, {

@@ -117,5 +117,6 @@
     "Saturday",
     "Sunday"
   ],
+  "turnsPerPart": 3,
   "rule": "Each slot is fifteen minutes on the night of the blackout; water reaches the underfloor battery boxes at 02:36. Skip one slot for a tunnel trek or panel repair."
 }

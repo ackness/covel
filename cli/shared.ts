@@ -157,17 +157,64 @@ export type ModelParamsView = {
   stopSequences?: string[];
 };
 
+export type CacheMode = "auto" | "implicit" | "anthropic" | "none";
+
+export type PriceTierView = {
+  aboveTokens: number;
+  input: number;
+  output: number;
+  cached?: number;
+  cacheWrite?: number;
+};
+
 export type ModelPriceView = {
   input: number;
   output: number;
   cached?: number;
+  cacheWrite?: number;
+  tiers?: PriceTierView[];
+};
+
+export type ModelSpecView = {
+  contextTokens?: number;
+  maxOutputTokens?: number;
+  compactCapTokens?: number;
+  cacheMode?: CacheMode;
+};
+
+export type ModelCatalogHintView = {
+  contextTokens?: number;
+  maxOutputTokens?: number;
+  compactCapTokens?: number;
+  cacheMode?: CacheMode;
+  autoCompactAtChars?: number;
+  price?: ModelPriceView;
+  specSource?: "manual" | "catalog";
+  priceSource?: "manual" | "catalog";
+};
+
+export type DiscoveredModelDetailView = {
+  contextTokens?: number;
+  maxOutputTokens?: number;
+  price?: ModelPriceView;
+};
+
+export type ConnectionDiagnosticsView = {
+  protocol: DirectProviderType;
+  cacheMode: Exclude<CacheMode, "auto">;
+  usageReported: boolean;
+  cacheReported: boolean;
+  catalogMatch?: boolean;
+  contextTokens?: number;
 };
 
 export type ModelsView = {
   providers: ModelProviderView[];
   text: Record<string, string>;
   params?: Record<string, ModelParamsView>;
+  specs?: Record<string, ModelSpecView>;
   prices?: Record<string, ModelPriceView>;
+  catalogHints?: Record<string, ModelCatalogHintView>;
 };
 
 export type ThemeSettingTarget = { cssVar: string; attr?: undefined } | { attr: string; cssVar?: undefined };

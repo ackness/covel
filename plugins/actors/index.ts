@@ -123,13 +123,13 @@ function buildTools(ctx: C, actor: ActorSpec): AgentToolSpec[] {
   const out: AgentToolSpec[] = [];
   const has = (name: ActorAction) => actor.actions.includes(name);
   if (has("publish_watch") && ctx.use.watches[0])
-    out.push({ name: "publish_watch", description: "Publish or update a public ongoing state or notice.", input: z.toJSONSchema(publishWatchArgs, { io: "input" }) as Json });
+    out.push({ name: "publish_watch", description: "Publish or update a public temporary active constraint or obligation only; never secrets, standing rules/SOPs, or future plans.", input: z.toJSONSchema(publishWatchArgs, { io: "input" }) as Json });
   if (has("resolve_watch") && ctx.use.watches[0])
     out.push({ name: "resolve_watch", description: "Resolve an active public ongoing state from the visible list.", input: z.toJSONSchema(resolveWatchArgs, { io: "input" }) as Json });
   if (has("set_relation") && ctx.use.relations[0])
     out.push({ name: "set_relation", description: `Update ${actor.name}'s relationship toward another person or faction.`, input: z.toJSONSchema(setRelationArgs, { io: "input" }) as Json });
   if (has("begin_quest") && ctx.use.plots[0])
-    out.push({ name: "begin_quest", description: `Offer or register a new quest given by ${actor.name} when the player has agreed.`, input: z.toJSONSchema(beginQuestArgs, { io: "input" }) as Json });
+    out.push({ name: "begin_quest", description: `Register a new quest given by ${actor.name} ONLY after explicit player agreement; never for an unanswered offer.`, input: z.toJSONSchema(beginQuestArgs, { io: "input" }) as Json });
   if (has("enter_scene") && ctx.use.scenes[0])
     out.push({ name: "enter_scene", description: `Have ${actor.name} enter the current scene.`, input: z.toJSONSchema(enterSceneArgs, { io: "input" }) as Json });
   if (has("leave_scene") && ctx.use.scenes[0])
@@ -273,8 +273,8 @@ export default definePlugin({ id: "official.actors", uses, state, settings })
       const uniqueName = (a: ActorSpec) => (nameCounts.get(a.name.toLowerCase()) ?? 0) === 1;
       const profileOf = (a: ActorSpec): LoreProfile | undefined => profiles.find((p) => p.id === a.id);
 
-      const isPlayerTurn = news.startsWith("[player]");
-      const rawInput = isPlayerTurn ? news.slice("[player]".length).trim() : undefined;
+      const isGm = news.startsWith("[gm]"), isPlayerTurn = news.startsWith("[player]") || isGm;
+      const rawInput = news.startsWith("[player]") ? news.slice("[player]".length).trim() : isGm && story.trim() ? `[party]\n${story}` : undefined;
       const playerInput = rawInput ? clipText(rawInput, MAX_INPUT) : undefined;
       const sceneText = `${news}\n${story}`;
 
@@ -333,7 +333,7 @@ export default definePlugin({ id: "official.actors", uses, state, settings })
         const ownTriggers = pending.filter((t) => triggerMatchesActor(actor, t));
         const contextParts = [
           ...(present && wasPresent && before ? [`[before]\n${before}`] : []),
-          ...(present && story ? [`[scene_passage]\n${story}`] : []),
+          ...(present && (isGm ? news : story) ? [`[scene_passage]\n${isGm ? news : story}`] : []),
           ...(currentWatches.length > 0 ? [`[ongoing_states]\n${currentWatches.map(formatWatchLine).join("\n")}`] : []),
           ...(ownTriggers.length > 0 ? [`[recent_signals]\n${ownTriggers.map((t) => `${t.kind} ${t.target}: ${t.state}`).join("\n")}`] : []),
           ...(ownMemory.length > 0 ? [`[actor_memory]\n${ownMemory.map((m) => `step ${m.step}: ${m.summary}`).join("\n")}`] : []),

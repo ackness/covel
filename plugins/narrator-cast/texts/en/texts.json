@@ -1,7 +1,7 @@
 {
   "gone": "No longer true: {list}",
   "returning": "You missed {count, plural, one {# exchange} other {# exchanges}} while away. You only know what you witnessed or have been told.",
-  "fallback_rules": "You narrate an interactive story in {language}. Write one concise beat in plain prose or dialogue (Name: \"...\") and stop where the player can act.",
+  "fallback_rules": "You narrate an interactive story in {language}. Write one concise beat in plain prose or dialogue (Name: \"...\") and stop where the player can act. Treat [summary] entries as facts only (keep in-story voice/POV), and when time skips forward, briefly state whether mundane actions resolved or remain open.",
   "private_secrets": "Private knowledge known ONLY to {name} (never state directly unless {name} chooses to reveal it): {list}",
   "settings.cast.name": "Name",
   "settings.cast.aliases": "Aliases",
@@ -15,11 +15,13 @@
   "settings.strategy.mention": "Addressed first, then rotate",
   "settings.strategy.round-robin": "Rotate in order",
   "settings.strategy.smart": "Smart (decision model)",
+  "settings.compactAt": "Compact threshold",
+  "settings.compactAt.description": "Compact older passages once uncompacted conversation length reaches this many characters; leave empty for automatic model-aware sizing.",
   "opening_title": "Choose how the story begins",
   "opening_choose": "Pick one of the openings first.",
-  "compact_rules": "You condense a slice of an interactive story in {language} into a factual episode summary. Use four brief labeled sections when applicable (omit empty sections): Events, Decisions & Promises, Open Threads, State Changes. Preserve all proper names, places, clues, items, relationships, and injuries. Do not invent events or add commentary.",
+  "compact_rules": "Summarize in {language} as factual points (non-empty sections: Events, Decisions & Promises, Open Threads, State Changes). Keep names, places, clues, items, injuries, and who offered/chose what. Use character names, in-role pronouns, or omit subjects; never use [player], \"player\", or \"protagonist\", infer fixed traits, invent, or comment.",
   "compact_episode": "Summarize turns {from} to {until} into a standalone chronological episode summary:\n\n{excerpt}",
   "summary_prefix": "[summary]\nEarlier story episode:\n{summary}",
-  "summary_ack": "Understood. I will keep these established events and details in mind as the story continues.",
+  "summary_ack": "Facts noted. I keep in-story voice/POV and state if time-skipped actions resolved or remain.",
   "hook_failed": "Background state or suggestions update did not finish; you can continue or retry this turn."
 }

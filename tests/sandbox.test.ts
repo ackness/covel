@@ -636,7 +636,7 @@ export default definePlugin({
   const v1 = (await events()).at(-1)!;
   assert.equal(v1.type, "views");
   assert.deepEqual(v1.settings?.["ann.prefs"], { tone: "tense", pacing: 4, hints: false });
-  assert.deepEqual(v1.settings?.["official.narrator"], { perspective: "default", length: "medium", dialogue: "balanced", note: "" });
+  assert.deepEqual(v1.settings?.["official.narrator"], { perspective: "default", length: "medium", dialogue: "balanced", note: "", compactAt: null });
   assert.doesNotMatch(JSON.stringify(v1), /do-not-leak|secret-world-note|An island\./);
 
   assert.equal((await post(`/games/${created.body.id}/call`, { name: "kernel@1/change", input: { set: { "ann.prefs": { tone: "calm", pacing: 2 } } }, request: "set-1", seen: v1.seen })).body.ok, true);

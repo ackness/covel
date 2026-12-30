@@ -1,18 +1,24 @@
 import type { Failure, Json, ReadableBlock } from "#kernel";
 
 import type {
+  CacheMode,
+  ConnectionDiagnosticsView,
   DirectProviderType,
+  DiscoveredModelDetailView,
   ExternalPluginPermission,
   HostPluginHttpPermission,
   HostPluginPermissionsView,
   HostPluginProviderView,
+  ModelCatalogHintView,
   ModelParamsView,
   ModelPriceView,
   ModelProviderView,
+  ModelSpecView,
   ModelsView,
   NarrationPhase,
   PermissionStatus,
   PluginSlot,
+  PriceTierView,
   ProviderAccountView,
   ProviderAuthMethodView,
   ProviderCapability,
@@ -30,18 +36,24 @@ import type {
 } from "../cli/shared.ts";
 
 export type {
+  CacheMode,
+  ConnectionDiagnosticsView,
   DirectProviderType,
+  DiscoveredModelDetailView,
   ExternalPluginPermission,
   HostPluginHttpPermission,
   HostPluginPermissionsView,
   HostPluginProviderView,
+  ModelCatalogHintView,
   ModelParamsView,
   ModelPriceView,
   ModelProviderView,
+  ModelSpecView,
   ModelsView,
   NarrationPhase,
   PermissionStatus,
   PluginSlot,
+  PriceTierView,
   ProviderAccountView,
   ProviderAuthMethodView,
   ProviderCapability,
@@ -107,12 +119,12 @@ export type DebugRetentionView = { days: number; maxRecords: number };
 export type DebugCallDetailView = { messages?: { role: string; text: string }[]; tools?: string[]; reasoning?: string; output?: string };
 export type DebugCallView = {
   id: number; time: string; game: string; step: number; purpose: string; model: string;
-  ok: boolean; error?: string; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number;
+  ok: boolean; error?: string; input: number; cached: number; cacheWrite?: number; output: number; cacheShare: number; cacheReported?: boolean; ms: number; cost?: number;
   detail?: DebugCallDetailView;
 };
 export type DebugReportView = {
   calls: DebugCallView[]; games: string[]; retention: DebugRetentionView; file: boolean;
-  totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; reportedCalls?: number; pricedCalls?: number; cost?: number };
+  totals: { calls: number; failed: number; input: number; cached: number; cacheWrite?: number; output: number; cacheShare: number; ms: number; reportedCalls?: number; pricedCalls?: number; cost?: number };
 };
 
 export type ForkedFrom = { game: string; step: number };

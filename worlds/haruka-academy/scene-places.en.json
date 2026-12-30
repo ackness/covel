@@ -50,7 +50,7 @@
   {
     "id": "sakurazaka-seawall",
     "name": "Sakurazaka Seawall",
-    "aliases": ["Seawall", "Sakurazaka", "Harbor Wall"],
+    "aliases": ["Seawall", "Sakurazaka", "Harbor Wall", "Breakwater"],
     "about": "The concrete breakwater below the cherry-lined slope where students sit after club hours to watch ferries cross Seireki Bay.",
     "image": "haruka-academy/sakurazaka-seawall-day.webp",
     "images": [
@@ -70,5 +70,26 @@
       { "id": "night", "image": "haruka-academy/shopping-street-night.webp" }
     ],
     "mood": "Warm neighborhood bustle"
+  },
+  {
+    "id": "gymnasium",
+    "name": "Gymnasium",
+    "aliases": ["Gym", "Stage", "Auditorium"],
+    "about": "High-ceilinged timber gym with folding bleachers and the temporary festival stage where Light Music Club runs its soundchecks.",
+    "mood": "Echoing floorboards and amp hum"
+  },
+  {
+    "id": "student-council-room",
+    "name": "Student Council Room",
+    "aliases": ["Council Room", "Student Council", "Council Office"],
+    "about": "Tidy main-building office stacked with clubroom ledgers, festival floor plans, and Haruka Mikoeda's wing repair folders.",
+    "mood": "Crisp paper and quiet focus"
+  },
+  {
+    "id": "broadcast-room",
+    "name": "Broadcast Room",
+    "aliases": ["Broadcasting Room", "PA Room", "Radio Booth"],
+    "about": "Glass-fronted booth beside the Sea Breeze Post letterbox, lined with cassette reels, a warm desk mic, and dusk harbor scripts.",
+    "mood": "Soft mic glow at dusk"
   }
 ]

@@ -176,8 +176,8 @@
     "keys": ["founding issue", "seven years ago", "title page"],
     "category": "legend",
     "hidden": true,
-    "about": "Co-founded by Akane Toujou's older sister seven years ago, its original charter stamp still proves the clubroom's status.",
-    "text": "Kept inside the Library's locked cabinet, the very first issue of Spring Mint bears Akane's older sister's signature and a clipped faculty print receipt documenting the Literature Club's founding charter."
+    "about": "The first issue of Spring Mint from seven years ago, locked in the Library's closed archive cabinet and quoted by an unsigned Sea Breeze Post letter.",
+    "text": "Rumored to hold early records of the Literature Club, the seven-year-old founding issue of Spring Mint is kept inside the Library's locked glass cabinet. An unsigned Sea Breeze Post letter recently quoted its opening line, though only Akane Toujou holds the cabinet key."
   },
   {
     "id": "legend-wing-budget",
@@ -185,7 +185,7 @@
     "keys": ["renovation", "repair budget", "ledger"],
     "category": "legend",
     "hidden": true,
-    "about": "Haruka Mikoeda's clubroom review is driven by a tight salt-damage repair budget, not hostility toward small clubs.",
-    "text": "Salt air corroded the east stairwell roof of the Old Club Building. Haruka Mikoeda ordered the room-usage audit to justify keeping the whole wing funded rather than closing rooms arbitrarily."
+    "about": "The Student Council's clubroom review and renovation ledger behind the corridor merger rumors.",
+    "text": "Corridor rumors claim the Student Council already plans to close the Literature Clubroom, yet the actual room-usage review and Old Club Building renovation figures sit inside the council's unverified budget ledger."
   }
 ]

@@ -2,7 +2,7 @@
   {
     "id": "stage-first-week",
     "stage": "First Week: Opening Notice",
-    "about": "April 8 begins the twenty-one day countdown. Meet classmates across Class 2-B, the Literature Clubroom, and the Club Building before rumors outrun the facts.",
+    "about": "April 8 (Day 1) begins the twenty-day preparation countdown to April 28. Meet classmates across Class 2-B, the Literature Clubroom, and the Club Building before rumors outrun the facts.",
     "if": { "days": { "min": 0 } }
   },
   {
@@ -36,7 +36,7 @@
   {
     "id": "stage-festival-day",
     "stage": "Festival Day",
-    "about": "Sunday, April 28: the Sea Breeze Culture Festival opens above Seireki Harbor, bringing every club's twenty-one days of effort to fruition.",
+    "about": "Sunday, April 28 (Day 21): the Sea Breeze Culture Festival opens above Seireki Harbor, bringing every club's twenty days of preparation to fruition.",
     "if": { "days": { "min": 20 } },
     "after": ["stage-final-week"],
     "tell": "Festival Day has arrived. Bring together the fate of the Literature Club and Spring Mint, Kaho's closing song, campus rumor calm, and the classmates closest to the player in a warm closing scene."
@@ -47,11 +47,11 @@
     "goal": "Rally active festival helpers and readership proof for Mio",
     "giver": "Mio Kamishiro",
     "reward": "Literature Clubroom preserved and festival edition of Spring Mint",
-    "about": "Student Council issued a merger notice unless the Literature Club proves active campus life before mid-month.",
+    "about": "Student Council issued a merger notice unless the Literature Club proves active campus life before the April 20 (Day 13) council review.",
     "when": "The player gathered active helpers, reader signatures, or faculty support for Mio's Literature Club.",
     "deadline": {
       "if": { "days": { "min": 12 } },
-      "label": "Before the Day 13 council review",
+      "label": "Before the April 20 (Day 13) council review",
       "missed": "The council closes preliminary clubroom filings without the Literature Club's helper roster, tightening the merger timeline."
     },
     "rewards": [{ "value": "kamishiro-mio", "by": 6 }]

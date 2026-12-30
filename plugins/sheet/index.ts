@@ -284,7 +284,7 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
     },
     async check(_, ctx) {
       const now = await ctx.state.get("now");
-      const levels = (v: Value) => "stages" in v ? ` (${v.stages.join(" > ")})` : v.levels ? ` (${v.levels.map((l) => `${l.name} ${l.min}`).join(" | ")})`
+      const levels = (v: Value) => "stages" in v ? ` [${v.stages.join(" > ")}]` : v.levels ? ` (${v.levels.map((l) => `${l.name} ${l.min}`).join(" | ")})`
         : v.person ? ` (${v.min}..${v.max}: ${DEFAULT_LEVELS.map((l) => ctx.t(l.key)).join(" > ")})` : "";
       const vals = all(ctx);
       return {

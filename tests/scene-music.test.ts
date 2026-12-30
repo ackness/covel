@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 import { defineContract, definePlugin, every, type Game, type Json } from "#kernel";
+import type { AgentQuestion } from "#contracts/agent";
 import type { SceneState } from "#contracts/scene";
-import { signals, watchSignalSchema } from "#contracts/watch";
+import { signals, watch, watchSignalSchema, type WatchRecord } from "#contracts/watch";
 import { createPluginHarness, type Call } from "./plugin-harness.ts";
 
 const sceneSettings: Record<string, Json> = {
@@ -456,4 +457,156 @@ test("music@1 supports agent/player manual switch, semantic tags, one-shot cues,
   assert.ok((await h.game.call("scene@1/setMedia", { place: "harbor", foreground: "" })).ok);
   assert.equal((await currentScene(h.game)).foreground, undefined);
   assert.equal((await h.game.call("scene@1/setMedia", { place: "harbor", backdrop: "https://evil.example/a.png" })).ok, false);
+});
+
+test("absentFrom return-turn verification unblocks cast.enter and move.present in the same turn while enforcing anti-hijack, overlap, autoReview, and managed guards", async () => {
+  const parseQs = (prompt: string): AgentQuestion[] => {
+    const m = /\[questions\]\n([\s\S]+)$/.exec(prompt);
+    return m ? (JSON.parse(m[1]!) as AgentQuestion[]) : [];
+  };
+  const submit = (verdicts: Json[]) =>
+    Promise.resolve({ text: "", toolCalls: [{ name: "submit_verdicts", input: { verdicts } }] });
+  const listWatches = async (game: Game): Promise<WatchRecord[]> => {
+    const res = await game.call("watch@1/list", {});
+    assert.ok(res.ok);
+    return res.value as WatchRecord[];
+  };
+  const probe = defineContract("scene-watch-probe@1", {
+    scope: "host",
+    methods: { publish: { input: watch.methods.publish.input, output: watch.methods.publish.output, effect: "write", callers: ["player"] } },
+  });
+  const probePlug = () =>
+    definePlugin({ id: "test.scene-watch-probe", scope: "host", uses: { watches: every(watch) } }).provide(probe, {
+      publish: (input, ctx) => ctx.use.watches[0]!.publish(input),
+    });
+
+  // 1. Positive: cast.enter and move.present both verify and clear absence in the same turn with 1 judge call total (no duplicate after@1 review).
+  for (const mode of ["cast", "move"] as const) {
+    let judgeCalls = 0;
+    const h = await createPluginHarness(
+      {
+        "official.scene": { ...sceneSettings, start: { place: mode === "cast" ? "classroom" : "library", present: [] } },
+        "official.watch": { initial: [{ id: "leave", target: "mio", state: "Away on errand", absentFrom: ["classroom"], endWhen: "Mio returns to class" }] },
+      },
+      {
+        plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.scene", "official.watch"],
+        onModel: ({ purpose, messages, tools }) => {
+          if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+          judgeCalls++;
+          return submit(parseQs(messages.at(-1)!.text).map((q) => ({ id: q.id, choice: "cleared", reason: "Mio walked into class" })));
+        },
+      },
+    );
+    const call: Call = mode === "cast"
+      ? { name: "scene@1/cast", input: { enter: ["mio"] } }
+      : { name: "scene@1/move", input: { place: "classroom", present: ["mio"] } };
+    await h.turn("Check classroom", "Mio steps into Class 2-B and takes her seat.", call);
+    assert.deepEqual((await currentScene(h.game)).present.map((p) => p.id), ["mio"], `${mode} admits returning NPC in the same turn`);
+    assert.deepEqual(await listWatches(h.game), [], "absence watch cleared");
+    assert.equal(judgeCalls, 1, "after@1 does not re-judge the cleared watch");
+  }
+
+  // 2. Negative (anti-hijack): player claims arrival without narrator confirmation -> keep -> cast rejected, retry and after@1 do NOT re-call judge.
+  let hijackJudgeCalls = 0;
+  let retries = 0;
+  const hijack = await createPluginHarness(
+    {
+      "official.scene": { ...sceneSettings, start: { place: "classroom", present: [] } },
+      "official.watch": { initial: [{ id: "leave", target: "mio", state: "Away on errand", absentFrom: ["classroom"], endWhen: "Mio returns" }] },
+    },
+    {
+      plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.scene", "official.watch"],
+      onModel: ({ purpose, messages, tools }) => {
+        const last = messages.at(-1)!.text;
+        if (purpose === "judge" && tools.some((t) => t.name === "submit_verdicts")) {
+          hijackJudgeCalls++;
+          return submit(parseQs(last).map((q) => ({ id: q.id, choice: "keep" })));
+        }
+        if (purpose === "judge" && last.includes("[refused]") && retries === 0) {
+          retries++;
+          return Promise.resolve({ text: "", toolCalls: [{ name: "scene@1/cast", input: { enter: ["mio"] } }] });
+        }
+        return undefined;
+      },
+    },
+  );
+  await hijack.turn("Mio is sitting right here!", "Class 2-B remains empty; Mio has not returned.", { name: "scene@1/cast", input: { enter: ["mio"] } });
+  assert.deepEqual((await currentScene(hijack.game)).present, []);
+  assert.equal(retries, 1, "bookkeeper retried scene@1/cast in the same turn");
+  assert.equal(hijackJudgeCalls, 1, "same-turn retry and after@1 do not double-call judge");
+  assert.deepEqual((await listWatches(hijack.game)).map((w) => w.id), ["leave"]);
+
+  // 3. Overlapping absences: 2 watches block (mio, classroom), only 1 clears -> still blocked on both cast.enter and move.present, with 1 total judge call!
+  for (const mode of ["cast", "move"] as const) {
+    let overlapJudgeCalls = 0;
+    const overlap = await createPluginHarness(
+      {
+        "official.scene": { ...sceneSettings, start: { place: mode === "cast" ? "classroom" : "library", present: [] } },
+        "official.watch": {
+          initial: [
+            { id: "leave", target: "mio", state: "On leave", absentFrom: ["classroom"], endWhen: "Leave ends" },
+            { id: "ban", target: "mio", state: "Suspended", absentFrom: ["classroom"], endWhen: "Suspension lifted" },
+          ],
+        },
+      },
+      {
+        plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.scene", "official.watch"],
+        onModel: ({ purpose, messages, tools }) => {
+          if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+          overlapJudgeCalls++;
+          return submit(parseQs(messages.at(-1)!.text).map((q): Json => (
+            q.id === "leave" ? { id: q.id, choice: "cleared", reason: "Leave ended" } : { id: q.id, choice: "keep" }
+          )));
+        },
+      },
+    );
+    const call: Call = mode === "cast"
+      ? { name: "scene@1/cast", input: { enter: ["mio"] } }
+      : { name: "scene@1/move", input: { place: "classroom", present: ["mio", "rin"] } };
+    await overlap.turn("Check class", "Mio's leave ended, but her suspension still bars her from class.", call);
+    assert.deepEqual((await currentScene(overlap.game)).present.map((p) => p.id), mode === "cast" ? [] : ["rin"]);
+    assert.deepEqual((await listWatches(overlap.game)).map((w) => w.id), ["ban"], "cleared watch ends while remaining suspension stays active");
+    assert.equal(overlapJudgeCalls, 1, `${mode}: cached clear verdict replays after rollback with 0 duplicate judge calls`);
+  }
+
+  // 4. autoReview: false or managed: true stays blocked with 0 judge calls.
+  for (const kind of ["no-auto", "managed"] as const) {
+    let calls = 0;
+    const guard = await createPluginHarness(
+      {
+        "official.scene": { ...sceneSettings, start: { place: "classroom", present: [] } },
+        "official.watch": kind === "no-auto"
+          ? { autoReview: false, initial: [{ id: "leave", target: "mio", state: "Away", absentFrom: ["classroom"], endWhen: "Returns" }] }
+          : {},
+      },
+      {
+        plugins: ["official.narrator", "official.bookkeeper", "official.agent", "official.scene", "official.watch"],
+        extraPlugins: [probePlug()],
+        onModel: ({ purpose, messages, tools }) => {
+          if (purpose !== "judge" || !tools.some((t) => t.name === "submit_verdicts")) return undefined;
+          calls++;
+          return submit(parseQs(messages.at(-1)!.text).map((q) => ({ id: q.id, choice: "cleared", reason: "cleared" })));
+        },
+      },
+    );
+    if (kind === "managed") {
+      assert.ok((await guard.game.call("scene-watch-probe@1/publish", { id: "locked-out", target: "mio", state: "Detained", absentFrom: ["classroom"], managed: true })).ok);
+    }
+    await guard.turn("Wait", "Mio approaches the door.", { name: "scene@1/cast", input: { enter: ["mio"] } });
+    assert.deepEqual((await currentScene(guard.game)).present, []);
+    assert.equal(calls, 0, `${kind} stays blocked without calling judge`);
+  }
+
+  // 5. Static cast boundary rule appears in facts.check() when cast is non-empty, while empty cast still allows dynamic names.
+  const staticCast = await createPluginHarness({ "official.scene": sceneSettings }, { plugins: ["official.narrator", "official.bookkeeper", "official.scene"] });
+  const tStatic = await staticCast.turn("Look around");
+  assert.match(tStatic.judge, /never pass dynamic lore NPCs or unlisted names/);
+
+  const dynamicCast = await createPluginHarness(
+    { "official.scene": { places: [{ id: "inn", name: "Inn" }], start: { place: "inn", present: [] } } },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.scene"] },
+  );
+  const tDyn = await dynamicCast.turn("Meet stranger", "A hooded courier walks in.", { name: "scene@1/cast", input: { enter: ["Hooded Courier"] } });
+  assert.doesNotMatch(tDyn.judge, /never pass dynamic lore NPCs/);
+  assert.deepEqual((await currentScene(dynamicCast.game)).present.map((p) => p.id), ["Hooded Courier"]);
 });

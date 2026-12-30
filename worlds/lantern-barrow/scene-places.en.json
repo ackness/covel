@@ -2,10 +2,17 @@
   {
     "id": "crooked-antler",
     "name": "The Crooked Antler Tavern",
-    "aliases": ["Crooked Antler", "tavern", "inn", "Greyreed"],
+    "aliases": ["Crooked Antler", "tavern", "inn"],
     "about": "Warm oak hearth and hanging oil lamps where Greyreed's locals trade rumors and supplies.",
     "image": { "image": "crooked-stag-tavern.webp" },
     "mood": "warm"
+  },
+  {
+    "id": "greyreed-village",
+    "name": "Greyreed Village",
+    "aliases": ["Greyreed", "village", "Reeve's House", "mill", "Dawn Chapel", "chapel", "hilltop beacon"],
+    "about": "Rain-soaked marsh village of thirty hearths, a watermill, the reeve's stone house, and the small Dawn Chapel beneath Lantern Barrow.",
+    "mood": "bleak"
   },
   {
     "id": "lampkeepers-cottage",
@@ -34,6 +41,20 @@
     "mood": "tense"
   },
   {
+    "id": "bone-hall",
+    "name": "Bone Hall",
+    "aliases": ["ossuary", "octagonal ossuary"],
+    "about": "Octagonal subterranean ossuary stacked with old Greyreed's bones around counterweighted floor flagstones.",
+    "mood": "tense"
+  },
+  {
+    "id": "flooded-chamber",
+    "name": "Flooded Chamber",
+    "aliases": ["flooded vault", "black-water chamber", "sluice chamber"],
+    "about": "Sunken stone vault awash in knee-deep black marsh water, iron sluice chains disappearing into the dark.",
+    "mood": "cold"
+  },
+  {
     "id": "choir-gallery",
     "name": "Choir Gallery",
     "aliases": ["choir", "vaulted crypt"],
@@ -45,7 +66,7 @@
   {
     "id": "throne-room",
     "name": "The Barrow King's Throne Room",
-    "aliases": ["throne", "inner chamber", "Marsh King's hall"],
+    "aliases": ["Throne Room", "throne", "Marsh King's hall"],
     "about": "Pillared stone sanctum centered on a smoking bronze oil brazier before the Marsh King's ancient throne.",
     "image": { "image": "throne-room.webp" },
     "foreground": { "image": "fg-crypt-mist.webp" },

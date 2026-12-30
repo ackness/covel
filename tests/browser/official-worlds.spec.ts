@@ -160,13 +160,13 @@ test("Last Train: local demo separates guidance, keeps the cast visible and show
   const result = /\u5df2\u8fc7\u65f6\u9650.*00:51.*\u897f\u5965/;
   const reading = story.locator(".turn-updates-body").filter({ hasText: result });
   const update = page.locator('[data-slot="stage"] .turn-updates');
-  for (let i = 0; i < 6 && !(await reading.count()); i++) {
-    assert.equal(await update.count(), 0);
+  for (let i = 0; i < 10 && !(await reading.count()); i++) {
+    if (await update.count()) assert.doesNotMatch(await update.innerText(), result);
     await sendAnswer(page, "Watch the water level.");
   }
   assert.equal(await reading.count(), 1);
   assert.match(await update.innerText(), result);
-  assert.equal(await update.innerText(), await reading.innerText());
+  assert.deepEqual((await update.innerText()).split("\n"), await reading.locator("p").allTextContents());
   for (const viewport of [{ width: 844, height: 390 }, { width: 375, height: 667 }]) {
     await page.setViewportSize(viewport);
     await assertStageCast(page, 4);
@@ -203,7 +203,7 @@ test("desktop dark & light: all 4 official worlds play end-to-end with loaded ar
   assert.ok((await page.locator(".dialogue-line").count()) >= 2);
   assert.ok((await page.locator(".dialogue-avatar").count()) >= 2);
   assert.equal(await page.getByRole("tab", { name: "Time" }).count(), 0);
-  await page.locator(".side-status").getByText("Campus Year 1, April").waitFor({ state: "visible" });
+  await page.locator(".side-status").getByText("Year 1, April").waitFor({ state: "visible" });
   await page.getByRole("tab", { name: "Values & Rules" }).click();
   await page.locator(".side-body").getByRole("heading", { name: "Affinity" }).waitFor({ state: "visible" });
   await page.locator(".side-body").getByRole("heading", { name: "World rules" }).waitFor({ state: "visible" });
@@ -234,7 +234,7 @@ test("desktop dark & light: all 4 official worlds play end-to-end with loaded ar
   await historyDlg.waitFor({ state: "visible" });
   await historyDlg.getByRole("button", { name: "Close" }).click();
   await historyDlg.waitFor({ state: "hidden" });
-  for (let i = 0; i < 7; i++) await sendAnswer(page, `Continue class prep ${i + 1}`);
+  for (let i = 0; i < 11; i++) await sendAnswer(page, `Continue class prep ${i + 1}`);
   await page.waitForFunction(() =>
     (document.querySelector<HTMLImageElement>('[data-slot="stage-backdrop"]')?.getAttribute("src") ?? "").includes("classroom-2b-night.webp"),
   );

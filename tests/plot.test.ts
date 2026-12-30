@@ -442,6 +442,7 @@ test("quests render giver/reward/deadlines, expire via official.time, support se
     { name: "plot@1/begin", input: { quest: "Salt Vault", about: "Check lock.", giver: "Iron Meg", reward: "3 silver", goals: ["Inspect lock"] } },
     { name: "plot@1/happened", input: { id: "blocker" } },
   );
+  assert.doesNotMatch(t1.judge, /Plot point conditions are verified automatically/);
   const t1Text = h.game.steps().at(-1)!.shows.map((s) => h.game.render(s, "en")).map((b) => (b.type === "text" ? b.text : "")).join("\n");
   assert.doesNotMatch(t1Text, /UNSEEN_EXPIRE|SECRET-L/);
   assert.match(t1Text, /Goal missed: Help smuggler/);

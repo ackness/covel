@@ -104,8 +104,13 @@ export const isStartNews = (news: string): boolean => news === "[event] null" ||
 export const clipText = (text: string, max: number): string =>
   text.length <= max ? text : max <= 3 ? text.slice(0, max) : `${text.slice(0, max - 3)}...`;
 
-/** Splits a turn passage into separated narrative context and optional untrusted player input. */
+/** Splits a turn passage into separated narrative context and optional untrusted input. */
 export function passageEvidence(passage: { before: string; news: string; story: string }): { context: string; input?: string } {
+  if (passage.news.startsWith("[gm]")) {
+    const gm = passage.news.slice(4).trim(), input = passage.story.trim() ? `[party]\n${passage.story}` : undefined;
+    const context = [passage.before ? `[before]\n${passage.before}` : "", gm ? `[gm]\n${gm}` : "[gm]"].filter(Boolean).join("\n\n");
+    return { context, ...(input ? { input } : {}) };
+  }
   const input = passage.news.startsWith("[player]") ? passage.news.slice("[player]".length).trim() : undefined;
   const context = [
     passage.before ? `[before]\n${passage.before}` : "",

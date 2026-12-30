@@ -36,12 +36,12 @@ function redactText(raw: string, max: number, scrub?: (s: string) => string): st
 
 export const debugRetentionSchema = z.strictObject({ days: z.int().min(1).max(365), maxRecords: z.int().min(10).max(5000) });
 export type DebugRetention = z.infer<typeof debugRetentionSchema>;
-export type CostFn = (model: string, usage: { input: number; cached: number; output: number }) => number | undefined;
+export type CostFn = (model: string, usage: { input: number; cached: number; cacheWrite?: number; output: number }) => number | undefined;
 type RawDebugCall = z.output<typeof debug.methods.record.input>;
 export type DebugCallDetail = { messages?: { role: string; text: string }[]; tools?: string[]; reasoning?: string; output?: string };
-export type ModelCallSummary = { id: number; time: string; game: string; step: number; purpose: string; model: string; ok: boolean; error?: string; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number; detail?: DebugCallDetail };
+export type ModelCallSummary = { id: number; time: string; game: string; step: number; purpose: string; model: string; ok: boolean; error?: string; input: number; cached: number; cacheWrite?: number; output: number; cacheShare: number; cacheReported?: boolean; ms: number; cost?: number; detail?: DebugCallDetail };
 type StoredCall = ModelCallSummary & { priceModel?: string; unreported?: true };
-export type DebugReport = { calls: ModelCallSummary[]; games: string[]; retention: DebugRetention; file: boolean; totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; reportedCalls: number; pricedCalls: number; cost?: number } };
+export type DebugReport = { calls: ModelCallSummary[]; games: string[]; retention: DebugRetention; file: boolean; totals: { calls: number; failed: number; input: number; cached: number; cacheWrite?: number; output: number; cacheShare: number; ms: number; reportedCalls: number; pricedCalls: number; cost?: number } };
 export type DebugStore = { record(call: RawDebugCall): void; report(options?: { game?: string; costOf?: CostFn; includeDetail?: boolean; summaryOnly?: boolean; scrub?: (text: string) => string }): DebugReport; getRetention(): DebugRetention; setRetention(next: DebugRetention): DebugRetention; clear(game?: string): void };
 
 function extractDetail(purpose: string, rawIn: Record<string, Json> | undefined, val: Record<string, Json> | undefined): DebugCallDetail | undefined {
@@ -76,16 +76,17 @@ const scrubDetail = (d: DebugCallDetail, scrub?: (text: string) => string): Debu
   ...(d.output && { output: redactText(d.output, MAX_OUT_CHARS, scrub) }),
 });
 
-const buildSummary = (id: unknown, time: unknown, game: unknown, step: unknown, purpose: unknown, model: unknown, ok: unknown, error: unknown, rawIn: unknown, rawCached: unknown, rawOut: unknown, ms: unknown, plugin?: unknown, priceModel?: unknown, detail?: DebugCallDetail, unreported?: boolean): StoredCall | null => {
+const buildSummary = (id: unknown, time: unknown, game: unknown, step: unknown, purpose: unknown, model: unknown, ok: unknown, error: unknown, rawIn: unknown, rawCached: unknown, rawOut: unknown, ms: unknown, plugin?: unknown, priceModel?: unknown, detail?: DebugCallDetail, unreported?: boolean, rawCacheWrite?: unknown, rawCacheReported?: unknown): StoredCall | null => {
   if (typeof time !== "string" || !Number.isFinite(Date.parse(time)) || typeof game !== "string" || !SAFE_GAME.test(game) || typeof ok !== "boolean") return null;
-  const input = int(rawIn), cached = Math.min(input, int(rawCached)), output = int(rawOut);
+  const input = int(rawIn), cached = Math.min(input, int(rawCached)), cacheWrite = Math.min(Math.max(0, input - cached), int(rawCacheWrite)), output = int(rawOut);
   const shown = safeModel(model, plugin), pm = safePriceModel(priceModel ?? model, shown);
-  return { id: int(id), time, game, step: int(step), purpose: safePurpose(purpose), model: shown, ...(pm ? { priceModel: pm } : {}), ...(unreported ? { unreported: true as const } : {}), ok, ...(!ok ? { error: safeError(error) } : {}), input, cached, output, cacheShare: sharePct(cached, input), ms: int(Math.round(Number(ms))), ...(detail ? { detail } : {}) };
+  const cacheReported = typeof rawCacheReported === "boolean" ? rawCacheReported : undefined;
+  return { id: int(id), time, game, step: int(step), purpose: safePurpose(purpose), model: shown, ...(pm ? { priceModel: pm } : {}), ...(unreported ? { unreported: true as const } : {}), ok, ...(!ok ? { error: safeError(error) } : {}), input, cached, ...(cacheWrite > 0 ? { cacheWrite } : {}), output, cacheShare: sharePct(cached, input), ...(cacheReported !== undefined ? { cacheReported } : {}), ms: int(Math.round(Number(ms))), ...(detail ? { detail } : {}) };
 };
 
 const validateSummary = (raw: unknown) => {
   const r = obj(raw);
-  return r ? buildSummary(r.id, r.time, r.game, r.step, r.purpose, r.model, r.ok, r.error, r.input, r.cached, r.output, r.ms, undefined, r.priceModel, undefined, r.unreported === true) : null;
+  return r ? buildSummary(r.id, r.time, r.game, r.step, r.purpose, r.model, r.ok, r.error, r.input, r.cached, r.output, r.ms, undefined, r.priceModel, undefined, r.unreported === true, r.cacheWrite, r.cacheReported) : null;
 };
 
 function summarize(raw: unknown): StoredCall | null {
@@ -101,7 +102,7 @@ function summarize(raw: unknown): StoredCall | null {
   const modelVal = isModel ? val?.model : (typeof call.plugin === "string" ? call.plugin : "");
   const detail = isModel ? extractDetail(purpose, rawIn, val) : (typeof call.plugin === "string" ? { output: `${call.name} (${call.plugin})` } : undefined);
   const unreported = ok && (!usage || usage.reported === false || typeof usage.input !== "number" || typeof usage.output !== "number");
-  return buildSummary(call.id, call.time, call.game, call.step, purpose, modelVal, ok, err?.code, usage?.input, usage?.cached, usage?.output, call.ms, call.plugin, isModel ? val?.model : undefined, detail, unreported);
+  return buildSummary(call.id, call.time, call.game, call.step, purpose, modelVal, ok, err?.code, usage?.input, usage?.cached, usage?.output, call.ms, call.plugin, isModel ? val?.model : undefined, detail, unreported, usage?.cacheWrite, usage?.cacheReported);
 }
 
 /** Keeps bounded, key-free model-call metrics with atomic persisted retention, isolated from optional raw JSONL traces. */
@@ -163,17 +164,19 @@ export function createDebugStore(options: { path?: string; tracePath?: string; r
       }
       const games: string[] = [];
       for (let i = records.length - 1; i >= 0; i--) if (!games.includes(records[i]!.game)) games.push(records[i]!.game);
-      let failed = 0, input = 0, cached = 0, output = 0, ms = 0, costSum = 0, priced = 0, reportedCalls = 0;
+      let failed = 0, input = 0, cached = 0, cacheWrite = 0, output = 0, ms = 0, costSum = 0, priced = 0, reportedCalls = 0;
       const filtered = (game ? records.filter((r) => r.game === game) : records).slice().reverse();
       const calls: ModelCallSummary[] = [];
       for (const r of filtered) {
         const { priceModel, detail, unreported, ...pub } = r;
         if (!pub.ok) failed++;
         else if (!unreported) reportedCalls++;
-        if (!unreported) { input += pub.input; cached += pub.cached; output += pub.output; }
+        if (!unreported) { input += pub.input; cached += pub.cached; cacheWrite += pub.cacheWrite ?? 0; output += pub.output; }
         ms += pub.ms;
         const priceTarget = priceModel ?? (pub.model && pub.model !== "[model]" ? pub.model : "");
-        const cost = pub.ok && !unreported && priceTarget && costOf ? costOf(priceTarget, { input: pub.input, cached: pub.cached, output: pub.output }) : undefined;
+        const cost = pub.ok && !unreported && priceTarget && costOf
+          ? costOf(priceTarget, { input: pub.input, cached: pub.cached, ...(pub.cacheWrite ? { cacheWrite: pub.cacheWrite } : {}), output: pub.output })
+          : undefined;
         if (cost !== undefined) (costSum += cost, priced++);
         if (!summaryOnly) {
           calls.push({
@@ -183,7 +186,7 @@ export function createDebugStore(options: { path?: string; tracePath?: string; r
           });
         }
       }
-      return { calls, games, retention: { ...retention }, file: Boolean(path || tracePath), totals: { calls: filtered.length, failed, input, cached, output, cacheShare: sharePct(cached, input), ms, reportedCalls, pricedCalls: priced, ...(priced > 0 ? { cost: costSum } : {}) } };
+      return { calls, games, retention: { ...retention }, file: Boolean(path || tracePath), totals: { calls: filtered.length, failed, input, cached, ...(cacheWrite > 0 ? { cacheWrite } : {}), output, cacheShare: sharePct(cached, input), ms, reportedCalls, pricedCalls: priced, ...(priced > 0 ? { cost: costSum } : {}) } };
     },
     getRetention: () => ({ ...retention }),
     setRetention(next) {

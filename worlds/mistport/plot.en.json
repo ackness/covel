@@ -2,7 +2,7 @@
   {
     "id": "examine-half-letter",
     "quest": "Where Did Qi Go?",
-    "about": "This morning Guildmaster Qi left half a letter saying he had gone into the Undertow, and vanished. But when he set out the sea was at high water and there was no way down. Su Yao wants to know where he really went.",
+    "about": "At midday Guildmaster Qi left half a letter saying he had gone into the Undertow, and vanished. But when he set out at the noon watch the sea stood at high tide and there was no way down. Su Yao wants to know where he really went.",
     "goal": "Examine the half-letter with Su Yao",
     "when": "The player has read Qi's half-letter or heard its words."
   },

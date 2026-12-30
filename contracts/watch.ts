@@ -45,14 +45,14 @@ export const watch = defineContract("watch@1", {
   methods: {
     publish: {
       description:
-        "Record or update an active public ongoing state, restriction, temporary circumstance, or tracked goal (e.g. bound hands, lingering poison, temporary absence, alert status, or authoring requirement). Omit id to create a new record; pass an existing id to update or partially relax it. Never record hidden secrets or unrevealed spoilers here.",
+        "Record or update a temporary established public state that continues to affect actions, availability, or concrete pending obligations with an expected end (e.g. bound hands, injuries, poison, active absences, hazards, concrete pending duties). Standing house rules, permanent SOPs, stable division of labor, and recurring policies belong in journal--never put them in watch with fabricated endWhen like 'until X changes their mind'. Only set absentFrom when a character has actually departed or is currently unable to attend, never for a future scheduled trip not yet started. Skip one-off interactions, attitude speculation, and hypothetical consequences. Keep unrelated obligations in separate watches instead of one compound multi-task endWhen. Omit id to create; pass existing id and original target to update or trim only a narration-confirmed completed sub-condition without adding unconfirmed actions, extra endWhen conditions, or fixed traits. Never record hidden secrets here.",
       input: initialWatchSchema.extend({
         id: watchIdSchema.optional().describe("Existing watch id to update, evolve, or partially relax, or a stable id when publishing; omit to generate one"),
         newOccurrence: z.boolean().optional().describe("Set true only to start a distinct occurrence with an inactive id. Never use for an edit or extension."),
         impact: z.string().trim().max(240).optional().describe("Optional practical effect while active; pass empty string when updating to clear"),
         endWhen: z.string().trim().max(240).optional().describe("Optional natural-language condition under which this state ends; pass empty string when updating to clear"),
         expiresAt: deadline.nullish().describe("Absolute world clock part (elapsed) or completed player turn (turn). Use null to remove a deadline."),
-        absentFrom: places.optional().describe("Exact place ids the target cast member cannot physically visit while this state is active. Use [] to lift the restriction."),
+        absentFrom: places.optional().describe("Exact place ids the target cast member cannot physically visit right now because they have already departed or are currently unable to attend (never set for a future scheduled trip). Use [] to lift the restriction."),
         managed: z.literal(true).optional().describe("Plugins only. Only a gameplay action may end this record."),
       }),
       output: watchRecordSchema,
@@ -105,6 +105,11 @@ export const watch = defineContract("watch@1", {
     autoReview: {
       description: "Report whether automatic semantic watch review is active.",
       input: z.null(), output: z.boolean(), effect: "read", callers: ["plugin"],
+    },
+    verifyAbsence: {
+      description: "Verify whether active absences blocking a character from a place have ended in the current turn.",
+      input: z.strictObject({ target: z.string().trim().min(1).max(80), place: z.string().trim().min(1).max(80) }),
+      output: z.boolean(), effect: "write", callers: ["plugin"], optional: true,
     },
   },
 });

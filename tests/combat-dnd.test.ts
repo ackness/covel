@@ -267,6 +267,8 @@ test("short/long rests, 0-HP downed, zh localization, undo/branch/restore, and a
   assert.match(JSON.stringify(await camped.viewsOf(camped.game, "en", "status")), /afternoon/);
   await camped.turn("Make camp", "You pitch camp.", { name: "encounter@1/rest", input: { kind: "long" } });
   assert.match(JSON.stringify(await camped.viewsOf(camped.game, "en", "status")), /"20\/20".*Day 2/);
+  const wrongPlace = await camped.game.call("encounter@1/rest", { kind: "long" });
+  assert.ok(!wrongPlace.ok && wrongPlace.error.message === "Cannot take a long rest here");
 
   // zh-CN focus localization + undo/goto/restore.
   const zh = await dndHarness(

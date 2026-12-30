@@ -13,7 +13,7 @@ import { time } from "#contracts/time";
 import { readValues, values } from "#contracts/values";
 import { formatWatchLine, initialWatchSchema, signals, watch, watchOutcomeSchema, watchRecordSchema, type WatchOutcome, type WatchRecord, type WatchSignal } from "#contracts/watch";
 
-const BATCH_SIZE = 8;
+const BATCH_SIZE = 16;
 const MAX_REVIEW_PER_CALL = 16;
 const MAX_STAGED_BATCH_CHARS = 2_400;
 const BASE_SCOPE_TARGETS = ["player", "you", "party", "all", "world", "scene", "global", "everyone"] as const;
@@ -30,38 +30,32 @@ const settings = z
   }, "initial watch entries must have distinct ids");
 
 const uses = {
-  agents: every(agent),
-  signals: every(signals),
-  time: every(time),
-  providers: every(values),
-  sheet: every(sheet),
-  items: every(items),
-  scenes: every(scene),
-  identities: every(persona),
+  agents: every(agent), signals: every(signals), time: every(time), providers: every(values),
+  sheet: every(sheet), items: every(items), scenes: every(scene), identities: every(persona),
 };
-
 const state = {
-  items: keyed(watchRecordSchema),
-  seededCount: z.int().min(0).default(0),
-  turns: z.int().nonnegative().default(0),
-  reviewCursor: z.int().min(0).default(0),
+  items: keyed(watchRecordSchema), seededCount: z.int().min(0).default(0),
+  turns: z.int().nonnegative().default(0), reviewCursor: z.int().min(0).default(0),
 };
-
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 // Per-step in-flight tracking keyed by the kernel's unique per-step AbortSignal (zero Step.changes pollution, zero cross-game sharing).
 const dispatching = new WeakSet<AbortSignal>();
 type Passage = {
-  evidence?: ReviewInput;
-  verified: number;
-  touched: Set<string>;
-  pending: Map<string, WatchRecord>;
-  ended: Map<string, WatchSignal>;
+  evidence?: ReviewInput; startup?: boolean; verified: number;
+  touched: Set<string>; kept: Set<string>; cleared: Map<string, { outcome: z.output<typeof watchOutcomeSchema>; reason?: string }>;
+  pending: Map<string, WatchRecord>; ended: Map<string, WatchSignal>;
 };
 const passages = new WeakMap<AbortSignal, Passage>();
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const optStr = (v?: string) => (v && v.trim() ? v.trim() : undefined);
+const normText = (v?: string) => v?.trim().replace(/\s+/g, " ") || undefined;
+const dedupeKey = (r: { target: string; state: string; impact?: string; endWhen?: string; expiresAt?: WatchRecord["expiresAt"]; absentFrom?: readonly string[] }) =>
+  canonicalJson({
+    target: normText(r.target)?.toLowerCase(), state: normText(r.state), impact: normText(r.impact), endWhen: normText(r.endWhen),
+    expiresAt: r.expiresAt ?? null, absentFrom: r.absentFrom?.length ? [...new Set(r.absentFrom.map((p) => p.trim()))].sort() : [],
+  });
 const autoVerified = (ctx: C) => ctx.settings.autoReview && ctx.use.agents.length > 0;
 
 function assertNotDispatching(ctx: C): void {
@@ -69,7 +63,7 @@ function assertNotDispatching(ctx: C): void {
 }
 
 function passageFor(ctx: C): Passage {
-  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), pending: new Map(), ended: new Map() };
+  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), kept: new Set(), cleared: new Map(), pending: new Map(), ended: new Map() };
   passages.set(ctx.signal, passage);
   return passage;
 }
@@ -199,13 +193,21 @@ async function runReview(ctx: C, input: ReviewInput, passage?: Passage, stagedOn
   if (input.auto && !ctx.settings.autoReview) return { checked: 0, changed: [] };
   assertNotDispatching(ctx);
   const staged = passage?.pending;
+  const replayed: WatchSignal[] = [];
+  if (passage?.cleared.size && !stagedOnly) {
+    for (const [id, cached] of passage.cleared) {
+      if (staged?.has(id)) continue;
+      const live = await ctx.state.entry("items", id);
+      if (live && !live.managed) replayed.push(await end(ctx, live, cached.outcome, cached.reason));
+    }
+  }
   let all = (await readActive(ctx, true, staged)).filter(r => !r.managed && (
     staged?.has(r.id) || (!stagedOnly && !passage?.touched.has(r.id) && (!r.expiresAt || r.endWhen))
   ));
-  if (!ctx.use.agents.length || !all.length) return { checked: 0, changed: [] };
+  if (!ctx.use.agents.length || !all.length) return { checked: replayed.length, changed: replayed };
   const current = input.scope ? await snapshot(ctx) : undefined;
   if (current) all = playerScope(ctx, all, current, input.extra);
-  if (!all.length) return { checked: 0, changed: [] };
+  if (!all.length) return { checked: replayed.length, changed: replayed };
 
   // Always review staged model updates first, then rotate remaining records (prioritizing endWhen) with a persisted cursor.
   const stagedList = all.filter(r => staged?.has(r.id));
@@ -217,7 +219,8 @@ async function runReview(ctx: C, input: ReviewInput, passage?: Passage, stagedOn
     await ctx.state.set("reviewCursor", rest.length > room ? (cursor + room) % rest.length : 0);
   }
 
-  return judgeRecords(ctx, input, [...stagedList, ...rest.slice(0, room)], staged, current);
+  const judged = await judgeRecords(ctx, input, [...stagedList, ...rest.slice(0, room)], staged, current);
+  return { checked: replayed.length + judged.checked, changed: [...replayed, ...judged.changed] };
 }
 
 async function judgeRecords(ctx: C, input: ReviewInput, ordered: WatchRecord[], staged?: ReadonlyMap<string, WatchRecord>, current?: Snapshot) {
@@ -293,6 +296,11 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       assertNotDispatching(ctx);
       const existingMap = await records(ctx, true);
       const passage = passageFor(ctx);
+      if (ctx.caller === "model" && !input.id && !input.newOccurrence && !input.managed) {
+        const key = dedupeKey({ ...input, impact: optStr(input.impact), endWhen: optStr(input.endWhen), expiresAt: input.expiresAt ?? undefined });
+        const dup = Object.values(existingMap).find((r) => !r.managed && dedupeKey(r) === key);
+        if (dup) return dup;
+      }
       const active = input.id ? existingMap[input.id] : undefined;
       const changesDeadline = input.expiresAt !== undefined;
       if (active && input.newOccurrence) throw fail("conflict", "A new occurrence cannot replace an active watch");
@@ -378,6 +386,35 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
 
     review: (input, ctx) => runReview(ctx, input),
     autoReview: (_, ctx) => Promise.resolve(autoVerified(ctx)),
+    async verifyAbsence({ target, place }, ctx) {
+      assertNotDispatching(ctx);
+      const blocking = (await readActive(ctx, true)).filter((w) => w.target === target && w.absentFrom?.includes(place));
+      if (!blocking.length) return true;
+      const passage = passageFor(ctx);
+      if (!autoVerified(ctx) || !passage.evidence || passage.startup) return false;
+      if (blocking.some((w) => w.managed || (w.expiresAt && !w.endWhen) || passage.kept.has(w.id))) return false;
+      const unjudged = blocking.filter((w) => !passage.cleared.has(w.id));
+      if (unjudged.length > MAX_REVIEW_PER_CALL - passage.pending.size - passage.verified) return false;
+      let clearedCount = 0;
+      for (const w of blocking) {
+        const cached = passage.cleared.get(w.id);
+        if (cached) { await end(ctx, w, cached.outcome, cached.reason); clearedCount++; }
+      }
+      if (unjudged.length) {
+        const { changed } = await judgeRecords(ctx, passage.evidence, unjudged, undefined);
+        passage.verified += unjudged.length;
+        const cleared = new Set<string>();
+        for (const ev of changed) {
+          if (ev.kind === "updated" || ev.kind === "published") continue;
+          cleared.add(ev.record.id);
+          passage.cleared.set(ev.record.id, { outcome: ev.kind, ...(ev.reason ? { reason: ev.reason } : {}) });
+          passage.touched.add(ev.record.id);
+        }
+        clearedCount += cleared.size;
+        for (const w of unjudged) if (!cleared.has(w.id)) { passage.kept.add(w.id); passage.touched.add(w.id); }
+      }
+      return clearedCount === blocking.length;
+    },
   })
   .provide(changes, {
     async changed({ id }, ctx) {
@@ -387,7 +424,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
   })
   .provide(review, {
     async review(payload, ctx) {
-      passageFor(ctx).evidence = passageEvidence(payload);
+      Object.assign(passageFor(ctx), { evidence: passageEvidence(payload), startup: isStartNews(payload.news) });
       return null;
     },
   })
@@ -395,7 +432,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
     async after(payload, ctx) {
       const passage = passageFor(ctx);
       const input = passage.evidence ?? passageEvidence(payload);
-      if (payload.news.startsWith("[player]")) await ctx.state.set("turns", (await ctx.state.get("turns")) + 1);
+      if (payload.news.startsWith("[player]") || payload.news.startsWith("[gm]")) await ctx.state.set("turns", (await ctx.state.get("turns")) + 1);
       try {
         const startup = isStartNews(payload.news);
         if (autoVerified(ctx) && input.context && (!startup || passage.pending.size))
@@ -418,7 +455,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       const auto = autoVerified(ctx);
       const [turn, clock] = await Promise.all([ctx.state.get("turns"), ctx.use.time[0]?.now(null)]);
       const current = [
-        ctx.t("clock", { turn, elapsed: clock?.elapsed ?? "-", parts: clock?.parts.length ?? "-" }),
+        clock ? ctx.t("clock", { turn, elapsed: clock.elapsed, parts: clock.parts.length }) : ctx.t("clock_turns_only", { turn }),
         ...(active.length ? [ctx.t(auto ? "active_list_auto" : "active_list")] : []),
         ...active.map(r => `- ${formatWatchLine(r)}`),
       ].join("\n");
@@ -431,7 +468,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       const rows: { name: Text; value: Text }[] = [];
       for (const { target, state, impact, endWhen, expiresAt, absentFrom } of active) {
         const key = impact && endWhen ? "row_both" : impact ? "row_impact" : "row_end";
-        rows.push({ name: target, value: impact || endWhen ? { key, values: { state, impact: impact ?? "", endWhen: endWhen ?? "" } } : state });
+        rows.push({ name: target === "player" ? { key: "target_player" } : target, value: impact || endWhen ? { key, values: { state, impact: impact ?? "", endWhen: endWhen ?? "" } } : state });
         if (expiresAt) rows.push({ name: { key: "turn" in expiresAt ? "until_turn" : "until_part" }, value: String("turn" in expiresAt ? expiresAt.turn : expiresAt.elapsed) });
         if (absentFrom) rows.push({ name: { key: "absent_from" }, value: absentFrom.join(", ") });
       }

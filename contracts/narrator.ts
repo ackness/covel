@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, kernel, main, stepKey, view, type BlockInput, type Ctx, type Place } from "#kernel";
+import { appendOnly, definePlugin, every, fail, kernel, main, stepKey, toFailure, view, type BlockInput, type Ctx, type Place } from "#kernel";
 import { activity, requireUnlocked } from "./activity.ts";
 import { after } from "./after.ts";
-import { buildCompactedMessages, compactAtSchema, compactBacklog, compactRetry, maybeCompactTalk, summaryPanelBlocks, type CompactParams, type EpisodeSummary, type ExcerptBounds, type RetryState, type SummaryModelParams } from "./compaction.ts";
+import { buildCompactedMessages, compactAtSchema, compactBacklog, compactRetry, episodeSummarySchema, isCandidateValid, maybeCompactTalk, MIN_BACKLOG_ENTRIES, MIN_COMPACT_PAIRS, resolveCompactAt, summaryPanelBlocks, uncompactedChars, uncompactedPairCount, type CompactParams, type EpisodeSummary, type ExcerptBounds, type RetryState, type StoredSummary, type SummaryModelParams } from "./compaction.ts";
 import { diffFacts, facts } from "./facts.ts";
 import { history, talkHistoryMethods, talkState } from "./history.ts";
 import { isContextLimit, messageChars, model, type Message } from "./model.ts";
@@ -70,24 +70,33 @@ const searches = new WeakMap<object, ExcerptBounds>();
 const userMessage = (prompt: string, updates: string): Message =>
   ({ role: "user", text: updates ? `${prompt}\n\n[facts]\n${updates}` : prompt });
 
-export async function generatePassage(ctx: Narration, options: Pick<CompactParams, "talk" | "stored" | "labels" | "compactAt"> & {
+export async function generatePassage(ctx: Narration, options: Pick<CompactParams, "talk" | "stored" | "labels"> & {
+  compactAt: number | null;
+  pending?: EpisodeSummary | null;
   turn: number; news: string; actor?: { id: string; missed: string[] };
   facts: (reset: boolean) => ReturnType<typeof factUpdates>;
 }) {
-  const { turn, news, actor, talk, stored, labels, compactAt } = options;
+  const { turn, news, actor, talk, stored, labels, pending } = options;
+  const compactAt = await resolveCompactAt(ctx.use.model, options.compactAt, actor ? "actor" : "narrate", ctx.signal);
   const key = stepKey(ctx.signal);
   const bounds: ExcerptBounds = searches.get(key) ?? new Map();
   const historyId = actor ? `actor:${actor.id}` : "narrator";
   const backlogId = `backlog:${actor?.id}`;
   const prior = bounds.get(historyId), priorBacklog = actor && bounds.get(backlogId);
   const paired = !!(prior && priorBacklog && !(prior.exhausted && priorBacklog.exhausted));
-  const params = (stream: string): SummaryModelParams => ({
-    compactAt, signal: ctx.signal, language: ctx.language, t: ctx.t,
+  const params = (stream: string, force: boolean): SummaryModelParams => ({
+    compactAt, force, signal: ctx.signal, language: ctx.language, t: ctx.t,
     retry: { state: ctx.state, stream, turn, bounds, paired, manual: ctx.step.retry },
     compact: async (messages: Message[]) => (await ctx.use.model.text({ purpose: "compact", messages })).text,
   });
-  const history = { ...params(historyId), talk, stored, labels };
-  const backlog = actor && { ...params(backlogId), entries: actor.missed };
+  const history = { ...params(historyId, Boolean(prior)), talk, stored, labels };
+  const backlog = actor && { ...params(backlogId, Boolean(priorBacklog)), entries: actor.missed };
+  const armForce = (target: SummaryModelParams | undefined, ready: boolean) => {
+    if (target && ready && !target.force && !target.retry?.resume && !bounds.has(target.retry!.stream)) {
+      target.force = true;
+      target.retry!.resume = "deferred";
+    }
+  };
   const canResume = () => history.retry?.resume || backlog?.retry?.resume;
   const prepare = (prompt: string, compacted?: EpisodeSummary) => {
     const { text: updates, changes } = options.facts(Boolean(compacted));
@@ -101,7 +110,8 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
   const ask = async (rejection?: unknown) => {
     const sent = best?.size ?? Infinity;
     do {
-      const episode = !best || history.retry?.resume ? await maybeCompactTalk(history) : undefined;
+      const usePending = !best && !rejection && !prior && !ctx.step.retry && isCandidateValid(pending, talk, stored);
+      const episode = usePending ? pending : !best || history.retry?.resume ? await maybeCompactTalk(history) : undefined;
       if (backlog && (!best || backlog.retry?.resume)) {
         const missed = await compactBacklog(backlog);
         if (missed && (!best || missed.length < prompt.length)) prompt = missed;
@@ -115,24 +125,54 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
     const { messages, user, changes, compacted } = best;
     const { text } = await ctx.use.model.text({ purpose: actor ? "actor" : "narrate", messages, preview: !actor });
     if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
-    return { text, user, changes, compacted };
+    if (compacted && compacted === pending && (await ctx.state.entry("compactRetry", historyId))) {
+      await ctx.state.del("compactRetry", historyId);
+    }
+    return { text, user, changes, compacted, compactAt };
   };
   try { return await ask(); }
   catch (error) {
     if (ctx.signal.aborted) throw error;
     searches.set(key, bounds);
-    if (!isContextLimit(error) || !canResume()) throw error;
+    if (!isContextLimit(error)) throw error;
+    armForce(history, uncompactedPairCount(talk, stored) >= MIN_COMPACT_PAIRS);
+    armForce(backlog, Boolean(backlog && backlog.entries.length >= MIN_BACKLOG_ENTRIES));
+    if (!canResume()) throw error;
     return ask(error);
   }
 }
 
+async function optionalSupportsParallel(ctx: Pick<Narration, "use" | "signal">): Promise<boolean> {
+  if (!ctx.use.model.supportsParallelText) return false;
+  try {
+    return (await ctx.use.model.supportsParallelText(null)) === true;
+  } catch (error) {
+    if (ctx.signal.aborted || toFailure(error).code === "cancelled") throw error;
+    return false;
+  }
+}
+
+export type SpeculativeCompact = {
+  preCompact: () => Promise<EpisodeSummary | undefined>;
+  onCandidate: (episode: EpisodeSummary) => Promise<void>;
+};
+
 export async function finishPassage(
   ctx: Pick<Ctx<typeof standardNarratorUses>, "show" | "emit" | "use">,
   passage: Passage,
+  speculative?: SpeculativeCompact,
 ): Promise<null> {
   await ctx.show({ type: "text", text: passage.story });
   await ctx.emit("narration", "settling");
-  await runTurnHooks(ctx.use.reviewers, ctx.use.after, passage, () => ctx.show({ type: "text", text: { key: "hook_failed" } }));
+  const hooks = runTurnHooks(ctx.use.reviewers, ctx.use.after, passage, () => ctx.show({ type: "text", text: { key: "hook_failed" } }));
+  if (!speculative) {
+    await hooks;
+    return null;
+  }
+  const [hooksResult, settled] = await Promise.allSettled([hooks, speculative.preCompact()]);
+  if (hooksResult.status === "rejected") throw hooksResult.reason;
+  if (settled.status === "rejected") throw settled.reason;
+  if (settled.value) await speculative.onCandidate(settled.value);
   return null;
 }
 
@@ -141,10 +181,11 @@ export const standardNarratorState = {
   ...talkState,
   told: appendOnly(z.record(z.string(), z.string().nullable())),
   compactRetry,
+  pendingSummary: episodeSummarySchema.nullable().default(null),
   awaitingOpening: z.boolean().default(false),
 };
 
-type BaseSettings = { world?: string; openings: readonly Opening[]; compactAt: number };
+type BaseSettings = { world?: string; openings: readonly Opening[]; compactAt: number | null };
 type StandardSettingsSpec = z.ZodObject<{ openings: typeof openingsSchema; compactAt: typeof compactAtSchema } & z.ZodRawShape, any>;
 export type StandardNarratorCtx<G extends StandardSettingsSpec> = Ctx<typeof standardNarratorUses, typeof standardNarratorState, G>;
 
@@ -152,7 +193,7 @@ export type StandardNarratorCtx<G extends StandardSettingsSpec> = Ctx<typeof sta
 export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
   id: string;
   settings: G;
-  promptPrefix?: string;
+  promptPrefix?: string; hookPrefix?: string;
   compactLabels?: { user?: string; assistant?: string };
   styleDefaults?: Record<string, string>;
   buildSystem?: (ctx: StandardNarratorCtx<G>, language: string) => { role: "system"; text: string };
@@ -212,29 +253,74 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
     return null;
   });
 
+  async function prepareSpeculativeCompact(
+    ctx: StandardNarratorCtx<G>,
+    nextTalk: readonly Message[],
+    nextStored: readonly StoredSummary[],
+    compactAt: number,
+  ): Promise<SpeculativeCompact | undefined> {
+    // Overlap pre-compaction only when settling turn hooks run alongside it.
+    if (!ctx.use.reviewers.length && !ctx.use.after.length) return undefined;
+    if (uncompactedPairCount(nextTalk, nextStored) < MIN_COMPACT_PAIRS) return undefined;
+    const chars = uncompactedChars(nextTalk, nextStored);
+    if (chars < compactAt) return undefined;
+    const prior = await ctx.state.entry("compactRetry", "narrator");
+    if (prior && Math.floor(nextTalk.length / 2) < prior.next && chars < prior.limit) return undefined;
+    if (!(await optionalSupportsParallel(ctx))) return undefined;
+    return {
+      async preCompact() {
+        try {
+          return await maybeCompactTalk({
+            compactAt,
+            force: false,
+            signal: ctx.signal,
+            language: ctx.language,
+            t: ctx.t,
+            talk: nextTalk,
+            stored: nextStored,
+            labels: spec.compactLabels,
+            compact: async (messages) => (await ctx.use.model.text({ purpose: "compact", messages })).text,
+          });
+        } catch (error) {
+          if (ctx.signal.aborted || toFailure(error).code === "cancelled") throw error;
+          return undefined;
+        }
+      },
+      onCandidate: (ep) => ctx.state.set("pendingSummary", ep),
+    };
+  }
+
   const tell = (ctx: StandardNarratorCtx<G>, promptNews: string, hookNews = promptNews) => runNarration(ctx.signal, async () => {
     await ctx.emit("narration", "generating_story");
-    const talk = await ctx.state.get("talk");
+    const [talk, stored, pending] = await Promise.all([
+      ctx.state.get("talk"),
+      ctx.state.get("summary"),
+      ctx.state.get("pendingSummary"),
+    ]);
     const before = talk.at(-1)?.text ?? "";
     if (!talk.length) {
       const system = systemOf(ctx);
       talk.push(system);
       await ctx.state.append("talk", system);
     }
-    const { text, user, changes, compacted } = await generatePassage(ctx, {
-      talk, stored: await ctx.state.get("summary"), compactAt: (ctx.settings as BaseSettings).compactAt,
+    const { text, user, changes, compacted, compactAt } = await generatePassage(ctx, {
+      talk, stored, pending, compactAt: (ctx.settings as BaseSettings).compactAt,
       turn: Math.floor(talk.length / 2), news: promptNews, labels: spec.compactLabels, facts: await learn(ctx, hookNews, before),
     });
     if (compacted) await ctx.state.append("summary", compacted);
+    if (pending !== null) await ctx.state.set("pendingSummary", null);
     await record(ctx, user, text, changes);
-    return finishPassage(ctx, { before, news: hookNews, story: text });
+    const nextTalk = [...talk, user, { role: "assistant" as const, text }];
+    const nextStored = compacted ? [...stored, compacted] : stored;
+    const speculative = await prepareSpeculativeCompact(ctx, nextTalk, nextStored, compactAt);
+    return finishPassage(ctx, { before, news: hookNews, story: text }, speculative);
   });
-  const promptPrefix = spec.promptPrefix ?? "[player]";
+  const promptPrefix = spec.promptPrefix ?? "[player]", hookPrefix = spec.hookPrefix ?? "[player]";
   const openCtx = (ctx: StandardNarratorCtx<G>) => ({ state: ctx.state, show: ctx.show, settings: ctx.settings as BaseSettings });
   return definePlugin({ id: spec.id, uses: standardNarratorUses, state: standardNarratorState, settings: spec.settings })
     .provide(narration, narrationMethods(spec.id))
     .provide(main, {
-      respond: ({ text }, ctx) => handleOpeningRespond(openCtx(ctx), () => tell(ctx, `${promptPrefix} ${text}`, `[player] ${text}`)),
+      respond: ({ text }, ctx) => handleOpeningRespond(openCtx(ctx), () => tell(ctx, `${promptPrefix} ${text}`, `${hookPrefix} ${text}`)),
       takeOver: async ({ data }, ctx) =>
         handleOpeningTakeOver(
           openCtx(ctx), data, (await ctx.state.len("talk")) === 0,

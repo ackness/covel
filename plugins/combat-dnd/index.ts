@@ -328,6 +328,7 @@ async function recovery(ctx: C, kept?: { now: number; max: number } | null) {
 async function takeRest(ctx: C, kind: "short" | "long"): Promise<null> {
   if (await ctx.state.get("fight")) throw fail("conflict", "Cannot rest during a fight");
   if (ctx.caller === "player") await requireUnlocked(ctx.use.activities);
+  if (kind === "long" && ctx.caller === "player" && !(await canLongRestHere(ctx))) throw fail("not_allowed", "Cannot take a long rest here");
   const healthSvc = ctx.use.health[0], kept = await healthSvc?.get(null);
   const { dice, maxDice, conds, short, long, review } = await recovery(ctx, kept);
   if (kind === "short" && !dice) throw fail("not_allowed", "No hit dice left; take a long rest");
@@ -344,7 +345,6 @@ async function takeRest(ctx: C, kind: "short" | "long"): Promise<null> {
     await ctx.show({ type: "text", text: { key: "short_rest", values: { healed, dice: dice - 1, maxDice } } });
     restContext = ctx.t("watch_short_rest", { healed });
   } else {
-    if (ctx.caller === "player" && !(await canLongRestHere(ctx))) throw fail("not_allowed", "Cannot take a long rest here");
     const nextDice = Math.min(maxDice, dice + Math.max(1, Math.floor(maxDice / 2)));
     if (kept) await healthSvc!.set({ now: kept.max });
     await ctx.state.set("hitDice", nextDice);

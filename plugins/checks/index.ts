@@ -229,7 +229,7 @@ async function attempt(args: CheckArgs, ctx: C) {
   const settled = await settleCost(ctx, kind, difficulty, result.outcome);
   const isHarder = extraSteps > 0 && effective !== difficulty && result.target !== result.baseTarget;
   const row = (key: string, value: Text, values?: Record<string, string | number>) => ({ name: { key, values }, value });
-  const hint: Text = result.edgeHint ? { key: result.edgeHint } : "";
+  const hint: Text = result.edgeHint ? { key: result.edgeHint } : adv && dis ? { key: "cancelled" } : "";
   const rows = [
     row(difficulty, targetText(system, result.baseTarget)),
     ...(choice === null ? [row("watch_uncertain", reason)] : []),
@@ -264,7 +264,7 @@ async function attempt(args: CheckArgs, ctx: C) {
 export default definePlugin({ id: "official.checks", uses, state, settings })
   .provide(facts, {
     async tell({ news }, ctx) {
-      await ctx.state.set("open", news.startsWith("[player]"));
+      await ctx.state.set("open", news.startsWith("[player]") || news.startsWith("[gm]"));
       const active = (await activeHarder(ctx)).map((rule): [string, string] => [
         `dice/harder/${rule.id}`,
         rule.kinds.length > 0 ? ctx.t("harder_kinds", { reason: rule.reason, kinds: rule.kinds.join(", ") }) : ctx.t("harder_all", { reason: rule.reason }),

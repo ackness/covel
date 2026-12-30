@@ -42,6 +42,8 @@
   "stage_fact": "Current main-line stage: {stage}.",
   "stage_about": "Current main-line stage: {stage}. {about}",
   "quests": "Quests the player has or had:",
+  "auto_note": "Plot point conditions are verified automatically after the turn; do not call plot@1/happened or plot@1/lost.",
+  "plot@1/begin": "The player has just agreed in this passage to a multi-step quest or plainly set themselves a multi-step task beyond this moment (use watch@1/publish for temporary active constraints/obligations, and journal@1/note for enduring facts, clues, or promises). Not for an unanswered offer, and NEVER create a new quest if an existing open quest or step already covers the same goal (including when a companion agrees to join an existing objective).",
   "list": "Points of the plot that can happen now:",
   "goals": "What the player is after now. Let what they do lead closer to it or cost something, and let nothing stand still: {list}",
   "bring": "Bring this into the next passage, without naming it as an instruction: {tell}",

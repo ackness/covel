@@ -415,7 +415,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
   async function start(language: string, activeKernel?: Kernel, activeSession?: VisitorSession): Promise<Start> {
     let modelConfig: Start["modelConfig"] = { providers: [], text: visitors ? {} : (options.models ?? {}) }, modelConfigError: string | undefined;
     if (!visitors && modelsPath) {
-      try { modelConfig = describeModels(modelsPath, providerPlugins); }
+      try { modelConfig = describeModels(modelsPath, providerPlugins, language); }
       catch (error) { modelConfig = { providers: [], text: {} }; modelConfigError = error instanceof Error ? error.message : "Models config file is invalid"; }
     }
     const providerPluginViews = !visitors && providerPlugins ? await providerPlugins.listViews(language) : undefined;

@@ -65,6 +65,8 @@
   "watch_poisoned_untilLongRest": "対応する解毒薬、専用の治療、または大休憩で解除",
   "long_rest_poisoned": "大休憩で HP が全回復しました。毒は残っています（ヒット・ダイス {dice}/{maxDice}）。",
   "pending": "判定待ち",
-  "encounter@1/rest": "短い休憩または長い休憩を終えたら、その後の判定や戦闘より先に呼んでください。回復と時間経過は世界のルールに従います。同じ時間を二重に進めないでください。",
+  "combat@1/start.attack": "d20 の攻撃ボーナス（ダメージ値ではない）。一般的な敵は 3 前後",
+  "encounter@1/rest": "短い休憩または長い休憩を終えたら、その後の判定や戦闘より先に呼んでください。回復と時間経過は世界のルールに従うため、time@1/skip で同じ時間を重ねて進めたり、items@1/use や sheet@1/change でHP・資源回復を重複させたりしないでください。",
+  "encounter@1/rest.kind": "休憩の種類：short（小休憩）または long（大休憩）",
   "settings.poison": "毒の持続条件"
 }

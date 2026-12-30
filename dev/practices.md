@@ -100,5 +100,6 @@ Reusable project-level workflows live under `.claude/skills/`:
 - `create-world`: author and validate pure-data worlds and extensions.
 - `create-plugin`: author and validate QuickJS-sandboxed game plugins.
 - `covel-webui`: build and verify `web-ui/` features against `web-ui/DESIGN_SYSTEM.md`.
+- `live-playtest`: run a real-model, interactive CLI playtest as a player to reproduce gameplay/memory/CLI issues and audit `--debug` traces.
 - `defensive-audit`: run a read-only trust-boundary vs. over-defensive complexity scan.
 - `covel-audit`: run a read-only invariant, concurrency, and security audit.

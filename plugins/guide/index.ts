@@ -42,7 +42,7 @@ export default definePlugin({
   .provide(review, {
     async review({ news, story }, ctx) {
       // What the game reported may hold more than the narrator told of it.
-      const said = news.startsWith("[player]") ? `${news}\n\n` : "";
+      const said = news.startsWith("[player]") || news.startsWith("[gm]") ? `${news}\n\n` : "";
       const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
       // Without new ideas the old ones have to go, they belong to another moment.
       let text = "";
@@ -60,7 +60,7 @@ export default definePlugin({
       } catch (error) {
         if (ctx.signal.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
         await ctx.state.set("ideas", []);
-        return { ok: false as const };
+        return null;
       }
       const lines = text.split("\n").map((line) => line.replace(/^\s*([-*]|\d+[.)])\s*/, "").trim());
       await ctx.state.set("ideas", lines.filter(Boolean).slice(0, COUNT));

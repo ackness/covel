@@ -4,16 +4,18 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { definePlugin, fail, kernel as kernelContract, main, type Json } from "#kernel";
-import { buildCompactedMessages, compactBacklog, maybeCompactTalk, normalizeSummaries } from "#contracts/compaction";
+import { createKernel, definePlugin, fail, kernel as kernelContract, main, type Json } from "#kernel";
+import { buildCompactedMessages, compactAtSchema, compactBacklog, DEFAULT_COMPACT_AT_CHARS, maybeCompactTalk, normalizeSummaries, resolveCompactAt } from "#contracts/compaction";
 import { facts } from "#contracts/facts";
 import { searchHistoryTurns } from "#contracts/history";
-import type { Message } from "#contracts/model";
+import { model, type Message } from "#contracts/model";
+import { review } from "#contracts/review";
 import { forkGame } from "../cli/program.ts";
 import { findPacks } from "../cli/packs.ts";
+import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { cleanup } from "./cleanup.ts";
 import { mistHarbourFolder } from "./fixtures.ts";
-import { createPluginHarness } from "./plugin-harness.ts";
+import { createPluginHarness, official } from "./plugin-harness.ts";
 
 // The mock counts one character per newline, including in Markdown prompts checked out with CRLF.
 const promptChars = (messages: Message[]) => messages.reduce((n, m) => n + m.text.replaceAll("\r\n", "\n").length, 0);
@@ -127,7 +129,7 @@ test("a deferred summary can recover from a context rejection without replaying 
     const purpose = cast?.length ? "actor" : "narrate";
     const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
     let mode = "down";
-    const h = await createPluginHarness({ [main]: cast ? { cast } : {} }, {
+    const h = await createPluginHarness({ [main]: { compactAt: 24_000, ...(cast ? { cast } : {}) } }, {
       main, plugins: [main, keeper.id], extraPlugins: [keeper],
       onModel: async ({ purpose, messages }) => {
         if (purpose === "compact") {
@@ -585,15 +587,17 @@ test("chunked compaction shrinks prompts, preserves full talk and prefixes, stri
     { name: "journal@1/note", input: { text: "Ephemeral ferry rumor.", topic: "world" } },
   );
   const rumorId = (h.game.steps().flatMap((s) => s.changes).findLast((c) => c.plugin === "official.journal" && c.key === "kept")!.value as { id: string; text: string }[]).find((n) => n.text.includes("rumor"))!.id;
-  for (let i = 2; i <= 5; i++) await h.turn(`Step ${i}`, longProse(i));
+  for (let i = 2; i <= 4; i++) await h.turn(`Step ${i}`, longProse(i));
   assert.equal(h.asked.filter((r) => r.purpose === "compact").length, 0);
 
   // Keep the full prompt during the cooldown, drop rumor & reset perspective before successful compact.
   h.setCompactMode("fail");
+  await h.turn("Step 5", longProse(5));
   await h.turn("Fail compact", longProse(6));
   assert.ok(h.asked.some((r) => r.purpose === "compact"));
   const pre = await h.turn("Drop rumor", longProse(7), { name: "journal@1/note", input: { id: rumorId, text: null } });
-  assert.ok(!h.asked.some((r) => r.purpose === "compact"));
+  assert.equal(h.asked[0]!.purpose, "narrate");
+  assert.doesNotMatch(pre.narrateMessages[1]!.text, /\[summary\]/);
   const preSeq = h.game.steps().at(-1)!.seq;
   assert.ok((await h.game.call("kernel@1/change", { set: { "official.narrator": { perspective: "default" } } })).ok);
 
@@ -688,9 +692,8 @@ test("immutable episode compaction works across dialogue/gm/spectator, isolates 
     await h.turn("Start note", prose(1), { name: "journal@1/note", input: { text: "Keep ledger dry.", topic: "promise" } });
     let compactedTurn: Awaited<ReturnType<typeof h.turn>> | undefined;
     for (let i = 2; i <= 8; i++) {
-      const prevEp = epCount;
       const t = await h.turn(`Move ${i}`, prose(i));
-      if (!compactedTurn && epCount > prevEp) compactedTurn = t;
+      if (!compactedTurn && t.added[0]!.changes.some((c) => c.key === "summary")) compactedTurn = t;
     }
     assert.ok(compactedTurn && epCount >= 1, `${mainId} should compact`);
     assert.match(compactedTurn.narrateMessages[1]!.text, /\[summary\]/);
@@ -941,4 +944,316 @@ test("history@1 multilingual search, expand, privacy isolation, branch sentinels
   const hit2k = searchHistoryTurns(corpus2000, [], { query: "sapphire compass \u96fe\u6e2f", limit: 10, cursor: 0 });
   assert.equal(hit2k.hits[0]!.turn, 1337);
   assert.ok(performance.now() - t2k < 500);
+});
+
+test("compactAt defaults to null (auto), honors model@1/contextBudget or explicit override, and recovers via forced compaction below compactAt", async () => {
+  assert.equal(compactAtSchema.parse(undefined), null);
+  assert.equal(compactAtSchema.parse(null), null);
+  assert.equal(compactAtSchema.parse(24_000), 24_000);
+  assert.equal(compactAtSchema.meta()?.player, true);
+  assert.equal(DEFAULT_COMPACT_AT_CHARS, 96_000);
+
+  // resolveCompactAt fallbacks, explicit override, and abort propagation.
+  let budgetCalls = 0;
+  assert.equal(await resolveCompactAt({ contextBudget: async () => { budgetCalls++; return { compactAtChars: 4_000 }; } }, 24_000), 24_000);
+  assert.equal(budgetCalls, 0);
+  assert.equal(await resolveCompactAt({}, null), 96_000);
+  assert.equal(await resolveCompactAt({ contextBudget: async () => null }, null), 96_000);
+  assert.equal(await resolveCompactAt({ contextBudget: async () => { throw fail("unavailable", "not implemented"); } }, null), 96_000);
+  assert.equal(await resolveCompactAt({ contextBudget: async ({ purpose }) => ({ compactAtChars: purpose === "actor" ? 8_000 : 4_000 }) }, null, "actor"), 8_000);
+  const aborted = new AbortController();
+  aborted.abort();
+  await assert.rejects(
+    resolveCompactAt({ contextBudget: async () => { throw fail("cancelled", "stopped"); } }, null, "narrate", aborted.signal),
+    { code: "cancelled" },
+  );
+
+  // Auto mode uses model@1/contextBudget (4_000), explicit compactAt (24_000) overrides it, and null restores auto.
+  const budgetPurposes: string[] = [];
+  const autoAsked: string[] = [];
+  let hintChars: number | null = 4_000;
+  const budgetModel = definePlugin({ id: "test.budget-model", scope: "host" }).provide(model, {
+    async contextBudget({ purpose }) {
+      budgetPurposes.push(purpose);
+      return hintChars ? { compactAtChars: hintChars } : null;
+    },
+    async text({ purpose }) {
+      autoAsked.push(purpose);
+      if (purpose === "compact") return { model: "test", text: "Auto-sized summary.", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
+      return { model: "test", text: "p".repeat(800), toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
+    },
+  });
+  const autoKernel = createKernel({ plugins: [storageMemory(), budgetModel, ...official.plugins], texts: official.texts });
+  const autoGame = await autoKernel.create({
+    id: "auto-budget",
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: "Harbor." } },
+  });
+  await autoGame.resume();
+  assert.ok(budgetPurposes.includes("narrate"));
+  for (let i = 1; i <= 5; i++) assert.ok((await autoGame.call("main@1/respond", { text: `Step ${i}` })).ok);
+  // Explicit 24_000 overrides contextBudget(4_000) -> turn 6 (~4,900 chars) does NOT compact.
+  assert.ok((await autoGame.call("kernel@1/change", { set: { "official.narrator": { compactAt: 24_000 } } })).ok);
+  autoAsked.length = 0;
+  assert.ok((await autoGame.call("main@1/respond", { text: "Step 6" })).ok);
+  assert.deepEqual(autoAsked, ["narrate"]);
+  // Resetting compactAt to null restores auto 4_000 threshold -> turn 7 compacts automatically.
+  assert.ok((await autoGame.call("kernel@1/change", { set: { "official.narrator": { compactAt: null } } })).ok);
+  autoAsked.length = 0;
+  assert.ok((await autoGame.call("main@1/respond", { text: "Step 7" })).ok);
+  assert.deepEqual(autoAsked, ["compact", "narrate"]);
+
+  let factReads = 0;
+  const keeper = definePlugin({ id: "test.low-ctx-facts" }).provide(facts, {
+    async tell() { factReads++; return { "test/lantern": "Blue harbor beacon" }; },
+    async check() { return ""; },
+  });
+
+  // Default compactAt (null -> fallback 96_000) with a small-context model rejecting below 96_000 chars:
+  // - < MIN_COMPACT_PAIRS (turn 2) fails fast without calling compact;
+  // - >= MIN_COMPACT_PAIRS (turn 7, ~32_000 chars < 96_000) forces compaction on context limit, retries with shorter prompt, and calls facts.tell() once.
+  let storyLimit = 70_000, summaryLimit = 30_000;
+  const h = await createPluginHarness({ "official.narrator": { world: "Harbor." } }, {
+    plugins: ["official.narrator", keeper.id],
+    extraPlugins: [keeper],
+    onModel: async ({ purpose, messages }) => {
+      const size = promptChars(messages);
+      if (purpose === "compact") {
+        if (size > summaryLimit) throw fail("unavailable", "context length exceeded");
+        return { text: "Condensed harbor episode." };
+      }
+      if (size > storyLimit) throw fail("unavailable", "context length exceeded");
+      return { text: "x".repeat(4400) };
+    },
+  });
+  // Player can adjust compactAt live via kernel@1/change within [1000, 500_000] or null (auto).
+  assert.equal((await h.game.call("kernel@1/change", { set: { "official.narrator": { compactAt: 999 } } })).ok, false);
+  assert.ok((await h.game.call("kernel@1/change", { set: { "official.narrator": { compactAt: 96_000 } } })).ok);
+  assert.ok((await h.game.call("kernel@1/change", { set: { "official.narrator": { compactAt: null } } })).ok);
+
+  await h.turn("Step 1");
+  storyLimit = 100;
+  h.asked.length = 0;
+  assert.equal((await h.game.call("main@1/respond", { text: "Too few turns" })).ok, false);
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["narrate"]);
+
+  storyLimit = 70_000;
+  for (let i = 2; i <= 6; i++) await h.turn(`Step ${i}`);
+
+  // Direct single-step forced recovery below compactAt = 96_000 without re-reading facts.
+  const direct = await h.roundTrip("forced-direct");
+  storyLimit = 25_000;
+  factReads = 0;
+  h.asked.length = 0;
+  const res = await direct.call("main@1/respond", { text: "Cross pier" });
+  assert.ok(res.ok, JSON.stringify(res));
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["narrate", "compact", "narrate"]);
+  assert.equal(factReads, 1);
+  assert.ok(promptChars(h.asked[2]!.messages) < promptChars(h.asked[0]!.messages));
+  assert.match(h.asked[2]!.messages[1]!.text, /Condensed harbor episode\./);
+  assert.match(h.asked[2]!.last, /Blue harbor beacon/);
+
+  // Small summaryLimit exhausting 3 forced compact tries (9 -> 4 -> 2 pairs), then manual retry resuming bounds at 1 pair below compactAt.
+  storyLimit = 70_000;
+  for (let i = 7; i <= 13; i++) await h.turn(`Step ${i}`);
+  storyLimit = 60_000;
+  summaryLimit = 6_000;
+  h.asked.length = 0;
+  assert.equal((await h.game.call("main@1/respond", { text: "Recover" }, "forced-req")).ok, false);
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["narrate", "compact", "compact", "compact"]);
+  h.asked.length = 0;
+  assert.ok((await h.game.call("main@1/respond", { text: "Recover" }, "forced-req")).ok);
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", "narrate"]);
+
+  // Cast actor missed-backlog (< 96_000 chars, >= 4 entries, < 6 talk pairs) also recovers via forced backlog compaction.
+  const hc = await createPluginHarness({
+    "official.narrator-cast": { world: "Pier.", cast, maxSpeakers: 1 },
+  }, {
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast"],
+    onModel: async ({ purpose, messages }) => {
+      if (purpose === "compact") return { text: "Ada guarded the pier." };
+      if (purpose === "actor" && messages[0]!.text.includes("ONLY as Bob") && promptChars(messages) > 2_000) {
+        throw fail("unavailable", "context length exceeded");
+      }
+      return { text: "Rain lashes the pier. ".repeat(30) };
+    },
+  });
+  for (let i = 1; i <= 4; i++) await hc.turn(`Ada, watch ${i}`);
+  hc.asked.length = 0;
+  assert.ok((await hc.game.call("main@1/respond", { text: "Bob, report." })).ok);
+  assert.deepEqual(hc.asked.map((q) => q.purpose), ["actor", "compact", "actor"]);
+  assert.match(hc.asked[2]!.last, /Ada guarded the pier\./);
+});
+
+test("settling-phase parallel pre-compaction overlaps review, adopts in 0 pre-narration calls, discards oversized candidates, rolls back on undo, and degrades silently", async () => {
+  type SearchOut = { episodes: { from: number; until: number; text: string }[] };
+  let parallelSupported = true;
+  let compactMode: "ok" | "oversized" | "fail" = "ok";
+  let gateOverlap = false;
+  let reviewEntered = Promise.withResolvers<void>();
+  let compactEntered = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const narratePrompts: Message[][] = [];
+
+  const reviewer = definePlugin({ id: "test.parallel-reviewer" }).provide(review, {
+    async review() {
+      events.push("review:start");
+      if (gateOverlap) {
+        reviewEntered.resolve();
+        await compactEntered.promise;
+      }
+      events.push("review:end");
+      return null;
+    },
+  });
+
+  const makeKernel = () => {
+    const hostModel = definePlugin({ id: "test.parallel-model", scope: "host" }).provide(model, {
+      async supportsParallelText() { return parallelSupported; },
+      async text({ purpose, messages }) {
+        events.push(`${purpose}:start`);
+        if (purpose === "compact") {
+          if (gateOverlap) {
+            compactEntered.resolve();
+            await reviewEntered.promise;
+          }
+          if (compactMode === "fail") throw new Error("speculative compact failed");
+          events.push("compact:end");
+          return {
+            model: "test",
+            text: compactMode === "oversized" ? "V".repeat(8000) : "Speculative harbor summary.",
+            toolCalls: [],
+            usage: { input: 0, cached: 0, output: 0 },
+          };
+        }
+        narratePrompts.push(structuredClone(messages));
+        events.push("narrate:end");
+        return { model: "test", text: "r".repeat(260), toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
+      },
+    });
+    return createKernel({ plugins: [storageMemory(), hostModel, reviewer, ...official.plugins], texts: official.texts });
+  };
+
+  const k = makeKernel();
+  const game = await k.create({
+    id: "spec-g",
+    main: "official.narrator",
+    plugins: ["official.narrator", reviewer.id],
+    settings: { "official.narrator": { world: "Harbor.", compactAt: 1000 } },
+  });
+  await game.resume();
+  for (let i = 1; i <= 4; i++) assert.ok((await game.call("main@1/respond", { text: `Turn ${i}` })).ok);
+
+  // 1. Turn 5 reaches 6 pairs >= 1000 chars: compact runs concurrently with review in finishPassage()!
+  events.length = 0;
+  reviewEntered = Promise.withResolvers<void>();
+  compactEntered = Promise.withResolvers<void>();
+  gateOverlap = true;
+  assert.ok((await game.call("main@1/respond", { text: "Turn 5" })).ok);
+  gateOverlap = false;
+  // Both review:start and compact:start occurred before either finished (verified by mutual barrier).
+  const firstEnd = Math.min(events.indexOf("review:end"), events.indexOf("compact:end"));
+  assert.ok(events.indexOf("review:start") < firstEnd && events.indexOf("compact:start") < firstEnd, JSON.stringify(events));
+  const turn5Changes = game.steps().at(-1)!.changes;
+  assert.equal(turn5Changes.some((c) => c.key === "summary"), false, "summary must not contain unadopted candidate");
+  const pendingChange = turn5Changes.find((c) => c.key === "pendingSummary");
+  assert.deepEqual(pendingChange?.value, { depth: 1, from: 0, until: 4, text: "Speculative harbor summary." });
+  // Unadopted candidate stays invisible to summary panel and history@1/search.
+  const panelAt5 = (await game.views()).filter((v) => v.place === "panel").map((v) => game.render(v, "en"));
+  assert.equal(panelAt5.some((b) => b.type === "card" && b.title === "Story summary"), false);
+  const searchAt5 = await game.call("history@1/search", { query: "", limit: 10, cursor: 0 });
+  assert.ok(searchAt5.ok && (searchAt5.value as SearchOut).episodes.length === 0);
+
+  // 2. Undo case: kernel@1/undo after Turn 5 rolls back pendingSummary atomically.
+  const undoCopy = await makeKernel().restore("spec-undo", await k.save("spec-g"));
+  assert.ok((await undoCopy.call("kernel@1/undo", null)).ok);
+  assert.ok((await undoCopy.call("kernel@1/change", { set: { "official.narrator": { compactAt: 50_000 } } })).ok);
+  narratePrompts.length = 0;
+  assert.ok((await undoCopy.call("main@1/respond", { text: "Branch after undo" })).ok);
+  assert.doesNotMatch(narratePrompts.at(-1)![1]!.text, /\[summary\]/);
+  assert.equal(undoCopy.steps().at(-1)!.changes.some((c) => c.key === "summary"), false);
+
+  // 3. Turn 6 adopts pendingSummary with 0 pre-narration compact calls, appends summary, clears pendingSummary, and preserves prefix on Turn 7.
+  events.length = 0;
+  narratePrompts.length = 0;
+  assert.ok((await game.call("main@1/respond", { text: "Turn 6" })).ok);
+  assert.equal(events[0], "narrate:start", `expected 0 pre-narration compact calls, got ${JSON.stringify(events)}`);
+  assert.equal(events.includes("compact:start"), false);
+  const turn6Msgs = narratePrompts[0]!;
+  assert.match(turn6Msgs[1]!.text, /\[summary\]\nEarlier story episode:\nSpeculative harbor summary\./);
+  const turn6Changes = game.steps().at(-1)!.changes;
+  assert.equal(turn6Changes.filter((c) => c.key === "summary").length, 1);
+  assert.equal(turn6Changes.find((c) => c.key === "pendingSummary")?.value, null);
+  const panelAt6 = (await game.views()).filter((v) => v.place === "panel").map((v) => game.render(v, "en"));
+  assert.ok(panelAt6.some((b) => b.type === "card" && b.title === "Story summary"));
+  const searchAt6 = await game.call("history@1/search", { query: "", limit: 10, cursor: 0 });
+  assert.ok(searchAt6.ok && (searchAt6.value as SearchOut).episodes.length === 1);
+
+  narratePrompts.length = 0;
+  assert.ok((await game.call("main@1/respond", { text: "Turn 7" })).ok);
+  assert.deepEqual(narratePrompts[0]!.slice(0, turn6Msgs.length), turn6Msgs);
+
+  // 4. Discard case: oversized pendingSummary (candidate.size >= current.size) is discarded without appending summary or looping.
+  const kDiscard = makeKernel();
+  const gDiscard = await kDiscard.create({
+    id: "spec-discard",
+    main: "official.narrator",
+    plugins: ["official.narrator", reviewer.id],
+    settings: { "official.narrator": { world: "Harbor.", compactAt: 1000 } },
+  });
+  compactMode = "oversized";
+  await gDiscard.resume();
+  for (let i = 1; i <= 5; i++) assert.ok((await gDiscard.call("main@1/respond", { text: `D${i}` })).ok);
+  assert.ok(gDiscard.steps().at(-1)!.changes.some((c) => c.key === "pendingSummary" && c.value !== null));
+  // Raise compactAt for post-Turn-6 settling so we isolate Turn 6's pre-narration discard cleanly.
+  assert.ok((await gDiscard.call("kernel@1/change", { set: { "official.narrator": { compactAt: 50_000 } } })).ok);
+  events.length = 0;
+  narratePrompts.length = 0;
+  assert.ok((await gDiscard.call("main@1/respond", { text: "D6" })).ok);
+  assert.equal(events.includes("compact:start"), false);
+  assert.doesNotMatch(narratePrompts[0]![1]!.text, /\[summary\]/);
+  const discardChanges = gDiscard.steps().at(-1)!.changes;
+  assert.equal(discardChanges.some((c) => c.key === "summary"), false);
+  assert.equal(discardChanges.find((c) => c.key === "pendingSummary")?.value, null);
+
+  // 5. Silent failure case + supportsParallelText=false serial fallback.
+  const kFail = makeKernel();
+  const gFail = await kFail.create({
+    id: "spec-fail",
+    main: "official.narrator",
+    plugins: ["official.narrator", reviewer.id],
+    settings: { "official.narrator": { world: "Harbor.", compactAt: 1000 } },
+  });
+  compactMode = "fail";
+  await gFail.resume();
+  for (let i = 1; i <= 5; i++) assert.ok((await gFail.call("main@1/respond", { text: `F${i}` })).ok);
+  const failStep = gFail.steps().at(-1)!;
+  const shownTexts = failStep.shows.map((s) => gFail.render(s, "en")).map((b) => (b.type === "text" ? b.text : ""));
+  assert.equal(shownTexts.some((t) => /did not finish/i.test(t)), false, "speculative pre-compaction error must never emit hook_failed");
+  assert.equal(failStep.changes.some((c) => c.key === "pendingSummary"), false);
+
+  compactMode = "ok";
+  events.length = 0;
+  narratePrompts.length = 0;
+  assert.ok((await gFail.call("main@1/respond", { text: "F6" })).ok);
+  assert.equal(events[0], "compact:start", "falls back to synchronous compaction on Turn N+1");
+  assert.match(narratePrompts[0]![1]!.text, /\[summary\]\nEarlier story episode:\nSpeculative harbor summary\./);
+
+  parallelSupported = false;
+  const kSerial = makeKernel();
+  const gSerial = await kSerial.create({
+    id: "spec-serial",
+    main: "official.narrator",
+    plugins: ["official.narrator", reviewer.id],
+    settings: { "official.narrator": { world: "Harbor.", compactAt: 1000 } },
+  });
+  await gSerial.resume();
+  events.length = 0;
+  for (let i = 1; i <= 5; i++) assert.ok((await gSerial.call("main@1/respond", { text: `S${i}` })).ok);
+  assert.equal(events.includes("compact:start"), false, "supportsParallelText=false skips settling-phase pre-compaction");
+  events.length = 0;
+  assert.ok((await gSerial.call("main@1/respond", { text: "S6" })).ok);
+  assert.equal(events[0], "compact:start");
 });
