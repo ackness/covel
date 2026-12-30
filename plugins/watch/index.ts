@@ -18,16 +18,11 @@ const MAX_REVIEW_PER_CALL = 16;
 const MAX_STAGED_BATCH_CHARS = 2_400;
 const BASE_SCOPE_TARGETS = ["player", "you", "party", "all", "world", "scene", "global", "everyone"] as const;
 
-const settings = z
-  .strictObject({
-    initial: z.array(initialWatchSchema).default([]).meta({ description: "Initial ongoing states present when play begins", grows: true }),
-    autoReview: z.boolean().default(true).describe("Automatically review active states after each turn"),
-    maxActive: z.int().min(1).max(100).default(40).describe("Maximum active narrative states; gameplay-managed conditions have separate lifetimes"),
-  })
-  .refine(({ initial }) => {
-    const ids = initial.map((item, i) => initialId(i, item.id));
-    return new Set(ids).size === ids.length;
-  }, "initial watch entries must have distinct ids");
+const settings = z.strictObject({
+  initial: z.array(initialWatchSchema).default([]).meta({ description: "Initial ongoing states present when play begins", grows: true }),
+  autoReview: z.boolean().default(true).describe("Automatically review active states after each turn"),
+  maxActive: z.int().min(1).max(100).default(40).describe("Maximum active narrative states; gameplay-managed conditions have separate lifetimes"),
+}).refine(({ initial }) => new Set(initial.map((item, i) => initialId(i, item.id))).size === initial.length, "initial watch entries must have distinct ids");
 
 const uses = {
   agents: every(agent), signals: every(signals), time: every(time), providers: every(values),
@@ -41,9 +36,10 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 // Per-step in-flight tracking keyed by the kernel's unique per-step AbortSignal (zero Step.changes pollution, zero cross-game sharing).
 const dispatching = new WeakSet<AbortSignal>();
+type CachedVerdict = { ev: WatchSignal; before?: string };
 type Passage = {
   evidence?: ReviewInput; startup?: boolean; verified: number;
-  touched: Set<string>; kept: Set<string>; cleared: Map<string, { outcome: z.output<typeof watchOutcomeSchema>; reason?: string }>;
+  touched: Set<string>; kept: Set<string>; resolved: Map<string, CachedVerdict>;
   pending: Map<string, WatchRecord>; ended: Map<string, WatchSignal>;
 };
 const passages = new WeakMap<AbortSignal, Passage>();
@@ -63,10 +59,12 @@ function assertNotDispatching(ctx: C): void {
 }
 
 function passageFor(ctx: C): Passage {
-  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), kept: new Set(), cleared: new Map(), pending: new Map(), ended: new Map() };
+  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), kept: new Set(), resolved: new Map(), pending: new Map(), ended: new Map() };
   passages.set(ctx.signal, passage);
   return passage;
 }
+
+const clearVerdict = (passage: Passage, id: string) => { passage.kept.delete(id); passage.resolved.delete(id); };
 
 async function notify(ctx: C, ev: WatchSignal): Promise<void> {
   if (ctx.use.signals.length === 0) return;
@@ -189,16 +187,26 @@ function buildReviewBatches(ordered: readonly WatchRecord[], staged?: ReadonlyMa
 
 type ReviewInput = z.input<typeof watch.methods.review.input>;
 
+async function applyCached(ctx: C, live: WatchRecord, { ev, before }: CachedVerdict): Promise<WatchSignal | undefined> {
+  if (ev.kind === "published") return undefined;
+  if (ev.kind !== "updated") return end(ctx, live, ev.kind, ev.reason);
+  if (canonicalJson(live) !== before) return undefined;
+  await ctx.state.put("items", live.id, ev.record);
+  await notify(ctx, ev);
+  return ev;
+}
+
 async function runReview(ctx: C, input: ReviewInput, passage?: Passage, stagedOnly = false) {
   if (input.auto && !ctx.settings.autoReview) return { checked: 0, changed: [] };
   assertNotDispatching(ctx);
   const staged = passage?.pending;
   const replayed: WatchSignal[] = [];
-  if (passage?.cleared.size && !stagedOnly) {
-    for (const [id, cached] of passage.cleared) {
+  if (passage?.resolved.size && !stagedOnly) {
+    for (const [id, cached] of passage.resolved) {
       if (staged?.has(id)) continue;
       const live = await ctx.state.entry("items", id);
-      if (live && !live.managed) replayed.push(await end(ctx, live, cached.outcome, cached.reason));
+      const applied = live && !live.managed ? await applyCached(ctx, live, cached) : undefined;
+      if (applied) replayed.push(applied);
     }
   }
   let all = (await readActive(ctx, true, staged)).filter(r => !r.managed && (
@@ -230,10 +238,7 @@ async function judgeRecords(ctx: C, input: ReviewInput, ordered: WatchRecord[], 
   const changed: WatchSignal[] = [];
 
   for (const batch of buildReviewBatches(ordered, staged)) {
-    const batchProposals = batch.flatMap((rec) => {
-      const p = staged?.get(rec.id);
-      return p ? [proposalPayload(p)] : [];
-    });
+    const batchProposals = batch.flatMap((rec) => staged?.has(rec.id) ? [proposalPayload(staged.get(rec.id)!)] : []);
     let batchInput = clippedInput;
     if (batchProposals.length > 0) {
       const proposalBlock = `[proposed_updates]\n${JSON.stringify(batchProposals)}`;
@@ -311,13 +316,9 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       const existing = active ?? ended?.record;
       if (ctx.caller === "model" && (input.managed || existing?.managed)) throw fail("not_allowed", "This state is managed by gameplay");
       const base = existing && (passage.pending.get(existing.id) ?? existing);
-      if (ctx.caller === "model" && existing && !same(existing.target, input.target)) {
-        throw fail("not_allowed", "Cannot retarget an existing ongoing state");
-      }
+      if (ctx.caller === "model" && existing && !same(existing.target, input.target)) throw fail("not_allowed", "Cannot retarget an existing ongoing state");
       // An already incurred gameplay effect must remain visible and curable even on a full board.
-      if (!active && !input.managed && Object.values(existingMap).filter(r => !r.managed).length >= ctx.settings.maxActive) {
-        throw fail("conflict", `At most ${ctx.settings.maxActive} active watched states are allowed`);
-      }
+      if (!active && !input.managed && Object.values(existingMap).filter(r => !r.managed).length >= ctx.settings.maxActive) throw fail("conflict", `At most ${ctx.settings.maxActive} active watched states are allowed`);
       const id = input.id ?? ctx.id("watch", (candidate) => Object.hasOwn(existingMap, candidate));
       const impact = input.impact === undefined ? base?.impact : optStr(input.impact);
       const endWhen = input.endWhen === undefined ? base?.endWhen : optStr(input.endWhen);
@@ -339,37 +340,36 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
         return existing;
       }
       if (ctx.caller === "model" && existing && autoVerified(ctx)) {
-        if (`[proposed_updates]\n${JSON.stringify([proposalPayload(record)])}`.length > MAX_INPUT) {
+        if (`[proposed_updates]\n${JSON.stringify([proposalPayload(record)])}`.length > MAX_INPUT)
           throw fail("invalid_input", "Proposed ongoing state update is too large to review safely");
-        }
-        if (!passage.pending.has(id) && passage.pending.size + passage.verified >= MAX_REVIEW_PER_CALL) {
+        if (!passage.pending.has(id) && passage.pending.size + passage.verified >= MAX_REVIEW_PER_CALL)
           throw fail("conflict", `At most ${MAX_REVIEW_PER_CALL} ongoing state updates can be verified per turn`);
-        }
         // A skip may come before or after this proposal, followed immediately by a check.
         if (passage.evidence && changesDeadline && existing.expiresAt && "elapsed" in existing.expiresAt) {
           const { changed } = await judgeRecords(ctx, passage.evidence, [existing], new Map([[id, record]]));
           if (changed[0]?.kind === "updated") passage.ended.delete(id);
           passage.verified++;
           passage.pending.delete(id);
+          clearVerdict(passage, id);
           // A later tool can still satisfy an independent endWhen, even after an extension.
           if (changed.length && !record.endWhen) passage.touched.add(id);
           return changed[0]?.record ?? existing;
         }
         passage.pending.set(id, record);
+        clearVerdict(passage, id);
         return record;
       }
       await ctx.state.put("items", id, record);
       await notify(ctx, { kind: existing ? "updated" : "published", record });
       passage.ended.delete(id);
       passage.pending.delete(id);
+      clearVerdict(passage, id);
       passage.touched.add(id);
       return record;
     },
 
     async resolve({ id, outcome, reason }, ctx) {
-      if (ctx.caller === "model" && autoVerified(ctx)) {
-        throw fail("not_allowed", "Ongoing states are verified automatically after the turn");
-      }
+      if (ctx.caller === "model" && autoVerified(ctx)) throw fail("not_allowed", "Ongoing states are verified automatically after the turn");
       assertNotDispatching(ctx);
       const existing = (await records(ctx, true))[id];
       if (!existing) throw fail("not_found", `No active watch "${id}"`);
@@ -392,42 +392,49 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       if (!blocking.length) return true;
       const passage = passageFor(ctx);
       if (!autoVerified(ctx) || !passage.evidence || passage.startup) return false;
-      if (blocking.some((w) => w.managed || (w.expiresAt && !w.endWhen) || passage.kept.has(w.id))) return false;
-      const unjudged = blocking.filter((w) => !passage.cleared.has(w.id));
-      if (unjudged.length > MAX_REVIEW_PER_CALL - passage.pending.size - passage.verified) return false;
-      let clearedCount = 0;
+      const unblocks = (ev: WatchSignal) => ev.kind !== "published" && (ev.kind !== "updated" || !ev.record.absentFrom?.includes(place));
+      const canUnblock = (w: WatchRecord) => {
+        if (w.managed || passage.kept.has(w.id)) return false;
+        const cached = passage.resolved.get(w.id);
+        if (cached) return unblocks(cached.ev);
+        const proposed = passage.pending.get(w.id);
+        return Boolean(proposed && !proposed.absentFrom?.includes(place)) || !w.expiresAt || Boolean(w.endWhen);
+      };
+      if (!blocking.every(canUnblock)) return false;
+      const unjudged = blocking.filter((w) => !passage.resolved.has(w.id));
+      const extra = unjudged.filter((w) => !passage.pending.has(w.id)).length;
+      if (extra > MAX_REVIEW_PER_CALL - passage.pending.size - passage.verified) return false;
+      let unblocked = 0;
       for (const w of blocking) {
-        const cached = passage.cleared.get(w.id);
-        if (cached) { await end(ctx, w, cached.outcome, cached.reason); clearedCount++; }
+        const cached = passage.resolved.get(w.id);
+        if (cached && await applyCached(ctx, w, cached)) unblocked++;
       }
       if (unjudged.length) {
-        const { changed } = await judgeRecords(ctx, passage.evidence, unjudged, undefined);
+        const beforeById = new Map(unjudged.map((w) => [w.id, canonicalJson(w)]));
+        const { changed } = await judgeRecords(ctx, passage.evidence, unjudged, passage.pending);
         passage.verified += unjudged.length;
-        const cleared = new Set<string>();
+        const changedIds = new Set<string>();
         for (const ev of changed) {
-          if (ev.kind === "updated" || ev.kind === "published") continue;
-          cleared.add(ev.record.id);
-          passage.cleared.set(ev.record.id, { outcome: ev.kind, ...(ev.reason ? { reason: ev.reason } : {}) });
-          passage.touched.add(ev.record.id);
+          if (ev.kind === "published") continue;
+          const id = ev.record.id;
+          changedIds.add(id);
+          passage.resolved.set(id, { ev, ...(ev.kind === "updated" ? { before: beforeById.get(id) } : {}) });
+          passage.pending.delete(id);
+          passage.touched.add(id);
+          if (unblocks(ev)) unblocked++;
         }
-        clearedCount += cleared.size;
-        for (const w of unjudged) if (!cleared.has(w.id)) { passage.kept.add(w.id); passage.touched.add(w.id); }
+        for (const w of unjudged) {
+          if (changedIds.has(w.id)) continue;
+          passage.pending.delete(w.id);
+          passage.kept.add(w.id);
+          passage.touched.add(w.id);
+        }
       }
-      return clearedCount === blocking.length;
+      return unblocked === blocking.length;
     },
   })
-  .provide(changes, {
-    async changed({ id }, ctx) {
-      if (id === "elapsed" && ctx.use.time[0]) await records(ctx, true);
-      return null;
-    },
-  })
-  .provide(review, {
-    async review(payload, ctx) {
-      Object.assign(passageFor(ctx), { evidence: passageEvidence(payload), startup: isStartNews(payload.news) });
-      return null;
-    },
-  })
+  .provide(changes, { async changed({ id }, ctx) { if (id === "elapsed" && ctx.use.time[0]) await records(ctx, true); return null; } })
+  .provide(review, { async review(payload, ctx) { Object.assign(passageFor(ctx), { evidence: passageEvidence(payload), startup: isStartNews(payload.news) }); return null; } })
   .provide(after, {
     async after(payload, ctx) {
       const passage = passageFor(ctx);
@@ -455,7 +462,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       const auto = autoVerified(ctx);
       const [turn, clock] = await Promise.all([ctx.state.get("turns"), ctx.use.time[0]?.now(null)]);
       const current = [
-        clock ? ctx.t("clock", { turn, elapsed: clock.elapsed, parts: clock.parts.length }) : ctx.t("clock_turns_only", { turn }),
+        clock ? ctx.t("clock", { turn, next: turn + 1, elapsed: clock.elapsed, parts: clock.parts.length }) : ctx.t("clock_turns_only", { turn, next: turn + 1 }),
         ...(active.length ? [ctx.t(auto ? "active_list_auto" : "active_list")] : []),
         ...active.map(r => `- ${formatWatchLine(r)}`),
       ].join("\n");
