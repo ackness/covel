@@ -147,24 +147,24 @@ export function createKernel(options: {
       if (create || saved) throw fail("conflict", `Game ${id} already exists`);
       return existing;
     }
-    const game = loadGame(id, create, saved);
+    const current = (): boolean => open.get(id) === game;
+    const game = loadGame(id, current, create, saved);
     open.set(id, game);
-    game.catch(() => open.delete(id));
+    game.catch(() => { if (current()) open.delete(id); });
     return game;
   }
 
-  async function loadGame(gameId: string, create?: NewGame, saved?: Step[]): Promise<Game> {
-    const store = {
-      read: () => hostCall(storage, "read", { game: gameId }) as Promise<Step[]>,
-      append: (step: Step) => hostCall(storage, "append", { game: gameId, expected: step.seq, step }),
-    };
-    const stored = await store.read();
-    if (saved && stored.length > 0) throw fail("conflict", `Game ${gameId} already exists`);
-    let history = new History(saved ?? stored);
+  const readLog = (game: string) => hostCall(storage, "read", { game }) as Promise<z.output<typeof storage.methods.read.output>>;
+
+  async function loadGame(gameId: string, current: () => boolean, create?: NewGame, saved?: Step[]): Promise<Game> {
+    const stored = await readLog(gameId);
+    if ((create || saved) && stored.steps.length) throw fail("conflict", `Game ${gameId} already exists`);
+    if (!create && !saved && !stored.steps.length) throw fail("not_found", `No game ${gameId}`);
+    const generation = create || saved ? crypto.randomUUID() : stored.generation;
+    const deleted = () => fail("not_found", `Game ${gameId} was deleted`);
+    let history = new History(saved ?? stored.steps);
     let commitGen = 0;
     const lookup = (plugin: string, key: string) => history.get(plugin, key);
-    if (create && history.steps.length > 0) throw fail("conflict", `Game ${gameId} already exists`);
-    if (!create && history.steps.length === 0) throw fail("not_found", `No game ${gameId}`);
 
     const listeners = new Set<(event: GameEvent) => unknown>();
     const publish = (event: GameEvent) => {
@@ -182,19 +182,11 @@ export function createKernel(options: {
       const call = { request: crypto.randomUUID() as string, ...plain(step.call) }; // Tells equal steps of two programs apart.
       const full = plain<Step>({ v: 1, seq: history.steps.length, time: new Date().toISOString(), ...step, call });
       try {
-        await store.append(full);
+        await hostCall(storage, "append", { game: gameId, generation, expected: full.seq, step: full });
       } catch (error) {
         // It may be stored although the answer was an error, or another program was faster: the store decides.
-        if (full.seq === 0) {
-          const steps = await store.read().catch(() => []);
-          if (!same(steps[0], full)) throw error;
-          history = new History(steps);
-          commitGen++;
-          checkSetup(history.get);
-          return;
-        }
         uncertain = true;
-        await reload();
+        await reload(full.seq === 0 ? error : undefined);
         if (same(history.steps[full.seq], full)) return;
         throw error;
       }
@@ -204,15 +196,23 @@ export function createKernel(options: {
     }
 
     let uncertain = false;
-    async function reload(): Promise<void> {
+    async function reload(createError?: unknown): Promise<void> {
+      if (!current()) throw deleted();
       if (!uncertain) return;
-      const next = new History(await store.read());
-      if (next.steps.length === 0) throw fail("not_found", `Game ${gameId} was deleted`);
-      checkSetup(next.get); // Another program may know plugins that this one lacks.
-      history = next;
-      commitGen++;
+      const log = await readLog(gameId);
+      if (!current()) throw deleted();
+      if (!log.steps.length || log.generation !== generation) {
+        open.delete(gameId);
+        throw createError ?? deleted();
+      }
+      if (!same(log.steps, history.steps)) {
+        const next = new History(log.steps);
+        checkSetup(next.get); // Another program may know plugins that this one lacks.
+        history = next;
+        commitGen++;
+        publish({ type: "reloaded" });
+      }
       uncertain = false;
-      publish({ type: "reloaded" });
     }
 
     const debugging = host.some((p) => p.provides.has(debug.name));
@@ -754,7 +754,7 @@ export function createKernel(options: {
     if (saved) {
       if (!host.some((p) => p.provides.get(storage.name)?.methods.restore))
         throw fail("unavailable", "Storage does not support atomic restore");
-      await hostCall(storage, "restore", { game: gameId, steps: saved });
+      await hostCall(storage, "restore", { game: gameId, generation, steps: saved });
     }
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -778,6 +778,7 @@ export function createKernel(options: {
     return {
       id: gameId,
       call: (name, given, request, seen, actor = "local") => {
+        if (!current()) return Promise.resolve(refuse(deleted()));
         if (!validIdentity(actor)) return Promise.resolve(refuse(fail("invalid_input", "Invalid actor")));
         const input = plain(given); // The caller may change its object while this waits.
         const checkDone = (): Result | undefined => {
@@ -790,6 +791,7 @@ export function createKernel(options: {
         };
         const turn = { actor, request, cancelled: request !== undefined && request === lastStopped.get(actor) };
         const checkCurrent = (generation = commitGen) => {
+          if (!current()) throw deleted();
           if (turn.cancelled) throw fail("cancelled", "The player stopped it", { retryable: true });
           if (generation !== commitGen || (seen !== undefined && seen !== history.steps.length - 1)) throw fail("expired", "The game has gone on since; look again");
         };
@@ -906,7 +908,7 @@ export function createKernel(options: {
     open: (id) => openGame(id),
     list: () => hostCall(storage, "list", null) as ReturnType<Kernel["list"]>,
     async save(id) {
-      const steps = (await hostCall(storage, "read", { game: id })) as Step[];
+      const { steps } = await readLog(id);
       if (steps.length === 0) throw fail("not_found", `No game ${id}`);
       return steps;
     },
@@ -919,9 +921,10 @@ export function createKernel(options: {
       await hostCall(storage, "rename", { game: id, title });
     },
     async remove(id) {
-      const game = await open.get(id)?.catch(() => undefined);
+      const pending = open.get(id);
+      const game = await pending?.catch(() => undefined);
       await hostCall(storage, "remove", { game: id });
-      open.delete(id);
+      if (open.get(id) === pending) open.delete(id);
       game?.stop();
     },
   };

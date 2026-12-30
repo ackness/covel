@@ -34,10 +34,11 @@ function createMockPgPool(onQuery?: (sql: string, values: unknown[]) => void) {
     if (trimmed.startsWith("CREATE TABLE IF NOT EXISTS")) { tablesCreated = true; return { result: { rows: [], rowCount: 0 }, nextSteps: dSteps, nextTitles: dTitles }; }
     assert.ok(tablesCreated, "tables must be auto-migrated before queries");
     if (trimmed.startsWith("INSERT INTO steps")) {
-      const [game, expected, time, stepJson] = values as [string, number, string, string];
+      const [game, expected, time, stepJson, generation] = values as [string, number, string, string, string | null];
       const existing = dSteps.filter((r) => r.game === game);
       const nextSeq = existing.length === 0 ? 0 : Math.max(...existing.map((r) => r.seq)) + 1;
-      if (expected !== nextSeq) return { result: { rows: [], rowCount: 0 }, nextSteps: dSteps, nextTitles: dTitles };
+      const first = existing[0]?.step as (Step & { generation?: string }) | undefined;
+      if (expected !== nextSeq || (expected && generation !== first?.generation)) return { result: { rows: [], rowCount: 0 }, nextSteps: dSteps, nextTitles: dTitles };
       return { result: { rows: [], rowCount: 1 }, nextSteps: [...dSteps, { game, seq: expected, time, step: JSON.parse(stepJson) as Step }], nextTitles: dTitles };
     }
     if (trimmed.startsWith("SELECT step FROM steps")) {
@@ -268,14 +269,14 @@ test("atomic restore across postgres/sqlite/memory/legacy, concurrent race, and 
   const sqStore = storageSqlite(join(dir, "games.db"));
   clean.add(() => sqStore.close());
   const sqK = makeKernel(sqStore);
-  await assert.rejects(sqStore.provides.get("storage@1")!.methods.restore!({ game: "bad", steps: [exported.steps[0]!, { ...exported.steps[1]!, seq: 0 }] }, {}), (e) => toFailure(e).code === "conflict");
+  await assert.rejects(sqStore.provides.get("storage@1")!.methods.restore!({ game: "bad", generation: "test", steps: [exported.steps[0]!, { ...exported.steps[1]!, seq: 0 }] }, {}), (e) => toFailure(e).code === "conflict");
   assert.deepEqual(await sqK.list(), []);
   assert.equal((await restore(sqK, packs, exported)).steps().length, srcGame.steps().length);
 
   // 4. Legacy store lacking restore rejects before writing or removing.
   let legacyAppends = 0, legacyRemoves = 0;
   const legacyStore = definePlugin({ id: "test.legacy", scope: "host" }).provide(storage, {
-    append: async () => { legacyAppends++; return null; }, read: async () => [], rename: async () => null,
+    append: async () => { legacyAppends++; return null; }, read: async () => ({ steps: [], generation: null }), rename: async () => null,
     remove: async () => { legacyRemoves++; return null; }, list: async () => [],
   });
   await assert.rejects(restore(makeKernel(legacyStore), packs, exported), (e) => toFailure(e).code === "unavailable");
@@ -298,7 +299,7 @@ test("atomic restore across postgres/sqlite/memory/legacy, concurrent race, and 
   const lockStore = storagePostgres("postgres://u:p@127.0.0.1:5432/db", { pool: lockMock.pool });
   const m = lockStore.provides.get("storage@1")!.methods;
   await m.append!({ game: "game-a", expected: 0, step: sampleStep(0, null, "2026-01-01T00:00:00.000Z") }, {});
-  await m.restore!({ game: "game-b", steps: [sampleStep(0, null, "2026-01-01T00:00:00.000Z"), sampleStep(1, 0, "2026-01-01T00:00:00.000Z")] }, {});
+  await m.restore!({ game: "game-b", generation: "test", steps: [sampleStep(0, null, "2026-01-01T00:00:00.000Z"), sampleStep(1, 0, "2026-01-01T00:00:00.000Z")] }, {});
   await m.rename!({ game: "game-a", title: "Harbour" }, {});
   await m.remove!({ game: "game-a" }, {});
 

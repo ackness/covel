@@ -64,11 +64,20 @@ test("kernel.create propagates step-0 rejection, recovers post-commit drops, and
   await k1.create({ id: "g1", main: "test.echo", plugins: ["test.echo"], origin: { world: "w" } });
   await assert.rejects(k1.create({ id: "g2", main: "test.echo", plugins: ["test.echo"], origin: { world: "w" } }), { code: "save_too_large" });
 
+  const capped = createMemoryStorage({ maxStepsPerGame: 2 });
+  const game = await createKernel({ plugins: [capped.plugin, echo] }).create({ id: "g", main: echo.id, plugins: [echo.id] });
+  await game.resume();
+  const events: string[] = [];
+  game.subscribe((event) => events.push(event.type === "event" ? event.kind : event.type));
+  const result = await game.call("main@1/respond", { text: "too long" });
+  assert.equal(!result.ok && result.error.code, "save_too_large");
+  assert.deepEqual(events, ["step_aborted"]);
+
   const base = createMemoryStorage();
   const m = base.plugin.provides.get(storage.name)!.methods;
   let failedOnce = false;
   const flaky = definePlugin({ id: "test.storage-flaky", scope: "host" }).provide(storage, {
-    read: (i, c) => m.read!(i, c) as Promise<Step[]>,
+    read: (i, c) => m.read!(i, c) as Promise<{ steps: Step[]; generation: string | null }>,
     list: (i, c) => m.list!(i, c) as Promise<{ game: string; time: string; origin: never; title?: string }[]>,
     rename: (i, c) => m.rename!(i, c) as Promise<null>,
     remove: (i, c) => m.remove!(i, c) as Promise<null>,

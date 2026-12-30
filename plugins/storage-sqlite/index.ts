@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { definePlugin, fail, storage, type Step } from "#kernel";
+import { definePlugin, fail, storage } from "#kernel";
+import { decodeLog, encodeStep } from "#contracts/storage";
 
 const V1_TABLES = ["sessions", "turns", "turn_results", "turn_messages", "plugin_data", "state_snapshots", "lorebook_entries"];
 
@@ -79,6 +80,7 @@ export function storageSqlite(path: string) {
   const append = db.prepare(`
     INSERT INTO steps SELECT :game, :expected, :time, :step
     WHERE :expected = (SELECT coalesce(max(seq) + 1, 0) FROM steps WHERE game = :game)
+      AND (:expected = 0 OR :generation IS (SELECT step ->> '$.generation' FROM steps WHERE game = :game AND seq = 0))
   `);
   const read = db.prepare("SELECT step FROM steps WHERE game = ? ORDER BY seq");
   const exists = db.prepare("SELECT 1 FROM steps WHERE game = ? LIMIT 1");
@@ -100,16 +102,16 @@ export function storageSqlite(path: string) {
   };
 
   const plugin = definePlugin({ id: "official.storage-sqlite", scope: "host" }).provide(storage, {
-    async append({ game, expected, step }) {
-      const { changes } = append.run({ game, expected, time: step.time, step: JSON.stringify(step) });
+    async append({ game, generation, expected, step }) {
+      const { changes } = append.run({ game, generation, expected, time: step.time, step: encodeStep(step, generation) });
       if (changes !== 1) throw fail("conflict", `Another program has added to game ${game}`);
       return null;
     },
-    async restore({ game, steps }) {
+    async restore({ game, generation, steps }) {
       db.exec("BEGIN IMMEDIATE");
       try {
         for (const step of steps) {
-          const { changes } = append.run({ game, expected: step.seq, time: step.time, step: JSON.stringify(step) });
+          const { changes } = append.run({ game, generation, expected: step.seq, time: step.time, step: encodeStep(step, generation) });
           if (changes !== 1) throw fail("conflict", `Another program has added to game ${game}`);
         }
         db.exec("COMMIT");
@@ -119,7 +121,7 @@ export function storageSqlite(path: string) {
         throw error;
       }
     },
-    read: async ({ game }) => read.all(game).map((row) => JSON.parse(row.step as string) as Step),
+    read: async ({ game }) => decodeLog(read.all(game)),
     async rename({ game, title }) {
       if (!exists.get(game)) throw fail("not_found", `No game ${game}`);
       const trimmed = title.trim();
