@@ -267,24 +267,25 @@ test("testModelConnection and POST /models/test support image, speech, and trans
   const calls: { url: string; method: string }[] = [];
   const fakeFetch: typeof fetch = async (input, init) => {
     const url = String(input);
+    const { hostname, pathname } = new URL(url);
     const method = (init?.method ?? "GET").toUpperCase();
     calls.push({ url, method });
-    if (url.endsWith("/images/generations")) {
+    if (pathname.endsWith("/images/generations")) {
       return new Response(JSON.stringify({ data: [{ b64_json: pngB64 }] }), { status: 200, headers: { "content-type": "application/json" } });
     }
-    if (url.endsWith("/audio/speech")) {
+    if (pathname.endsWith("/audio/speech")) {
       return new Response(new Uint8Array(wav), { status: 200, headers: { "content-type": "audio/wav" } });
     }
-    if (url.endsWith("/audio/transcriptions")) {
+    if (pathname.endsWith("/audio/transcriptions")) {
       return new Response(JSON.stringify({ text: "" }), { status: 200, headers: { "content-type": "application/json" } });
     }
-    if (url.includes("generativelanguage.googleapis.com") && url.includes("tts")) {
+    if (hostname === "generativelanguage.googleapis.com" && pathname.includes("tts")) {
       return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/wav", data: wavB64 } }] } }] }), { status: 200, headers: { "content-type": "application/json" } });
     }
-    if (url.includes("generativelanguage.googleapis.com") && url.endsWith("/interactions")) {
+    if (hostname === "generativelanguage.googleapis.com" && pathname.endsWith("/interactions")) {
       return new Response(JSON.stringify({ steps: [{ content: [{ type: "text", text: "" }] }] }), { status: 200, headers: { "content-type": "application/json" } });
     }
-    if (url.includes("generativelanguage.googleapis.com") && url.includes("image")) {
+    if (hostname === "generativelanguage.googleapis.com" && pathname.includes("image")) {
       return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: pngB64 } }] } }] }), { status: 200, headers: { "content-type": "application/json" } });
     }
     return new Response("not found", { status: 404 });
