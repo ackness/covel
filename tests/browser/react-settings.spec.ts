@@ -473,9 +473,10 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   await s2.page.waitForFunction(() => document.documentElement.dataset.state === "idle" && document.body.innerText.includes("OK"));
   assert.ok(mock.requests > reqsBeforeTurn, "visitor model must handle the real turn");
 
-  // Check IndexedDB + sessionStorage + non-credential localStorage for zero key leakage; key lives only in covel:publicModel.
+  // No browser store may contain the visitor API key in plaintext.
   const leakedBrowser = await s2.page.evaluate(async () => {
-    const idbDump: unknown[] = [];
+    const idbDump: { db: string; store: string; rows: unknown[] }[] = [];
+    let nonExportable = false;
     const dbs = await indexedDB.databases();
     for (const info of dbs) {
       if (!info.name) continue;
@@ -491,20 +492,20 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
           req.onsuccess = () => resolve(req.result);
           req.onerror = () => reject(req.error);
         });
+        if (info.name === "covel-model-key") nonExportable = rows.some((key) => key instanceof CryptoKey && !key.extractable);
         idbDump.push({ db: info.name, store: storeName, rows });
       }
       db.close();
     }
-    const { "covel:publicModel": storedModel, ...otherLocal } = { ...localStorage };
     return {
-      hasIdbRows: idbDump.some((d) => (d as { rows: unknown[] }).rows.length > 0),
-      storedLocally: JSON.parse(storedModel ?? "{}").apiKey === "pub-ephemeral-key-999",
-      leaked: JSON.stringify({ ls: otherLocal, ss: { ...sessionStorage }, idb: idbDump }).includes("pub-ephemeral-key-999"),
+      hasIdbRows: idbDump.some((d) => d.store === "saves" && d.rows.length > 0),
+      nonExportable,
+      leaked: JSON.stringify({ ls: { ...localStorage }, ss: { ...sessionStorage }, idb: idbDump }).includes("pub-ephemeral-key-999"),
     };
   });
   assert.equal(leakedBrowser.hasIdbRows, true, "public turn must persist save to IndexedDB");
-  assert.equal(leakedBrowser.storedLocally, true, "visitor API key must be stored in browser covel:publicModel");
-  assert.equal(leakedBrowser.leaked, false, "visitor API key must never leak into other localStorage keys, sessionStorage, or IndexedDB saves");
+  assert.equal(leakedBrowser.nonExportable, true, "the browser stores a non-exportable encryption key");
+  assert.equal(leakedBrowser.leaked, false, "visitor API key must never be readable in browser storage");
 
   // Download save from Game Settings Sheet and verify exported JSON has zero visitor API key!
   await s2.page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();

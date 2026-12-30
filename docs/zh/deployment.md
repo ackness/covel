@@ -46,7 +46,7 @@ docker run --rm -p 127.0.0.1:3300:3300 \
 在 `--public` 模式下：
 
 - 每位访客都会获得独立的内存运行时，存档保存在访客浏览器的 IndexedDB 中。
-- 访客自带的 API 密钥保留在浏览器端，仅在游玩期间暂存于服务端易失内存中，绝不写入服务端持久存储，且在服务端重启后自动恢复。
+- 浏览器将访客的模型配置和 API 密钥加密后写入 localStorage，加密用的不可导出 AES-GCM 密钥单独保存在 IndexedDB。加载时会迁移旧配置，服务器重启后可自动恢复。服务器只在内存中暂存凭据。如果 Web Crypto 或 IndexedDB 不可用，新密钥仅限当前会话使用。请使用可信的 HTTPS 站点，同源脚本仍可调用浏览器中的加密密钥。
 - 用 `COVEL_PUBLIC_MODEL_ORIGINS` 或可重复的 `--allow-model` 设置访客能连接的接口。留空时只允许演示模式。
 - 默认 `CMD` 启用了 `--trust-proxy`，适用于位于可信反向代理（Cloudflare、Caddy、nginx）后的部署。请在代理层配置 TLS 与 gzip/brotli，关闭 SSE 流（`/games/:id/events`）的代理缓冲，并将宿主机端口绑定在 `127.0.0.1` 以防客户端绕过代理。如不使用反向代理，可覆盖 `CMD` 去掉 `--trust-proxy`（例如 `docker run --rm -p 3300:3300 covel --port 3300`）。
 

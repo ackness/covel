@@ -263,7 +263,8 @@ test("public mode visitor A/B isolation, browser-local key UI (test/apply/subpat
     stored: localStorage.getItem("covel:publicModel"),
     session: JSON.stringify({ ...sessionStorage }),
   }));
-  assert.equal(JSON.parse(storageCheck.stored ?? "{}").apiKey, secret);
+  assert.match(storageCheck.stored ?? "", /^v1:/);
+  assert.ok(!storageCheck.stored!.includes(secret) && !storageCheck.stored!.includes(mockUrl));
   assert.equal(storageCheck.session.includes(secret), false);
 
   // Active allowlisted subpath URL saved via API (not in browser localStorage) shows session-only hint and warns honestly on blank-key save.
@@ -280,13 +281,17 @@ test("public mode visitor A/B isolation, browser-local key UI (test/apply/subpat
   await subDialog.getByLabel("API key").fill(secret);
   await subDialog.getByRole("button", { name: "Save in browser" }).click();
   await a.page.locator('[data-slot="toast"]', { hasText: /saved locally in this browser/i }).last().waitFor({ state: "visible" });
+  const previous = await a.page.evaluate(() => localStorage.getItem("covel:publicModel"));
   // Dual storage failure (both setItem & removeItem throw): warns stale key, switches hint to session-only, never reuses stale key on blank-key save, keeps Clear key visible.
   await subDialog.getByLabel("API key").fill(secret);
   await Promise.all([
     a.page.waitForResponse((r) => r.url().endsWith("/models") && r.request().method() === "POST"),
     subDialog.getByRole("button", { name: "Save in browser" }).click(),
   ]);
-  await a.page.waitForFunction((k) => JSON.parse(localStorage.getItem("covel:publicModel") ?? "{}").apiKey === k, secret);
+  await a.page.waitForFunction((prior) => {
+    const current = localStorage.getItem("covel:publicModel");
+    return current?.startsWith("v1:") && current !== prior;
+  }, previous);
   await a.page.evaluate(() => {
     const w = window as unknown as { __origSet?: typeof Storage.prototype.setItem; __origRm?: typeof Storage.prototype.removeItem };
     w.__origSet = Storage.prototype.setItem;
@@ -628,6 +633,31 @@ async function openVisitor(t: TestContext, server: DemoServer, model: string) {
   await dialog.waitFor({ state: "hidden" });
   return { ...app, apiKey };
 }
+
+test("legacy visitor settings migrate on load, corrupt ciphertext cannot restore, and unavailable crypto is session only", async (t) => {
+  const { server, mockUrl, restart } = await startPublicKeyFixture(t);
+  const { page, assertClean } = await openApp(t, { browser, server });
+  const legacy = { type: "openai-compatible", url: mockUrl, model: "demo-live", apiKey: crypto.randomUUID() };
+  await page.evaluate((entry) => localStorage.setItem("covel:publicModel", JSON.stringify(entry)), legacy);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"]').waitFor();
+  assert.equal(await page.evaluate(() => fetch("/start").then((r) => r.json()).then((d) => d.hasModel)), true);
+  const sealed = await page.evaluate(() => localStorage.getItem("covel:publicModel")!);
+  assert.ok(sealed.startsWith("v1:") && !sealed.includes(legacy.apiKey));
+  await page.evaluate((s) => localStorage.setItem("covel:publicModel", s.slice(0, 3) + (s[3] === "A" ? "B" : "A") + s.slice(4)), sealed);
+  await restart();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="no-model-banner"]').waitFor();
+  assert.equal(await page.evaluate(() => fetch("/start").then((r) => r.json()).then((d) => d.hasModel)), false);
+  await page.evaluate(() => { Object.defineProperty(crypto, "subtle", { value: undefined }); });
+  const dialog = await openGlobalSettings(page, "Models");
+  await dialog.getByRole("textbox", { name: "Model" }).fill("demo-live");
+  await dialog.getByLabel("API key").fill(legacy.apiKey);
+  await dialog.getByRole("button", { name: "Save in browser" }).click();
+  await page.locator('[data-slot="toast"]', { hasText: /not saved in browser storage/i }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem("covel:publicModel")), null);
+  await assertClean();
+});
 
 test("public server restarts preserve saves, titles, themes, settings and the browser model", async (t) => {
   const { readFileSync } = await import("node:fs");

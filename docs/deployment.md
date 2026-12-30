@@ -46,7 +46,7 @@ docker run --rm -p 127.0.0.1:3300:3300 \
 In `--public` mode:
 
 - Each visitor gets an isolated in-memory runtime backed by browser IndexedDB saves.
-- Visitor-supplied API keys stay in the visitor's browser, are held strictly in ephemeral server memory while playing, are never written to persistent server storage, and rehydrate automatically across server restarts.
+- The browser encrypts visitor model settings and API keys in localStorage using a non-exportable AES-GCM key in IndexedDB. It migrates older entries on load and restores the configuration after server restarts. The server holds credentials only in memory. Without Web Crypto or IndexedDB, new credentials work only for the session. Use HTTPS and a trusted site. Scripts running on the same origin can still use the browser key.
 - Set `COVEL_PUBLIC_MODEL_ORIGINS` or repeat `--allow-model` to control visitor endpoints. Leave it unset for demo-only mode.
 - The default `CMD` enables `--trust-proxy` for deployments behind a trusted reverse proxy (Cloudflare, Caddy, nginx). Put TLS and gzip/brotli at the proxy layer, disable proxy buffering on SSE streams (`/games/:id/events`), and bind the host port to `127.0.0.1` so clients cannot bypass the proxy. Without a reverse proxy, override `CMD` without `--trust-proxy` (for example, `docker run --rm -p 3300:3300 covel --port 3300`).
 

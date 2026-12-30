@@ -143,7 +143,7 @@ async function main(): Promise<void> {
   const browserTests = globSync("tests/browser/*.ts");
   const browserSpecs = globSync("tests/browser/*.spec.ts");
   limit("all code", allCode, 28330);
-  limit("web-ui", webUiFiles, 23210);
+  limit("web-ui", webUiFiles, 23255);
   advise("unit tests", unitTests, 14000, ` (${unitTests.length} files, ref 48)`);
   if (unitTests.length > 48) alarms.push(`unit tests have ${unitTests.length} files (ref 48; justify new file or fold into existing domain test)`);
   advise("browser tests", browserTests, 7300, ` (${browserSpecs.length} specs, ref 14)`);

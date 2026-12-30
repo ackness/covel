@@ -3,6 +3,7 @@ import { localModelBase } from "../../../web/shared/model-relay.ts";
 import { activeRelayKey, approveRelay } from "@/lib/model-relay.ts";
 import { fetchStart, postApi, syncPublicModelFlag } from "@/api/client.ts";
 import { broadcastPublicModel, subscribeBrowserSaves, withSaveLock } from "@/lib/headless.ts";
+import { openModel, sealModel } from "@/lib/public-model-crypto.ts";
 import { emitModelsUpdated } from "@/lib/model-presets.ts";
 
 const STORAGE_KEY = "covel:publicModel";
@@ -14,6 +15,7 @@ export type PublicModelResponse =
   | (PublicModelOk & { persisted?: boolean; staleLeft?: boolean; localCleared?: boolean })
   | { ok: false; error: { code: string; message: string; retryable?: boolean } };
 
+let cached: { raw: string; entry: StoredPublicModel } | undefined;
 let clearFailed = false;
 let mutationGen = 0;
 let lastRehydrateRev: string | null = null;
@@ -26,7 +28,7 @@ type PublicModelInput = Omit<StoredPublicModel, "apiKey"> & { apiKey?: string };
 const normalizeBody = (input: PublicModelInput) => ({
   type: input.type, url: input.url.trim(), model: input.model.trim(),
   ...(input.apiKey?.trim() ? { apiKey: input.apiKey.trim() } : {}),
-  ...(input.planAuthorized ? { planAuthorized: true } : {}),
+  ...(input.planAuthorized === true ? { planAuthorized: true } : {}),
   ...(input.params ? { params: input.params } : {}),
 });
 
@@ -37,6 +39,7 @@ function ensureSync(): void {
     window.addEventListener("storage", (ev: StorageEvent) => {
       if (ev.key !== null && ev.key !== STORAGE_KEY) return;
       mutationGen += 1;
+      cached = undefined;
       const cleared = !ev.newValue;
       if (cleared) { approveRelay(); clearFailed = false; syncPublicModelFlag(false, true); }
       notifyListeners(cleared);
@@ -66,36 +69,53 @@ export function hasRawStoredPublicModel(): boolean {
   try { return Boolean(localStorage.getItem(STORAGE_KEY)); } catch { return false; }
 }
 
-/** Reads valid browser-local public-mode model credentials (returns null once marked stale by failed write/clear). */
+/** Render synchronously only from the exact entry we authenticated. */
 export function readStoredPublicModel(): StoredPublicModel | null {
+  try {
+    return !clearFailed && cached && cached.raw === localStorage.getItem(STORAGE_KEY) ? cached.entry : null;
+  } catch { return null; }
+}
+
+export async function loadStoredPublicModel(): Promise<StoredPublicModel | null> {
   ensureSync();
   if (clearFailed) return null;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    const p = raw ? (JSON.parse(raw) as Partial<StoredPublicModel> | null) : null;
-    if (!p || typeof p !== "object" || !VALID_TYPES.has(p.type as DirectProviderType)) return null;
-    if (typeof p.url !== "string" || !p.url.trim() || typeof p.model !== "string" || !p.model.trim() || typeof p.apiKey !== "string" || (!p.apiKey.trim() && !localModelBase(p.url))) return null;
-    return {
-      type: p.type as DirectProviderType, url: p.url.trim(), model: p.model.trim(), apiKey: p.apiKey.trim(),
-      planAuthorized: p.planAuthorized === true,
-      ...(p.params && typeof p.params === "object" && !Array.isArray(p.params) ? { params: p.params } : {}),
-    };
+    if (!raw) return null;
+    if (cached?.raw === raw) return cached.entry;
+    const legacy = raw.startsWith("{");
+    if (!legacy && !raw.startsWith("v1:")) return null;
+    const p = JSON.parse(legacy ? raw : await openModel(raw)) as StoredPublicModel;
+    if (!p || !VALID_TYPES.has(p.type) || typeof p.url !== "string" || !p.url.trim() || typeof p.model !== "string" || !p.model.trim()) return null;
+    if (typeof p.apiKey !== "string" || (!p.apiKey.trim() && !localModelBase(p.url))) return null;
+    if (p.params !== undefined && (!p.params || typeof p.params !== "object" || Array.isArray(p.params))) return null;
+    const entry = { ...normalizeBody(p), apiKey: p.apiKey.trim() };
+    const sealed = legacy ? await sealModel(JSON.stringify(entry)) : raw;
+    // A clear or a newer save in another tab must win over a slow decrypt or migration.
+    if (clearFailed || localStorage.getItem(STORAGE_KEY) !== raw) return null;
+    if (legacy) localStorage.setItem(STORAGE_KEY, sealed);
+    cached = { raw: sealed, entry };
+    return entry;
   } catch { return null; }
 }
 
-export function writeStoredPublicModel(entry: StoredPublicModel): { persisted: boolean; staleLeft: boolean } {
+async function writeStoredPublicModel(entry: StoredPublicModel, generation: number) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...normalizeBody(entry), apiKey: entry.apiKey.trim() }));
+    const raw = await sealModel(JSON.stringify(entry));
+    if (generation !== mutationGen) return { persisted: false, staleLeft: false };
+    localStorage.setItem(STORAGE_KEY, raw);
+    cached = { raw, entry };
     clearFailed = false;
     return { persisted: true, staleLeft: false };
   } catch {
-    // Evict any stale previous config; if removal also fails, mark stale so neither auto-restore nor save/test reuses it.
-    try { localStorage.removeItem(STORAGE_KEY); clearFailed = false; return { persisted: false, staleLeft: false }; }
-    catch { clearFailed = true; return { persisted: false, staleLeft: hasRawStoredPublicModel() }; }
+    if (generation !== mutationGen) return { persisted: false, staleLeft: false };
+    // Never fall back to plaintext or reuse an older key after a failed write.
+    return { persisted: false, staleLeft: !clearStoredPublicModel() && hasRawStoredPublicModel() };
   }
 }
 
-export function clearStoredPublicModel(): boolean {
+function clearStoredPublicModel(): boolean {
+  cached = undefined;
   try { localStorage.removeItem(STORAGE_KEY); clearFailed = false; return true; }
   catch { clearFailed = true; return false; }
 }
@@ -116,7 +136,7 @@ export function publicKeyFor(url: string, type: DirectProviderType): string {
 export function applyPublicModel(input: PublicModelInput): Promise<PublicModelResponse> {
   ensureSync();
   return withSaveLock(async () => {
-    mutationGen += 1;
+    const generation = ++mutationGen;
     lastRehydrateRev = null;
     const cleanUrl = input.url.trim();
     const effectiveKey = input.apiKey?.trim() || publicKeyFor(cleanUrl, input.type);
@@ -126,7 +146,7 @@ export function applyPublicModel(input: PublicModelInput): Promise<PublicModelRe
     const local = res.publicModels.relay && localModelBase(cleanUrl);
     approveRelay(local ? { url, type: input.type, apiKey: effectiveKey } : undefined);
     const write = effectiveKey || (local && !res.publicModels.active?.hasKey)
-      ? writeStoredPublicModel({ ...input, url, apiKey: effectiveKey })
+      ? await writeStoredPublicModel({ ...normalizeBody(input), url, apiKey: effectiveKey }, generation)
       : { persisted: false, staleLeft: clearFailed && hasRawStoredPublicModel() };
     syncPublicModelFlag(res.hasModel, !res.hasModel);
     broadcastPublicModel({ suppressAuto: clearFailed });
@@ -181,11 +201,11 @@ export async function clearPublicModelFeedback(deps: {
  */
 export function rehydratePublicModel(language = "en"): Promise<"restored" | "none" | "failed"> {
   ensureSync();
-  if (!readStoredPublicModel()) return Promise.resolve("none");
+  if (!hasRawStoredPublicModel() || clearFailed) return Promise.resolve("none");
   if (inFlight) return inFlight;
   const run = withSaveLock(async (): Promise<"restored" | "none" | "failed"> => {
     const startGen = mutationGen;
-    if (!readStoredPublicModel()) return "none";
+    if (!(await loadStoredPublicModel())) return "none";
     const probe = await fetchStart(language);
     if (!probe.ok) return "failed";
     if (!probe.data.publicMode || startGen !== mutationGen || clearFailed) return "none";
@@ -202,7 +222,7 @@ export function rehydratePublicModel(language = "en"): Promise<"restored" | "non
     if ("ok" in res && res.ok && res.hasModel) {
       let activeRev: string | null = res.publicModels.rev ?? null;
       if (startGen !== mutationGen || clearFailed || !readStoredPublicModel()) {
-        const cur = readStoredPublicModel();
+        const cur = await loadStoredPublicModel();
         if (!cur) {
           await postApi<PublicModelOk>("/models", { clear: true, ...(activeRev !== null ? { expectedRev: activeRev } : {}) });
           syncPublicModelFlag(false, true);
