@@ -13,7 +13,7 @@ import {
 } from "../cli/install.ts";
 import { MAX_TRANSCRIBE_BYTES } from "#contracts/transcribe";
 import { describeModels, discoverModels, discoverModelsSchema, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema, transcribeAudioAsset } from "../cli/models.ts";
-import { describe, describePlugins, hasPlayerMeta, localizeThemeSettings, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingValue } from "../cli/packs.ts";
+import { describe, describePlugins, hasPlayerMeta, localizeThemeSettings, missing, missingPluginSources, packFile, required, validateThemeSettings, verifyPluginSource, type Packs, type ThemeSettingValue } from "../cli/packs.ts";
 import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import {
   providerAccountActionSchema,
@@ -29,7 +29,7 @@ import { isEditablePluginPack, isEditableThemePack } from "../cli/studio-packs.t
 import { bookSourceSchema } from "../plugins/world-author/index.ts";
 import { activePlayerSettings, storedSettings } from "../cli/session.ts";
 import { readTexts } from "../cli/texts.ts";
-import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
+import { grantPermission, grantPermissionSchema, inspectPermissions, pluginIdSchema, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import {
   authorCreateWorld, authorReviseWorld, authorTranslateWorld,
   checkWorldEditorData, editorSaveSchema, editorSubmitSchema, isEditableWorldPack, readWorldEditorState, removeEditableWorldPack, saveWorldEditorData,
@@ -104,6 +104,7 @@ const authorCreateReq = z.strictObject({
 const authorReviseReq = z.strictObject({ slug: z.string().trim().min(1), request: z.string().trim().min(1).max(8000), language: z.string().trim().min(1).default("en") });
 const authorTranslateReq = z.strictObject({ slug: z.string().trim().min(1), targetLanguage: z.string().trim().min(1), sourceLanguage: z.string().trim().min(1).optional() });
 const packInstallSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("dependency"), world: packSlugSchema, expectedPluginId: pluginIdSchema, spec: z.string(), confirmed: z.literal(true) }),
   z.object({ kind: z.literal("github"), spec: z.string().min(1), slug: z.string().optional(), subpath: z.string().optional(), replace: z.boolean().optional() }),
   z.object({ kind: z.literal("catalog"), catalogUrl: z.string().min(1), entryId: z.string().min(1), slug: z.string().optional(), replace: z.boolean().optional() }),
 ]);
@@ -375,11 +376,11 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       return canAuthorWorlds && entry && isEditablePluginPack(entry.folder, packsDir) ? { ...perm, editable: true } : perm;
     });
   const localizePack = (record: ReturnType<typeof listInstalledPacks>[number], language: string) => {
-    const title = (packs.worlds.get(record.slug)?.title && pick(packs.worlds.get(record.slug)!.title, language))
-      ?? (packs.themes.get(record.slug)?.title && pick(packs.themes.get(record.slug)!.title, language))
-      ?? (record.pluginId && packs.plugins.get(record.pluginId)?.title && pick(packs.plugins.get(record.pluginId)!.title, language))
-      ?? record.title;
-    return title === record.title ? record : { ...record, title };
+    const { slug, pluginId } = record;
+    const entries = [packs.worlds.get(slug), packs.themes.get(slug), packs.plugins.get(pluginId ?? "")];
+    const title = entries.map((entry) => entry && pick(entry.title, language)).find((v) => v !== undefined) ?? record.title;
+    const missingPlugins = missingPluginSources(packs, record.slug);
+    return { ...record, title, ...(missingPlugins.length && { missingPlugins }) };
   };
   const installedViews = (language: string) => listInstalledPacks(packsDir, gamesPath, false).map((r) => localizePack(r, language));
   const catalogViews = (language: string) => ({
@@ -430,7 +431,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       : [];
     const defaultSources = [...DEFAULT_TRUSTED_SOURCES];
     return {
-      texts: Object.fromEntries(webTextKeys.map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}", slot: "{slot}" })!])),
+      texts: Object.fromEntries(webTextKeys.map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}", id: "{id}", source: "{source}", slot: "{slot}" })!])),
       languages: Object.keys(texts), themes: describeThemes(language), plugins: describePlugins(packs, language),
       gameplayPacks: describeGameplayPacks(packs, texts, language),
       permissions: visitors ? [] : describePermissions(language), canEditPermissions,
@@ -742,10 +743,10 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       }
       if (request.method === "POST" && area === "packs") {
         requireFeature(canInstallPacks, "Pack installation is not available here");
-        const commitPack = (prepared: Parameters<typeof commitPreparedPack>[0], revokeAll: boolean) =>
+        const commitPack = (prepared: Parameters<typeof commitPreparedPack>[0]) =>
           serializeTrust(async () => {
             const { record, affectedPluginIds } = commitPreparedPack(prepared, { packsDir: packsDir!, gamesPath: gamesPath! });
-            await refreshAfterTrust(revokeAll ? affectedPluginIds : undefined);
+            await refreshAfterTrust(prepared.replace ? affectedPluginIds : undefined);
             return { ...packState(language), pack: localizePack(record, language) };
           });
         if (id === "catalog" && action === undefined) return sendJson(response, { entries: await fetchCatalog((await body(request, packCatalogSchema)).url, gamesPath, { fetch: getPackFetch() }) });
@@ -760,18 +761,19 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             zipBytes, slug: url.searchParams.get("slug") || undefined, name: url.searchParams.get("name") || undefined,
             subpath: url.searchParams.get("subpath") || undefined, replace: url.searchParams.get("replace") === "1",
           });
-          return sendJson(response, await commitPack(prepared, Boolean(prepared.replace)));
+          return sendJson(response, await commitPack(prepared));
         }
         if (id === "install" && action === undefined) {
           const input = await body(request, packInstallSchema);
-          const prepared = input.kind === "github"
-            ? await downloadGitHubPack({ ...input, gamesPath: gamesPath!, fetch: getPackFetch() })
-            : await downloadCatalogPack({ ...input, gamesPath: gamesPath!, fetch: getPackFetch() });
-          return sendJson(response, await commitPack(prepared, Boolean(input.replace)));
+          if (input.kind === "dependency") verifyPluginSource(packs, input.world, input.expectedPluginId, input.spec);
+          const prepared = input.kind === "catalog"
+            ? await downloadCatalogPack({ ...input, gamesPath: gamesPath!, fetch: getPackFetch() })
+            : await downloadGitHubPack({ ...input, gamesPath: gamesPath!, fetch: getPackFetch() });
+          return sendJson(response, await commitPack(prepared));
         }
         if (id === "update" && action === undefined) {
           const prepared = await prepareUpdatePack({ ...(await body(request, packUpdateSchema)), packsDir: packsDir!, gamesPath: gamesPath!, fetch: getPackFetch() });
-          return sendJson(response, await commitPack(prepared, true));
+          return sendJson(response, await commitPack(prepared));
         }
         if (id === "remove" && action === undefined) {
           const { slug } = await body(request, packRemoveSchema);

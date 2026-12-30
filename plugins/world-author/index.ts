@@ -22,6 +22,8 @@ export const worldManifestSchema = z.strictObject({
   main: z.string().min(1),
   first: z.string().min(1).optional(),
   plugins: z.array(z.string().min(1)).min(1),
+  pluginSources: z.record(z.string().regex(/^(?!official\.)[a-z0-9-]+\.[a-z0-9-]+$/), z.string().regex(/^[!-~]{1,512}$/))
+    .refine((sources) => Object.keys(sources).length <= 32, "At most 32 plugin sources").optional(),
   settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
 });
 

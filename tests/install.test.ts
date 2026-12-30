@@ -9,6 +9,7 @@ import { crc32, deflateRawSync } from "node:zlib";
 import {
   addTrustedSource,
   commitPreparedPack,
+  downloadGitHubPack,
   fetchCatalog,
   installFromCatalog,
   installFromGitHub,
@@ -25,7 +26,7 @@ import {
 } from "../cli/install.ts";
 import { findPacks } from "../cli/packs.ts";
 import { installPluginSpec, resolvePluginAddSpec } from "../cli/plugin-cli.ts";
-import { loadPlugins, trustFile } from "../cli/plugins.ts";
+import { loadPlugins, snapshot, trustFile, trustHint } from "../cli/plugins.ts";
 import { createProgram, resolveTrustGames } from "../cli/program.ts";
 import { grantPermission, inspectPermissions } from "../cli/trust.ts";
 import { extractZipToDir, parseZip } from "../cli/zip.ts";
@@ -79,14 +80,14 @@ export function makeTestZip(
 
 const jsStr = (s: string) => `"${[...s].map((c) => `\\u{${c.codePointAt(0)!.toString(16)}}`).join("")}"`;
 
-function makeV3PluginPackZip(opts: { root?: string; id?: string; versionTag?: string; marker?: string } = {}) {
+function makeV3PluginPackZip(opts: { root?: string; id?: string; versionTag?: string; marker?: string; standalone?: boolean } = {}) {
   const p = opts.root ? `${opts.root}/` : "", id = opts.id ?? "ann.beacon", tag = opts.versionTag ?? "v1";
   const markerLine = opts.marker ? `if (typeof process !== "undefined") process.getBuiltinModule("fs").writeFileSync(${jsStr(opts.marker)}, "ran");` : "";
   return makeTestZip([
     { name: `${p}plugin.json`, data: JSON.stringify({ id, title: { en: `Beacon ${tag}` }, summary: { en: "Harbor beacon." }, uses: [] }), deflate: true },
     { name: `${p}texts/en/texts.json`, data: JSON.stringify({ title: "Beacon", state: `Lit ${tag}` }), deflate: true },
     { name: `${p}index.ts`, data: `import { definePlugin, view } from "#kernel";\n${markerLine}\nexport default definePlugin({ id: ${jsStr(id)} }).provide(view, { show: async () => [{ place: "panel", block: { type: "card", title: { key: "title" }, rows: [{ name: { key: "title" }, value: ${jsStr(tag)} }] } }] });\n`, deflate: true },
-    { name: `${p}world.json`, data: JSON.stringify({ title: { en: `Beacon Isle ${tag}` }, summary: { en: "An isle." }, main: "official.narrator", plugins: ["official.narrator", id], settings: { "official.narrator": { world: "Salt fog." } } }), deflate: true },
+    ...(opts.standalone ? [] : [{ name: `${p}world.json`, data: JSON.stringify({ title: { en: `Beacon Isle ${tag}` }, summary: { en: "An isle." }, main: "official.narrator", plugins: ["official.narrator", id], settings: { "official.narrator": { world: "Salt fog." } } }), deflate: true }]),
   ]);
 }
 
@@ -360,6 +361,186 @@ test("GitHub/catalog sources, checksums, redirects, subpaths, cross-source updat
   await rm(join(root, "sources.json"), { force: true });
   await symlink(join(root, "dangling-sources.json"), join(root, "sources.json"));
   assert.throws(() => addTrustedSource(gamesPath, "github:other/*"), { code: "not_allowed" });
+});
+
+test("a world owns separate plugins, grants, updates and removals as one installed pack", async (t) => {
+  const dir = await tempDir(t, "covel-bundle-");
+  const gamesPath = join(dir, "games.db"), packsDir = join(dir, "packs"), slug = "fleet";
+  const opts = { gamesPath, packsDir, slug }, folder = join(packsDir, slug);
+  const plugin = (id: string, path: string, tag = "") => [
+    { name: path + "plugin.json", data: JSON.stringify({ id, title: { en: id }, summary: {} }) },
+    { name: path + "index.ts", data: `import { definePlugin } from "#kernel"; export default definePlugin({ id: "${id}" }); // ${tag}` },
+  ];
+  const world = { name: "world.json", data: JSON.stringify({ title: { en: "Fleet" }, main: "official.narrator", plugins: ["official.narrator", "ann.mail", "ann.wind"] }) };
+  const root = [world, ...plugin("ann.mail", "")], tail = plugin("ann.wind", "plugins/wind/");
+  const bow = plugin("ann.bow", "plugins/bow/");
+  for (const bad of [plugin("ann.mail", "plugins/twin/"), plugin("official.bow", "plugins/bow/"), [bow[0]!]]) {
+    assert.throws(() => installFromZip({ ...opts, zipBytes: makeTestZip([...root, ...tail, ...bad]) }), /duplicate|built-in|index.ts/i);
+    assert.ok(!existsSync(folder));
+  }
+  for (const name of ["stray", "bow/index.ts", "wind/world.json", "wind/theme.json", "wind/plugins/nested/index.ts"]) {
+    const zipBytes = makeTestZip([...root, ...tail, { name: "plugins/" + name, data: "{}" }]);
+    assert.throws(() => installFromZip({ ...opts, zipBytes }), { code: "invalid_input" });
+  }
+  const tooMany = Array.from({ length: 33 }, (_, i) => plugin(`ann.p${i}`, `plugins/p${i}/`)).flat();
+  assert.throws(() => installFromZip({ ...opts, zipBytes: makeTestZip([world, ...tooMany]) }), /32 bundled/);
+  const record = installFromZip({ ...opts, zipBytes: makeTestZip([...root, ...tail, ...bow]) });
+  assert.deepEqual([record.pluginId, record.bundledPlugins], ["ann.mail", ["ann.bow", "ann.wind"]]);
+  const discover = () => findPacks({ packs: packsDir }), packs = discover();
+  assert.deepEqual(packs.worlds.get(slug)?.plugins, ["official.narrator", "ann.mail", "ann.wind", "ann.bow"]);
+  assert.deepEqual([...snapshot(folder).files.keys()], ["index.ts"]);
+  const listed = await runCli(["cli/covel.ts", "pack", "list", "--json", "--games", gamesPath, "--packs", packsDir]);
+  const { plugins, worlds } = JSON.parse(listed.stdout);
+  assert.deepEqual(plugins.filter((p: { pack?: string }) => p.pack === slug).map((p: { id: string }) => p.id), ["ann.bow", "ann.wind"]);
+  assert.ok(!worlds.find((w: { id: string }) => w.id === slug).missingPlugins);
+  const wind = packs.plugins.get("ann.wind")!;
+  assert.ok(trustHint(wind, gamesPath).includes(`--packs '${packsDir}'`));
+  const inspect = () => inspectPermissions(discover(), gamesPath, "en");
+  assert.deepEqual(inspect().map((p) => [p.status, p.pack]), Array(3).fill(["untrusted", slug]));
+  for (const p of inspect()) grantPermission(packs, gamesPath, { id: p.id, digest: p.digest!, uses: p.uses });
+  assert.equal((await loadPlugins(discover(), gamesPath)).plugins.filter((p) => p.id.startsWith("ann.")).length, 3);
+  assert.throws(() => installFromZip({ ...opts, slug: "clash", zipBytes: makeV3PluginPackZip({ id: "ann.bow" }) }), { code: "conflict" });
+  await updateInstalledPack({ ...opts, zipBytes: makeTestZip([...root, ...tail]) });
+  assert.equal(inspect().find((p) => p.id === "ann.wind")?.status, "trusted");
+  await updateInstalledPack({ ...opts, zipBytes: makeTestZip([...root, ...plugin("ann.wind", "plugins/wind/", "changed")]) });
+  assert.deepEqual(Object.fromEntries(inspect().map((p) => [p.id, p.status])), { "ann.mail": "trusted", "ann.wind": "changed" });
+  assert.ok(!trustFile(gamesPath).trusted["ann.bow"]);
+  removeInstalledPack(opts);
+  assert.deepEqual(trustFile(gamesPath).trusted, {});
+  const alone = installFromZip({ ...opts, zipBytes: makeTestZip([{ ...world, data: world.data.replace('"ann.mail",', "") }, ...tail]) });
+  assert.deepEqual([alone.kinds, alone.pluginId, alone.bundledPlugins], [["world", "plugin"], undefined, ["ann.wind"]]);
+  // A manually added sibling has no installed.json entry. Both its manifest and stored IDs matter.
+  await mkdir(join(folder, "plugins/bow"));
+  for (const { name, data } of bow) await writeFile(join(folder, name), data);
+  for (const p of inspect()) grantPermission(discover(), gamesPath, { id: p.id, digest: p.digest!, uses: p.uses });
+  for (const name of ["world.json", "plugins"]) {
+    const target = join(folder, name);
+    renameSync(target, target + ".bak");
+    await symlink(join(dir, "absent"), target);
+    assert.ok(discover().errors.has(folder));
+    await rm(target);
+    renameSync(target + ".bak", target);
+  }
+  await symlink(folder, join(folder, "plugins/linked"));
+  assert.match(discover().errors.get(folder)!, /symbolic link/i);
+  await rm(join(folder, "plugins/bow/index.ts"));
+  await writeFile(join(folder, "plugins/wind/plugin.json"), "{");
+  assert.deepEqual(removeInstalledPack(opts).removedPluginIds.sort(), ["ann.bow", "ann.wind"]);
+  assert.deepEqual(trustFile(gamesPath).trusted, {});
+});
+
+test("only standalone packs can host providers and dependencies must be standalone game plugins", async (t) => {
+  const dir = await tempDir(t, "covel-host-"), gamesPath = join(dir, "games.db"), packsDir = join(dir, "packs");
+  const opts = { gamesPath, packsDir }, origin = "https://example.com", id = "ann.provider";
+  const host = [
+    { name: "plugin.json", data: JSON.stringify({ id, title: { en: "Host" }, summary: {}, scope: "host",
+      provider: { id: "demo", label: { en: "Host" }, protocol: "openai-chat", baseUrl: origin },
+      permissions: { http: [{ origin, methods: ["POST"] }] } }) },
+    { name: "index.ts", data: "throw Error('must never run')" },
+  ];
+  const world = { name: "world.json", data: JSON.stringify({ title: { en: "Bay" }, main: "official.narrator", plugins: [] }) };
+  const child = host.map((f) => ({ ...f, name: "plugins/a/" + f.name }));
+  for (const entries of [[world, ...host], [world, ...child], [...host, ...child], [{ name: "theme.json", data: "{}" }, ...host]]) {
+    assert.throws(() => installFromZip({ ...opts, slug: "bad", zipBytes: makeTestZip(entries) }), /standalone|plugins directory/);
+  }
+  for (const zipBytes of [makeTestZip(host), makeV3PluginPackZip({ id })]) {
+    const prepared = prepareZipPack({ slug: "dependency", zipBytes });
+    assert.throws(() => commitPreparedPack({ ...prepared, expectedPluginId: id }, opts), /standalone game plugin/);
+  }
+  const record = installFromZip({ ...opts, slug: "provider", zipBytes: makeTestZip(host) });
+  const folder = join(packsDir, record.slug);
+  assert.equal(record.pluginDigest, snapshot(folder, true).digest);
+  await writeFile(join(folder, world.name), world.data);
+  const packs = findPacks({ packs: packsDir });
+  assert.match(packs.errors.get(folder)!, /standalone/);
+  assert.ok(!packs.plugins.has(id));
+});
+
+test("dependency slugs avoid built-ins and folders created during download, unless explicitly requested", async (t) => {
+  const dir = await tempDir(t, "covel-slugs-"), gamesPath = join(dir, "games.db"), packsDir = join(dir, "packs");
+  const id = "ann.light", spec = "covel-ai/mistport";
+  const opts = { spec, gamesPath, expectedPluginId: id, fetch: async () => new Response(new Uint8Array(makeV3PluginPackZip({ id, standalone: true }))) };
+  const prepared = await downloadGitHubPack(opts);
+  await mkdir(join(packsDir, "Mistport-2"), { recursive: true });
+  assert.equal(commitPreparedPack(prepared, { gamesPath, packsDir }).record.slug, "mistport-3");
+  await assert.rejects(installFromGitHub({ ...opts, packsDir, slug: "mistport" }), { code: "not_allowed" });
+});
+
+test("world plugin links need an exact, confirmed download followed by independent consent", async (t) => {
+  const clean = cleanup(t), dir = await tempDir(clean, "covel-links-");
+  const games = join(dir, "games.db"), packs = join(dir, "packs"), spec = "covel-ai/tools@v1#packs/light";
+  const world = { title: { en: "Bay" }, main: "official.narrator", plugins: ["official.narrator", "ann.light"],
+    pluginSources: { "ann.light": spec, "ann.tide": "stranger/tide" } };
+  const archive = (pluginSources: Record<string, string>) =>
+    makeTestZip([{ name: "world.json", data: JSON.stringify({ ...world, pluginSources }) }]);
+  for (const bad of [{ invalid: spec }, { "official.fake": spec }, { "ann.light": "https://example.com/repo" },
+    { "ann.light": "owner/repo#../file" }, Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`ann.p${i}`, spec]))]) {
+    assert.throws(() => installFromZip({ slug: "bay", packsDir: packs, gamesPath: games, zipBytes: archive(bad) }), { code: "invalid_input" });
+  }
+  const zipBytes = archive(world.pluginSources);
+  installFromZip({ slug: "bay", packsDir: packs, gamesPath: games, zipBytes });
+  const list = await runCli(["cli/pack.ts", "list", "--games", games, "--packs", packs]);
+  assert.ok(list.stdout.includes(`fetch-plugin bay ann.light --packs '${packs}' --games '${games}'`));
+  const json = await runCli(["cli/pack.ts", "list", "--json", "--games", games, "--packs", packs]);
+  const bay = JSON.parse(json.stdout).worlds.find((w: { id: string }) => w.id === "bay");
+  assert.deepEqual(bay.missingPlugins, [{ id: "ann.light", spec, required: true }, { id: "ann.tide", spec: "stranger/tide", required: false }]);
+  const cli = spawnSync(process.execPath, ["cli/pack.ts", "--language", "en", "--games", games, "--packs", packs, "fetch-plugin", "bay", "ann.light"], { input: "no\n", encoding: "utf8" });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.ok(cli.stdout.includes(spec) && cli.stdout.includes("Type yes"));
+  assert.equal(listInstalledPacks(packs, games).length, 1);
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  let downloads = 0, plugin = "ann.wrong";
+  const prog = await createProgram({ games, packs });
+  clean.add(() => prog.close());
+  const web = await startWeb(clean, { ...prog, packFetch: async (url: Parameters<typeof fetch>[0]) => {
+    if (++downloads === 2) { started.resolve(); await finish.promise; }
+    assert.equal(String(url), "https://codeload.github.com/covel-ai/tools/zip/v1");
+    return new Response(new Uint8Array(makeV3PluginPackZip({ id: plugin, root: "tools-v1/packs/light", standalone: true })));
+  } });
+  const links = async () => (await web.get<Start>("/start")).body.installedPacks.find((p) => p.slug === "bay")!.missingPlugins;
+  assert.deepEqual(await links(), bay.missingPlugins);
+  const request = { kind: "dependency", world: "bay", expectedPluginId: "ann.light", spec, confirmed: true };
+  const post = (overrides = {}) => web.post("/packs/install", { ...request, ...overrides });
+  assert.equal((await post({ confirmed: false })).status, 400);
+  assert.equal((await post({ spec: "covel-ai/other" })).status, 409);
+  assert.equal((await post({ expectedPluginId: "ann.tide", spec: "stranger/tide" })).status, 403);
+  assert.equal(downloads, 0);
+  assert.equal((await post()).status, 400);
+  assert.equal(listInstalledPacks(packs, games).length, 1);
+  plugin = "ann.light";
+  const pending = post();
+  await started.promise;
+  removeInstalledPack({ slug: "bay", packsDir: packs, gamesPath: games });
+  finish.resolve();
+  assert.equal((await pending).status, 409);
+  assert.deepEqual(listInstalledPacks(packs, games), []);
+  const reinstall = await fetch(`${web.base}/packs/install/zip?slug=bay`, {
+    method: "POST", headers: { "content-type": "application/zip" }, body: new Uint8Array(zipBytes),
+  });
+  assert.equal(reinstall.status, 200);
+  assert.equal((await post()).status, 200);
+  assert.equal((await links())?.length, 1);
+  assert.equal((await post()).status, 409);
+  assert.equal(downloads, 3);
+  const [outside] = (await web.get<Start>("/start")).body.permissions;
+  assert.equal(outside?.status, "untrusted");
+  const create = () => web.post("/games", { world: "bay", language: "en" });
+  assert.equal((await create()).status, 403);
+  const { id, digest, uses } = outside!;
+  assert.equal((await web.post("/permissions/grant", { id, digest, uses, slot: null, scope: "game" })).status, 200);
+  assert.equal((await create()).status, 200);
+  assert.equal((await web.post("/packs/remove", { slug: "bay" })).status, 200);
+  assert.deepEqual(listInstalledPacks(packs, games).map((p) => p.slug), ["light"]);
+  assert.ok(trustFile(games).trusted["ann.light"]);
+  installFromZip({ slug: "bay", packsDir: packs, gamesPath: games, zipBytes: archive({ "ann.fog": spec }) });
+  const fog = makeV3PluginPackZip({ id: "ann.fog", root: "tools-v1/packs/light", standalone: true });
+  const fakeFetch = `globalThis.fetch = async () => new Response(Buffer.from("${fog.toString("base64")}", "base64"));`;
+  const fetched = spawnSync(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(fakeFetch),
+    "cli/covel.ts", "pack", "fetch-plugin", "bay", "ann.fog", "--id", "custom", "--games", games, "--packs", packs],
+    { input: "yes\n", encoding: "utf8" });
+  assert.equal(fetched.status, 0, fetched.stderr);
+  assert.equal(findPacks({ packs }).plugins.get("ann.fog")?.folder, join(packs, "custom"));
+  assert.ok(!trustFile(games).trusted["ann.fog"]);
 });
 
 test("web /packs API: auth/CSRF, V1/size/untrusted refusals, A7 consent, non-blocking & TOCTOU updates, i18n, memory/public 403", async (t) => {

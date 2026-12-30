@@ -4,6 +4,47 @@ import { z } from "zod";
 import { fail, pick, translate, type Texts } from "#kernel";
 import { sanitizeColor, type SchemaNode, type ThemeSettingMeta } from "./shared.ts";
 import { pluginProviderProtocols, providerCapabilities, providerUrlSchema } from "./model-shared.ts";
+import { safeDecode, statNoFollow } from "./host-io.ts";
+import { normalizeArchivePath } from "./zip.ts";
+
+export const GH_PART_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
+const GH_REF_RE = /^[a-zA-Z0-9._/-]{1,120}$/;
+export const validateGitHubRef = (ref: string) => {
+  if (!GH_REF_RE.test(ref) || ref.includes("..") || ref.startsWith("/") || ref.endsWith("/") || ref.includes("//")) throw fail("invalid_input", "Invalid GitHub ref");
+  return ref;
+};
+export const normalizeSubpath = (raw?: string) => (raw ? normalizeArchivePath(raw.replace(/\/+$/, "")).path : undefined);
+/** Parses `owner/repo[@ref][#subpath]` or `https://github.com/owner/repo[/tree/ref[/subpath]]`. */
+export function parseGitHubSpec(raw: string): { owner: string; repo: string; ref?: string; subpath?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) throw fail("invalid_input", "Expected a GitHub repository (owner/repo)");
+  let owner: string, repo: string, ref: string | undefined, subpath: string | undefined;
+  if (/^https?:\/\//i.test(trimmed)) {
+    const url = URL.parse(trimmed);
+    if (!url || url.protocol !== "https:" || url.port !== "" || url.hostname.toLowerCase() !== "github.com" || url.username || url.password)
+      throw fail("invalid_input", "Only https://github.com/owner/repo URLs are supported");
+    const segs = url.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+    if (segs.length < 2) throw fail("invalid_input", "Invalid GitHub repository URL");
+    owner = segs[0]!;
+    repo = segs[1]!.replace(/\.git$/i, "");
+    if (segs[2] === "tree" && segs[3]) {
+      ref = safeDecode(segs[3]);
+      if (segs.length > 4) subpath = segs.slice(4).map((s) => safeDecode(s)).join("/");
+    } else if (segs.length > 2) throw fail("invalid_input", "Unsupported GitHub URL path");
+    if (url.hash.length > 1) subpath = safeDecode(url.hash.slice(1));
+  } else {
+    const hashIdx = trimmed.indexOf("#"), beforeHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+    if (hashIdx >= 0 && hashIdx < trimmed.length - 1) subpath = trimmed.slice(hashIdx + 1);
+    const atIdx = beforeHash.indexOf("@"), parts = (atIdx >= 0 ? beforeHash.slice(0, atIdx) : beforeHash).split("/");
+    if (parts.length !== 2) throw fail("invalid_input", "Expected owner/repo[@ref][#subpath]");
+    [owner, repo] = parts as [string, string];
+    if (atIdx >= 0) ref = beforeHash.slice(atIdx + 1);
+  }
+  if (!GH_PART_RE.test(owner) || owner.includes("..") || !GH_PART_RE.test(repo) || repo.includes("..")) throw fail("invalid_input", "Invalid GitHub owner or repository name");
+  if (ref !== undefined) validateGitHubRef(ref);
+  if (subpath !== undefined) subpath = normalizeSubpath(subpath);
+  return { owner, repo, ...(ref ? { ref } : {}), ...(subpath ? { subpath } : {}) };
+}
 
 export const worldsFolder = join(import.meta.dirname, "../worlds");
 export const themesFolder = join(import.meta.dirname, "../themes");
@@ -150,6 +191,10 @@ const world = description.extend({
   main: z.string().optional(),
   first: z.string().optional(),
   plugins: z.array(z.string()).optional(),
+  pluginSources: z.record(pluginManifest.shape.id.refine((id) => !id.startsWith("official.")),
+    z.string().regex(/^[!-~]{1,512}$/).refine((spec) => {
+      try { parseGitHubSpec(spec); return true; } catch { return false; }
+    }, "Invalid GitHub plugin source")).refine((sources) => Object.keys(sources).length <= 32, "At most 32 plugin sources").optional(),
   settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
 }).refine((w) => w.extends || w.main, { path: ["main"], message: "Expected a main plugin or extends" })
   .refine((w) => w.extends || w.plugins, { path: ["plugins"], message: "Expected a list of plugins" })
@@ -195,8 +240,52 @@ export function parseJson(text: string, path: string) {
   }
 }
 export const readJson = (folder: string, name: string) => parseJson(readFileSync(packFile(folder, name), "utf8"), name);
-export const readWorld = (folder: string) => world.parse(readJson(folder, "world.json"));
 export const readPluginManifest = (folder: string) => pluginManifest.parse(readJson(folder, "plugin.json"));
+
+/** Only immediate plugin packages in a world's plugins/ belong to the bundle. */
+export function bundledFolders(folder: string) {
+  const root = join(folder, "plugins");
+  const manifest = statNoFollow(join(folder, "world.json"), "world.json");
+  if (manifest && !manifest.isFile()) throw Error("Expected a regular world.json");
+  const plugins = statNoFollow(root, "plugins");
+  if (!plugins) return [];
+  if (!manifest || !plugins.isDirectory()) throw Error("Expected a regular plugins directory in a world");
+  const children = readdirSync(root, { withFileTypes: true });
+  if (children.length > 32) throw Error("At most 32 bundled plugins");
+  return children.sort((a, b) => a.name.localeCompare(b.name)).map((dir) => {
+    if (dir.isSymbolicLink()) throw Error("Symbolic link in plugins directory");
+    if (!dir.isDirectory()) throw Error("Expected a plugin directory");
+    const path = join(root, dir.name);
+    packFile(path, "plugin.json");
+    for (const name of ["world.json", "theme.json", "plugins"])
+      if (statNoFollow(join(path, name), name)) throw Error(`Unexpected ${name} in bundled plugin`);
+    return path;
+  });
+}
+
+export function packPlugins(folder: string) {
+  const dirs = bundledFolders(folder);
+  if (statNoFollow(join(folder, "plugin.json"), "plugin.json")) dirs.unshift(folder);
+  const ids = new Set<string>();
+  return dirs.map((dir) => {
+    const p = readPluginManifest(dir);
+    if (p.scope === "host") {
+      const mixed = ["world.json", "theme.json"].some((name) => statNoFollow(join(folder, name), name));
+      if (mixed || dirs.length !== 1 || dir !== folder) throw fail("not_allowed", "Host plugins must be standalone");
+    }
+    if (ids.has(p.id)) throw fail("conflict", `Duplicate plugin ${p.id}`);
+    ids.add(p.id);
+    packFile(dir, "index.ts");
+    return { ...p, folder: dir, ...(dir !== folder && { packFolder: folder }) };
+  });
+}
+
+export function readWorld(folder: string, local = packPlugins(folder)) {
+  const w = world.parse(readJson(folder, "world.json"));
+  const selected = new Set(w.plugins);
+  for (const p of local) if (p.packFolder && !selected.has(p.id)) w.plugins.push(p.id);
+  return w;
+}
 export const describe = ({ id, title, summary }: z.infer<typeof description> & { id: string }, language: string) => ({
   id,
   title: pick(title, language) ?? Object.values(title)[0] ?? id,
@@ -226,9 +315,20 @@ export function playerSettingsSchema(schema?: z.ZodObject<z.ZodRawShape>): Schem
 
 type Entry = { folder: string; id: string };
 export type PluginEntry = Entry & Omit<z.infer<typeof pluginManifest>, "scope"> & {
-  scope?: "game" | "host"; external: boolean; problem?: string; provides?: string[]; texts?: Texts; settings?: z.ZodObject<z.ZodRawShape>;
+  packFolder?: string; scope?: "game" | "host"; external: boolean; problem?: string; provides?: string[]; texts?: Texts; settings?: z.ZodObject<z.ZodRawShape>;
 };
 export type Packs = ReturnType<typeof findPacks>;
+
+export function missingPluginSources(packs: Packs, world: string) {
+  const pack = packs.worlds.get(world);
+  if (!pack?.pluginSources) return [];
+  return Object.entries(pack.pluginSources).flatMap(([id, spec]) => packs.plugins.has(id) ? [] : [{ id, spec, required: pack.plugins.includes(id) }]);
+}
+
+export function verifyPluginSource(packs: Packs, world: string, id: string, spec: string) {
+  if (!missingPluginSources(packs, world).some((p) => p.id === id && p.spec === spec))
+    throw fail("conflict", "Requested plugin or source changed");
+}
 
 /** A combat provider occupies the slot even when its manifest omits it. */
 export function pluginSlot(entry?: PluginEntry) {
@@ -261,10 +361,10 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
     try {
       const has = (name: string) => existsSync(join(folder, name));
       const id = basename(folder);
-      const w = has("world.json") && readWorld(folder);
+      const local = packPlugins(folder);
+      const w = has("world.json") && readWorld(folder, local);
       const t = has("theme.json") && themeManifest.parse(readJson(folder, "theme.json"));
-      const p = has("plugin.json") && readPluginManifest(folder);
-      if (!w && !t && !p) {
+      if (!w && !t && !local.length) {
         if (external || folder === extra) throw new Error("Expected world.json, theme.json or plugin.json");
         hosts.add(`official.${id}`);
         return;
@@ -277,11 +377,11 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
       if (w) for (const member of w.cast ?? []) packFile(folder, member.image);
       if (w && w.style) packFile(folder, w.style);
       if (t) packFile(folder, "theme.css");
-      if (p) {
+      for (const p of local) {
         if (plugins.has(p.id) || hosts.has(p.id)) throw new Error(`Duplicate plugin ${p.id}, also in ${plugins.get(p.id)?.folder ?? pluginsFolder}`);
-        packFile(folder, "index.ts");
-        plugins.set(p.id, { folder, external, ...p });
+        if (external && p.id.startsWith("official.")) throw Error(`Reserved plugin id ${p.id}`);
       }
+      for (const p of local) plugins.set(p.id, { ...p, external });
       if (t) themes.set(id, { folder, id, ...t });
       if (w) worlds.set(id, { folder, id, ...w });
     } catch (error) {

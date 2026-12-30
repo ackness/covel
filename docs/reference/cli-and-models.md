@@ -178,10 +178,11 @@ covel skills sync .                                 # refresh .agents/skills/ to
 
 | Command | Purpose |
 | --- | --- |
-| `list` | List discovered packs without running any code. |
+| `list` | List discovered packs without executing code. `--json` includes `pack` on bundled children and `missingPlugins` on worlds with available downloads. |
 | `check <folder>` | Validate manifests, schemas, references, images, and run a demo opening + turn. |
 | `trust <id>` | Inspect `uses` + digest and grant consent in `trusted.json`. |
 | `install <source>` | Install from ZIP, `owner/repo[@ref]`, or trusted catalog URL (`--id`, `--entry`, `--subpath`). |
+| `fetch-plugin <world> <id>` | Review the GitHub source listed by the world and type `yes` to download a standalone game plugin. Use `--id <slug>` to choose the folder name. Grant consent separately. |
 | `update <slug>` / `remove <slug>` | Update (or `--zip <file>`) or remove an installed pack and revoke consent. |
 | `sources [add\|remove <s>]` | List or manage trusted GitHub/catalog origins (`sources.json`). |
 | `create [prompt]` | Generate a pure-data world pack by talking and/or from `--book <file>` (EPUB/TXT/Markdown, 20 MiB max, `--chapters 1–60`, `--id`, `--gameplay`, `--language`, `--models`). See [Packs](../packs.md#creating-revising-translating-by-talking-or-from-a-book). |
