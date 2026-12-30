@@ -260,8 +260,10 @@ function formatCardBlock(
   const webHref = m?.kind === "web" && (m.title || m.alt) ? ` (${sanitizeTerminalText(m.src)})` : "";
   const mediaNote = m ? `[${m.kind}: ${sanitizeTerminalText(m.title ?? m.alt ?? m.src)}${webHref}]` : "";
   const rows = block.rows.map((r) => {
+    const name = sanitizeTerminalText(r.name);
+    const val = sanitizeTerminalText(r.value);
     const pct = r.share !== undefined ? ` ${style.showShareBar ? shareBar(r.share) : `(${Math.round(r.share * 100)}%)`}` : "";
-    return `${sanitizeTerminalText(r.name)}: ${sanitizeTerminalText(r.value)}${pct}`;
+    return val || pct ? `${name}:${val ? ` ${val}` : ""}${pct}` : name;
   });
   const title = sanitizeTerminalText(block.title);
   const text = block.text !== undefined ? sanitizeTerminalText(block.text) : undefined;
@@ -343,20 +345,23 @@ function formatChoicesBlock(
 function formatFormBlock(block: Extract<ReadableBlock, { type: "form" }>): string {
   const { budget, perFieldBase } = formatFormBudget(block);
   const fields = block.fields.map((f) => {
+    const name = sanitizeTerminalText(f.name);
+    const lbl = sanitizeTerminalText(f.label);
+    const head = lbl && lbl.toLowerCase() !== name.toLowerCase() ? `${name}(${lbl})` : name;
     if (f.kind === "number") {
       const baseNote = perFieldBase || (f.base !== undefined && f.base !== f.min && !block.budget) ? `,base=${f.base ?? f.min}` : "";
-      return `${f.name}=${f.value}[${f.min}..${f.max}${f.step > 1 ? ` step ${f.step}` : ""}${baseNote}]`;
+      return `${head}=${f.value}[${f.min}..${f.max}${f.step > 1 ? ` step ${f.step}` : ""}${baseNote}]`;
     }
     if (f.kind === "select") {
       const optsText = f.options
         .map((o) => {
-          const lbl = sanitizeTerminalText(o.label);
-          return lbl && lbl !== o.value ? `${o.value}(${lbl})` : o.value;
+          const optLbl = sanitizeTerminalText(o.label);
+          return optLbl && optLbl !== o.value ? `${o.value}(${optLbl})` : o.value;
         })
         .join("|");
-      return `${f.name}=${f.value}{${optsText}}`;
+      return `${head}=${f.value}{${optsText}}`;
     }
-    return `${f.name}=${JSON.stringify(sanitizeTerminalText(f.value))}`;
+    return `${head}=${JSON.stringify(sanitizeTerminalText(f.value))}`;
   });
   const meta = [block.call, ...(block.nest ? [`nest=${block.nest}`, `json={"${block.nest}":{...}}`] : [])];
   if (Object.keys(block.input).length > 0) meta.push(`input=${JSON.stringify(block.input)}`);
