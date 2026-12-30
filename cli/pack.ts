@@ -136,6 +136,7 @@ async function run() {
     const { problems } = await checkPack(packs, folder, stateGames);
     for (const line of problems) console.error(line);
     if (problems.length) process.exitCode = 1;
+    else console.log(`OK: ${basename(folder)}`);
     return;
   }
   const { trusted } = trustFile(stateGames);

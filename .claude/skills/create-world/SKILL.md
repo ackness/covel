@@ -20,7 +20,7 @@ Turn the user's concept into a playable world pack (or extension of an existing 
    ```sh
    node cli/pack.ts check <folder>
    ```
-   Pass `--packs <parent> --games <temp-db>` when testing outside `~/.covel/packs`. Fix every diagnostic until the command exits `0` with no output.
+   Pass `--packs <parent> --games <temp-db>` when testing outside `~/.covel/packs`. Fix every diagnostic until the command exits `0` with `OK: <folder>`.
 5. **Play once with fixed answers.** Always pass a temporary `--games <temp-db>` path so trial runs never touch the user's default saves database. Verify the opening, character setup (if enabled), one player action, and `/undo` in each supported language:
    ```sh
    # Standalone world:

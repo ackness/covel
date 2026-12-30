@@ -181,14 +181,17 @@ async function restoreGame(kernel: Kernel, packs: Packs, file: unknown, opts?: {
         if (plugin !== "kernel") plugins.push(plugin);
         else if (key === "plugins") plugins.push(...z.array(z.string()).parse(value));
       }
-      if (missing(packs, plugins)) throw fail("not_found", "Missing plugin");
+      const missingPlugins = missing(packs, plugins);
+      if (missingPlugins) throw fail("not_found", missingPlugins);
     }
     const pack = !opts?.allowMissingWorld ? packs.worlds.get(world) : undefined;
-    if (!opts?.allowMissingWorld && (!pack || pack.extends || extensions.some((ext) => packs.worlds.get(ext)?.extends !== world)))
-      throw fail("not_found", "Missing world or extension");
+    if (!opts?.allowMissingWorld && (!pack || pack.extends))
+      throw fail("not_found", `Missing world "${world}" (pass --packs <folder> if stored locally)`);
+    const badExt = !opts?.allowMissingWorld ? extensions.find((ext) => packs.worlds.get(ext)?.extends !== world) : undefined;
+    if (badExt) throw fail("not_found", `Missing extension "${badExt}" for world "${world}"`);
   } catch (error) {
-    const { code } = toFailure(error);
-    if (code === "not_found" || code === "unavailable") throw fail("missing_pack", "Missing world, extension or plugin");
+    const { code, message } = toFailure(error);
+    if (code === "not_found" || code === "unavailable") throw fail("missing_pack", message || "Missing world, extension or plugin");
     throw fail("invalid_save", "Invalid saved game");
   }
   const gameId = opts?.id ?? await freshId(kernel, world);

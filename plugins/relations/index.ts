@@ -181,7 +181,9 @@ export default definePlugin({ id: "official.relations", state, settings })
     async check(_, ctx) {
       const { nodes, edges, byId } = await visibleGraph(ctx);
       const entityLines = nodes.map((n) => `- ${n.id}: ${n.name} (${n.kind})`);
-      const edgeLines = edges.map((e) => `- ${byId.get(e.from)?.name ?? e.from} ${e.mutual ? "<->" : "->"} ${byId.get(e.to)?.name ?? e.to}: ${e.label} (${e.attitude})`);
+      const edgeLines = edges.map(
+        (e) => `- ${byId.get(e.from)?.name ?? e.from} ${e.mutual ? "<->" : "->"} ${byId.get(e.to)?.name ?? e.to}: ${e.label} (${e.attitude})${e.note ? ` - ${e.note}` : ""}`,
+      );
       return {
         rules: ctx.t("rules"),
         current: [

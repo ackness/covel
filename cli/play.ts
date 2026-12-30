@@ -29,6 +29,9 @@ const { values: args } = parseArgs({
     language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
   },
 });
+const texts = readTexts(join(import.meta.dirname, "texts"));
+const t = (key: string, values?: Record<string, string | number>) => translate(texts, args.language, key, values) ?? key;
+
 if (args.help) {
   console.log(`Usage: node cli/play.ts [options]
   --world <id|folder>  Start in this world (default mistport)
@@ -46,13 +49,27 @@ if (args.help) {
   --demo               Use fixed answers and ignore model configuration
   --models <file>      Read model configuration from this file
   --debug <file>       Append calls to this private JSONL log
-${packHelp}`);
+${packHelp.replace(/^  (--\S+(?: <\w+>)?)\s+/gm, (_, flag: string) => `  ${flag.padEnd(21)}`)}
+
+${t("cli_help")}`);
   process.exit(0);
 }
-const texts = readTexts(join(import.meta.dirname, "texts"));
-const t = (key: string) => translate(texts, args.language, key) ?? key;
 
 const out = (text: string) => process.stdout.write(stripVTControlCharacters(text));
+const isStderrTty = Boolean(process.stderr.isTTY);
+let statusShown = false;
+const clearStatus = () => {
+  if (!statusShown) return;
+  process.stderr.write("\r\x1b[2K");
+  statusShown = false;
+};
+const showStatus = (phase: string) => {
+  if (!isStderrTty) return;
+  const label = translate(texts, args.language, phase) ?? phase;
+  process.stderr.write(`\r\x1b[2K\x1b[2m[${label}]\x1b[0m`);
+  statusShown = true;
+};
+
 let options: Extract<ReadableBlock, { type: "choices" }>["options"] = [];
 let forms: ReadableForm[] = [];
 let focusForm: ReadableForm | undefined;
@@ -97,49 +114,99 @@ function printForm(block: ReadableForm, idx: number, isFocus: boolean): void {
   out(`\n[F${idx}] ${block.title ? `[${block.title}] ` : ""}${budget}${desc} -> ${block.submit}${isFocus ? ` (${block.budget ? "auto | " : ""}key=val | Enter)` : ""}\n`);
 }
 
-function print(game: Game, shown: Shown, silent = false): void {
+function printCard(block: Extract<ReadableBlock, { type: "card" }>, collapseLong = false): void {
+  const m = block.media;
+  const mediaNote = m ? `[${m.kind}: ${m.title ?? m.alt ?? m.src}${m.kind === "web" && (m.title || m.alt) ? ` (${m.src})` : ""}]` : "";
+  const rowPairs = block.rows.map(({ name, value }) => `${name} ${value}`);
+  if (collapseLong && block.text && block.text.length > 280) {
+    const summary = [...(mediaNote ? [mediaNote] : []), ...rowPairs, t("cli_card_collapsed", { count: block.text.length })];
+    out(`\n[${block.title}] ${summary.join(" | ")}\n`);
+    return;
+  }
+  const displayWidth = (s: string) => s.replace(/[^\x00-\x7F]/g, "xx").length;
+  const hasLongRows = block.rows.length > 1 && (displayWidth(rowPairs.join(" | ")) > 100 || rowPairs.some((r) => displayWidth(r) > 70 || r.includes("\n")));
+  const hasMultiText = Boolean(block.text?.includes("\n"));
+  if (hasLongRows || hasMultiText) {
+    const header = [...(mediaNote ? [mediaNote] : []), ...(hasLongRows ? [] : rowPairs)];
+    out(`\n[${block.title}]${header.length ? ` ${header.join(" | ")}` : ""}\n`);
+    if (block.text) out(`${block.text.split("\n").map((l) => (l ? `  ${l}` : "")).join("\n")}\n`);
+    if (hasLongRows) for (const { name, value } of block.rows) out(`  - ${name}: ${value}\n`);
+    return;
+  }
+  out(`\n[${block.title}] ${[...(block.text ? [block.text] : []), ...(mediaNote ? [mediaNote] : []), ...rowPairs].join(" | ")}\n`);
+}
+
+function print(game: Game, shown: Shown, silent = false, collapseLong = false): void {
   const block = game.render(shown, args.language);
   if (block.type === "choices") {
     const taken = options.length; // Several lists can be open at once.
     options.push(...block.options);
-    if (!silent) block.options.forEach(({ label, description }, index) => {
-      out(`${taken + index + 1}. ${label}${description ? " - " + description : ""}\n`);
-    });
+    if (!silent) {
+      if (taken === 0) out("\n");
+      block.options.forEach(({ label, description }, index) => {
+        out(`${taken + index + 1}. ${label}${description ? " - " + description : ""}\n`);
+      });
+    }
     return;
   }
   if (silent) return;
   if (block.type === "text") out(`\n${block.text}\n`);
-  else if (block.type === "card") {
-    const m = block.media;
-    const mediaNote = m ? `[${m.kind}: ${m.title ?? m.alt ?? m.src}${m.kind === "web" && (m.title || m.alt) ? ` (${m.src})` : ""}]` : "";
-    out(`\n[${block.title}] ${[...(block.text ? [block.text] : []), ...(mediaNote ? [mediaNote] : []), ...block.rows.map(({ name, value }) => `${name} ${value}`)].join(" | ")}\n`);
-  }
+  else if (block.type === "card") printCard(block, collapseLong);
 }
 
-let panel = "";
-async function printViews(game: Game): Promise<void> {
-  options = [];
-  forms = [];
-  focusForm = undefined;
+const seenSide = new Map<string, string>();
+const isSide = (place: string) => place === "status" || place === "panel";
+
+async function printViews(game: Game, opts: { forceSide?: boolean; skipIdeas?: boolean; prompt?: boolean } = {}): Promise<void> {
+  clearStatus();
   const views = await game.views();
-  const before = panel;
-  const side = (place: string) => place === "status" || place === "panel";
-  const offsets = views.map((v, i) => (v.block.type === "choices" ? `${i}:${v.place}:${v.block.options.length}` : v.block.type === "form" ? `f${i}:${v.place}` : "")).filter(Boolean).join(",");
-  panel = `${offsets}|${JSON.stringify(views.filter((view) => side(view.place) && view.block.type !== "sound"))}`;
+  const sideInfo: typeof views = [];
+  const focusViews: typeof views = [];
+  const actionViews: typeof views = [];
   for (const shown of views) {
-    if (shown.place === "scene") continue;
-    const showNow = !side(shown.place) || panel !== before;
-    if (shown.block.type === "form") {
-      const rendered = game.render(shown, args.language) as ReadableForm;
-      forms.push(rendered);
-      if (shown.place === "focus" && !focusForm) focusForm = rendered;
-      if (showNow) printForm(rendered, forms.length, shown.place === "focus");
-    } else print(game, shown, !showNow);
+    if (shown.place === "scene" || shown.block.type === "sound") continue;
+    if (shown.place === "focus") focusViews.push(shown);
+    else if (isSide(shown.place) && shown.block.type !== "choices" && shown.block.type !== "form") sideInfo.push(shown);
+    else actionViews.push(shown);
   }
-  out("\n> ");
+  const counts = new Map<string, number>();
+  const activeKeys = new Set<string>();
+  let printedSide = 0;
+  for (const shown of sideInfo) {
+    const base = `${shown.plugin}:${shown.place}`;
+    const idx = counts.get(base) ?? 0;
+    counts.set(base, idx + 1);
+    const key = `${base}:${idx}`;
+    const rendered = JSON.stringify(game.render(shown, args.language));
+    activeKeys.add(key);
+    const changed = seenSide.get(key) !== rendered;
+    seenSide.set(key, rendered);
+    if (opts.forceSide || changed) {
+      print(game, shown, false, !opts.forceSide);
+      printedSide++;
+    }
+  }
+  for (const key of seenSide.keys()) if (!activeKeys.has(key)) seenSide.delete(key);
+  if (opts.forceSide && printedSide === 0) out(`\n${t("cli_status_empty")}\n`);
+
+  if (!opts.skipIdeas) {
+    options = [];
+    forms = [];
+    focusForm = undefined;
+    for (const shown of [...focusViews, ...actionViews]) {
+      if (shown.block.type === "form") {
+        const rendered = game.render(shown, args.language) as ReadableForm;
+        forms.push(rendered);
+        if (shown.place === "focus" && !focusForm) focusForm = rendered;
+        printForm(rendered, forms.length, shown.place === "focus");
+      } else print(game, shown, false, false);
+    }
+  }
+  if (opts.prompt !== false) out("\n> ");
 }
 
 function report(result: Result | undefined): void {
+  clearStatus();
   if (result && !result.ok) {
     const { code, message, retryable } = result.error;
     out(`\n! ${t(code)} (${message})\n  ${t("not_saved")}${retryable ? ` ${t("retry_hint")}` : ""}\n`);
@@ -175,8 +242,9 @@ async function start(): Promise<Game> {
       out(`--game ${game.id}\n`);
       return game;
     } catch (error) {
-      const { code } = toFailure(error);
-      console.error(t(code === "internal" ? "invalid_save" : code));
+      const { code, message } = toFailure(error);
+      const label = t(code === "internal" ? "invalid_save" : code);
+      console.error(code === "missing_pack" && message ? `${label} (${message})` : label);
       process.exit(1);
     }
   }
@@ -212,23 +280,59 @@ async function start(): Promise<Game> {
 const game = await start();
 if (modelConfigError) out(`! ${modelConfigError}\n`);
 else if (!hasModel) out(`${t("no_model")}\n`);
+out(`${t("cli_hint")}\n`);
+const MAX_REOPEN_STEPS = 6;
 function printStory(): void {
-  for (const step of game.steps()) {
+  const visible = game.steps().filter((step) => Boolean(saidIn(step)) || step.shows.some((s) => s.block.type !== "sound"));
+  const hidden = Math.max(0, visible.length - MAX_REOPEN_STEPS);
+  if (hidden > 0) out(`\n${t("cli_earlier_hidden", { count: hidden })}\n`);
+  for (const step of visible.slice(hidden)) {
     const said = saidIn(step);
     if (said) out(`\n> ${said}\n`);
     for (const shown of step.shows) print(game, shown);
   }
 }
+function storedSettings(): Record<string, Record<string, Json>> {
+  const steps = game.steps();
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const hit = steps[i]!.changes.find((c) => c.plugin === "kernel" && c.key === "settings");
+    if (hit) return hit.value as Record<string, Record<string, Json>>;
+  }
+  return {};
+}
+function printEditableSettings(): void {
+  const active = new Set(game.plugins().filter((p) => p.on).map((p) => p.id));
+  const current = storedSettings();
+  const entries = describePlugins(packs, args.language).filter((p) => active.has(p.id) && p.playerSettings?.properties);
+  if (entries.length === 0) {
+    out(`\n${t("cli_set_empty")}\n`);
+    return;
+  }
+  for (const plugin of entries) {
+    out(`\n${plugin.id}:\n`);
+    const cur = current[plugin.id] ?? {};
+    for (const [key, prop] of Object.entries(plugin.playerSettings!.properties!)) {
+      const val = Object.hasOwn(cur, key) ? cur[key] : prop.default;
+      const hint = prop.enum ? ` (${prop.enum.join("|")})` : prop.type === "boolean" ? " (true|false)" : prop.minimum !== undefined || prop.maximum !== undefined ? ` [${prop.minimum ?? ""}..${prop.maximum ?? ""}]` : "";
+      out(`  ${key} = ${JSON.stringify(val ?? null)}${hint}\n`);
+    }
+  }
+}
 let handoffFailure: Result | undefined;
 printStory();
 game.subscribe((event) => {
-  if (event.type === "event") return;
+  if (event.type === "event") {
+    if (event.kind === "narration" && typeof event.data === "string") showStatus(event.data);
+    return;
+  }
   if (event.type === "preview") {
+    clearStatus();
     if (!previewed) out("\n");
     previewed += event.text;
     out(event.text);
     return;
   }
+  clearStatus();
   if (event.type === "failed") {
     autoStop = true;
     handoffFailure = { ok: false, error: event.error };
@@ -250,11 +354,12 @@ await printViews(game);
 let pending: Proposal["add"] | undefined;
 /** The last failed call for /retry. A stored request is safe to repeat if only the answer was lost. */
 let failed: { name: string; input: Json; request: string } | undefined;
-async function call(name: string, input: Json, request: string = crypto.randomUUID()): Promise<void> {
+async function call(name: string, input: Json, request: string = crypto.randomUUID()): Promise<boolean> {
   const result = await game.call(name, input, request);
   failed = result.ok ? undefined : { name, input, request };
   // A pending handoff can fail before the action and also be its return value.
-  report(handoffFailure ?? result);
+  const outcome = handoffFailure ?? result;
+  report(outcome);
   handoffFailure = undefined;
   if (result.ok && name === "propose@1/propose") {
     const { add, note } = result.value as Proposal;
@@ -262,39 +367,59 @@ async function call(name: string, input: Json, request: string = crypto.randomUU
     if (cards.length) {
       for (const block of cards) print(game, { plugin: "", block });
       pending = add;
-      out(`1. ${t("confirm")}  2. ${t("cancel")}\n> `);
-    } else out(`${note}\n`);
+      out(`\n1. ${t("confirm")}  2. ${t("cancel")}\n> `);
+    } else out(`\n${note}\n`);
   }
+  return outcome.ok;
 }
 
 /** Ctrl+C stops an answer or auto-advance that is running; when idle, it leaves. */
 let busy = false;
 let autoStop = false;
+const rl = createInterface({ input: process.stdin });
 process.on("SIGINT", () => {
-  if (!busy) process.exit();
+  if (!busy) {
+    clearStatus();
+    rl.close();
+    void program.close().finally(() => process.exit(0));
+    return;
+  }
   autoStop = true;
   game.stop();
 });
 
-for await (const raw of createInterface({ input: process.stdin })) {
+try {
+for await (const raw of rl) {
   busy = true;
+  let skipViews = false;
   const line = raw.trim();
   if (line === "/quit") break;
   if (pending) {
     const add = pending;
     pending = undefined;
     if (line === "1") await call("kernel@1/change", { add });
+  } else if (line === "/help") {
+    out(`\n${t("cli_help")}\n`);
+    skipViews = true;
+  } else if (line === "/status" || line === "/panel") {
+    await printViews(game, { forceSide: true, skipIdeas: true, prompt: false });
+    skipViews = true;
   } else if (line.startsWith("/add ")) {
     if (!game.canChange()) out(`${t("not_allowed")}\n`);
     else if (hasModel) await call("propose@1/propose", { text: line.slice(5) });
     else out(`${modelConfigError ? `! ${modelConfigError}` : t("no_model")}\n`);
-  } else if (line === "/set" || line.startsWith("/set ")) {
+  } else if (line === "/set") {
+    printEditableSettings();
+    skipViews = true;
+  } else if (line.startsWith("/set ")) {
     const match = /^\/set\s+(\S+)\s+(\S+)\s+(.+)$/.exec(line);
     if (!match) out(`${t("invalid_input")}\n`);
     else {
       let value: Json = match[3]!;
       try { value = JSON.parse(match[3]!); } catch {}
-      await call("kernel@1/change", { set: { [match[1]!]: { [match[2]!]: value } } });
+      if (await call("kernel@1/change", { set: { [match[1]!]: { [match[2]!]: value } } })) {
+        out(`\n${t("cli_set_saved", { names: `${match[1]!}.${match[2]!} = ${JSON.stringify(value)}` })}\n`);
+      }
     }
   } else if (/^\/(?:roll|r)(?:\s|$)/.test(line)) {
     const rest = line.replace(/^\/(?:roll|r)\b/, "").trim();
@@ -306,12 +431,14 @@ for await (const raw of createInterface({ input: process.stdin })) {
       const r = res.value as { dice: string; rolls: number[]; kept: number[]; total: number };
       out(`\n[${label || r.dice}] ${r.total} (${r.rolls.join(", ")})\n`);
     } else report(res);
+    skipViews = true;
   } else if (line === "/time") {
     const res = await game.call("time@1/now", null);
     if (res.ok) {
       const info = res.value as { formatted: string; rule?: string };
       out(`\n${info.formatted}${info.rule ? ` | ${info.rule}` : ""}\n`);
     } else report(res);
+    skipViews = true;
   } else if (line === "/search" || line.startsWith("/search ")) {
     const query = line.slice(7).trim();
     const res = await game.call("history@1/search", { query, limit: 10, cursor: 0 });
@@ -319,13 +446,17 @@ for await (const raw of createInterface({ input: process.stdin })) {
       const data = res.value as { totalTurns: number; episodes: { from: number; until: number; text: string }[]; totalHits: number; hits: { turn: number; snippet: string }[] };
       if (!query) {
         out(`\n[${data.totalTurns} turns, ${data.episodes.length} episodes]\n`);
-        for (const ep of data.episodes) out(`- Turns ${ep.from + 1}-${ep.until}: ${ep.text.replace(/\s+/g, " ")}\n`);
-      } else if (data.hits.length === 0) out("\n(no matches)\n");
+        for (const ep of data.episodes) {
+          out(`\n--- Turns ${ep.from + 1}-${ep.until} ---\n`);
+          out(`${ep.text.split("\n").map((l) => (l ? `  ${l}` : "")).join("\n")}\n`);
+        }
+      } else if (data.hits.length === 0) out(`\n${t("cli_search_empty")}\n`);
       else {
         out(`\n[${data.totalHits} matches]\n`);
         for (const hit of data.hits) out(`#${hit.turn + 1}: ${hit.snippet}\n`);
       }
     } else report(res);
+    skipViews = true;
   } else if (line === "/expand" || line.startsWith("/expand ")) {
     const match = /^\/expand\s+(\d+)(?:\s+(\d+))?$/.exec(line);
     if (!match) out(`${t("invalid_input")}\n`);
@@ -338,6 +469,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
         for (const item of data.turns) out(`\n--- #${item.turn + 1} ---\n${item.player ? `> ${item.player}\n` : ""}${item.story}\n`);
       } else report(res);
     }
+    skipViews = true;
   } else if (line === "/form" || line.startsWith("/form ")) {
     const match = /^\/form\s+(\d+)(?:\s+(.*))?$/.exec(line);
     const target = match ? forms[Number(match[1]) - 1] : undefined;
@@ -379,22 +511,39 @@ for await (const raw of createInterface({ input: process.stdin })) {
     else {
       try {
         const forked = await forkGame(kernel, packs, game.id, { ...(rest ? { step: Number(rest) } : {}), assets: program.assets });
-        out(`\n--game ${forked.id}\n`);
+        out(`\n--game ${forked.id}\n${t("cli_fork_note", { names: game.id })}\n`);
       } catch (error) {
         report({ ok: false, error: toFailure(error) });
       }
     }
+    skipViews = true;
   } else if (line === "/retry") {
     if (failed) await call(failed.name, failed.input, failed.request);
     else report(await game.resume());
+  } else if (line.startsWith("/")) {
+    out(`\n! ${t("cli_unknown_cmd", { names: line.split(/\s+/, 1)[0]! })}\n`);
+    skipViews = true;
   } else if (focusForm && (line === "" || parseFormArgs(focusForm, line) !== null)) {
     const parsed = parseFormArgs(focusForm, line);
     if (parsed) await call(focusForm.call, formPayload(focusForm, parsed));
     else out(`${t("invalid_input")}\n`);
   } else if (line) {
     const option = /^\d+$/.test(line) ? options[Number(line) - 1] : undefined;
-    await (option ? call(option.call, option.input) : call("main@1/respond", { text: line }));
+    if (option) {
+      out(`\n> ${option.label}\n`);
+      await call(option.call, option.input);
+    } else {
+      await call("main@1/respond", { text: line });
+    }
   }
   busy = false;
-  if (!pending) await printViews(game);
+  if (!pending) {
+    if (skipViews) out("\n> ");
+    else await printViews(game);
+  }
+}
+} finally {
+  clearStatus();
+  rl.close();
+  await program.close();
 }

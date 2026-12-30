@@ -32,7 +32,7 @@
   "style_dialogue_high": "Share of dialogue: lean heavily on spoken dialogue and direct character exchanges, with brief action beats between lines.",
   "style_note": "Author's note: {note}",
   "style_note_clear": "Author's note: cleared; return to normal narration.",
-  "compact_rules": "You condense a slice of an interactive story in {language} into a factual episode summary. Use four brief labeled sections when applicable (omit empty sections): Events, Decisions & Promises, Open Threads, State Changes. Preserve all proper names, places, clues, items, relationships, and injuries. Do not invent events or add commentary.",
+  "compact_rules": "Summarize this story slice in {language} as concise factual points (skip dialogue recaps and repetition). Use brief non-empty sections: Events, Decisions & Promises, Open Threads, State Changes. Keep names, places, clues, items, injuries, and who offered/chose what in relationship or role shifts; never infer fixed traits, invent, or comment.",
   "summary_prefix": "[summary]\nEarlier story episode:\n{summary}",
   "summary_ack": "Understood. I will keep these established events and details in mind as the story continues.",
   "summary_title": "Story summary",

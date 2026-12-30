@@ -682,5 +682,15 @@
   "perm_host_secrets": "独立したホストシークレット保管庫",
   "perm_host_http": "許可されたネットワーク送信先",
   "perm_host_loopback": "ローカル OAuth コールバック",
-  "perm_host_provider": "プロバイダーエンドポイント"
+  "perm_host_provider": "プロバイダーエンドポイント",
+  "cli_hint": "行動や選択肢の番号を入力してください（/help でコマンド一覧）。",
+  "cli_help": "ゲーム内コマンド：\n  /status              状態とパネルカードをすべて表示（要約全文を含む）\n  /search [語句]       エピソード一覧を表示、または過去ターンを検索\n  /expand <開始> [終了] 指定範囲の原文ターンを展開\n  /time                現在の世界時刻を表示\n  /set [プラグイン キー 値] 変更可能な設定を表示、または変更\n  /add <内容>          進行中のゲームへの追加を提案\n  /roll [ダイス] [ラベル] ダイスを振る（既定 1d20）\n  /form <番号> [k=v]   フォームを送信（配分フォームは auto 可）\n  /auto [回数]         自動進行（1-20 ターン、既定 3）\n  /undo                直前の手順を取り消す\n  /fork [ステップ]     新しいセーブに分岐\n  /retry               直前の失敗操作を再試行\n  /help                この一覧を表示\n  /quit                終了",
+  "cli_unknown_cmd": "不明なコマンド {names} です。/help で一覧を確認してください。",
+  "cli_card_collapsed": "{count} 文字を折りたたみ中（/status で全文表示）",
+  "cli_status_empty": "表示中の状態・パネルカードはありません。",
+  "cli_set_saved": "{names} を更新しました。",
+  "cli_set_empty": "このゲームに変更可能な設定はありません。",
+  "cli_fork_note": "分岐セーブを作成しました。現在は {names} のままです。分岐を開くには上の --game を使ってください。",
+  "cli_earlier_hidden": "... これ以前の {count} ステップを省略しました（/search または /expand で確認）",
+  "cli_search_empty": "（一致なし）"
 }

@@ -682,5 +682,15 @@
   "perm_host_secrets": "Isolated host secret storage",
   "perm_host_http": "Allowed network origins",
   "perm_host_loopback": "Local OAuth callback",
-  "perm_host_provider": "Provider endpoint"
+  "perm_host_provider": "Provider endpoint",
+  "cli_hint": "Type an action, pick a number, or /help for commands.",
+  "cli_help": "Commands:\n  /status              Show all active status and panel cards (including full summary)\n  /search [query]      List story episodes or search past turns\n  /expand <from> [to]  Read original turns in range [from..to]\n  /time                Show current world time\n  /set [plugin k v]    List adjustable settings or change one\n  /add <text>          Propose adding content to this running game\n  /roll [dice] [label] Roll dice (default 1d20)\n  /form <n> [k=v]      Submit a form block (or 'auto' for budgeted forms)\n  /auto [n]            Auto-advance up to n turns (1-20, default 3)\n  /undo                Undo the last step\n  /fork [step]         Fork into a new save (optional step number)\n  /retry               Retry the last failed action\n  /help                Show this command list\n  /quit                Exit cleanly",
+  "cli_unknown_cmd": "Unknown command {names}. Type /help for commands.",
+  "cli_card_collapsed": "{count} chars hidden; type /status to read",
+  "cli_status_empty": "No active status or panel cards.",
+  "cli_set_saved": "Updated {names}.",
+  "cli_set_empty": "No adjustable settings in this game.",
+  "cli_fork_note": "Forked save created. Still playing {names}; open the fork with --game above.",
+  "cli_earlier_hidden": "... {count} earlier steps hidden (use /search or /expand to view)",
+  "cli_search_empty": "(no matches)"
 }

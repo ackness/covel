@@ -21,7 +21,7 @@
   "edge_value_note": "{label} ({attitude, select, ally {Ally} friendly {Friendly} neutral {Neutral} tense {Tense} hostile {Hostile} other {{attitude}}}) — {note}",
   "recorded": "Relation · {from} & {to}: {label}",
   "ended": "Relation ended · {from} & {to}",
-  "rules": "Known people, factions and relationships. Use relations@1/set when this passage clearly establishes or changes a relationship, and relations@1/remove when one ends:",
+  "rules": "Known people, factions and relationships. Use relations@1/set only when this passage clearly establishes or changes a relationship, and relations@1/remove when one ends. Match existing ids strictly to the exact person in the passage (never borrow an unrelated id from another list), use exact names for new people, and skip one-off advice, passing remarks, unchanged relations, or speculative trait labels:",
   "known_entities": "Known people and factions:",
   "known_relations": "Current relationships:"
 }

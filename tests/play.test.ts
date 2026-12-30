@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
@@ -169,7 +170,9 @@ test("CLI --save/--restore strips ANSI, never overwrites, rejects invalid/missin
 
   data.steps[0].call.input.world = "missing";
   await writeFile(file, JSON.stringify(data));
-  assert.match((await run("--restore", file)).stderr, /\u4e16\u754c/);
+  const missingWorld = await run("--restore", file);
+  assert.match(missingWorld.stderr, /\u4e16\u754c/);
+  assert.match(missingWorld.stderr, /Missing world "missing"/);
   await writeFile(file, "{");
   const bad = await run("--restore", file);
   assert.notEqual(bad.status, 0);
@@ -212,6 +215,7 @@ test("CLI /set refinements and /undo, scene/sound hiding, card.media, and /form 
           { place: "panel", block: { type: "text", text: "state=" + ctx.settings.tone + "/" + ctx.settings.level + "/" + ctx.settings.title } },
           { place: "panel", block: { type: "card", title: "Tape", media: { kind: "audio", src: "combo/clip.ogg", title: "Log 04" } } },
           { place: "panel", block: { type: "card", title: "Archive", media: { kind: "web", src: "https://example.com/chart", title: "Sea Chart" } } },
+          { place: "panel", block: { type: "card", title: "LongMemo", text: "Line one.\\n" + "Detail sentence. ".repeat(25) + "TAIL_MARKER" } },
         ],
       });
   `);
@@ -252,6 +256,9 @@ test("CLI /set refinements and /undo, scene/sound hiding, card.media, and /form 
   const played = await run(
     ["--world", "combo", "--game", "g"],
     [
+      "/help",
+      "/boguscmd",
+      "/set",
       "/set ann.combo fixed hack",
       "/set ann.combo level 4",
       '/set ann.combo title ""',
@@ -260,6 +267,7 @@ test("CLI /set refinements and /undo, scene/sound hiding, card.media, and /form 
       "/set ann.combo tone tense",
       "/undo",
       "/set ann.combo tone tense",
+      "/status",
       "/form 1 q=absent",
       '/form 1 "two words"=3',
       '/form 1 "two words"=8',
@@ -269,6 +277,14 @@ test("CLI /set refinements and /undo, scene/sound hiding, card.media, and /form 
     ].join("\n") + "\n",
   );
   assert.equal(played.status, 0, played.stderr);
+  assert.match(played.stdout, /\/status\s+Show all active status/);
+  assert.match(played.stdout, /Unknown command \/boguscmd/);
+  assert.match(played.stdout, /ann\.combo:\n  tone = "calm" \(calm\|tense\)/);
+  assert.match(played.stdout, /Updated ann\.combo\.level = 3\./);
+  assert.match(played.stdout, /\[LongMemo\].*type \/status to read/);
+  assert.equal((played.stdout.match(/TAIL_MARKER/g) ?? []).length, 1, "long card body prints only on /status");
+  assert.equal((played.stdout.match(/\[Tape\] \[audio: Log 04\]/g) ?? []).length, 2, "unchanged side card prints only at startup and /status");
+  assert.match(played.stdout, /> Apply preset\n/);
   assert.match(played.stdout, /Not possible now/);
   assert.match(played.stdout, /level exceeds ceiling/);
   assert.doesNotMatch(played.stdout, /BACKDROP-ONLY|PORTRAIT-ONLY|chime\.ogg|bgm\.ogg/);
@@ -282,7 +298,7 @@ test("CLI /set refinements and /undo, scene/sound hiding, card.media, and /form 
   assert.match(played.stdout, /APPLIED:\{"two words":4,"q":"second","note":"hi there"\}/);
   assert.deepEqual(
     [...played.stdout.matchAll(/state=(\w+\/\d+\/\w+)/g)].map((m) => m[1]),
-    ["calm/2/ok", "calm/3/ok", "calm/2/ok", "tense/2/ok", "calm/2/ok", "tense/2/ok"],
+    ["calm/2/ok", "calm/3/ok", "calm/2/ok", "tense/2/ok", "calm/2/ok", "tense/2/ok", "tense/2/ok"],
   );
 
   assert.equal((await run(["--game", "g", "--save", saveFile])).status, 0);
@@ -430,5 +446,18 @@ test("CLI /roll, /r, /time, budgeted focus form auto & /auto pause, and solveFor
   }) as { a: number; b: number };
   assert.equal(huge.a + huge.b, 500);
   assert.ok(performance.now() - t0 < 200);
+
+  // /quit must exit cleanly even when stdin stays open (interactive TTY/pipe).
+  const quitCode = await new Promise<number | null>((resolve, reject) => {
+    const child = spawn(process.execPath, ["cli/play.ts", "--demo", "--games", join(root, "q.db"), "--language", "en", "--world", "last-train", "--game", "q"], { stdio: ["pipe", "pipe", "pipe"] });
+    let buf = "", sent = false;
+    const timer = setTimeout(() => { child.kill(); reject(new Error("CLI did not exit on /quit with open stdin")); }, 5000);
+    child.stdout.on("data", (chunk) => {
+      buf += String(chunk);
+      if (!sent && buf.endsWith("> ")) { sent = true; child.stdin.write("/quit\n"); }
+    });
+    child.on("close", (code) => { clearTimeout(timer); resolve(code); });
+  });
+  assert.equal(quitCode, 0);
 });
 });
