@@ -1818,111 +1818,54 @@ test("watch stages model updates to existing records for anti-hijack after@1 ver
   assert.equal((await listWatches(cap17.game)).find((w) => w.id === "w-16")?.state, "Initial 16");
   assert.equal((await listWatches(cap17.game)).find((w) => w.id === "w-0")?.state, "Updated 0");
 
-  // 5b. Same-turn staged absentFrom: [] lifts absence on move & cast when approved, blocks without double-judging when rejected, and handles timed/overlapping/kept-absence edges.
-  const scenePresent = async (g: { call: (n: string, i: Json) => Promise<{ ok: boolean; value?: Json }> }) => {
-    const res = await g.call("scene@1/current", null);
-    assert.ok(res.ok, JSON.stringify(res));
-    return (res.value as { present: { id: string }[] }).present.map((p) => p.id);
-  };
-  for (const mode of ["move", "cast"] as const) for (const approve of [true, false]) {
-    let judgeCalls = 0, retriedCast = 0;
-    const ah = await createPluginHarness({
-      "official.watch": { initial: [{ id: "flu", target: "mio", state: "At home", endWhen: "Fully recovered", absentFrom: ["school"] }] },
-      "official.scene": { places: [{ id: "school", name: "School" }, { id: "hall", name: "Hall" }], cast: [{ id: "mio", name: "Mio" }], start: { place: mode === "cast" ? "school" : "hall", present: [] } },
-    }, {
-      plugins: watchPlugins("official.scene"),
-      onModel: ({ purpose, messages, tools }) => {
-        const last = messages.at(-1)!.text;
-        if (purpose === "judge" && tools.some((t) => t.name === "submit_verdicts")) {
-          judgeCalls++;
-          assert.ok(last.includes("[proposed_updates]"), `${mode}/${approve} passes staged proposal to verifyAbsence judge`);
-          return verdictReply([{ id: "flu", choice: approve ? "update" : "keep", reason: approve ? "Returned while still ill" : "Still absent" }]);
-        }
-        if (!approve && mode === "cast" && purpose === "judge" && last.includes("[refused]") && retriedCast === 0) {
-          retriedCast++;
-          return Promise.resolve({ text: "", toolCalls: [{ name: "scene@1/cast", input: { enter: ["mio"] } }] });
-        }
-        return undefined;
-      },
-    });
-    const entry: Call = mode === "move"
-      ? { name: "scene@1/move", input: { place: "school", present: ["mio"] } }
-      : { name: "scene@1/cast", input: { enter: ["mio"] } };
-    await ah.turn("Open the door", approve ? "Mio returns to class but still coughs." : "Mio is still at home.",
-      { name: "watch@1/publish", input: { id: "flu", target: "mio", state: "Back in class, still ill", absentFrom: [] } }, entry);
-    const [flu] = await listWatches(ah.game);
-    assert.equal(judgeCalls, 1, `${mode}/${approve} reuses single judge verdict across retry and after@1`);
-    assert.deepEqual(await scenePresent(ah.game), approve ? ["mio"] : []);
-    assert.equal(flu?.state, approve ? "Back in class, still ill" : "At home");
-    assert.deepEqual(flu?.absentFrom, approve ? undefined : ["school"]);
-    if (!approve && mode === "cast") assert.equal(retriedCast, 1);
-  }
-
-  // Timed watch (no endWhen) with staged absentFrom: [] admits Mio when approved; overlapping kept watch blocks while preserving approved update (incl. cast rollback replay); update keeping absentFrom stays blocked.
+  // A rejected cast rolls its draft back. The after hook must reuse the verdict without repeating it.
   for (const mode of ["move", "cast"] as const) {
     const entry: Call = mode === "move"
       ? { name: "scene@1/move", input: { place: "school", present: ["mio"] } }
       : { name: "scene@1/cast", input: { enter: ["mio"] } };
-    const timedScene = { places: [{ id: "school", name: "School" }, { id: "hall", name: "Hall" }], cast: [{ id: "mio", name: "Mio" }], start: { place: mode === "cast" ? "school" : "hall", present: [] } };
-    let timedCalls = 0;
-    const timed = await createPluginHarness({
-      "official.watch": { initial: [{ id: "flu", target: "mio", state: "At home", expiresAt: { turn: 5 }, absentFrom: ["school"] }] },
-      "official.scene": timedScene,
-    }, {
-      plugins: watchPlugins("official.scene"),
-      onModel: onVerdict((_, qs) => {
-        timedCalls++;
-        return qs.map((q) => ({ id: q.id, choice: "update", reason: "Allowed back while timed" }));
-      }),
-    });
-    await timed.turn("Return early", "Mio is cleared for class.",
-      { name: "watch@1/publish", input: { id: "flu", target: "mio", state: "Back in class, timed", absentFrom: [] } }, entry);
-    assert.equal(timedCalls, 1, `${mode} timed lift uses 1 judge call`);
-    assert.deepEqual(await scenePresent(timed.game), ["mio"]);
-    const [timedRec] = await listWatches(timed.game);
-    assert.deepEqual([timedRec?.absentFrom, timedRec?.expiresAt], [undefined, { turn: 5 }]);
-
-    let calls = 0;
-    const ov = await createPluginHarness({
-      "official.watch": { initial: [
-        { id: "flu", target: "mio", state: "At home", expiresAt: { turn: 5 }, absentFrom: ["school"] },
-        { id: "ban", target: "mio", state: "Suspended", endWhen: "Lifted", absentFrom: ["school"] },
-      ] },
-      "official.scene": timedScene,
-    }, {
-      plugins: watchPlugins("official.scene"),
-      onModel: onVerdict((_, qs) => {
-        calls++;
-        return qs.map((q) => ({ id: q.id, choice: q.id === "flu" ? "update" : "keep", reason: "checked" }));
-      }),
-    });
-    await ov.turn("Check school", "Mio's flu restriction lifts, but her suspension remains.",
-      { name: "watch@1/publish", input: { id: "flu", target: "mio", state: "Cleared for class, still timed", absentFrom: [] } }, entry);
-    const ws = await listWatches(ov.game);
-    assert.equal(calls, 1, `${mode} overlap uses 1 judge call`);
-    assert.deepEqual(await scenePresent(ov.game), []);
-    assert.deepEqual(ws.find((w) => w.id === "flu")?.absentFrom, undefined);
-    assert.deepEqual(ws.find((w) => w.id === "flu")?.expiresAt, { turn: 5 });
-    assert.deepEqual(ws.find((w) => w.id === "ban")?.absentFrom, ["school"]);
-
-    let keptCalls = 0;
-    const keepAbsent = await createPluginHarness({
-      "official.watch": { initial: [{ id: "flu", target: "mio", state: "At home", endWhen: "Recovered", absentFrom: ["school"] }] },
-      "official.scene": timedScene,
-    }, {
-      plugins: watchPlugins("official.scene"),
-      onModel: onVerdict((_, qs) => {
-        keptCalls++;
-        return qs.map((q) => ({ id: q.id, choice: "update", reason: "Updated symptoms, still absent" }));
-      }),
-    });
-    await keepAbsent.turn("Check school", "Mio now has a cough and stays home.",
-      { name: "watch@1/publish", input: { id: "flu", target: "mio", state: "At home with cough" } }, entry);
-    assert.equal(keptCalls, 1, `${mode} update preserving absentFrom uses 1 judge call`);
-    assert.deepEqual(await scenePresent(keepAbsent.game), []);
-    const [updated] = await listWatches(keepAbsent.game);
-    assert.equal(updated?.state, "At home with cough");
-    assert.deepEqual(updated?.absentFrom, ["school"]);
+    const scene = {
+      places: [{ id: "school", name: "School" }, { id: "hall", name: "Hall" }],
+      cast: [{ id: "mio", name: "Mio" }], start: { place: mode === "cast" ? "school" : "hall", present: [] },
+    };
+    for (const scenario of ["return", "rejected", "timed", "overlap", "still-absent"]) {
+      const timed = scenario === "timed" || scenario === "overlap";
+      const deadline: Record<string, Json> = timed ? { expiresAt: { turn: 5 } } : { endWhen: "Fully recovered" };
+      const initial: Json[] = [{ id: "flu", target: "mio", state: "At home", absentFrom: ["school"], ...deadline }];
+      if (scenario === "overlap") initial.push({ id: "ban", target: "mio", state: "Suspended", endWhen: "Lifted", absentFrom: ["school"] });
+      const rejected = scenario === "rejected", stillAbsent = scenario === "still-absent";
+      const state = stillAbsent ? "At home with cough" : "Cleared for class, still ill";
+      const prompts: string[] = [];
+      let retried = false;
+      const judge = onVerdict((prompt, questions) => {
+        prompts.push(prompt);
+        return questions.map(({ id }) => ({ id, choice: id === "flu" && !rejected ? "update" : "keep", reason: "Checked" }));
+      });
+      const h = await createPluginHarness({ "official.watch": { initial }, "official.scene": scene }, {
+        plugins: watchPlugins("official.scene"),
+        onModel: (req) => {
+          if (mode === "cast" && rejected && !retried && req.purpose === "judge" && req.messages.at(-1)!.text.includes("[refused]")) {
+            retried = true;
+            return Promise.resolve({ text: "", toolCalls: [entry] });
+          }
+          return judge(req);
+        },
+      });
+      await h.turn("Check school", rejected ? "Mio is still at home." : state,
+        { name: "watch@1/publish", input: { id: "flu", target: "mio", state, ...(!stillAbsent && { absentFrom: [] }) } }, entry);
+      assert.equal(prompts.length, 1, `${mode}/${scenario} should use one verdict batch`);
+      assert.match(prompts[0]!, /\[proposed_updates\]/);
+      if (rejected && mode === "cast") assert.ok(retried);
+      const watches = await listWatches(h.game);
+      const flu = watches.find((w) => w.id === "flu")!;
+      assert.equal(flu.state, rejected ? "At home" : state);
+      assert.deepEqual(flu.absentFrom, rejected || stillAbsent ? ["school"] : undefined);
+      if (timed) assert.deepEqual(flu.expiresAt, { turn: 5 });
+      if (scenario === "overlap") assert.deepEqual(watches.find((w) => w.id === "ban")?.absentFrom, ["school"]);
+      const result = await h.game.call("scene@1/current", null);
+      assert.ok(result.ok);
+      const present = (result.value as { present: { id: string }[] }).present.map((p) => p.id);
+      assert.deepEqual(present, scenario === "return" || scenario === "timed" ? ["mio"] : []);
+    }
   }
 
   // 6. All 4 bundled worlds enable official.agent and official.watch in plot -> time -> watch order.
