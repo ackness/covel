@@ -29,7 +29,7 @@ The kernel only uses these contracts:
 | `main@1` | narrator, combat, games | `respond` answers the player; `takeOver` accepts the baton and only the kernel calls it |
 | `view@1` | any plugin | state → what is always visible (`status`, `panel`, `focus`, `ideas`, `scene`); read only |
 | `debug@1` | a debug plugin | `record` gets every call after it ended |
-| `storage@1` | a storage plugin | `append` (atomically checks generation and expected `seq`), `read` (returns `{ generation, steps }`), `list`, `rename`, `remove`, and optional atomic `restore` (required by `kernel.restore()` before writing). Media blobs live separately under `assets@1` |
+| `storage@1` | a storage plugin | `append` (atomically checks generation and expected `seq`), `head` (returns `{ generation, length }` or `null`), `read` (returns `{ generation, steps }`), `list`, `rename`, `remove`, and optional atomic `restore` (required by `kernel.restore()` before writing). Media blobs live separately under `assets@1` |
 
 ## 2. Plugins
 
@@ -84,7 +84,7 @@ type Step = {
 ```
 
 - `ctx.show(block)` puts something into the story and the save; `ctx.preview(text)` is only for watching it being written.
-- Creating or restoring a log assigns a fresh storage generation, even for an identical backup under the same ID. It stays outside exported steps. Stores read a missing generation as `null` and compare it exactly on append.
+- Creating or restoring a log assigns a fresh storage generation, even for an identical backup under the same ID. It stays outside exported steps. Stores read a missing generation as `null` and compare it exactly on append. Opening a cached game checks its head without replaying the log. Another writer’s append refreshes the same handle when idle. Removal or replacement retires the handle and stops its pending work.
 - `NewGame.origin` is optional JSON, stored as the input of `kernel@1/create` and returned by `storage@1/list` as `origin` (default `null`). The program records `{ world, extensions }` by id. The first step holds the combined settings and plugin list.
 - The host supplies actor and viewer IDs (1–64 ASCII letters, digits, underscores, dots or hyphens). Both default to `"local"`. The HTTP server keeps these defaults.
 - `game.call(name, input, request?, seen?, actor?)` records the actor in `Step.call.from.id` for player steps. A repeat of the same stored call by the same actor and request ID returns its result even after restart. A step that changed and showed nothing can run again. New calls with `seen` must match the global head.

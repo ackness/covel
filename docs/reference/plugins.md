@@ -84,10 +84,15 @@ All contracts stay at `@1` before the first public release:
 
 | Layer | Contracts (`contracts/*.ts` & kernel built-ins) |
 | --- | --- |
-| **Kernel built-ins** | `kernel@1` (`goto`, `undo`, `change`, `additions`, `handoff`, `tools`, `useTool`), `main@1` (`respond`, `takeOver`), `view@1` (`show`), `debug@1` (`record`), `storage@1` (`append`, `read`, `list`, `rename`, `remove`, `restore`) |
+| **Kernel built-ins** | `kernel@1` (`goto`, `undo`, `change`, `additions`, `handoff`, `tools`, `useTool`), `main@1` (`respond`, `takeOver`), `view@1` (`show`), `debug@1` (`record`), `storage@1` (`append`, `head`, `read`, `list`, `rename`, `remove`, `restore`) |
 | **Turn lifecycle & state** | `adjudicate@1`, `after@1`, `review@1`, `facts@1`, `values@1`, `changes@1`, `activity@1`, `narration@1`, `opening@1`, `history@1`, `propose@1` |
 | **Gameplay & world** | `character@1` (also `persona@1`), `sheet@1`, `health@1`, `plot@1`, `time@1`, `items@1`, `lore@1`, `journal@1`, `relations@1`, `check@1`, `modifiers@1`, `combat@1` (also `encounter@1`) |
 | **Stage & media** | `scene@1`, `music@1`, `assets@1`, `speech@1`, `transcribe@1`, `image@1` |
 | **Agents & tooling** | `agent@1`, `watch@1` (also `signals@1`), `model@1`, `decision@1`, `studio@1`, `world-author@1` |
 
 Shared helper modules in `contracts/` (`narrator.ts`, `compaction.ts`) provide reusable implementations behind those contracts without adding new contract names.
+
+### Implementing storage and plot providers
+
+- `storage@1/head({ game })` returns the generation and step count as `{ generation, length }` from one snapshot, or `null` for a missing game. `read` returns `{ generation, steps }`, with `{ generation: null, steps: [] }` for a missing game. Persist the generation supplied by the kernel on creation and atomic `restore`. Every later `append` must match both the generation and the expected step count in the same write. An older log without a generation matches only `null`. Keep this metadata out of exported steps.
+- The optional `plot@1/facts(null)` returns `{ facts, arrivals }`. Each fact ID maps to text in `facts`. For facts unlocked by a place change in this step, map the same ID to its destination in `arrivals`, even if a later verdict or value change completed the conditions. Use separate IDs for goals that can have different witnesses.

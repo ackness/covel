@@ -84,10 +84,15 @@ Covel 共内置 **36 个官方插件**：26 个游戏插件（可在 `world.json
 
 | 分层 | 契约（`contracts/*.ts` 与内核内置） |
 | --- | --- |
-| **内核内置** | `kernel@1`（`goto`、`undo`、`change`、`additions`、`handoff`、`tools`、`useTool`）、`main@1`（`respond`、`takeOver`）、`view@1`（`show`）、`debug@1`（`record`）、`storage@1`（`append`、`read`、`list`、`rename`、`remove`、`restore`） |
+| **内核内置** | `kernel@1`（`goto`、`undo`、`change`、`additions`、`handoff`、`tools`、`useTool`）、`main@1`（`respond`、`takeOver`）、`view@1`（`show`）、`debug@1`（`record`）、`storage@1`（`append`、`head`、`read`、`list`、`rename`、`remove`、`restore`） |
 | **回合与状态** | `adjudicate@1`、`after@1`、`review@1`、`facts@1`、`values@1`、`changes@1`、`activity@1`、`narration@1`、`opening@1`、`history@1`、`propose@1` |
 | **玩法与世界** | `character@1`（含 `persona@1`）、`sheet@1`、`health@1`、`plot@1`、`time@1`、`items@1`、`lore@1`、`journal@1`、`relations@1`、`check@1`、`modifiers@1`、`combat@1`（含 `encounter@1`） |
 | **舞台与媒体** | `scene@1`、`music@1`、`assets@1`、`speech@1`、`transcribe@1`、`image@1` |
 | **代理与工具** | `agent@1`、`watch@1`（含 `signals@1`）、`model@1`、`decision@1`、`studio@1`、`world-author@1` |
 
 `contracts/` 下的共享辅助模块（`narrator.ts`、`compaction.ts`）为上述契约提供公共实现，不新增独立契约名。
+
+### 实现存储和剧情插件
+
+- `storage@1/head({ game })` 从同一快照读取存档标识和步骤总数，返回 `{ generation, length }`。存档不存在时返回 `null`。`read` 返回 `{ generation, steps }`，无存档时返回 `{ generation: null, steps: [] }`。新建存档或执行原子恢复 `restore` 时，保存内核传入的 `generation`。之后每次 `append` 都要在同一次写入中核对标识和预期步数。缺少标识的旧档只与 `null` 匹配。导出步骤时不要包含该标识。
+- 可选方法 `plot@1/facts(null)` 返回 `{ facts, arrivals }`。`facts` 用事实 ID 对应正文。若本步骤内换场触发了某条事实，在 `arrivals` 中用同一 ID 标明目的地。即使角色到达后才通过裁决或数值变化满足其余条件，也要标明目的地。不同角色可能分别见证的任务目标应各用独立的 ID。
