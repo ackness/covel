@@ -3,6 +3,8 @@ node_modules/
 /progress/
 # Built documentation site output
 /site/dist/
+# Portable engine package
+/packages/engine/dist/
 # Desktop build and packaging outputs
 /desktop/dist/
 /desktop/staging/

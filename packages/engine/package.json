@@ -1,0 +1,31 @@
+{
+  "name": "@covel/engine",
+  "version": "0.1.0-rc1",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": { "node": ">=26" },
+  "files": ["dist", "README.md", "LICENSE"],
+  "exports": {
+    ".": {
+      "types": "./dist/packages/engine/src/index.d.ts",
+      "import": "./dist/packages/engine/src/index.js"
+    },
+    "./contracts": {
+      "types": "./dist/packages/engine/src/contracts.d.ts",
+      "import": "./dist/packages/engine/src/contracts.js"
+    }
+  },
+  "imports": {
+    "#kernel": "./dist/kernel/index.js",
+    "#contracts/*": "./dist/contracts/*.js"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-engine.ts",
+    "prepack": "node ../../scripts/build-engine.ts"
+  },
+  "dependencies": {
+    "intl-messageformat": "^13.0.0",
+    "zod": "^4.6.7"
+  }
+}
