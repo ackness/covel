@@ -702,5 +702,22 @@
   "perm_host_secrets": "Isolated host secret storage",
   "perm_host_http": "Allowed network origins",
   "perm_host_loopback": "Local OAuth callback",
-  "perm_host_provider": "Provider endpoint"
+  "perm_host_provider": "Provider endpoint",
+  "cli.help": "In-game slash commands:\n  /help                               Show this command list\n  /status, /view, /screen [tail]      Show panels/status, full views, or recent screen snapshot\n  /inspect [filter]                   List player-callable contract methods & schemas\n  /call <contract@1/method> [args]    Call a player method (JSON or key=value / a.b=value)\n  /undo, /retry, /fork [step]         Step-tree undo, retry, or fork into a new save\n  /roll <dice> [label], /time         Stateless dice roll or current world clock\n  /search [query], /expand <from>     Search compacted history or expand original turns\n  /form <n> [args], /set [p k v]      Submit a form, list player settings, or change a setting\n  /add <text>, /auto [count], /quit   Propose live addition, auto-advance, or exit",
+  "cli.no_settings": "No player-editable settings in this game.",
+  "cli.no_model": "No model is set up yet; using demo replies. Configure ~/.covel/models.json and verify with \"covel models check\" (or \"covel config\").",
+  "cli.no_status": "(no status or panels)",
+  "cli.no_methods": "(no matching player methods)",
+  "cli.no_matches": "(no matches)",
+  "cli.search_summary": "[{turns} turns, {episodes} episodes]",
+  "cli.search_matches": "[{count} matches]",
+  "cli.unknown_cmd": "Unknown command {cmd}. Type /help or /inspect (use \"/call main@1/respond ...\" to send literal text starting with \"/\").",
+  "cli.collapsed_repl": "{count} chars; type /status to read full",
+  "cli.collapsed_view": "{count} chars; use \"covel view --json\" to read full",
+  "cli.omitted_steps": "(... {count} earlier steps omitted; pass --tail <n> to see more)",
+  "cli.form_budget_exceeded": "budget exceeded: spent {spent}/{total}",
+  "cli.form_budget_exact": "budget must be exact: spent {spent}/{total}",
+  "cli.form_range": "{field} must be in {min}..{max}",
+  "cli.form_invalid_value": "invalid value for {field}",
+  "trust_plugin_none": "This sandboxed plugin requests no extra contracts (no model calls and no story secret access). Type yes to allow this version."
 }

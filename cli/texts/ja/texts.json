@@ -702,5 +702,22 @@
   "perm_host_secrets": "独立したホストシークレット保管庫",
   "perm_host_http": "許可されたネットワーク送信先",
   "perm_host_loopback": "ローカル OAuth コールバック",
-  "perm_host_provider": "プロバイダーエンドポイント"
+  "perm_host_provider": "プロバイダーエンドポイント",
+  "cli.help": "ゲーム内スラッシュコマンド:\n  /help                               この一覧を表示\n  /status, /view, /screen [件数]      ステータス・パネル、全ビュー、直近の画面スナップショットを表示\n  /inspect [検索語]                    プレイヤーが呼べる契約メソッドとスキーマを表示\n  /call <contract@1/method> [引数]    契約メソッドを直接呼び出し（JSON または key=value / a.b=value）\n  /undo, /retry, /fork [ステップ]      元に戻す・再試行・新しいセーブへ分岐\n  /roll <ダイス> [ラベル], /time       ダイスロールまたは現在時刻を確認\n  /search [語句], /expand <開始>       圧縮履歴の検索または元ターンの展開\n  /form <番号> [引数], /set [p k v]    フォーム送信、設定一覧の表示、または設定変更\n  /add <内容>, /auto [回数], /quit     拡張提案・自動進行・終了",
+  "cli.no_settings": "このゲームにプレイヤーが変更できる設定はありません。",
+  "cli.no_model": "モデルが未設定のためデモ応答を使用しています。~/.covel/models.json を設定し、\"covel models check\"（または \"covel config\"）で確認してください。",
+  "cli.no_status": "（ステータスやパネルはありません）",
+  "cli.no_methods": "（一致するプレイヤーメソッドはありません）",
+  "cli.no_matches": "（一致なし）",
+  "cli.search_summary": "[{turns} ターン、{episodes} 件の要約]",
+  "cli.search_matches": "[{count} 件一致]",
+  "cli.unknown_cmd": "不明なコマンド {cmd} です。/help または /inspect を入力してください（\"/\" で始まる文章を送るには \"/call main@1/respond ...\" を使います）。",
+  "cli.collapsed_repl": "{count} 文字；全文は /status で表示",
+  "cli.collapsed_view": "{count} 文字；全文は \"covel view --json\" で表示",
+  "cli.omitted_steps": "（…… これ以前の {count} ステップを省略しました。--tail <n> で表示数を調整できます）",
+  "cli.form_budget_exceeded": "予算超過：使用 {spent}/{total}",
+  "cli.form_budget_exact": "予算はちょうど使い切る必要があります：使用 {spent}/{total}",
+  "cli.form_range": "{field} は {min}..{max} の範囲で指定してください",
+  "cli.form_invalid_value": "{field} の値が無効です",
+  "trust_plugin_none": "このサンドボックスプラグインは追加の契約権限を要求していません（モデル呼び出しや物語の秘密へのアクセスはありません）。この版を許可するには yes と入力してください。"
 }

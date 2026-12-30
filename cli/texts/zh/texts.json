@@ -702,5 +702,22 @@
   "perm_host_secrets": "独立宿主密库存储",
   "perm_host_http": "允许访问的网络源",
   "perm_host_loopback": "本地 OAuth 回调",
-  "perm_host_provider": "供应商端点"
+  "perm_host_provider": "供应商端点",
+  "cli.help": "游戏内斜杠命令：\n  /help                               显示此命令列表\n  /status、/view、/screen [步数]       查看完整状态面板、全部视图或近期画面快照\n  /inspect [过滤词]                    列出当前玩家可调用的契约方法与输入结构\n  /call <contract@1/method> [参数]    直接调用契约方法（支持 JSON 或 key=value / a.b=value）\n  /undo、/retry、/fork [步数]          撤销、重试或从指定步数分叉新存档\n  /roll <骰子> [标签]、/time           无状态掷骰或查看世界时钟\n  /search [关键词]、/expand <起始步>   搜索压缩记忆或展开原始回合\n  /form <序号> [参数]、/set [插件 键 值] 提交表单、查看可调设置或修改玩家设置\n  /add <描述>、/auto [轮数]、/quit     提议实时扩展、自动推进或退出",
+  "cli.no_settings": "本局没有可由玩家调整的设置。",
+  "cli.no_model": "尚未配置模型，当前使用演示回复。请编辑 ~/.covel/models.json，并用 \"covel models check\"（或 \"covel config\"）检查配置。",
+  "cli.no_status": "（当前没有状态或面板）",
+  "cli.no_methods": "（没有匹配的玩家可调用方法）",
+  "cli.no_matches": "（无匹配结果）",
+  "cli.search_summary": "[{turns} 回合，{episodes} 段摘要]",
+  "cli.search_matches": "[{count} 条匹配]",
+  "cli.unknown_cmd": "未知命令 {cmd}。输入 /help 或 /inspect 查看命令（如需发送以 \"/\" 开头的文本，请使用 \"/call main@1/respond ...\"）。",
+  "cli.collapsed_repl": "共 {count} 字；输入 /status 查看全文",
+  "cli.collapsed_view": "共 {count} 字；使用 \"covel view --json\" 查看全文",
+  "cli.omitted_steps": "（…… 已省略更早的 {count} 步；传入 --tail <n> 查看更多）",
+  "cli.form_budget_exceeded": "预算超出：已用 {spent}/{total}",
+  "cli.form_budget_exact": "预算必须恰好用完：已用 {spent}/{total}",
+  "cli.form_range": "{field} 必须在 {min}..{max} 之间",
+  "cli.form_invalid_value": "{field} 的取值无效",
+  "trust_plugin_none": "此沙箱插件未申请任何额外契约权限（不会调用模型，也无法读取剧情秘密）。输入 yes 允许此版本运行。"
 }

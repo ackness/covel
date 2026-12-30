@@ -1,23 +1,53 @@
+import { realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { parseArgs, stripVTControlCharacters } from "node:util";
-import { toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, forkGame, formPayload, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save, trySolveForm, type ReadableForm } from "./program.ts";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { toFailure, translate, type Game, type Json, type Place, type ReadableBlock, type Result, type Shown } from "#kernel";
+import { createProgram, forkGame, formPayload, packHelp, programOptions, restore, saidIn, save, trySolveForm, type ReadableForm } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
-import { proposalCards } from "../web/shared/format.ts";
-import { applyGameplaySelection, conflictsWithCharacter, shouldAutoEnablePersona } from "./gameplay.ts";
+import { proposalCards } from "./shared.ts";
 import { describePlugins } from "./packs.ts";
+import {
+  activePlayerSettings,
+  buildScreenSnapshot,
+  createGameFromOptions,
+  createStreamSanitizer,
+  defaultCallInput,
+  formatBlockForTerminal,
+  formatFormBudget,
+  hasActiveFocus,
+  isFocusLockedPanel,
+  loadDisplayPack,
+  orderViewsForTerminal,
+  parseKeyValueInput,
+  printTerminalViews,
+  renderViews,
+  resolveBlockStyle,
+  sanitizeTerminalText,
+  splitShellLikeArgs,
+  type DisplayPack,
+} from "./session.ts";
 import { readTexts } from "./texts.ts";
 
+const defaultGame = process.env.COVEL_GAME?.trim() || "default";
+const defaultLanguage = process.env.COVEL_LANGUAGE?.trim() || Intl.DateTimeFormat().resolvedOptions().locale;
+const defaultDisplay = process.env.COVEL_DISPLAY?.trim() || undefined;
+const defaultSafe = process.env.COVEL_SAFE === "1" || process.env.COVEL_SAFE === "true";
+
+export async function runPlay(argv = process.argv.slice(2)): Promise<void> {
 const { values: args } = parseArgs({
+  args: argv,
   options: {
     ...programOptions,
-    game: { type: "string", default: "default" },
+    game: { type: "string", default: defaultGame },
     save: { type: "string" },
     restore: { type: "string" },
-    help: { type: "boolean" },
+    help: { type: "boolean", short: "h" },
     demo: { type: "boolean" },
+    safe: { type: "boolean", default: defaultSafe },
+    display: { type: "string", ...(defaultDisplay ? { default: defaultDisplay } : {}) },
     new: { type: "boolean", default: false },
     with: { type: "string", multiple: true },
     gameplay: { type: "string" },
@@ -26,11 +56,15 @@ const { values: args } = parseArgs({
     "persona-name": { type: "string" },
     persona: { type: "string" },
     world: { type: "string", default: "mistport" },
-    language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
+    language: { type: "string", default: defaultLanguage },
   },
 });
+const texts = readTexts(join(import.meta.dirname, "texts"));
+const t = (key: string, values?: Record<string, string | number>) => translate(texts, args.language, key, values) ?? key;
+const replCollapseLabel = (count: number) => t("cli.collapsed_repl", { count });
+
 if (args.help) {
-  console.log(`Usage: node cli/play.ts [options]
+  console.log(`Usage: covel play [options]
   --world <id|folder>  Start in this world (default mistport)
   --with <id|folder>   Add an extension at the start (repeatable)
   --gameplay <pack>    Start with a named gameplay pack (story, tabletop-rpg, visual-novel, chronicle, minimal, ensemble, gm, spectator)
@@ -38,44 +72,66 @@ if (args.help) {
   --without <ids>      Remove plugins from the starting set (comma-separated or repeatable)
   --persona-name <n>   Set player character name for worlds without character creation
   --persona <text>     Set player persona description for worlds without character creation
-  --game <name>        Open or create a named game (default "default")
+  --game <name>        Open or create a named game (default: $COVEL_GAME or "default")
   --save <file>        Write this game to a new file and exit
   --restore <file>     Play a new copy of a saved game
   --new                Start a fresh game with a generated name
-  --language <tag>     Choose the reader's language and the language of a new game
+  --language <tag>     Choose the reader's language and the language of a new game (default: $COVEL_LANGUAGE or locale)
   --demo               Use fixed answers and ignore model configuration
   --models <file>      Read model configuration from this file
   --debug <file>       Append calls to this private JSONL log
-${packHelp}`);
+  --display <id|path>  Apply a declarative CLI display pack (default: $COVEL_DISPLAY; ignored under --safe)
+  --safe               Safe Mode: disable display packs & third-party host providers ($COVEL_SAFE=1)
+  --stdio              Run persistent NDJSON v1 protocol (close stdin / EOF to exit; "stop" cancels an active call)
+${packHelp}
+
+${t("cli.help")}
+
+NDJSON --stdio examples (one JSON object per line on stdin):
+  {"id":"s1","op":"screen","v":1,"tail":20}
+  {"id":"1","op":"view"}
+  {"id":"2","op":"inspect","name":"check@1/roll"}
+  {"id":"3","op":"call","name":"main@1/respond","input":{"text":"Look around"},"withViews":true}
+  {"id":"4","op":"stop","request":"turn-3"}`);
   process.exit(0);
 }
-const texts = readTexts(join(import.meta.dirname, "texts"));
-const t = (key: string) => translate(texts, args.language, key) ?? key;
 
-const out = (text: string) => process.stdout.write(stripVTControlCharacters(text));
+const out = (text: string) => process.stdout.write(sanitizeTerminalText(text));
+let displayPack: DisplayPack | undefined;
 let options: Extract<ReadableBlock, { type: "choices" }>["options"] = [];
 let forms: ReadableForm[] = [];
 let focusForm: ReadableForm | undefined;
 let previewed = "";
+const previewSanitizer = createStreamSanitizer();
 
 const FORM_PAIR = /(?:"([^"]+)"|'([^']+)'|([^\s=]+))=(?:"([^"]*)"|'([^']*)'|(\S*))/g;
-function validFormValues(form: ReadableForm, values: Record<string, Json>): boolean {
+function checkFormValues(form: ReadableForm, values: Record<string, Json>): { ok: true } | { ok: false; reason?: string } {
   const costs = form.budget?.costs;
   let spent = 0;
   for (const f of form.fields) {
     const v = values[f.name];
     if (f.kind === "number") {
       const base = f.base ?? f.min;
-      if (typeof v !== "number" || !Number.isInteger(v) || v < f.min || v > f.max || (v - f.min) % f.step !== 0) return false;
-      if (costs) { if (v < base || v - base >= costs.length) return false; spent += costs[v - base]!; } else if (form.budget) spent += v - base;
-    } else if (f.kind === "select" ? typeof v !== "string" || !f.options.some((o) => o.value === v) : typeof v !== "string") return false;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < f.min || v > f.max || (v - f.min) % f.step !== 0) {
+        return { ok: false, reason: `${t("cli.form_range", { field: f.name, min: f.min, max: f.max })}${f.step > 1 ? ` (step ${f.step})` : ""}` };
+      }
+      if (costs) { if (v < base || v - base >= costs.length) return { ok: false }; spent += costs[v - base]!; } else if (form.budget) spent += v - base;
+    } else if (f.kind === "select" ? typeof v !== "string" || !f.options.some((o) => o.value === v) : typeof v !== "string") {
+      return { ok: false, reason: t("cli.form_invalid_value", { field: f.name }) };
+    }
   }
-  return !form.budget || (spent <= form.budget.total && (!form.budget.exact || spent === form.budget.total));
+  if (form.budget) {
+    if (spent > form.budget.total) return { ok: false, reason: t("cli.form_budget_exceeded", { spent, total: form.budget.total }) };
+    if (form.budget.exact && spent !== form.budget.total) return { ok: false, reason: t("cli.form_budget_exact", { spent, total: form.budget.total }) };
+  }
+  return { ok: true };
 }
+let lastFormReason: string | undefined;
 function parseFormArgs(form: ReadableForm, text: string): Record<string, Json> | null {
+  lastFormReason = undefined;
   const trimmed = text.trim(), values: Record<string, Json> = Object.fromEntries(form.fields.map((f) => [f.name, f.value]));
-  if (!trimmed) return validFormValues(form, values) ? values : null;
-  if (trimmed.toLowerCase() === "auto") { const s = trySolveForm(form); return s && validFormValues(form, s) ? s : null; }
+  if (!trimmed) { const c = checkFormValues(form, values); if (!c.ok) lastFormReason = c.reason; return c.ok ? values : null; }
+  if (trimmed.toLowerCase() === "auto") { const s = trySolveForm(form); return s && checkFormValues(form, s).ok ? s : null; }
   const byName = new Map(form.fields.map((f) => [f.name, f]));
   let matched = 0;
   for (const [, k1, k2, kb, q1, q2, bare] of trimmed.matchAll(FORM_PAIR)) {
@@ -83,37 +139,47 @@ function parseFormArgs(form: ReadableForm, text: string): Record<string, Json> |
     if (!field || (field.kind === "number" && !/^-?\d+$/.test(rawVal))) return null;
     values[field.name] = field.kind === "number" ? Number(rawVal) : rawVal; matched++;
   }
-  return matched > 0 && trimmed.replace(FORM_PAIR, "").trim() === "" && validFormValues(form, values) ? values : null;
+  if (!(matched > 0 && trimmed.replace(FORM_PAIR, "").trim() === "")) return null;
+  const c = checkFormValues(form, values);
+  if (!c.ok) { lastFormReason = c.reason; return null; }
+  return values;
 }
 
 function printForm(block: ReadableForm, idx: number, isFocus: boolean): void {
   const key = (n: string) => (/\s/.test(n) ? JSON.stringify(n) : n);
+  const { budget, perFieldBase } = formatFormBudget(block);
   const desc = block.fields.map((f) => {
     const head = f.label && f.label !== f.name ? `${key(f.name)}(${f.label})` : key(f.name);
-    if (f.kind === "number") return `${head}=${f.value}[${f.min}..${f.max}${f.step > 1 ? ` step ${f.step}` : ""}]`;
+    if (f.kind === "number") {
+      const baseNote = perFieldBase || (f.base !== undefined && f.base !== f.min && !block.budget) ? `,base=${f.base ?? f.min}` : "";
+      return `${head}=${f.value}[${f.min}..${f.max}${f.step > 1 ? ` step ${f.step}` : ""}${baseNote}]`;
+    }
     return f.kind === "select" ? `${head}=${f.value}{${f.options.map((o) => (o.label === o.value ? o.value : `${o.value}:${o.label}`)).join("|")}}` : `${head}=${JSON.stringify(f.value)}`;
   }).join(" ");
-  const budget = block.budget ? `[budget ${block.budget.total}${block.budget.exact ? " exact" : " max"}] ` : "";
   out(`\n[F${idx}] ${block.title ? `[${block.title}] ` : ""}${budget}${desc} -> ${block.submit}${isFocus ? ` (${block.budget ? "auto | " : ""}key=val | Enter)` : ""}\n`);
 }
 
-function print(game: Game, shown: Shown, silent = false): void {
-  const block = game.render(shown, args.language);
+function printBlock(view: { plugin: string; place?: Place; block: ReadableBlock }, silent = false): void {
+  const { block } = view;
+  if (block.type === "sound") return;
+  const style = displayPack ? resolveBlockStyle(view, displayPack) : undefined;
   if (block.type === "choices") {
     const taken = options.length; // Several lists can be open at once.
     options.push(...block.options);
-    if (!silent) block.options.forEach(({ label, description }, index) => {
-      out(`${taken + index + 1}. ${label}${description ? " - " + description : ""}\n`);
-    });
+    if (!silent) {
+      const { lines } = formatBlockForTerminal(block, taken, { style });
+      if (lines.length) out(`${taken === 0 ? "\n" : ""}${lines.join("\n")}\n`);
+    }
     return;
   }
   if (silent) return;
-  if (block.type === "text") out(`\n${block.text}\n`);
-  else if (block.type === "card") {
-    const m = block.media;
-    const mediaNote = m ? `[${m.kind}: ${m.title ?? m.alt ?? m.src}${m.kind === "web" && (m.title || m.alt) ? ` (${m.src})` : ""}]` : "";
-    out(`\n[${block.title}] ${[...(block.text ? [block.text] : []), ...(mediaNote ? [mediaNote] : []), ...block.rows.map(({ name, value }) => `${name} ${value}`)].join(" | ")}\n`);
-  }
+  const collapseLong = view.place === "panel" || view.place === "status";
+  const { lines } = formatBlockForTerminal(block, 0, { collapseLong, collapseLabel: replCollapseLabel, style });
+  if (lines.length) out(`\n${lines.join("\n")}\n`);
+}
+
+function print(game: Game, shown: Shown & { place?: Place }, silent = false): void {
+  printBlock({ plugin: shown.plugin, place: shown.place, block: game.render(shown, args.language) }, silent);
 }
 
 let panel = "";
@@ -121,20 +187,25 @@ async function printViews(game: Game): Promise<void> {
   options = [];
   forms = [];
   focusForm = undefined;
-  const views = await game.views();
+  const renderedAll = await renderViews(game, args.language);
+  const focusActive = hasActiveFocus(renderedAll);
+  const views = orderViewsForTerminal(renderedAll).filter((v) => !isFocusLockedPanel(v, focusActive));
   const before = panel;
-  const side = (place: string) => place === "status" || place === "panel";
-  const offsets = views.map((v, i) => (v.block.type === "choices" ? `${i}:${v.place}:${v.block.options.length}` : v.block.type === "form" ? `f${i}:${v.place}` : "")).filter(Boolean).join(",");
-  panel = `${offsets}|${JSON.stringify(views.filter((view) => side(view.place) && view.block.type !== "sound"))}`;
-  for (const shown of views) {
-    if (shown.place === "scene") continue;
-    const showNow = !side(shown.place) || panel !== before;
-    if (shown.block.type === "form") {
-      const rendered = game.render(shown, args.language) as ReadableForm;
-      forms.push(rendered);
-      if (shown.place === "focus" && !focusForm) focusForm = rendered;
-      if (showNow) printForm(rendered, forms.length, shown.place === "focus");
-    } else print(game, shown, !showNow);
+  const side = (place: Place) => place === "status" || place === "panel";
+  const offsets = views
+    .map((v, i) => (v.block.type === "choices" ? `${i}:${v.place}:${v.block.options.length}` : v.block.type === "form" ? `f${i}:${v.place}` : ""))
+    .filter(Boolean)
+    .join(",");
+  panel = `${offsets}|${JSON.stringify(views.filter((v) => side(v.place) && v.block.type !== "sound"))}`;
+  for (const view of views) {
+    if (view.place === "scene") continue;
+    const showNow = !side(view.place) || panel !== before;
+    if (view.block.type === "form") {
+      const form = view.block as ReadableForm;
+      forms.push(form);
+      if (view.place === "focus" && !focusForm) focusForm = form;
+      if (showNow) printForm(form, forms.length, view.place === "focus");
+    } else printBlock(view, !showNow);
   }
   out("\n> ");
 }
@@ -151,10 +222,18 @@ let program: Awaited<ReturnType<typeof createProgram>>;
 try {
   program = await createProgram({ ...args, models: args.demo || args.save ? undefined : args.models });
 } catch (error) {
-  if (toFailure(error).code === "v1_save") (console.error(t("v1_save")), process.exit(1));
+  if (toFailure(error).code === "v1_save") {
+    console.error(t("v1_save"));
+    process.exit(1);
+  }
   throw error;
 }
 const { kernel, hasModel, modelConfigError, packs } = program;
+if (!args.safe && args.display) {
+  const loaded = loadDisplayPack(args.display, packs, args.packs);
+  if (loaded.error) console.error(`! display fallback (${args.display}): ${loaded.error}`);
+  else displayPack = loaded.pack;
+}
 
 if (args.save) {
   try {
@@ -187,31 +266,26 @@ async function start(): Promise<Game> {
       if (toFailure(error).code !== "not_found") throw error;
     }
   }
-  const folder = (name: string) => packs.worlds.get(name)?.folder ?? name;
-  const splitList = (items?: string[]) => items?.flatMap((s) => s.split(",").map((x) => x.trim()).filter(Boolean));
-  const { title, start: loaded } = await loadWorld(folder(args.world), args.language, args.with?.map(folder), packs);
-  const start = applyGameplaySelection(loaded, packs, {
+  const { title, game: created } = await createGameFromOptions(program, {
+    world: args.world,
+    game: args.game,
+    new: args.new,
+    language: args.language,
+    with: args.with,
     gameplay: args.gameplay,
-    plugins: splitList(args.plugins),
-    without: splitList(args.without),
+    plugins: args.plugins,
+    without: args.without,
+    personaName: args["persona-name"],
+    persona: args.persona,
   });
-  const personaName = args["persona-name"]?.trim() ?? "";
-  const personaText = args.persona?.trim() ?? "";
-  const persona = personaName || personaText ? { name: personaName, text: personaText } : undefined;
-  const active = new Set([...start.plugins, ...start.with.flatMap((w) => w.on)]);
-  const autoPersona = shouldAutoEnablePersona(persona, active, packs);
-  const withEntries =
-    persona && (autoPersona || (active.has("official.persona") && !conflictsWithCharacter("official.persona", active)))
-      ? [...start.with, { on: autoPersona ? ["official.persona"] : [], add: {}, set: { "official.persona": persona } }]
-      : start.with;
-  const id = args.new ? await freshId(kernel, basename(args.world)) : args.game;
-  out(`${title} (--game ${id})\n`);
-  return kernel.create({ id, ...start, with: withEntries });
+  out(`${title} (--game ${created.id})\n`);
+  return created;
 }
 
+try {
 const game = await start();
 if (modelConfigError) out(`! ${modelConfigError}\n`);
-else if (!hasModel) out(`${t("no_model")}\n`);
+else if (!hasModel && !args.demo) out(`${t(process.env.COVEL_CLI_INVOKED === "covel" ? "cli.no_model" : "no_model")}\n`);
 function printStory(): void {
   for (const step of game.steps()) {
     const said = saidIn(step);
@@ -226,15 +300,20 @@ game.subscribe((event) => {
   if (event.type === "preview") {
     if (!previewed) out("\n");
     previewed += event.text;
-    out(event.text);
+    const clean = previewSanitizer.push(event.text);
+    if (clean) process.stdout.write(clean);
     return;
   }
   if (event.type === "failed") {
+    const tail = previewSanitizer.flush();
+    if (tail) process.stdout.write(tail);
     autoStop = true;
     handoffFailure = { ok: false, error: event.error };
     return;
   }
   if (event.type === "reloaded") return printStory(); // Somebody else played on, or went back.
+  const tail = previewSanitizer.flush();
+  if (tail) process.stdout.write(tail);
   if (previewed) out("\n");
   for (const shown of event.shows) {
     const { block } = shown;
@@ -250,7 +329,7 @@ await printViews(game);
 let pending: Proposal["add"] | undefined;
 /** The last failed call for /retry. A stored request is safe to repeat if only the answer was lost. */
 let failed: { name: string; input: Json; request: string } | undefined;
-async function call(name: string, input: Json, request: string = crypto.randomUUID()): Promise<void> {
+async function call(name: string, input: Json, request: string = crypto.randomUUID()): Promise<Result> {
   const result = await game.call(name, input, request);
   failed = result.ok ? undefined : { name, input, request };
   // A pending handoff can fail before the action and also be its return value.
@@ -265,6 +344,7 @@ async function call(name: string, input: Json, request: string = crypto.randomUU
       out(`1. ${t("confirm")}  2. ${t("cancel")}\n> `);
     } else out(`${note}\n`);
   }
+  return result;
 }
 
 /** Ctrl+C stops an answer or auto-advance that is running; when idle, it leaves. */
@@ -276,125 +356,261 @@ process.on("SIGINT", () => {
   game.stop();
 });
 
-for await (const raw of createInterface({ input: process.stdin })) {
+async function runSlashCommand(line: string): Promise<"skip" | "refresh"> {
+  if (line === "/help" || line === "/?") {
+    out(`\n${t("cli.help")}\n`);
+    return "skip";
+  }
+  if (line === "/status") {
+    const all = await renderViews(game, args.language);
+    const statusFilter = (v: { place: Place; block: ReadableBlock }) => (v.place === "status" || v.place === "panel") && v.block.type !== "sound";
+    if (!all.some(statusFilter)) out(`\n${t("cli.no_status")}\n`);
+    else printTerminalViews(all, { showHeaders: false, collapseLong: false, display: displayPack, filter: statusFilter });
+    return "skip";
+  }
+  if (line === "/view") {
+    const all = (await renderViews(game, args.language)).filter((v) => v.block.type !== "sound");
+    printTerminalViews(all, { showHeaders: true, collapseLong: false, display: displayPack });
+    return "skip";
+  }
+  if (line === "/screen" || line.startsWith("/screen ")) {
+    const rawTail = line.slice(7).trim();
+    if (rawTail && !/^\d+$/.test(rawTail)) {
+      out(`${t("invalid_input")}\n`);
+      return "skip";
+    }
+    const tail = rawTail ? Math.min(100, Number(rawTail)) : 5;
+    const snap = await buildScreenSnapshot(game, program, { language: args.language, tail });
+    const header = snap.world ? `${snap.world.title} (${snap.game}, step #${snap.seen})` : `${snap.game} (step #${snap.seen})`;
+    out(`\n${header}\n`);
+    for (const s of snap.steps) {
+      if (s.said) out(`\n> ${s.said}\n`);
+      for (const shown of s.shows) out(`\n${formatBlockForTerminal(shown.block).lines.join("\n")}\n`);
+    }
+    if (snap.steps.length > 0 && snap.views.length > 0) out("\n");
+    printTerminalViews(snap.views.filter((v) => v.block.type !== "sound"), { showHeaders: true, collapseLong: true, collapseLabel: replCollapseLabel, display: displayPack });
+    return "skip";
+  }
+  if (line === "/inspect" || line.startsWith("/inspect ")) {
+    const filter = line.slice(8).trim();
+    const list = filter ? game.methods().filter((m) => m.name.includes(filter)) : game.methods();
+    if (!list.length) out(`\n${t("cli.no_methods")}\n`);
+    for (const m of list) {
+      out(`\n${m.name} (${m.effect}, ${m.plugin})${m.conflict ? ` [CONFLICT: ${m.conflict.join(", ")}]` : ""}${m.description ? ` - ${m.description}` : ""}`);
+      if (filter && m.name === filter) out(`\n  input: ${JSON.stringify(m.input)}`);
+    }
+    out("\n");
+    return "skip";
+  }
+  if (line.startsWith("/call ")) {
+    const match = /^\/call\s+(\S+)(?:\s+([\s\S]+))?$/.exec(line);
+    if (!match || !match[1]!.includes("/")) {
+      out(`${t("invalid_input")}\n`);
+      return "skip";
+    }
+    const targetName = match[1]!;
+    const isRead = game.methods().find((m) => m.name === targetName)?.effect === "read";
+    let input: Json = defaultCallInput(game, targetName);
+    if (match[2] !== undefined) {
+      try {
+        input = parseKeyValueInput(game, targetName, splitShellLikeArgs(match[2])) ?? (JSON.parse(match[2]) as Json);
+      } catch {
+        out(`${t("invalid_input")}\n`);
+        return "skip";
+      }
+    }
+    if (isRead) {
+      const res = await game.call(targetName, input);
+      if (!res.ok) report(res);
+      else if (res.value !== null && res.value !== undefined) out(`\n${JSON.stringify(res.value, null, 2)}\n`);
+      return "skip";
+    }
+    const res = await call(targetName, input);
+    if (res.ok && res.value !== null && res.value !== undefined) out(`\n${JSON.stringify(res.value, null, 2)}\n`);
+    return "refresh";
+  }
+  if (line.startsWith("/add ")) {
+    if (!game.canChange()) out(`${t("not_allowed")}\n`);
+    else if (hasModel) await call("propose@1/propose", { text: line.slice(5) });
+    else out(`${modelConfigError ? `! ${modelConfigError}` : t("no_model")}\n`);
+    return "refresh";
+  }
+  if (line === "/set") {
+    const on = game.plugins().filter((p) => p.on).map((p) => p.id);
+    const current = activePlayerSettings(game, on, packs);
+    if (!current) out(`\n${t("cli.no_settings")}\n`);
+    else {
+      out("\n");
+      for (const [pluginId, fields] of Object.entries(current)) {
+        for (const [k, v] of Object.entries(fields)) out(`${pluginId} ${k} = ${JSON.stringify(v)}\n`);
+      }
+    }
+    return "skip";
+  }
+  if (line.startsWith("/set ")) {
+    const match = /^\/set\s+(\S+)\s+(\S+)\s+(.+)$/.exec(line);
+    if (!match) {
+      out(`${t("invalid_input")}\n`);
+      return "skip";
+    }
+    let value: Json = match[3]!;
+    try { value = JSON.parse(match[3]!); } catch {}
+    await call("kernel@1/change", { set: { [match[1]!]: { [match[2]!]: value } } });
+    if (!failed) out(`\n${t("updated", { names: `${match[1]!}.${match[2]!}` })}\n`);
+    return "refresh";
+  }
+  if (/^\/(?:roll|r)(?:\s|$)/.test(line)) {
+    const rest = line.replace(/^\/(?:roll|r)\b/, "").trim();
+    const match = rest ? /^(\S+)(?:\s+(.+))?$/.exec(rest) : undefined;
+    const res = await game.call("check@1/roll", { dice: match?.[1] ?? "1d20", label: match?.[2]?.trim() ?? "" });
+    if (!res.ok) report(res);
+    else {
+      const r = res.value as { dice: string; rolls: number[]; kept: number[]; total: number };
+      out(`\n[${match?.[2]?.trim() || r.dice}] ${r.total} (${r.rolls.join(", ")})\n`);
+    }
+    return "refresh";
+  }
+  if (line === "/time") {
+    const res = await game.call("time@1/now", null);
+    if (!res.ok) report(res);
+    else {
+      const info = res.value as { formatted: string; rule?: string };
+      out(`\n${info.formatted}${info.rule ? ` | ${info.rule}` : ""}\n`);
+    }
+    return "refresh";
+  }
+  if (line === "/search" || line.startsWith("/search ")) {
+    const query = line.slice(7).trim();
+    const res = await game.call("history@1/search", { query, limit: 10, cursor: 0 });
+    if (!res.ok) { report(res); return "refresh"; }
+    const data = res.value as { totalTurns: number; episodes: { from: number; until: number; text: string }[]; totalHits: number; hits: { turn: number; snippet: string }[] };
+    if (!query) {
+      out(`\n${t("cli.search_summary", { turns: data.totalTurns, episodes: data.episodes.length })}\n`);
+      for (const ep of data.episodes) out(`- Turns ${ep.from + 1}-${ep.until}: ${ep.text.replace(/\s+/g, " ")}\n`);
+    } else if (data.hits.length === 0) out(`\n${t("cli.no_matches")}\n`);
+    else {
+      out(`\n${t("cli.search_matches", { count: data.totalHits })}\n`);
+      for (const hit of data.hits) out(`#${hit.turn + 1}: ${hit.snippet}\n`);
+    }
+    return "refresh";
+  }
+  if (line === "/expand" || line.startsWith("/expand ")) {
+    const match = /^\/expand\s+(\d+)(?:\s+(\d+))?$/.exec(line);
+    if (!match) { out(`${t("invalid_input")}\n`); return "refresh"; }
+    const from = Math.max(0, Number(match[1]) - 1);
+    const until = match[2] ? Math.max(from + 1, Number(match[2])) : from + 1;
+    const res = await game.call("history@1/expand", { from, until });
+    if (!res.ok) report(res);
+    else {
+      const data = res.value as { turns: { turn: number; player?: string; story: string }[] };
+      for (const item of data.turns) out(`\n--- #${item.turn + 1} ---\n${item.player ? `> ${item.player}\n` : ""}${item.story}\n`);
+    }
+    return "refresh";
+  }
+  if (line === "/form" || line.startsWith("/form ")) {
+    const match = /^\/form\s+(\d+)(?:\s+(.*))?$/.exec(line);
+    const target = match ? forms[Number(match[1]) - 1] : undefined;
+    const parsed = target ? parseFormArgs(target, match?.[2] ?? "") : null;
+    if (!target || !parsed) {
+      out(`${t("invalid_input")}${lastFormReason ? ` (${lastFormReason})` : ""}\n`);
+      return "skip";
+    }
+    await call(target.call, formPayload(target, parsed));
+    return "refresh";
+  }
+  if (line === "/auto" || line.startsWith("/auto ")) {
+    const rawCount = line === "/auto" ? "3" : line.slice(6).trim();
+    const count = /^\d+$/.test(rawCount) ? Number(rawCount) : 0;
+    if (count < 1 || count > 20) { out(`${t("invalid_input")}\n`); return "refresh"; }
+    const mainId = game.steps()[0]?.changes.find((c) => c.plugin === "kernel" && c.key === "main")?.value as string | undefined;
+    autoStop = false;
+    for (let i = 0; i < count && !autoStop; i++) {
+      if (!game.canChange()) break;
+      const views = await game.views();
+      if (autoStop || !game.canChange() || views.some((v) => v.place === "focus" && (v.block.type === "choices" || v.block.type === "form"))) break;
+      const repeat = views
+        .filter((v) => v.place === "ideas" && v.plugin === mainId && v.block.type === "choices")
+        .flatMap((v) => (v.block.type === "choices" ? v.block.options : []))
+        .find((option) => option.repeat && option.call === "main@1/respond");
+      if (!repeat) {
+        if (i === 0) out(`${t("not_allowed")}\n`);
+        break;
+      }
+      await call(repeat.call, repeat.input);
+      if (failed || autoStop || !game.canChange()) break;
+    }
+    return "refresh";
+  }
+  if (line === "/undo") {
+    if (!game.canUndo()) out(`\n${t("nothing_to_undo")}\n`);
+    else {
+      await call("kernel@1/undo", null);
+      if (!failed) out(`\n${t("undone")}\n`);
+    }
+    return "refresh";
+  }
+  if (line === "/fork" || line.startsWith("/fork ")) {
+    const rest = line.slice(5).trim();
+    if (rest && !/^\d+$/.test(rest)) { out(`${t("invalid_input")}\n`); return "refresh"; }
+    try {
+      const forked = await forkGame(kernel, packs, game.id, { ...(rest ? { step: Number(rest) } : {}), assets: program.assets });
+      out(`\n--game ${forked.id}\n`);
+    } catch (error) {
+      report({ ok: false, error: toFailure(error) });
+    }
+    return "refresh";
+  }
+  if (line === "/retry") {
+    if (failed) await call(failed.name, failed.input, failed.request);
+    else report(await game.resume());
+    return "refresh";
+  }
+  const cmd = line.split(/\s+/)[0]!;
+  out(`\n! ${t("cli.unknown_cmd", { cmd })}\n`);
+  return "skip";
+}
+
+const rl = createInterface({ input: process.stdin });
+try {
+for await (const raw of rl) {
   busy = true;
+  let skipViews = false;
   const line = raw.trim();
   if (line === "/quit") break;
   if (pending) {
     const add = pending;
     pending = undefined;
     if (line === "1") await call("kernel@1/change", { add });
-  } else if (line.startsWith("/add ")) {
-    if (!game.canChange()) out(`${t("not_allowed")}\n`);
-    else if (hasModel) await call("propose@1/propose", { text: line.slice(5) });
-    else out(`${modelConfigError ? `! ${modelConfigError}` : t("no_model")}\n`);
-  } else if (line === "/set" || line.startsWith("/set ")) {
-    const match = /^\/set\s+(\S+)\s+(\S+)\s+(.+)$/.exec(line);
-    if (!match) out(`${t("invalid_input")}\n`);
-    else {
-      let value: Json = match[3]!;
-      try { value = JSON.parse(match[3]!); } catch {}
-      await call("kernel@1/change", { set: { [match[1]!]: { [match[2]!]: value } } });
-    }
-  } else if (/^\/(?:roll|r)(?:\s|$)/.test(line)) {
-    const rest = line.replace(/^\/(?:roll|r)\b/, "").trim();
-    const match = rest ? /^(\S+)(?:\s+(.+))?$/.exec(rest) : undefined;
-    const dice = match?.[1] ?? "1d20";
-    const label = match?.[2]?.trim() ?? "";
-    const res = await game.call("check@1/roll", { dice, label });
-    if (res.ok) {
-      const r = res.value as { dice: string; rolls: number[]; kept: number[]; total: number };
-      out(`\n[${label || r.dice}] ${r.total} (${r.rolls.join(", ")})\n`);
-    } else report(res);
-  } else if (line === "/time") {
-    const res = await game.call("time@1/now", null);
-    if (res.ok) {
-      const info = res.value as { formatted: string; rule?: string };
-      out(`\n${info.formatted}${info.rule ? ` | ${info.rule}` : ""}\n`);
-    } else report(res);
-  } else if (line === "/search" || line.startsWith("/search ")) {
-    const query = line.slice(7).trim();
-    const res = await game.call("history@1/search", { query, limit: 10, cursor: 0 });
-    if (res.ok) {
-      const data = res.value as { totalTurns: number; episodes: { from: number; until: number; text: string }[]; totalHits: number; hits: { turn: number; snippet: string }[] };
-      if (!query) {
-        out(`\n[${data.totalTurns} turns, ${data.episodes.length} episodes]\n`);
-        for (const ep of data.episodes) out(`- Turns ${ep.from + 1}-${ep.until}: ${ep.text.replace(/\s+/g, " ")}\n`);
-      } else if (data.hits.length === 0) out("\n(no matches)\n");
-      else {
-        out(`\n[${data.totalHits} matches]\n`);
-        for (const hit of data.hits) out(`#${hit.turn + 1}: ${hit.snippet}\n`);
-      }
-    } else report(res);
-  } else if (line === "/expand" || line.startsWith("/expand ")) {
-    const match = /^\/expand\s+(\d+)(?:\s+(\d+))?$/.exec(line);
-    if (!match) out(`${t("invalid_input")}\n`);
-    else {
-      const from = Math.max(0, Number(match[1]) - 1);
-      const until = match[2] ? Math.max(from + 1, Number(match[2])) : from + 1;
-      const res = await game.call("history@1/expand", { from, until });
-      if (res.ok) {
-        const data = res.value as { turns: { turn: number; player?: string; story: string }[] };
-        for (const item of data.turns) out(`\n--- #${item.turn + 1} ---\n${item.player ? `> ${item.player}\n` : ""}${item.story}\n`);
-      } else report(res);
-    }
-  } else if (line === "/form" || line.startsWith("/form ")) {
-    const match = /^\/form\s+(\d+)(?:\s+(.*))?$/.exec(line);
-    const target = match ? forms[Number(match[1]) - 1] : undefined;
-    const parsed = target ? parseFormArgs(target, match?.[2] ?? "") : null;
-    if (!target || !parsed) out(`${t("invalid_input")}\n`);
-    else await call(target.call, formPayload(target, parsed));
-  } else if (line === "/auto" || line.startsWith("/auto ")) {
-    const rawCount = line === "/auto" ? "3" : line.slice(6).trim();
-    const count = /^\d+$/.test(rawCount) ? Number(rawCount) : 0;
-    if (count < 1 || count > 20) out(`${t("invalid_input")}\n`);
-    else {
-      const mainId = game.steps()[0]?.changes.find((c) => c.plugin === "kernel" && c.key === "main")?.value as string | undefined;
-      autoStop = false;
-      for (let i = 0; i < count && !autoStop; i++) {
-        if (!game.canChange()) break;
-        const views = await game.views();
-        if (autoStop || !game.canChange() || views.some((v) => v.place === "focus" && (v.block.type === "choices" || v.block.type === "form"))) break;
-        const repeat = views
-          .filter((v) => v.place === "ideas" && v.plugin === mainId && v.block.type === "choices")
-          .flatMap((v) => (v.block.type === "choices" ? v.block.options : []))
-          .find((option) => option.repeat && option.call === "main@1/respond");
-        if (!repeat) {
-          if (i === 0) out(`${t("not_allowed")}\n`);
-          break;
-        }
-        await call(repeat.call, repeat.input);
-        if (failed || autoStop || !game.canChange()) break;
-      }
-    }
-  } else if (line === "/undo") {
-    if (!game.canUndo()) out(`\n${t("nothing_to_undo")}\n`);
-    else {
-      await call("kernel@1/undo", null);
-      if (!failed) out(`\n${t("undone")}\n`);
-    }
-  } else if (line === "/fork" || line.startsWith("/fork ")) {
-    const rest = line.slice(5).trim();
-    if (rest && !/^\d+$/.test(rest)) out(`${t("invalid_input")}\n`);
-    else {
-      try {
-        const forked = await forkGame(kernel, packs, game.id, { ...(rest ? { step: Number(rest) } : {}), assets: program.assets });
-        out(`\n--game ${forked.id}\n`);
-      } catch (error) {
-        report({ ok: false, error: toFailure(error) });
-      }
-    }
-  } else if (line === "/retry") {
-    if (failed) await call(failed.name, failed.input, failed.request);
-    else report(await game.resume());
+  } else if (line.startsWith("/")) {
+    skipViews = (await runSlashCommand(line)) === "skip";
   } else if (focusForm && (line === "" || parseFormArgs(focusForm, line) !== null)) {
     const parsed = parseFormArgs(focusForm, line);
     if (parsed) await call(focusForm.call, formPayload(focusForm, parsed));
-    else out(`${t("invalid_input")}\n`);
+    else {
+      skipViews = true;
+      out(`${t("invalid_input")}${lastFormReason ? ` (${lastFormReason})` : ""}\n`);
+    }
   } else if (line) {
     const option = /^\d+$/.test(line) ? options[Number(line) - 1] : undefined;
     await (option ? call(option.call, option.input) : call("main@1/respond", { text: line }));
   }
   busy = false;
-  if (!pending) await printViews(game);
+  if (!pending) {
+    if (skipViews) out("\n> ");
+    else await printViews(game);
+  }
+}
+} finally {
+  rl.close();
+}
+} finally {
+  await program.close();
+}
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  runPlay().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
 }

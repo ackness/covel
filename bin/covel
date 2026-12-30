@@ -1,0 +1,41 @@
+#!/usr/bin/env sh
+set -eu
+
+SELF="$0"
+while [ -L "$SELF" ]; do
+  TARGET="$(readlink "$SELF")"
+  case "$TARGET" in
+    /*) SELF="$TARGET" ;;
+    *) SELF="$(dirname "$SELF")/$TARGET" ;;
+  esac
+done
+BIN_DIR="$(cd "$(dirname "$SELF")" && pwd)"
+APP_DIR="$(cd "$BIN_DIR/.." && pwd)"
+
+find_node() {
+  if [ -n "${COVEL_NODE:-}" ] && [ -x "$COVEL_NODE" ]; then
+    printf '%s\n' "$COVEL_NODE"
+    return 0
+  fi
+  for candidate in "$APP_DIR/node/bin/node" "$APP_DIR/../../node/current/bin/node"; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  command -v node 2>/dev/null || return 1
+}
+
+NODE_BIN="$(find_node || true)"
+if [ -z "$NODE_BIN" ]; then
+  echo "covel: Node.js 26+ is required but was not found. Re-run install.sh or install Node 26+." >&2
+  exit 1
+fi
+
+MAJOR="$("$NODE_BIN" -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)"
+if [ "$MAJOR" -lt 26 ]; then
+  echo "covel: Node.js 26+ is required (found $("$NODE_BIN" -v 2>/dev/null || echo unknown) at $NODE_BIN)." >&2
+  exit 1
+fi
+
+exec "$NODE_BIN" "$APP_DIR/cli/covel.ts" "$@"
