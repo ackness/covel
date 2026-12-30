@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createKernel, definePlugin, main, type Game, type Json, type Step } from "#kernel";
@@ -498,4 +499,9 @@ test("forkGame rewrites story illustration tags on line forks, drops discarded b
   assert.equal(singleForkAssets.length, 1);
   assert.equal(singleForkAssets[0]!.label, "Single art");
   assert.deepEqual(singleForkAssets[0]!.tags, [`story:${singleFork.game.steps().at(-1)!.seq}:0`]);
+
+  // An index copied without the media files must not suppress the import warning.
+  assert.equal(missingAssets(game, assets), 0);
+  unlinkSync(join(dir, "assets", `${artBOld.id}.png`));
+  assert.equal(missingAssets(game, assets), 1);
 });

@@ -303,10 +303,8 @@ function assetRefs(steps: readonly Step[]) {
 export function missingAssets(game: Game, assets?: AssetStore): number {
   const refs = assetRefs(game.allSteps());
   if (!refs.size || !assets) return refs.size;
-  try {
-    for (const item of assets.list({ status: "ready" }).items) refs.delete(item.id);
-  } catch { /* The local asset index is unavailable. */ }
-  return refs.size;
+  try { return assets.missing(refs); }
+  catch { return refs.size; } // The local asset index is unavailable.
 }
 
 export type ForkGameOptions = { step?: number; mode?: "line" | "all"; assets?: AssetStore; beforeRestore?: (saved: { covel: 1; steps: Step[] }) => void };

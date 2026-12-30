@@ -38,6 +38,7 @@ export type AssetStore = {
   fail(input: { id: string; reason: string }): AssetInfo;
   info(id: string): AssetInfo | null;
   read(id: string): AssetBlob | null;
+  missing(ids: ReadonlySet<string>): number;
   list(filter?: { gameId?: string; kind?: AssetKind; status?: AssetStatus; tag?: string } | null): { items: AssetInfo[]; totalBytes: number; maxTotalBytes: number };
   delete(id: string): void;
 };
@@ -188,6 +189,14 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
     throw fail("internal", "Could not allocate asset id");
   };
   const checkId = (id: string) => { if (!assetIdSchema.safeParse(id).success) throw fail("invalid_input", "Invalid asset id"); };
+  const blobSource = (item: AssetInfo) => {
+    const spec = item.status === "ready" && item.mime && ALLOWED_MIMES[item.mime];
+    if (!spec) return;
+    if (memory) return blobs.get(item.id);
+    const file = resolve(dir, `${item.id}.${spec.ext}`);
+    if (!file.startsWith(`${dir}${sep}`)) throw fail("not_allowed", "Invalid asset path");
+    if (statRegular(file, "Invalid asset file")) return file;
+  };
 
   if (!memory) reloadIndex(true);
 
@@ -267,12 +276,19 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
       checkId(id);
       reloadIndex();
       const item = records.get(id);
-      const spec = item?.status === "ready" && item.mime ? ALLOWED_MIMES[item.mime] : undefined;
-      if (!item || !spec) return null;
-      if (memory) { const bytes = blobs.get(id); return bytes ? { info: { ...item }, bytes: Buffer.from(bytes) } : null; }
-      const file = resolve(dir, `${id}.${spec.ext}`);
-      if (!file.startsWith(`${dir}${sep}`)) throw fail("not_allowed", "Invalid asset path");
-      return statRegular(file, "Invalid asset file") ? { info: { ...item }, bytes: fs.readFileSync(file) } : null;
+      const source = item && blobSource(item);
+      if (!item || !source) return null;
+      return { info: { ...item }, bytes: typeof source === "string" ? fs.readFileSync(source) : Buffer.from(source) };
+    },
+    missing(ids) {
+      reloadIndex();
+      let count = ids.size;
+      for (const id of ids) {
+        const item = records.get(id);
+        try { if (item && blobSource(item)) count--; }
+        catch { /* An unsafe or inaccessible file is unavailable. */ }
+      }
+      return count;
     },
     list(filter) {
       reloadIndex();
