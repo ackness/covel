@@ -86,5 +86,5 @@ See [CLI, Models & Saves](../reference/cli-and-models.md) for the standalone ins
 | Turn a story into a playable bilingual world pack | [World Pack Guide](../authors.md) |
 | Write a custom TypeScript rule plugin in the sandbox | [Writing Sandboxed Plugins](../plugins.md) |
 | Build a dual-mode CSS theme pack | [Theme Packs & Safe Mode](../themes.md) |
-| Look up all 35 official plugins and visibility rules | [Plugin & Visibility Matrix](../reference/plugins.md) |
+| Look up all 36 official plugins and visibility rules | [Plugin & Visibility Matrix](../reference/plugins.md) |
 | Self-host with Docker, PostgreSQL, or Render | [Deployment & Configuration](../deployment.md) |

@@ -273,7 +273,11 @@ test("debug detail exposes scrubbed messages, tools, reasoning, and output while
   const synthPath = ["", "Users", "alice", "private", "key.pem"].join("/");
   store.record({
     time: now, game: "g1", step: 1, id: 1, parent: null, plugin: "official.models", name: "model@1/text",
-    input: { purpose: "narrate", messages: [{ role: "system", text: "WORLD_SECRET_BACKSTORY_DO_NOT_LEAK" }, { role: "user", text: `[player] I inspect the seal with ${synthKey}\n\n[facts]\nSecret Debt: 42\nHidden Lore: CRYPT_SECRET` }], tools: [] },
+    input: { purpose: "narrate", messages: [
+      { role: "system", text: "WORLD_SECRET_BACKSTORY_DO_NOT_LEAK" },
+      { role: "user", text: `[player] I inspect the seal with ${synthKey}\n\n[facts]\nSecret Debt: 42\nHidden Lore: CRYPT_SECRET` },
+      { role: "user", text: "[player] Read it.\n\n[ruling]\nPRIVATE_RULING" },
+    ], tools: [] },
     result: { ok: true, value: { model: "main/story", reasoning: `Thinking about Bearer abcdefghij123456 and ${synthPath}`, text: "The wax seal is cracked.", toolCalls: [], usage: { input: 200, cached: 50, output: 30 } } }, ms: 88,
   });
   store.record({
@@ -298,7 +302,7 @@ test("debug detail exposes scrubbed messages, tools, reasoning, and output while
   assert.match(judgeCall.detail!.messages![1]!.text, /\[judge context redacted/);
 
   const serialized = JSON.stringify(detailed);
-  for (const forbidden of ["WORLD_SECRET_BACKSTORY_DO_NOT_LEAK", "Secret Debt", "CRYPT_SECRET", synthKey, "abcdefghij123456", synthPath, "HIDDEN_PLOT_SECRET_CONDITION", "HIDDEN_JUDGE_REASONING_SECRET", "secret-node"]) {
+  for (const forbidden of ["WORLD_SECRET_BACKSTORY_DO_NOT_LEAK", "Secret Debt", "CRYPT_SECRET", "PRIVATE_RULING", synthKey, "abcdefghij123456", synthPath, "HIDDEN_PLOT_SECRET_CONDITION", "HIDDEN_JUDGE_REASONING_SECRET", "secret-node"]) {
     assert.equal(serialized.includes(forbidden), false, forbidden);
   }
 

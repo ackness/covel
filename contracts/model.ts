@@ -3,6 +3,10 @@ import { CovelError, defineContract, type Json } from "#kernel";
 
 const json = z.json() as z.ZodType<Json>;
 
+// QuickJS guests can import this contract without Intl support.
+const englishNames = typeof Intl === "undefined" ? undefined : new Intl.DisplayNames("en", { type: "language" });
+export const languageName = (tag: string) => englishNames?.of(tag) ?? tag;
+
 export const messageSchema = z.object({ role: z.enum(["system", "user", "assistant"]), text: z.string() });
 export type Message = z.infer<typeof messageSchema>;
 export const messageChars = (messages: readonly Message[]) => messages.reduce((sum, m) => sum + m.text.length, 0);
@@ -27,6 +31,8 @@ export const model = defineContract("model@1", {
       input: z.object({
         /** What the text is for; the provider picks the model. */
         purpose: z.string(),
+        /** Shorten the total request deadline, including retries. */
+        timeoutMs: z.int().positive().optional(),
         messages: z.array(messageSchema),
         tools: z.array(z.object({ name: z.string(), description: z.string(), input: json })).default([]),
         /** Optional tool choice constraint ("auto", "required", "none", or a specific tool name). */

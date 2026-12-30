@@ -166,7 +166,7 @@ const EN_TEXT = {
       leftBody: "Plugins never import each other. They communicate solely through versioned JSON contracts (@1), and whichever plugin holds main@1 answers the player.",
       coreLabel: "Minimal kernel · load · route · step",
       modules: ["narrator-* (5)", "sheet & plot", "checks & combat-dnd", "scene & music", "agent & watch", "QuickJS sandbox"],
-      leftNote: "35 official plugins (25 gameplay + 9 host + Pack Studio)",
+      leftNote: "36 official plugins (26 gameplay + 9 host + Pack Studio)",
       leftPoints: [
         { t: "Append-only step tree", b: "Undo, rewrite, jump back, and fork any branch into an independent save without deleting history." },
         { t: "Cache-friendly prompts", b: "System rules and world prompts stay byte-stable from step 0; changing facts ride inside the newest message." },
@@ -189,7 +189,7 @@ const EN_TEXT = {
         { label: "Quick start & concepts", slug: "start/quickstart" },
         { label: "World pack guide", slug: "authors" },
         { label: "Sandboxed plugins", slug: "plugins" },
-        { label: "All 35 plugins matrix", slug: "reference/plugins" },
+        { label: "All 36 plugins matrix", slug: "reference/plugins" },
       ],
     },
     workbench: {
@@ -286,7 +286,7 @@ const EN_TEXT = {
         { slug: "start/quickstart", title: "Quick start & concepts", desc: "Three core concepts, first game, and essential commands." },
         { slug: "start/gameplay", title: "Gameplay & narrators", desc: "8 presets, 5 narrators, fixed openings, and compaction." },
         { slug: "mechanics/state-and-plot", title: "Game mechanics guides", desc: "Sheets, plots, time, checks, combat, lore, stage, and agents." },
-        { slug: "reference/plugins", title: "Plugin & CLI reference", desc: "35 official plugins, visibility matrix, models, and saves." },
+        { slug: "reference/plugins", title: "Plugin & CLI reference", desc: "36 official plugins, visibility matrix, models, and saves." },
         { slug: "deployment", title: "Deployment & updates", desc: "SQLite, PostgreSQL, Docker, Render, and Ed25519 updates." },
         { slug: "updates", title: "Release notes", desc: "Offline changelog schema and custom CDN update sources." },
       ],
@@ -364,7 +364,7 @@ const TEXT: Record<Locale, typeof EN_TEXT> = {
       leftBody: "插件之间禁止直接 import，只通过带版本的 JSON 契约（@1）通信；当前持有 main@1 接力棒的插件负责回应玩家。",
       coreLabel: "极简内核 · 加载 · 路由 · 步骤",
       modules: ["narrator-* (5)", "sheet & plot", "checks & combat-dnd", "scene & music", "agent & watch", "QuickJS 沙箱"],
-      leftNote: "内置 35 个官方插件（25 游戏 + 9 宿主 + 创作工坊）",
+      leftNote: "内置 36 个官方插件（26 游戏 + 9 宿主 + 创作工坊）",
       leftPoints: [
         { t: "仅追加步骤树", b: "撤销、改写、回溯与派生独立新存档都在同一份历史日志上完成，绝不覆写旧步骤。" },
         { t: "缓存友好提示词", b: "系统规则与世界设定从第 0 步起字节稳定，变化的事实只附在最新一条消息里。" },
@@ -387,7 +387,7 @@ const TEXT: Record<Locale, typeof EN_TEXT> = {
         { label: "快速开始与核心概念", slug: "start/quickstart" },
         { label: "世界包创作指南", slug: "authors" },
         { label: "沙箱插件开发", slug: "plugins" },
-        { label: "35 个插件总表", slug: "reference/plugins" },
+        { label: "36 个插件总表", slug: "reference/plugins" },
       ],
     },
     workbench: {
@@ -484,7 +484,7 @@ const TEXT: Record<Locale, typeof EN_TEXT> = {
         { slug: "start/quickstart", title: "快速开始与核心概念", desc: "三概念、第一局游戏与常用命令速查。" },
         { slug: "start/gameplay", title: "玩法预设与叙述者", desc: "8 套预设、5 种叙述者、固定开场与长篇压缩。" },
         { slug: "mechanics/state-and-plot", title: "游戏机制分册", desc: "数值、剧情、时间、检定、战斗、图鉴、舞台与代理。" },
-        { slug: "reference/plugins", title: "插件与 CLI 参考", desc: "全部 35 个官方插件、可见性矩阵、模型与存档。" },
+        { slug: "reference/plugins", title: "插件与 CLI 参考", desc: "全部 36 个官方插件、可见性矩阵、模型与存档。" },
         { slug: "deployment", title: "部署与配置", desc: "SQLite、PostgreSQL、Docker、Render 与签名更新。" },
         { slug: "updates", title: "更新日志与更新源", desc: "离线更新日志格式与自定义 CDN 增量更新。" },
       ],

@@ -248,7 +248,7 @@ export function models(
         const { purpose, messages, tools, toolChoice, preview } = input;
         const { name, type, cacheMode, apiKey, scrub: targetScrub, scrubTerms: targetNeedles, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch, resolvePluginProvider);
         const { reasoningEffort, ...callParams } = params, names = new Map(tools.map((t) => [encode(t.name), t.name]));
-        const maxMs = purpose === "suggest" ? SUGGEST_TIMEOUT : MAX_STREAM_TIMEOUT;
+        const maxMs = Math.min(input.timeoutMs ?? Infinity, purpose === "suggest" ? SUGGEST_TIMEOUT : MAX_STREAM_TIMEOUT);
         const idleAbort = createIdleAbort(options.timeout ?? IDLE_TIMEOUT, maxMs, [ctx.signal, ...(sourceSignal ? [sourceSignal] : [])]);
         const abortSignal = idleAbort.signal;
         const clean = cleanWith(combineScrubs(scrub, targetScrub), apiKey);

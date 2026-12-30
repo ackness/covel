@@ -1,0 +1,15 @@
+{
+  "id": "official.adjudicate",
+  "title": {
+    "en": "Action adjudication",
+    "zh": "行动裁定",
+    "ja": "行動の裁定",
+    "ru": "Проверка действий"
+  },
+  "summary": {
+    "en": "Checks player actions against public limits before narration. Adds one model call when public facts are available.",
+    "zh": "叙述前依据公开信息判断行动是否可行。有公开信息时会额外调用一次模型。",
+    "ja": "描写の前に、公開情報から行動の可否を判断します。公開情報がある場合はモデルを追加で1回呼び出します。",
+    "ru": "Перед рассказом сверяет действие игрока с известными ограничениями. При наличии общедоступных фактов добавляет один запрос к модели."
+  }
+}

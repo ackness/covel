@@ -1,13 +1,15 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, keyed, main, toFailure, view, type Ctx } from "#kernel";
 import { activity } from "#contracts/activity";
+import { checkAction } from "#contracts/adjudicate";
+import { clipText } from "#contracts/agent";
 import { compactAtSchema, compactRetry, episodeSummarySchema } from "#contracts/compaction";
 import { decision } from "#contracts/decision";
 import { history, projectPlayerPrompt, searchHistoryTurns, type HistoryTurn } from "#contracts/history";
 import { lore, type LoreProfile } from "#contracts/lore";
-import { messageSchema, type Message } from "#contracts/model";
+import { languageName, messageSchema, type Message } from "#contracts/model";
 import { narration } from "#contracts/narration";
-import { collectFacts, factUpdates, finishPassage, generatePassage, narrationMethods, runNarration, standardNarratorUses } from "#contracts/narrator";
+import { collectFacts, factUpdates, finishPassage, generatePassage, narrationMethods, runNarration, standardNarratorUses, userMessage } from "#contracts/narrator";
 import { handleOpeningPick, handleOpeningRespond, handleOpeningTakeOver, opening, openingFocusIfAwaiting, openingsSchema, type Opening } from "#contracts/opening";
 import { scene } from "#contracts/scene";
 
@@ -65,7 +67,6 @@ const norm = (s: string) => s.trim().toLowerCase();
 const optional = <T>(call: Promise<T>): Promise<T | undefined> => call.catch((e) => (toFailure(e).code === "unavailable" ? undefined : Promise.reject(e)));
 const same = (a: string, b: string) => norm(a) === norm(b);
 const uniq = (xs: readonly string[]) => xs.filter((x, i) => x.trim() && xs.findIndex((y) => same(x, y)) === i);
-const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 3)}...`);
 const isNews = (e: { kind?: string; speaker: string }) => (e.kind ? e.kind === "news" : e.speaker === "_news");
 const isNarrator = (e: { kind?: string; speaker: string }) => (e.kind ? e.kind === "narrator" : e.speaker === "_narrator");
 const isActor = (e: { kind?: string; speaker: string }, id: string) => (e.kind ? e.kind === "actor" && e.speaker === id : e.speaker === id);
@@ -132,9 +133,8 @@ const seedOpening = (ctx: C, chosen: Opening): Promise<null> => runNarration(ctx
   await witnessFacts(ctx, factGroups, news, [], presentIds, undefined, true);
   if (eligible.length === 0) {
     const { text: updates, changes } = factUpdates(ctx, [], factGroups);
-    const user: Message = { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news };
     await ctx.state.append("talk", { kind: "narrator", speaker: "", message: systemMessage(ctx) });
-    await ctx.state.append("talk", { kind: "narrator", speaker: "", message: user });
+    await ctx.state.append("talk", { kind: "narrator", speaker: "", message: userMessage(news, updates) });
     await ctx.state.append("talk", { kind: "narrator", speaker: "", message: { role: "assistant", text: chosen.text } });
     if (Object.keys(changes).length > 0) await ctx.state.append("told", { kind: "narrator", speaker: "", changes });
   }
@@ -284,13 +284,13 @@ async function pickSmartSpeakers(
 }
 
 function systemMessage(ctx: C, actor?: ResolvedActor): Message {
-  const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+  const language = languageName(ctx.language);
   if (!actor) return { role: "system", text: [ctx.t("fallback_rules", { language }), ctx.settings.world].filter(Boolean).join("\n\n") };
   const parts = [ctx.t("rules", { language, name: actor.name, voice: actor.voice || actor.name })];
-  if (actor.background && actor.background !== actor.voice) parts.push(`Background: ${clip(actor.background, 500)}`);
-  if (actor.rules.length > 0) parts.push(`Rules: ${clip(actor.rules.join("; "), 500)}`);
+  if (actor.background && actor.background !== actor.voice) parts.push(`Background: ${clipText(actor.background, 500)}`);
+  if (actor.rules.length > 0) parts.push(`Rules: ${clipText(actor.rules.join("; "), 500)}`);
   if (actor.secrets.length > 0) {
-    parts.push(ctx.t("private_secrets", { name: actor.name, list: clip(actor.secrets.join("; "), 600) }));
+    parts.push(ctx.t("private_secrets", { name: actor.name, list: clipText(actor.secrets.join("; "), 600) }));
   }
   if (ctx.settings.world) parts.push(ctx.settings.world);
   return { role: "system", text: parts.join("\n\n") };
@@ -379,7 +379,8 @@ async function witnessFacts(
   await hear(news);
   return {
     hear,
-    forActor: (who: string) => groups.map((group) => group.filter(([id]) => known.get(id)?.ids?.includes(who) ?? true)),
+    forActors: (actors: ResolvedActor[]) => groups.map((group) =>
+      group.filter(([id]) => actors.every((a) => known.get(id)?.ids?.includes(a.id) ?? true))),
   };
 }
 
@@ -426,9 +427,9 @@ const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, a
       seen = true;
       if (!match(e)) missed.push(e.text);
     }
-    const groups = actor && witnesses ? witnesses.forActor(speaker) : factGroups;
+    const groups = actor && witnesses ? witnesses.forActors([actor]) : factGroups;
     const { text, user, changes, compacted } = await generatePassage(ctx, {
-      talk, stored: allSummary.filter(match), compactAt: ctx.settings.compactAt, news, turn,
+      talk, stored: allSummary.filter(match), compactAt: ctx.settings.compactAt, news, turn, ruling,
       facts: (reset) => {
         const updates = factUpdates(ctx, previous, groups, reset);
         if (away) updates.text = [ctx.t("returning", { count: away }), updates.text].filter(Boolean).join("\n");
@@ -446,7 +447,7 @@ const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, a
     return { line, raw: text };
   }
   async function finish(story: string) {
-    await finishPassage(ctx, { before, news, story });
+    await finishPassage(ctx, { before, news, story }, undefined, ruling);
     if (!present || (await ctx.use.scenes[0]?.current(null))?.place !== place) return null;
     const known = new Map(Object.entries(await ctx.state.get("witnesses")));
     for (const p of ctx.use.plots) {
@@ -457,14 +458,18 @@ const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, a
     }
     return null;
   }
-  if (eligible.length === 0) return finish((await speak()).line);
-
   const lastSpeaker = await ctx.state.get("lastSpeaker");
   const cursor = await ctx.state.get("cursor");
   const { picked, nextCursor } =
     ctx.settings.strategy === "smart"
       ? await pickSmartSpeakers(ctx, eligible, news, before, ctx.settings.maxSpeakers, lastSpeaker, cursor)
       : pickSpeakers(eligible, news, ctx.settings.maxSpeakers, ctx.settings.strategy, lastSpeaker, cursor);
+  const sharedBefore = samePlace && picked.every((a) => lastLog?.present?.includes(a.id)) ? before : "";
+  const ruling = ctx.use.adjudicators.length && news.startsWith("[player]")
+    ? await checkAction(ctx, news, sharedBefore, witnesses?.forActors(picked) ?? factGroups)
+    : null;
+  if (!picked.length) return finish((await speak()).line);
+
   const lines: string[] = [];
   const spokenTexts: string[] = [];
   let lastSpoke: string | null = null;

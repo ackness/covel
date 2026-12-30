@@ -38,8 +38,8 @@ function setup(body: string | ((signal: AbortSignal) => Response | Promise<Respo
   );
   const previews: string[] = [];
   const text = plugin.provides.get("model@1")!.methods.text!;
-  const ask = (messages: unknown[], purpose = "test", signal = new AbortController().signal) =>
-    text({ purpose, preview: true, messages, tools: [{ name: "combat@1/start", description: "d", input: { type: "object" } }] },
+  const ask = (messages: unknown[], purpose = "test", signal = new AbortController().signal, timeoutMs?: number) =>
+    text({ purpose, timeoutMs, preview: true, messages, tools: [{ name: "combat@1/start", description: "d", input: { type: "object" } }] },
       { preview: async (part: string) => void previews.push(part), signal }) as Promise<any>;
   return { ask, requests, previews };
 }
@@ -124,7 +124,7 @@ test("the model reports context rejection before output without disclosing the u
   }
 });
 
-test("suggestions have one deadline across fallback and active streaming, independent of narration", async (t) => {
+test("suggestion and caller deadlines cover retries and streaming independently of narration", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
   const messages = [{ role: "user", text: "Look around." }];
@@ -145,18 +145,23 @@ test("suggestions have one deadline across fallback and active streaming, indepe
   await flush();
   const narration = ask(messages, "narrate");
   await flush();
-  assert.equal(streams.length, 2);
+  const judging = assert.rejects(ask(messages, "judge", undefined, 9_000), /request timed out/);
+  await flush();
+  assert.equal(streams.length, 3);
   t.mock.timers.tick(5_999);
   streams[0]!.stream.enqueue(Buffer.from(chunk({ content: "Try" })));
   await flush();
   assert.deepEqual(previews, ["Try"]);
   t.mock.timers.tick(1);
-  assert.deepEqual(streams.map(({ signal }) => signal.aborted), [true, false]);
+  assert.deepEqual(streams.map(({ signal }) => signal.aborted), [true, false, false]);
+  t.mock.timers.tick(3_000);
+  assert.deepEqual(streams.map(({ signal }) => signal.aborted), [true, false, true]);
+  await judging;
   streams[1]!.stream.enqueue(Buffer.from(chunk({ content: "Dusk." }, "stop") + "data: [DONE]\n\n"));
   streams[1]!.stream.close();
   await suggestion;
   assert.equal((await narration).text, "Dusk.");
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
 });
 
 test("streaming, tool round-trip, purpose routing, generation params, prices, and config validation", async () => {

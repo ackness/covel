@@ -4,7 +4,7 @@
 
 ## 独立安装无前端 CLI
 
-`covel` CLI 是 Covel 内核的原生无头宿主客户端，完整包含极简内核、35 个官方插件、内置世界、QuickJS 外部插件沙箱、SQLite/PostgreSQL 存档与模型客户端——**不附带** `web/`、`web-ui/`、主题 CSS/字体或桌面端外壳。
+`covel` CLI 是 Covel 内核的原生无头宿主客户端，完整包含极简内核、36 个官方插件、内置世界、QuickJS 外部插件沙箱、SQLite/PostgreSQL 存档与模型客户端——**不附带** `web/`、`web-ui/`、主题 CSS/字体或桌面端外壳。
 
 在 Linux 或 macOS（`x64` / `arm64`）上一键安装：
 
@@ -48,7 +48,7 @@ covel pack <subcommand>            # 资源包列表、校验、授权、安装�
 
 ## CLI 如何与全部插件交互
 
-Covel 严格保持 `plugin · contract · step` 三个核心概念——CLI 不会为每个插件维护硬编码命令表。**全部 35 个官方插件以及任意经授权的外部 QuickJS 沙箱插件**，都通过两条互补路径与 CLI 交互：
+Covel 严格保持 `plugin · contract · step` 三个核心概念——CLI 不会为每个插件维护硬编码命令表。**全部 36 个官方插件以及任意经授权的外部 QuickJS 沙箱插件**，都通过两条互补路径与 CLI 交互：
 
 1. **声明式视图（`view@1` → `text`、`card`、`choices`、`form`、`sound`）**——*插件当前引导玩家做什么*：
    - `choices` 选项自带 `{ label, description, call, input, repeat }` 与可选 `layout`（`grid` 网格、`hand` 手牌、`spatial` 空间节点地图）。REPL 输入编号、单步命令用 `covel pick <n>`，或 `--stdio` 直接发出 `{ call, input }` 即可触发。

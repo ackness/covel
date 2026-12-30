@@ -90,7 +90,7 @@ Themes change structure, typography, and atmosphere across Dark and Light modes 
 
 ## What Covel can do
 
-- **Composable gameplay, not one fixed genre** — 35 official plugins, 8 gameplay presets (*Story*, *Tabletop RPG*, *Visual Novel*, *Chronicle*, *Ensemble*, *GM*, *Spectator*, *Minimal*), 5 narrator modes, declarative choice layouts (`grid`, `hand`, and `spatial` maps), and replaceable contract-based gameplay slots (such as swapping combat plugins mid-game or at setup).
+- **Composable gameplay, not one fixed genre** — 36 official plugins, 8 gameplay presets (*Story*, *Tabletop RPG*, *Visual Novel*, *Chronicle*, *Ensemble*, *GM*, *Spectator*, *Minimal*), 5 narrator modes, declarative choice layouts (`grid`, `hand`, and `spatial` maps), and replaceable contract-based gameplay slots (such as swapping combat plugins mid-game or at setup).
 - **Living RPG systems & world state** — pre-rolled dice checks with clear receipts, tactical encounters, quests with hidden branches and deadlines, inventory and equipment, interactive character/faction relationship graphs, world clocks, ongoing natural-language conditions (`watch`), witness-scoped ensemble narration, and optional autonomous character actors.
 - **Nonlinear story tree** — undo committed steps, rewrite your input, compare alternate replies side-by-side, jump back to earlier moments, fork any branch into an independent save, and search across full compacted history.
 - **Prefix-friendly narration & model routing** — narrators stream a single long text pass without tools while a short-context bookkeeper (`review@1`) settles state afterward; assign separate models to narration, judging, speech, transcription, and illustrations, and inspect cached tokens, latency, and estimated cost in **Settings → Developer** when Developer Mode is enabled.
@@ -164,7 +164,7 @@ Once open, play immediately in demo mode or configure your provider in **Setting
 - **[Sandboxed Plugins](docs/plugins.md)** — build TypeScript rule plugins from [`templates/plugin/`](templates/plugin/), declarative choice layouts, `form` blocks, and QuickJS isolation.
 - **[Theme Packs & Safe Mode](docs/themes.md)** — design dual-mode skins with pure CSS, declarative settings, and `data-slot` hooks.
 - **[Installing & Authoring Packs](docs/packs.md)** — Pack Studio, conversational world creation, World Editor, and community catalogs.
-- **[Plugin & CLI Reference](docs/reference/plugins.md)** — all 35 official plugins, visibility matrix, [CLI flags, models & saves](docs/reference/cli-and-models.md).
+- **[Plugin & CLI Reference](docs/reference/plugins.md)** — all 36 official plugins, visibility matrix, [CLI flags, models & saves](docs/reference/cli-and-models.md).
 - **[Deployment & Updates](docs/deployment.md)** — Docker, PostgreSQL, Render Blueprint, and [release notes / update sources](docs/updates.md).
 - **Community directories** — browse or publish packs at [covel-plugins](https://github.com/covel-ai/covel-plugins) (including optional `atlas`, `combat-card`, and `schedules` plugins) and [covel-worlds](https://github.com/covel-ai/covel-worlds).
 

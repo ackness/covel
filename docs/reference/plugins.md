@@ -1,8 +1,8 @@
 # Plugin & Visibility Matrix
 
-Covel ships **35 official plugins**: 25 game plugins (selectable in `world.json`) and 10 host/Studio plugins wired automatically by the runtime.
+Covel ships **36 official plugins**: 26 game plugins (selectable in `world.json`) and 10 host/Studio plugins wired automatically by the runtime.
 
-## Game plugins (25)
+## Game plugins (26)
 
 | Plugin ID | Contract(s) provided | Key settings | Guide |
 | --- | --- | --- | --- |
@@ -11,6 +11,7 @@ Covel ships **35 official plugins**: 25 game plugins (selectable in `world.json`
 | `official.narrator-cast` | `main@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt`, `cast[]`, `maxSpeakers`, `strategy` | [Gameplay](../start/gameplay.md) |
 | `official.narrator-gm` | `main@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt`, `party` | [Gameplay](../start/gameplay.md) |
 | `official.narrator-spectator` | `main@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt` | [Gameplay](../start/gameplay.md) |
+| `official.adjudicate` | `adjudicate@1` | *(none)* | [Gameplay](../start/gameplay.md) |
 | `official.bookkeeper` | `review@1` | *(none)* | [Agents & Actors](../mechanics/agents-and-actors.md) |
 | `official.guide` | `review@1`, `view@1` | *(none)* | [Agents & Actors](../mechanics/agents-and-actors.md) |
 | `official.author` | `propose@1` | *(none)* | [Agents & Actors](../mechanics/agents-and-actors.md) |
@@ -60,6 +61,7 @@ Direct readers only (the narrator may repeat what it learns; players can always 
 | `official.narrator-cast` | `Name: "..."` lines, speaker controls | Per-actor voice, rules, private `secrets`, isolated summaries & presence-filtered lines | Combined passage |
 | `official.narrator-gm` | Protagonist/party replies, summary | `world`, `party`, GM scenes, summaries, facts | Passage |
 | `official.narrator-spectator` | Autonomous story, auto-advance bar (`1..20`), summary | `world`, nudges, summaries, facts | Passage |
+| `official.adjudicate` | Notice after the story for limited or blocked actions | `[ruling]` on the current request only | Story only |
 | `official.character` | Questions, point buy, profile card | Answered titles, profile, attributes | Answered titles, profile fields, attribute IDs |
 | `official.persona` | Persona card & settings | Name and persona text | Concise name and summary |
 | `official.items` | Held items, equipped gear, shop (at allowed places), currency | Held items & equipped gear | Same + IDs + trade/use tools |
@@ -83,7 +85,7 @@ All contracts stay at `@1` before the first public release:
 | Layer | Contracts (`contracts/*.ts` & kernel built-ins) |
 | --- | --- |
 | **Kernel built-ins** | `kernel@1` (`goto`, `undo`, `change`, `additions`, `handoff`, `tools`, `useTool`), `main@1` (`respond`, `takeOver`), `view@1` (`show`), `debug@1` (`record`), `storage@1` (`append`, `read`, `list`, `rename`, `remove`, `restore`) |
-| **Turn lifecycle & state** | `after@1`, `review@1`, `facts@1`, `values@1`, `changes@1`, `activity@1`, `opening@1`, `history@1`, `propose@1` |
+| **Turn lifecycle & state** | `adjudicate@1`, `after@1`, `review@1`, `facts@1`, `values@1`, `changes@1`, `activity@1`, `opening@1`, `history@1`, `propose@1` |
 | **Gameplay & world** | `character@1` (also `persona@1`), `sheet@1`, `health@1`, `plot@1`, `time@1`, `items@1`, `lore@1`, `journal@1`, `relations@1`, `check@1`, `modifiers@1`, `combat@1` (also `encounter@1`) |
 | **Stage & media** | `scene@1`, `music@1`, `assets@1`, `speech@1`, `transcribe@1`, `image@1` |
 | **Agents & tooling** | `agent@1`, `watch@1` (also `signals@1`), `model@1`, `decision@1`, `studio@1`, `world-author@1` |
