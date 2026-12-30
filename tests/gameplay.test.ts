@@ -29,7 +29,7 @@ async function fullHarness(settings: Record<string, Record<string, Json>>, opts:
   const first = settings["official.character"] ? "official.character" : undefined;
   const plugins = [...(first ? ["character"] : []), "narrator", "author", "bookkeeper", "sheet", "plot", "items", "journal", "lore", "guide", "checks", "combat"].map((n) => `official.${n}`);
   const h = await createPluginHarness(
-    { "official.sheet": { values: [] }, "official.plot": { points: [] }, "official.lore": { entries: [] }, ...settings },
+    { "official.sheet": { values: [] }, "official.plot": { points: [] }, ...settings },
     {
       plugins, first, randoms: opts.randoms,
       onModel: ({ purpose, messages }) => {
@@ -312,7 +312,7 @@ test("plot dependencies, guide privacy, belongings, checks, fact withdrawal, lat
   const app = makeLeg();
   const lg = await app.create({
     id: "legacy-9", main: "official.narrator", plugins: legacyIds, origin: { world: "mistport", extensions: [] },
-    settings: { "official.narrator": { world: "Dock." }, "official.lore": { entries: [] }, "official.sheet": { values: [{ id: "hp", name: "HP", start: 10, min: 0, max: 10, health: true, rule: "H." }] } },
+    settings: { "official.narrator": { world: "Dock." }, "official.sheet": { values: [{ id: "hp", name: "HP", start: 10, min: 0, max: 10, health: true, rule: "H." }] } },
   });
   await lg.resume();
   nextToolCalls = [{ name: "journal@1/note", input: { text: "Old Ge hides the key." } }];

@@ -28,7 +28,7 @@ const entrySchema = z.strictObject({
 });
 const settings = z
   .strictObject({
-    entries: z.array(entrySchema).meta({ description: "People, places, items and legends introduced when mentioned or discovered", grows: true }),
+    entries: z.array(entrySchema).default([]).meta({ description: "People, places, items and legends introduced when mentioned or discovered", grows: true }),
   })
   .superRefine(({ entries }, issue) => {
     const seen = new Set<string>();

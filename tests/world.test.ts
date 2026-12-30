@@ -287,6 +287,11 @@ test("theme.json declarative settings, gameplay packs, and 100% Russian i18n cov
 
   const prog = await createProgram({ games: join(root, "gp.db"), packs: root, models: join(root, "none.json") });
   clean.add(() => prog.close());
+  const bare = { main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: "Pier." } }, with: [] };
+  for (const { id } of gpList) {
+    const game = await prog.kernel.create({ id, ...applyGameplaySelection(bare, prog.packs, { gameplay: id }) });
+    if (id === "minimal") assert.ok((await game.call("kernel@1/change", { on: ["official.lore"] })).ok);
+  }
   const { start: mistport } = await loadWorld(join(worldsFolder, "mistport"), "en", [], prog.packs);
   assert.equal(applyGameplaySelection(mistport, prog.packs, {}), mistport);
   assert.throws(() => applyGameplaySelection({ ...mistport, plugins: [...mistport.plugins, "official.narrator-gm"] }, prog.packs, {}), /one narrator/);
