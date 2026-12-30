@@ -5,6 +5,8 @@ import type {
   InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
   Start, StudioSummary, ThemeSettingMeta, TrustedSourcesView, UpdateStatusView, ViewBlock, WorldEditorState,
 } from "../../../web/messages.ts";
+import { browserRelay, type RelayConfig } from "@/lib/model-relay.ts";
+import type { RelayEvent } from "../../../web/shared/model-relay.ts";
 import { streamEventFeed, type StreamError } from "../../../web/shared/sse.ts";
 import {
   applyAppearanceToElement, applyThemeSettingsToElement, enforceSafeModeOnDocument, isSafeMode,
@@ -69,20 +71,35 @@ export async function fetchStart(language: string, signal?: AbortSignal): Promis
 }
 
 /** Sends a JSON or File POST request and tracks its HTTP status via WeakMap. */
-export async function postApi<T>(path: string, body: Json | File, signal?: AbortSignal): Promise<T | ApiFailure> {
+export async function postApi<T>(path: string, body: Json | File, signal?: AbortSignal, testRelay?: RelayConfig): Promise<T | ApiFailure> {
+  const relay = path.startsWith("/games") || testRelay ? browserRelay(testRelay, path === "/models/discover") : undefined;
   try {
     const response = await fetch(path, {
       method: "POST",
-      headers: JSON_HEADERS,
+      headers: { ...JSON_HEADERS, ...relay?.headers },
       body: body instanceof File ? body : JSON.stringify(body),
       signal,
     });
-    const data = await response.json();
-    if (data && typeof data === "object") httpStatus.set(data, response.status);
+    let data, status = response.status;
+    if (relay && response.headers.get("x-covel-stream") === "relay") {
+      await streamEventFeed<RelayEvent | { type: "result"; value: T; status: number }>(path, {
+        onEvent(event) {
+          if (event.type === "result") { data = event.value; status = event.status; }
+          else relay.handle(event);
+        },
+      }, signal ?? new AbortController().signal, { response });
+      if (data === undefined) throw new Error("Model relay disconnected");
+    } else data = await response.json();
+    if (data && typeof data === "object") httpStatus.set(data, status);
     return data as T | ApiFailure;
   } catch (error) {
     return { ok: false, error: { code: "unavailable", message: String(error), retryable: true } };
-  }
+  } finally { relay?.close(); }
+}
+
+export type ModelList = { ok: true; models: string[]; truncated?: true };
+export function fetchModelList(body: Json, relay?: RelayConfig) {
+  return postApi<ModelList | { ok: false; error: string }>("/models/discover", body, undefined, relay);
 }
 
 export { type StreamError };
@@ -102,7 +119,14 @@ export function streamGameEvents(
   signal: AbortSignal,
   apiPrefix = "/games",
 ): Promise<void> {
-  return streamEventFeed(withLanguage(`${apiPrefix}/${encodedGameId}/events`, language), handlers, signal);
+  const relay = apiPrefix === "/games" ? browserRelay() : undefined;
+  return streamEventFeed<ScreenEvent | RelayEvent>(withLanguage(`${apiPrefix}/${encodedGameId}/events`, language), {
+    ...handlers,
+    onEvent(event) {
+      if (event.type === "relay" || event.type === "relay-cancel") relay?.handle(event);
+      else handlers.onEvent(event);
+    },
+  }, signal, { headers: relay?.headers }).finally(() => relay?.close());
 }
 
 /* Browser-persisted plugin defaults & public model session flag helpers. */

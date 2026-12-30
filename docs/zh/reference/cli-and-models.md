@@ -76,4 +76,5 @@
 - **停止**　向 `POST /games/:id/stop` 发送 JSON `null` 可停止当前步骤。恢复存档期间，发送重放请求的 ID（1–128 个字符的 JSON 字符串），可单独取消排队中或执行中的该请求，不会中断其他回合。每个运行中的对局也会记住最近一次停止的 ID，拦住迟到的请求。已经提交的步骤会保留。
 - **发现与存档**：`GET /start`、`POST /games`、`GET /games/:id/save`、`POST /games/:id/rename`、`POST /games/:id/fork`、`POST /games/:id/remove`、`POST /restore`。
 - **静态资源与媒体**：`/worlds/:id/:file`、`/themes/:id/:file`、`/assets`、`/assets/:id`、`/assets/upload`、`POST /speech`、`POST /transcribe`、`POST /image`。
-- **私有管理接口**：`/models`、`/models/test`、`/models/discover`、`/network`、`/packs`、`/permissions`、`/debug`、`GET/POST /update`、`/worlds/author/*`、`/worlds/editor/*`、`/studio/*`，以及免鉴权的 `GET /healthz`。
+- **模型设置**　启用[访客模型](../deployment.md#公开站点的模型设置)后，`POST /models`、`POST /models/test` 和 `POST /models/discover` 也接受访客配置。查询模型列表时传入 `type`、`url` 和可选的 `apiKey`，需要确认授权的套餐还要传 `planAuthorized: true`。访客无法查询站长的模型配置或插件。最多返回 500 个模型 ID，有创建时间时按从新到旧排列。
+- **私有管理接口**：`/network`、`/packs`、`/permissions`、`/debug`、`GET/POST /update`、`/worlds/author/*`、`/worlds/editor/*`、`/studio/*`，以及免鉴权的 `GET /healthz`。

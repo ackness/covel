@@ -137,13 +137,13 @@ async function main(): Promise<void> {
     if (!norm(path).startsWith("plugins/models/") && !norm(path).startsWith("plugins/media-models/"))
       for (const name of imports(path)) if (isAiSdkSpecifier(name)) problems.push(`${path} may not import ${name}; only plugins/models and plugins/media-models may use the AI SDK`);
 
-  const allCode = globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}");
+  const allCode = globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,js,css}");
   const webUiFiles = globSync("web-ui/src/**/*.{ts,tsx,css}");
   const unitTests = globSync("tests/*.ts");
   const browserTests = globSync("tests/browser/*.ts");
   const browserSpecs = globSync("tests/browser/*.spec.ts");
-  limit("all code", allCode, 28210);
-  limit("web-ui", webUiFiles, 23085);
+  limit("all code", allCode, 28520);
+  limit("web-ui", webUiFiles, 23255);
   advise("unit tests", unitTests, 14000, ` (${unitTests.length} files, ref 48)`);
   if (unitTests.length > 48) alarms.push(`unit tests have ${unitTests.length} files (ref 48; justify new file or fold into existing domain test)`);
   advise("browser tests", browserTests, 7300, ` (${browserSpecs.length} specs, ref 14)`);

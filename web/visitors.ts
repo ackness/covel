@@ -4,14 +4,16 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { createKernel, fail, type Kernel, type Plugin, type Texts } from "#kernel";
 import { findPacks, packFile, worldsFolder, type Packs } from "../cli/packs.ts";
+import { discoverEndpointModels } from "../cli/models.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models, testConnection } from "../plugins/models/index.ts";
 import { createMemoryStorage, defaultStorageMemoryLimits, type StorageMemoryLimits } from "../plugins/storage-memory/index.ts";
+import { createModelRelay } from "./model-relay.ts";
 import { resolveBuildInfo } from "./build-info.ts";
 import {
-  cleanVisitorParams, createSafeModelFetch, parseAllowedModels, resolveVisitorEndpoint, scrubVisitorKey,
-  visitorModelSaveSchema, visitorModelTestSchema,
+  cleanVisitorParams, createSafeModelFetch, parseAllowedModels, resolveVisitorEndpoint, scrubVisitorKey, isPublicModelCatalog,
+  modelIdSchema, visitorModelDiscoverySchema, visitorModelSaveSchema, visitorModelTestSchema,
   type AllowedModelEntry, type DnsLookupFn, type VisitorModelState,
 } from "./public-models.ts";
 
@@ -94,15 +96,18 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   const maxBytes = positiveInt(storageLimits.maxBytes, defaultStorageMemoryLimits.maxBytes, "maxBytes");
   // Bound HTTP restore payload above maxBytes to cover {"covel":1,"steps":[...]} wrapper and step commas while storage enforces exact maxBytes.
   const maxRestoreBytes = maxBytes + maxStepsPerGame * 2 + 4096;
-  const allowedModels: AllowedModelEntry[] = parseAllowedModels(options.allowedModels, options.allowLoopback === true);
-  const allowedViews = allowedModels.map(({ url, type }) => ({ url, type }));
-  const makeFetch = (apiKey?: string, onBlocked?: (err: Error) => void, signal?: AbortSignal) => createSafeModelFetch(allowedModels, {
-    dnsLookup: options.dnsLookup,
-    transport: options.modelFetch,
-    scrub: apiKey ? (text) => scrubVisitorKey(text, apiKey) : undefined,
-    onBlocked,
-    signal,
-  });
+  const policy = parseAllowedModels(options.allowedModels, options.allowLoopback === true);
+  const enabled = policy.view.allowed.length > 0;
+  const clientIp = (request: IncomingMessage) =>
+    (trustProxy ? lastHeader(request.headers["x-forwarded-for"]) : undefined) ?? request.socket.remoteAddress ?? "unknown";
+  const relay = policy.view.relay ? createModelRelay(clientIp) : undefined;
+  function makeFetch(endpoint: AllowedModelEntry, apiKey: string | undefined, signal?: AbortSignal, onBlocked?: (err: Error) => void) {
+    if (endpoint.relay) return relay!.transport(endpoint, signal);
+    return createSafeModelFetch([endpoint], {
+      dnsLookup: options.dnsLookup, transport: options.modelFetch, signal, onBlocked,
+      scrub: apiKey ? (text) => scrubVisitorKey(text, apiKey) : undefined,
+    });
+  }
 
   // Never scan outside packs or trusted.json in public mode; strip any external plugin even from custom folders.
   const packs: Packs = findPacks({ worlds: options.worlds, themes: options.themes });
@@ -114,7 +119,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     ? { repository: resolvedBuild.repository, commit: resolvedBuild.commit }
     : { repository: resolvedBuild.repository };
   const poolEpoch = randomBytes(8).toString("hex");
-  const publicDemo = webDemo(packs, allowedModels.length > 0);
+  const publicDemo = webDemo(packs, enabled);
 
   const sessions = new Map<string, VisitorRecord>();
   const ipBuckets = new Map<string, RateBucket>();
@@ -188,7 +193,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   timer.unref();
 
   function toModelView(m?: VisitorModelState): VisitorModelView | undefined {
-    return m ? { type: m.type, url: m.url, model: m.model, hasKey: Boolean(m.apiKey), ...(m.params ? { params: m.params } : {}) } : undefined;
+    return m ? { type: m.type, url: m.endpoint.url, model: m.model, hasKey: Boolean(m.apiKey), ...(m.params ? { params: m.params } : {}) } : undefined;
   }
 
   function wrap(record: VisitorRecord, isNew: boolean): VisitorSession {
@@ -205,7 +210,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
       getModelView: () => toModelView(record.model), getModelRev: () => record.modelRev,
       setModel(next) { replaceModel(record, next); },
       getActiveFor(type, url) {
-        return record.model && record.model.type === type && record.model.url === url
+        return record.model && record.model.type === type && record.model.endpoint.url === url
           ? { apiKey: record.model.apiKey, signal: record.model.abort.signal }
           : undefined;
       },
@@ -223,15 +228,16 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     };
   }
 
-  function checkRequest(request: IncomingMessage): void {
+  function checkRequest(request: IncomingMessage) {
     if (request.method !== "GET" && request.method !== "HEAD" && typeof request.headers.origin === "string") {
       const origin = URL.parse(request.headers.origin);
       const expectedHost = (trustProxy ? lastHeader(request.headers["x-forwarded-host"]) : undefined) ?? request.headers.host;
       if (!origin || !expectedHost || origin.host.toLowerCase() !== expectedHost.toLowerCase())
         throw fail("not_allowed", "Not from another website");
     }
-    const ip = (trustProxy ? lastHeader(request.headers["x-forwarded-for"]) : undefined) ?? request.socket.remoteAddress ?? "unknown";
-    consumeRate(ipBuckets, ip, ipRateLimit);
+    const reply = relay?.claimReply(request);
+    if (!reply) consumeRate(ipBuckets, clientIp(request), ipRateLimit);
+    return reply;
   }
 
   function lookup(request: IncomingMessage): VisitorSession | undefined {
@@ -256,19 +262,19 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     const key = hashToken(token);
     const storage = createMemoryStorage(storageLimits);
     const record: VisitorRecord = { key, kernel: undefined as unknown as Kernel, storage, readers: new Map(), lastActive: now(), inFlight: 0, mutateQueue: Promise.resolve(), modelRev: randomBytes(8).toString("hex") };
-    const modelPlugin = allowedModels.length > 0
+    const modelPlugin = enabled
       ? models(
           () => {
             const m = record.model;
             if (!m) return {};
             return {
               config: {
-                providers: { visitor: { ...(m.type !== "openai-compatible" ? { type: m.type } : {}), url: m.url } },
+                providers: { visitor: { ...(m.type !== "openai-compatible" ? { type: m.type } : {}), url: m.endpoint.url } },
                 text: { default: `visitor/${m.model}` },
                 ...(m.params ? { params: { default: m.params } } : {}),
               },
-              keys: { visitor: { url: m.url, key: m.apiKey, ...(m.type !== "openai-compatible" ? { type: m.type } : {}) } },
-              fetch: makeFetch(m.apiKey, undefined, m.abort.signal),
+              keys: { visitor: { url: m.endpoint.url, key: m.apiKey, ...(m.type !== "openai-compatible" ? { type: m.type } : {}) } },
+              fetch: makeFetch(m.endpoint, m.apiKey, m.abort.signal),
               signal: m.abort.signal,
             };
           },
@@ -286,36 +292,45 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
 
   return {
     packs, publicBuild, poolEpoch, maxRestoreBytes, retryAfterSeconds: Math.max(1, Math.ceil(rateWindowMs / 1000)), checkRequest, lookup, acquire, sweep,
-    allowedModels: allowedViews,
+    modelPolicy: enabled ? policy.view : undefined, relay,
     parseVisitorModel(raw: unknown, existing?: VisitorSession): VisitorModelState | undefined {
-      if (allowedModels.length === 0) throw fail("not_allowed", "Disabled on a public server");
+      if (!enabled) throw fail("not_allowed", "Disabled on a public server");
       const parsed = visitorModelSaveSchema.safeParse(raw);
       if (!parsed.success) throw fail("invalid_input", "This request has the wrong shape");
       const input = parsed.data;
       if (input.expectedRev !== undefined && (existing ? existing.getModelRev() : poolEpoch) !== input.expectedRev) throw fail("conflict", "Model state changed");
       if ("clear" in input) return undefined;
-      const url = resolveVisitorEndpoint({ type: input.type, url: input.url }, allowedModels);
-      const apiKey = input.apiKey || existing?.getActiveFor(input.type, url)?.apiKey || "";
-      if (!apiKey) throw fail("invalid_input", "An API key is required");
-      return { type: input.type, url, model: input.model, apiKey, params: cleanVisitorParams(input.params) };
+      const endpoint = resolveVisitorEndpoint(input, policy);
+      const apiKey = input.apiKey || existing?.getActiveFor(input.type, endpoint.url)?.apiKey || "";
+      if (!apiKey && !endpoint.relay) throw fail("invalid_input", "An API key is required");
+      return { type: input.type, endpoint, model: input.model, apiKey, params: cleanVisitorParams(input.params) };
     },
-    async testVisitorModel(raw: unknown, existing?: VisitorSession, signal?: AbortSignal): Promise<{ ok: true } | { ok: false; error: string }> {
-      if (allowedModels.length === 0) throw fail("not_allowed", "Disabled on a public server");
-      const parsed = visitorModelTestSchema.safeParse(raw);
-      if (!parsed.success) throw fail("invalid_input", "This request has the wrong shape");
+    async probeVisitorModel(raw: unknown, discover: boolean, existing?: VisitorSession, signal?: AbortSignal) {
+      if (!enabled) throw fail("not_allowed", "Disabled on a public server");
+      const parsed = discover ? visitorModelDiscoverySchema.safeParse(raw) : visitorModelTestSchema.safeParse(raw);
+      if (!parsed.success) throw fail(discover ? "not_allowed" : "invalid_input", "This request has the wrong shape");
       const input = parsed.data;
-      const url = resolveVisitorEndpoint({ type: input.type, url: input.url }, allowedModels);
-      const reused = !input.apiKey ? existing?.getActiveFor(input.type, url) : undefined;
+      const endpoint = resolveVisitorEndpoint(input, policy);
+      const reused = !input.apiKey ? existing?.getActiveFor(input.type, endpoint.url) : undefined;
       const apiKey = input.apiKey || reused?.apiKey;
-      if (!apiKey) throw fail("invalid_input", "An API key is required");
+      if (!apiKey && !endpoint.relay && !(discover && isPublicModelCatalog(input.type, endpoint.url))) {
+        throw fail("invalid_input", "An API key is required");
+      }
       const signals = [signal, reused?.signal].filter((s): s is AbortSignal => s != null);
       const testSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
       if (testSignal?.aborted) return { ok: false, error: "Cancelled" };
       let blocked: Error | undefined;
-      const result = await testConnection({
-        provider: "visitor", type: input.type, model: input.model, url, apiKey,
-        fetch: makeFetch(apiKey, (err) => { blocked ??= err; }, testSignal),
-      });
+      const target = {
+        type: input.type, url: endpoint.url, apiKey: apiKey ?? "",
+        fetch: makeFetch(endpoint, apiKey, testSignal, (err) => { blocked ??= err; }),
+      };
+      if (input.model === undefined) {
+        const list = await discoverEndpointModels(target, { signal: testSignal, textOnly: true });
+        if (blocked) throw blocked;
+        if (list.ok) list.models = list.models.filter((id) => modelIdSchema.safeParse(id).success);
+        return list;
+      }
+      const result = await testConnection({ ...target, provider: "visitor", model: input.model });
       if (blocked) throw blocked;
       return result;
     },
@@ -346,6 +361,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     stats: () => ({ visitors: sessions.size }),
     disposeAll() {
       disposed = true;
+      relay?.close();
       clearInterval(timer);
       for (const record of [...sessions.values()]) disposeRecord(record);
       ipBuckets.clear();

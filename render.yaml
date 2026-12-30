@@ -33,11 +33,11 @@ services:
       # of the container memory limit.
       - key: NODE_OPTIONS
         value: --max-old-space-size=256
-      # Allow visitors to bring their own OpenAI, Anthropic, or Google API
-      # keys. Append comma-separated HTTPS origins (e.g. OpenRouter/DeepSeek)
-      # or remove this variable for demo-only mode.
+      # Allow public HTTPS providers and browser-relayed local models.
+      # Use "default" or explicit HTTPS bases to restrict provider access.
+      # Remove this variable for demo-only mode.
       - key: COVEL_PUBLIC_MODEL_ORIGINS
-        value: default
+        value: "custom,relay"
       # Shown next to Render's built-in RENDER_GIT_COMMIT in the public build
       # notice and Settings -> General. Change this when deploying from a fork.
       - key: COVEL_PUBLIC_REPO

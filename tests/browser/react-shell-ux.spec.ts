@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import type { Browser } from "playwright";
-import { BROWSER_CONCURRENCY, VIEWPORTS, assertNoOverflow, launchBrowser, openApp, startMockAiServer } from "./harness.ts";
+import { BROWSER_CONCURRENCY, VIEWPORTS, assertNoOverflow, launchBrowser, openApp, selectRadixOption, startMockAiServer } from "./harness.ts";
 
 describe("react-shell-ux", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
@@ -35,6 +35,10 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await wizard.locator('[data-slot="onboarding-step-model"]').waitFor({ state: "visible" });
   assert.equal(await wizard.getByLabel("API address").inputValue(), "https://api.deepseek.com/v1");
   assert.equal(await wizard.getByLabel("Default model").inputValue(), "deepseek-flash");
+  await selectRadixOption(page, wizard.getByRole("combobox", { name: "More presets" }), "Qwen Token Plan");
+  assert.equal(await wizard.getByLabel("API address").inputValue(), "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1");
+  await wizard.getByText(/Alibaba Cloud restricts/).waitFor();
+  await wizard.getByRole("button", { name: "DeepSeek", exact: true }).click();
   await wizard.getByLabel("API key").fill("sk-ds-temp");
   await wizard.getByRole("combobox", { name: "API type" }).click();
   await page.getByRole("option", { name: "Google (Gemini)" }).click();
@@ -54,14 +58,14 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   });
 
   await wizard.getByRole("button", { name: "OpenAI", exact: true }).click();
-  assert.equal(await wizard.getByLabel("Default model").inputValue(), "gpt-6.2-sol");
+  assert.equal(await wizard.getByLabel("Default model").inputValue(), "gpt-6-luna");
   await wizard.getByLabel("API key").fill("sk-temp-openai");
-  await wizard.getByLabel("Default model").fill("openai/gpt-6.2-sol");
+  await wizard.getByLabel("Default model").fill("openai/gpt-6-luna");
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.getByLabel("Default model").fill("second-model");
   releaseSlowTest();
   await page.waitForTimeout(80);
-  assert.equal(testPayloads[0]?.["model"], "gpt-6.2-sol", "OpenAI preset must strip provider prefix on test");
+  assert.equal(testPayloads[0]?.["model"], "gpt-6-luna", "OpenAI preset must strip provider prefix on test");
   assert.equal(await wizard.getByText("Connected").count(), 0, "late response from edited draft must be ignored");
 
   await wizard.getByRole("button", { name: "Test connection" }).click();

@@ -131,6 +131,8 @@ docker build -t covel .
 docker run --rm -p 127.0.0.1:3300:3300 -e COVEL_PUBLIC_MODEL_ORIGINS=default covel
 ```
 
+公开模式下，`default` 提供 DeepSeek、OpenAI、Anthropic、Google、OpenRouter、Groq 以及千问、GLM、MiniMax 的订阅入口。请先核对[套餐限制和授权要求](docs/zh/deployment.md)。改为 `custom,relay` 后，访客可自定义公网 HTTPS 地址，也可通过浏览器连接本机和局域网模型。
+
 打开后可立即试玩，或在**设置 → 模型**中填入你的模型接口。偏好终端体验？运行 `node cli/play.ts`（查看世界、玩法预设与恢复存档参数请运行 `node cli/play.ts --help`）。服务端参数、密码保护、`.env.example`、PostgreSQL 存储、私有容器部署、反向代理与更新源说明，见 **[部署与配置文档](docs/zh/deployment.md)**。
 
 ## 创作与扩展

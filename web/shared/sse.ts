@@ -10,15 +10,15 @@ export const STREAM_STALL_MS = 45_000;
  * Connects to a POST fetch SSE endpoint, parsing `data:` frames while enforcing a silent-stall
  * watchdog across connect, error-body reads, and every incoming stream chunk (including `:\n\n` heartbeats).
  */
-export async function streamEventFeed(
+export async function streamEventFeed<T = ScreenEvent>(
   url: string,
   handlers: {
-    onEvent: (event: ScreenEvent) => void;
+    onEvent: (event: T) => void;
     onHttpError?: (err: StreamError) => void;
     onDisconnect?: () => void;
   },
   signal: AbortSignal,
-  opts: { stallTimeoutMs?: number; fetch?: typeof fetch } = {},
+  opts: { stallTimeoutMs?: number; fetch?: typeof fetch; response?: Response; headers?: Record<string, string> } = {},
 ): Promise<void> {
   const fetchImpl = opts.fetch ?? fetch;
   const stallTimeoutMs = opts.stallTimeoutMs ?? STREAM_STALL_MS;
@@ -41,9 +41,9 @@ export async function streamEventFeed(
   let response: Response;
   armStall();
   try {
-    response = await fetchImpl(url, {
+    response = opts.response ?? await fetchImpl(url, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...opts.headers },
       body: "null",
       signal: streamSignal,
     });
@@ -120,7 +120,7 @@ export async function streamEventFeed(
         for (const line of frame.split("\n")) {
           if (!line.startsWith("data: ")) continue;
           try {
-            handlers.onEvent(JSON.parse(line.slice(6)) as ScreenEvent);
+            handlers.onEvent(JSON.parse(line.slice(6)) as T);
           } catch {}
         }
       }

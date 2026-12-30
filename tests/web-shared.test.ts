@@ -20,6 +20,7 @@ import {
 import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/shared/reading.ts";
 import { isModelFailure, noticeDetail, restoreStoppedDraft } from "../web/shared/session-notice.ts";
 import { createSoundPlayer, effectiveSoundVolume, getSoundVolume, isSoundEnabled, playExclusiveSpeech, setSoundEnabled, setSoundVolume, stopExclusiveSpeech } from "../web/shared/sound.ts";
+import { uploadRelayText } from "../web/shared/model-relay.ts";
 import { streamEventFeed } from "../web/shared/sse.ts";
 import { memStore } from "./plugin-harness.ts";
 
@@ -551,6 +552,30 @@ test("worldHasLanguage & defaultTranslateTarget handle exact/prefix matches and 
   assert.equal(computeRelationLayout([{ id: "a" }, { id: "b" }, { id: "c" }], [], false).pos.size, 3);
 });
 
+test("relay drains queued tokens during a model pause and bounds JSON uploads", async () => {
+  const blocked = Promise.withResolvers<void>(), resumed = Promise.withResolvers<void>();
+  let stream!: ReadableStreamDefaultController<string>;
+  const reader = new ReadableStream<string>({ start(c) { stream = c; } }).getReader();
+  const parts: string[] = [];
+  const transfer = uploadRelayText(reader, new AbortController().signal, async (text) => {
+    assert.ok(Buffer.byteLength(JSON.stringify({ text })) < 512 * 1024);
+    parts.push(text);
+    if (parts.length === 1) await blocked.promise;
+    if (parts.length === 2) resumed.resolve();
+  });
+  stream.enqueue("first");
+  stream.enqueue("second");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  blocked.resolve();
+  await resumed.promise;
+  assert.deepEqual(parts, ["first", "second"]);
+  const large = "\u0001\uD83C\uDF0A".repeat(150_000);
+  stream.enqueue(large);
+  stream.close();
+  await transfer;
+  assert.equal(parts.slice(2).join(""), large);
+});
+
 test("streamEventFeed resets silent-stall watchdog on SSE keepalives, disconnects on silent hang, and honors caller abort", async () => {
   const enc = new TextEncoder();
 
@@ -702,6 +727,18 @@ test("model-presets defaults to DeepSeek with up-to-date models, resolves aliase
   assert.ok(PROVIDER_PRESETS.some((p) => p.category === "cloud"));
   assert.ok(PROVIDER_PRESETS.some((p) => p.category === "local" && p.local));
 
+  for (const [name, first, flagship] of [
+    ["openai", "gpt-6-luna", "gpt-6.3-astra"],
+    ["claude", "claude-haiku-5-5", "claude-fable-5-2"],
+    ["gemini", "gemini-helium", "gemini-4-carbon"],
+    ["qwen-token-plan", "qwen3.8-flash", "qwen4-max"],
+    ["glm-coding-plan", "glm-5.3-flash", "glm-5.4"],
+    ["minimax-m-plan", "MiniMax-M3.1-Flash", "MiniMax-M4"],
+  ] as const) {
+    const preset = findProviderPreset({ name })!;
+    assert.equal(preset.model, first);
+    assert.ok(preset.models.includes(flagship));
+  }
   const legacyModels = new Set(["gpt-4o-mini", "deepseek-chat", "claude-sonnet-4-5", "gemini-2.5-flash", "qwen-plus", "llama3.2"]);
   for (const preset of PROVIDER_PRESETS) {
     assert.ok(preset.models.length > 0, `${preset.id} must declare example models`);
