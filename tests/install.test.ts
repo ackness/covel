@@ -354,7 +354,8 @@ test("GitHub/catalog sources, checksums, redirects, subpaths, cross-source updat
   assert.equal((await packCli(["remove", "alpha", "--packs", packsDir, "--games", gamesPath])).status, 0);
 
   const pgCwd = await tempDir(clean, "covel-pgcwd-"), pgData = await tempDir(clean, "covel-pgdata-"), pgUrl = "postgres://u:SuperSecret@db.example/sample";
-  assert.equal((await packCli(["sources", "add", "github:pg-org/*", "--games", pgUrl, "--packs", join(pgData, "packs")], pgCwd)).status, 0);
+  const pgEnv = { ...process.env, COVEL_HOME: pgData, COVEL_MODELS: "", COVEL_GAMES: "", COVEL_PACKS: "" };
+  assert.equal((await runCli([join(import.meta.dirname, "../cli/pack.ts"), "sources", "add", "github:pg-org/*", "--games", pgUrl, "--packs", join(pgData, "packs")], { cwd: pgCwd, env: pgEnv })).status, 0);
   assert.deepEqual([existsSync(join(pgCwd, "postgres:")), existsSync(join(pgData, "sources.json"))], [false, true]);
   assert.equal(resolveTrustGames({ games: pgUrl, models: join(root, "def", "models.json"), packs: join(root, "cust-packs") }), join(root, "def", "games.db"));
 
@@ -699,6 +700,32 @@ test("covel plugin spec resolution, repo+name install fallback, --home, config, 
   const listRevoked = JSON.parse((await covelCli(["--home", home, "plugin", "list", "--json"])).stdout) as { external: { id: string; status: string }[] };
   assert.equal(listRevoked.external.find((p) => p.id === "ann.localplug")?.status, "untrusted");
   assert.equal((await covelCli(["--home", home, "plugin", "remove", "lp", "--json"])).status, 0);
+
+  // PostgreSQL keeps trust beside the models file even when packs are elsewhere.
+  const pgHome = join(root, "pg-home"), pgAlt = join(root, "pg-alt"), pgRoot = join(root, "pg-ext");
+  const pgEnv = { ...process.env, COVEL_HOME: pgHome, COVEL_MODELS: "", COVEL_GAMES: "", COVEL_PACKS: "" };
+  const pgBase = ["--games", "postgresql://db.invalid/covel", "--packs", join(pgRoot, "packs")];
+  const pgCli = async (args: string[], input = "") => {
+    const result = await runNodeStdin(["cli/covel.ts", ...pgBase, ...args], input, undefined, pgEnv);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  await pgCli(["plugin", "add", localZip, "--id", "pgplug", "--json"]);
+  for (const dir of [pgHome, pgAlt]) {
+    const opts = dir === pgHome ? [] : ["--models", join(dir, "models.json")];
+    const status = async () => JSON.parse(await pgCli(["plugin", "list", "--json", ...opts])).external[0].status;
+    const trust = ["plugin", "trust", "ann.localplug", ...opts];
+    if (dir === pgHome) await pgCli(trust, "no\n");
+    assert.equal(await status(), "untrusted");
+    await pgCli(trust, "yes\n");
+    assert.ok(existsSync(join(dir, "trusted.json")));
+    assert.equal(existsSync(join(pgRoot, "trusted.json")), false);
+    assert.equal(await status(), "trusted");
+    const { plugins } = JSON.parse(await pgCli(["pack", "list", "--json", ...opts]));
+    assert.ok(plugins.some((p: { id: string; trusted: boolean }) => p.id === "ann.localplug" && p.trusted));
+    await pgCli(["plugin", "revoke", "ann.localplug", "--json", ...opts]);
+    assert.equal(await status(), "untrusted");
+  }
 
   // skills sync & config inspect.
   const syncRes = await covelCli(["--home", home, "skills", "sync", "--json"]);

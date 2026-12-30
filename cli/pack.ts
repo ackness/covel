@@ -7,10 +7,11 @@ import { fail, pick, translate } from "#kernel";
 import { readBookFile } from "./book-import.ts";
 import { checkPack } from "./check.ts";
 import { addTrustedSource, installFromCatalog, installFromGitHub, installFromZip, readLocalZip, readTrustedSources, removeInstalledPack, removeTrustedSource, updateInstalledPack } from "./install.ts";
-import { describe, findPacks, missing, missingPluginSources, problem, required } from "./packs.ts";
+import { describe, findPacks, missing, missingPluginSources, required } from "./packs.ts";
 import { packArgs, packCommand, snapshot, trustFile, trustHint } from "./plugins.ts";
 import { createProviderPluginManager } from "./provider-plugins.ts";
 import { packHelp, programOptions, resolveTrustGames } from "./program.ts";
+import { cliEnvDefaults, reportCliFailure } from "./session.ts";
 import { readTexts } from "./texts.ts";
 import { grantPermission } from "./trust.ts";
 import { listDisplayPacks, printJson } from "./terminal.ts";
@@ -44,12 +45,12 @@ export async function runPack(argv = process.argv.slice(2)) {
   const { values, positionals: [action, target, more] } = parseArgs({
     args: argv,
     options: {
+      ...programOptions,
       help: { type: "boolean", short: "h" },
       json: { type: "boolean", default: false },
       demo: { type: "boolean" },
       safe: { type: "boolean" },
-      games: programOptions.games, packs: programOptions.packs,
-      models: stringOption, gameplay: stringOption, language: stringOption,
+      gameplay: stringOption, language: stringOption,
       book: stringOption, chapters: stringOption,
       id: stringOption, entry: stringOption, subpath: stringOption, zip: stringOption,
     },
@@ -57,7 +58,7 @@ export async function runPack(argv = process.argv.slice(2)) {
   });
   if (values.help) return console.log(packUsage());
   const stateGames = resolveTrustGames(values);
-  const language = values.language?.trim() || process.env.COVEL_LANGUAGE?.trim() || Intl.DateTimeFormat().resolvedOptions().locale;
+  const language = values.language?.trim() || cliEnvDefaults().language;
   const texts = readTexts(resolve(import.meta.dirname, "texts"));
   const locations = { packsDir: values.packs, gamesPath: stateGames };
   const confirm = async (message: string) => {
@@ -112,7 +113,7 @@ export async function runPack(argv = process.argv.slice(2)) {
   }
   if ((action === "create" && (target || values.book) && !more) || ((action === "revise" || action === "translate") && target && more)) {
     if (values.demo) throw fail("not_allowed", `pack ${action} requires a configured model and cannot run under --demo`);
-    const modelsPath = values.models ?? programOptions.models.default;
+    const modelsPath = values.models;
     const providerPlugins = !values.safe && stateGames !== ":memory:" ? createProviderPluginManager({ gamesPath: stateGames, modelsPath }) : undefined;
     try {
       await providerPlugins?.reload(findPacks(values));
@@ -227,8 +228,5 @@ export async function runPack(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  runPack().catch((error) => {
-    console.error(problem(error));
-    process.exitCode = 1;
-  });
+  runPack().catch((error) => reportCliFailure(error, process.argv.includes("--json")));
 }
