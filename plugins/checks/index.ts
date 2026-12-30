@@ -6,7 +6,7 @@ import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 import { modifiers, type CheckModifier } from "#contracts/modifiers";
 import { sheet } from "#contracts/sheet";
-import { readValues, values } from "#contracts/values";
+import { holds, readValues, valueConditions, values } from "#contracts/values";
 import { formatWatchLine, watch } from "#contracts/watch";
 import { DEFAULT_SYSTEM, DIFFICULTIES, parseDice, resolveCheck, rollDice, stepDifficulty, systemSchema, type CheckSystem, type Difficulty, type Edge, type Outcome } from "./rules.ts";
 
@@ -15,9 +15,6 @@ const LOG_VIEW_LIMIT = 12;
 const OUTCOMES = ["critical-success", "success", "cost", "failure", "critical-failure"] as const;
 const idStr = z.string().trim().min(1);
 const kindStr = idStr.max(40);
-const condSchema = z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })]);
-type Cond = z.infer<typeof condSchema>;
-
 const costCommon = {
   id: idStr,
   text: idStr.describe("What happens when this price is paid, shown with the roll and told to the narrator"),
@@ -34,7 +31,7 @@ type Cost = z.infer<typeof costSchema>;
 
 const harderSchema = z.strictObject({
   id: idStr,
-  if: z.record(z.string(), condSchema).refine((c) => Object.keys(c).length > 0, "if needs at least one value condition"),
+  if: valueConditions.refine((c) => Object.keys(c).length > 0, "if needs at least one value condition"),
   kinds: z.array(kindStr).default([]),
   reason: idStr,
   steps: z.int().min(1).max(3).default(1),
@@ -61,20 +58,13 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const appliesTo = (kinds: string[], kind: string) => kinds.length === 0 || (kind !== "" && kinds.some((entry) => same(entry, kind)));
 const defaultDice = (system: CheckSystem) => (system.kind === "pool" ? `${system.dice}d${system.sides}` : system.dice);
-const holds = (cond: Record<string, Cond>, current: Map<string, number | string>) =>
-  Object.entries(cond).every(([id, want]) => {
-    const now = current.get(id);
-    if (Array.isArray(want)) return typeof now === "string" && want.includes(now);
-    return typeof now === "number" && now >= (want.min ?? -Infinity) && now <= (want.max ?? Infinity);
-  });
-
 const hiddenIds = async (ctx: C): Promise<Set<string>> => new Set((await Promise.all(ctx.use.sheet.map((s) => s.hidden(null)))).flat());
 
 async function activeHarder(ctx: C, kind?: string) {
   if (ctx.settings.harder.length === 0) return [];
   const [current, hidden] = await Promise.all([readValues(ctx.use.values), hiddenIds(ctx)]);
   for (const id of hidden) current.delete(id);
-  return ctx.settings.harder.filter((rule) => (kind === undefined || appliesTo(rule.kinds, kind)) && holds(rule.if, current));
+  return ctx.settings.harder.filter((rule) => (kind === undefined || appliesTo(rule.kinds, kind)) && holds(current, rule.if));
 }
 
 function kindList(ctx: C): string[] {
