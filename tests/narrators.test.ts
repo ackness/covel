@@ -1224,45 +1224,74 @@ test("official.narrator-cast prevents hidden lore/sheet/items/plot leaks on retu
   assert.ok(benM4 && !benM4.text.includes("Secret Murder"), `Ben must not leak Secret Murder after witnesses emptied: ${benM4?.text}`);
   assert.ok(avaM4 && avaM4.text.includes("Secret Murder"), `Ava must see Secret Murder: ${avaM4?.text}`);
 
-  // Direct cross-scene jump without intermediate turn (both single-actor and solo present: []) + genuine pre-M4 mutation upgrade + legacy optional-method plugins.
-  for (const startPresent of [["ava"], []] as string[][]) {
+  // Direct cross-scene jump without intermediate turn (separate move, same-turn happened/move in either order, and after@1 agent verification, for both single-actor and solo present: []).
+  for (const startPresent of [["ava"], []] as string[][]) for (const mode of ["separate", "happened-then-move", "move-then-happened", "agent-after"] as const) {
     let dirTurn = 0;
     const dirPrompts: { speaker: string; full: string }[] = [];
+    const moveCall = { name: "scene@1/move", input: { place: "vault", present: ["ben"] } };
+    const revealCall = { name: "plot@1/happened", input: { id: "pier_secret" } };
+    const byMode = {
+      separate: [revealCall],
+      "happened-then-move": [revealCall, moveCall],
+      "move-then-happened": [moveCall, revealCall],
+      "agent-after": [moveCall],
+    };
     const dirModel = definePlugin({ id: "test.cast-direct", scope: "host" }).provide(model, {
-      async text({ purpose, messages }) {
+      async text({ purpose, messages, tools }) {
         const sys = messages[0]?.text ?? "";
         if (purpose === "narrate" || purpose === "actor") {
           const speaker = sys.includes("Ava") ? "ava" : sys.includes("Ben") ? "ben" : "narrator";
           dirPrompts.push({ speaker, full: messages.map((m) => m.text).join("\n") });
           return { model: "test", text: `${speaker === "ben" ? "Ben" : "Ava"}: "Okay."`, toolCalls: [], usage };
         }
-        if (purpose === "judge" && ++dirTurn === 1) {
-          return { model: "test", text: "", usage, toolCalls: [{ name: "plot@1/happened", input: { id: "pier_secret" } }] };
+        if (purpose === "judge" && tools?.some((t) => t.name === "submit_verdicts")) {
+          const qm = /\[questions\]\n([\s\S]+)$/.exec(messages.at(-1)!.text);
+          const qs = qm ? (JSON.parse(qm[1]!) as { id: string }[]) : [];
+          return { model: "test", text: "", usage, toolCalls: [{ name: "submit_verdicts", input: { verdicts: qs.map((q) => ({ id: q.id, choice: "done", reason: "Found clue at pier" })) } }] };
         }
+        if (purpose === "judge" && ++dirTurn === 1) return { model: "test", text: "", usage, toolCalls: byMode[mode] };
         return { model: "test", text: "none", toolCalls: [], usage };
       },
     });
     const dk = createKernel({ plugins: [storageMemory(), dirModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
     const dg = await dk.create({
-      id: `direct-${startPresent.length}`, main: "official.narrator-cast",
-      plugins: ["official.narrator-cast", "official.bookkeeper", "official.scene", "official.plot"],
+      id: `direct-${startPresent.length}-${mode}`, main: "official.narrator-cast",
+      plugins: ["official.plot", "official.narrator-cast", ...(mode === "agent-after" ? ["official.agent"] : []), "official.bookkeeper", "official.scene"],
       settings: {
         "official.narrator-cast": {
           world: "Dock.", openings: [{ id: "o1", text: "Dock." }],
           cast: [{ id: "ava", name: "Ava", voice: "Quiet." }, { id: "ben", name: "Ben", voice: "Blunt." }],
         },
         "official.scene": { places: [{ id: "pier", name: "Pier" }, { id: "vault", name: "Vault" }], cast: [{ id: "ava", name: "Ava" }, { id: "ben", name: "Ben" }], start: { place: "pier", present: startPresent } },
-        "official.plot": { points: [{ id: "pier_secret", when: "Pier clue", tell: "PIER_MURDER_PLOT" }, { id: "vault_gold", if: { place: ["vault"] }, tell: "VAULT_SECRET_GOLD" }] },
+        "official.plot": {
+          points: [
+            { id: "pier_secret", when: "Pier clue", tell: "PIER_MURDER_PLOT" },
+            { id: "pier_auto", after: ["pier_secret"], if: { place: ["pier"] }, tell: "PIER_AUTO_CLUE" },
+            { id: "vault_gold", if: { place: ["vault"] }, tell: "VAULT_SECRET_GOLD" },
+            { id: "vault_stage", after: ["vault_gold"], stage: "VAULT_STAGE" },
+          ],
+        },
       },
     });
     await dg.resume();
     assert.ok((await dg.call("main@1/respond", { text: "Inspect the pier." })).ok);
-    // Jump directly to vault with NO intermediate pier turn.
-    assert.ok((await dg.call("scene@1/move", { place: "vault", present: ["ben"] })).ok);
+    if (mode === "separate") assert.ok((await dg.call(moveCall.name, moveCall.input)).ok);
     dirPrompts.length = 0;
     assert.ok((await dg.call("main@1/respond", { text: "Ben, check the vault." })).ok);
     const benDirect = dirPrompts.find((p) => p.speaker === "ben")!;
-    assert.ok(benDirect && benDirect.full.includes("VAULT_SECRET_GOLD") && !benDirect.full.includes("PIER_MURDER_PLOT"));
+    assert.ok(benDirect, `${mode}/${startPresent.length}: Ben speaks in vault`);
+    assert.ok(benDirect.full.includes("VAULT_SECRET_GOLD") && benDirect.full.includes("VAULT_STAGE"), `${mode}: Ben sees arrival vault facts`);
+    assert.equal(benDirect.full.includes("PIER_MURDER_PLOT"), false, `${mode}: Ben must not leak pier witness fact`);
+    assert.equal(benDirect.full.includes("PIER_AUTO_CLUE"), false, `${mode}: Ben must not leak pier-only auto fact`);
+    if (startPresent.includes("ava")) {
+      assert.ok((await dg.call("scene@1/move", { place: "pier", present: ["ava"] })).ok);
+      dirPrompts.length = 0;
+      assert.ok((await dg.call("main@1/respond", { text: "Ava, back at the pier." })).ok);
+      const avaBack = dirPrompts.find((p) => p.speaker === "ava")!;
+      assert.ok(avaBack && avaBack.full.includes("PIER_MURDER_PLOT"), `${mode}: Ava retains pier witness fact`);
+      assert.equal(avaBack.full.includes("VAULT_SECRET_GOLD"), false, `${mode}: Ava must not leak vault arrival fact`);
+      assert.equal(avaBack.full.includes("VAULT_STAGE"), false, `${mode}: Ava must not leak vault chained arrival stage`);
+    }
   }
 
   // Genuine pre-M4 upgrade: Ben saw 0/10 & nothing in allTold on Turn 1; Ava alone mutates to 7/10 & Bloody Dagger on Turn 2; strip witnesses/witnessed -> Ben must not leak 7/10 or Bloody Dagger.

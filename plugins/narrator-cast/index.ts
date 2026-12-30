@@ -23,24 +23,15 @@ const actorSchema = z.strictObject({
 });
 type ResolvedActor = z.output<typeof actorSchema> & { background?: string };
 
-const uses = {
-  ...standardNarratorUses,
-  scenes: every(scene),
-  lores: every(lore),
-  decisions: every(decision),
-};
+const uses = { ...standardNarratorUses, scenes: every(scene), lores: every(lore), decisions: every(decision) };
 const state = {
   // Per-character append-only histories preserve provider prompt prefixes; `kind` isolates internal markers from character ids.
   talk: appendOnly(z.object({ kind: z.enum(["actor", "narrator"]).optional(), speaker: z.string(), message: messageSchema })),
-  log: appendOnly(
-    z.object({
-      kind: z.enum(["news", "actor", "narrator"]).optional(),
-      speaker: z.string(),
-      text: z.string(),
-      present: z.array(z.string()).optional(),
-      place: z.string().optional(),
-    }),
-  ),
+  log: appendOnly(z.object({
+    kind: z.enum(["news", "actor", "narrator"]).optional(),
+    speaker: z.string(), text: z.string(),
+    present: z.array(z.string()).optional(), place: z.string().optional(),
+  })),
   told: appendOnly(z.object({ kind: z.enum(["actor", "narrator"]).optional(), speaker: z.string(), changes: z.record(z.string(), z.string().nullable()) })),
   witnesses: keyed(z.object({ text: z.string(), ids: z.array(z.string()).nullable() })),
   witnessed: z.boolean().default(false),
@@ -205,6 +196,12 @@ async function eligibleCast(ctx: C, spokenIds: ReadonlySet<string> = new Set()):
   return { scoped: true, eligible: out };
 }
 
+function cursorAfter(eligible: ResolvedActor[], picked: ResolvedActor[]) {
+  const last = picked.at(-1);
+  const index = last ? eligible.indexOf(last) : -1;
+  return index < 0 ? 0 : (index + 1) % eligible.length;
+}
+
 function pickSpeakers(eligible: ResolvedActor[], news: string, maxSpeakers: number, strategy: "mention" | "round-robin", lastSpeaker: string | null, cursor: number) {
   const limit = Math.min(maxSpeakers, eligible.length);
   const picked: ResolvedActor[] = [];
@@ -218,7 +215,7 @@ function pickSpeakers(eligible: ResolvedActor[], news: string, maxSpeakers: numb
       }))
       .filter((h) => h.pos < Infinity)
       .sort((a, b) => a.pos - b.pos);
-    for (const { actor } of hits) if (picked.length < limit) (picked.push(actor), chosen.add(actor.id));
+    for (const { actor } of hits) if (picked.length < limit) { picked.push(actor); chosen.add(actor.id); }
   }
   const start = eligible.length > 0 ? cursor % eligible.length : 0;
   const order = Array.from({ length: eligible.length }, (_, i) => (start + i) % eligible.length);
@@ -226,10 +223,9 @@ function pickSpeakers(eligible: ResolvedActor[], news: string, maxSpeakers: numb
   for (const idx of order) {
     if (picked.length >= limit) break;
     const actor = eligible[idx]!;
-    if (!chosen.has(actor.id)) (picked.push(actor), chosen.add(actor.id));
+    if (!chosen.has(actor.id)) { picked.push(actor); chosen.add(actor.id); }
   }
-  const tailIdx = picked.length > 0 ? eligible.findIndex((a) => a.id === picked.at(-1)!.id) : -1;
-  return { picked, nextCursor: tailIdx >= 0 ? (tailIdx + 1) % eligible.length : 0 };
+  return { picked, nextCursor: cursorAfter(eligible, picked) };
 }
 
 async function pickSmartSpeakers(
@@ -273,8 +269,7 @@ async function pickSmartSpeakers(
         const limit = Math.min(maxSpeakers, eligible.length);
         const above = ranked.filter((r) => r.probability >= 0.5).slice(0, limit);
         const picked = (above.length > 0 ? above : ranked.slice(0, 1)).map((r) => r.actor);
-        const tailIdx = picked.length > 0 ? eligible.findIndex((a) => a.id === picked.at(-1)!.id) : -1;
-        return { picked, nextCursor: tailIdx >= 0 ? (tailIdx + 1) % eligible.length : 0 };
+        return { picked, nextCursor: cursorAfter(eligible, picked) };
       }
     } catch (error) {
       if (ctx.signal.aborted) throw error;
@@ -448,13 +443,19 @@ const tell = (ctx: C, news: string): Promise<null> => runNarration(ctx.signal, a
   }
   async function finish(story: string) {
     await finishPassage(ctx, { before, news, story }, undefined, ruling);
-    if (!present || (await ctx.use.scenes[0]?.current(null))?.place !== place) return null;
+    if (!present) return null;
+    const destination = (await ctx.use.scenes[0]?.current(null))?.place;
     const known = new Map(Object.entries(await ctx.state.get("witnesses")));
     for (const p of ctx.use.plots) {
       const current = await optional(p.facts!(null));
       if (!current) continue;
-      for (const [id, text] of Object.entries(current))
-        if (known.get(id)?.text !== text) await ctx.state.put("witnesses", id, { text, ids: present });
+      for (const [id, text] of Object.entries(current.facts)) {
+        if (known.get(id)?.text === text) continue;
+        const arrival = current.arrivals[id];
+        // Let the next scene learn its own arrivals, never a clue from the previous scene.
+        if (arrival && arrival === destination && destination !== place) continue;
+        await ctx.state.put("witnesses", id, { text, ids: arrival ? [] : present });
+      }
     }
     return null;
   }

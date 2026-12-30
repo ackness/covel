@@ -7,11 +7,11 @@ import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 import { model } from "#contracts/model";
-import { plot, questQuery } from "#contracts/plot";
+import { matchesQuest, plot } from "#contracts/plot";
 import { review } from "#contracts/review";
 import { scene } from "#contracts/scene";
 import { sheet } from "#contracts/sheet";
-import { readValues, values } from "#contracts/values";
+import { holds, readValues, values } from "#contracts/values";
 import { formatWatchLine, watch } from "#contracts/watch";
 import { planPoints, plannerSchema, pointSchema, type Point, type Reward, type WritableTarget } from "./planner.ts";
 
@@ -39,7 +39,6 @@ const state = {
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 type Entry = Point & { dyn?: true };
 type Known = { preset: Record<string, PointStatus>; dyn: Record<string, PointStatus> };
-type QuestFilter = z.infer<typeof questQuery>;
 type QuestStatus = "open" | "done" | "missed";
 const chunk = <T>(xs: T[], n = 100): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 const toQuestStatus = (s?: PointStatus): QuestStatus => (s === "done" ? "done" : s ? "missed" : "open");
@@ -76,16 +75,6 @@ function collectQuests(points: Entry[], k: Known) {
     };
   }).sort((a, b) => Number(a.status !== "open") - Number(b.status !== "open"));
 }
-type Quest = ReturnType<typeof collectQuests>[number];
-
-function matches(q: Quest, f: QuestFilter): boolean {
-  if (f.status !== "all" && q.status !== f.status) return false;
-  if (f.giver && q.giver?.toLowerCase() !== f.giver.toLowerCase()) return false;
-  if (!f.query) return true;
-  const needle = f.query.toLowerCase();
-  return [q.quest, q.about, q.giver, q.reward, ...q.deadlines, ...q.goals.map((g) => g.goal)].some((part) => part?.toLowerCase().includes(needle));
-}
-
 async function openChoices(ctx: C, k: Known, chosen: ReadonlySet<string>, dynChosen: ReadonlySet<string>) {
   const candidates = (await all(ctx)).filter((p) => {
     if (statusOf(p, k) !== "done" || p.choices.length === 0) return false;
@@ -134,12 +123,6 @@ async function grantRewards(ctx: C, rewards: Reward[]): Promise<void> {
     }
   }
 }
-
-const holds = (current: Map<string, number | string>, cond: Point["if"]) =>
-  Object.entries(cond).every(([id, want]) => {
-    const now = current.get(id);
-    return Array.isArray(want) ? typeof now === "string" && want.includes(now) : typeof now === "number" && now >= (want.min ?? -Infinity) && now <= (want.max ?? Infinity);
-  });
 
 async function open(ctx: C): Promise<Entry[]> {
   const [k, current] = [await getKnown(ctx), await readValues(ctx.use.providers)];
@@ -192,6 +175,9 @@ async function find(ctx: C, id: string): Promise<Entry> {
   if (matches.length > 1) throw fail("conflict", `${id} matches more than one open point`);
   return matches[0]!;
 }
+
+// Only automatic settlement on a place change belongs to the arriving scene.
+const arrivals = new WeakMap<AbortSignal, Map<string, { text: string; place: string }>>();
 
 async function readPlotFacts(ctx: C): Promise<Record<string, string>> {
   const [k, [chosen, dynChosen], points] = [await getKnown(ctx), await getChosen(ctx), await all(ctx)];
@@ -275,10 +261,7 @@ async function verifyOpenPoints(ctx: C, passage: { before: string; news: string;
   }
 }
 
-/**
- * What can happen in a story, once each: goals the player sees and events they do not. The world brings some and the
- * player takes on others. The narrator hears about a secret only when it is due, so it cannot give it away.
- */
+/** Settle each point once and reveal its facts only when due. */
 export default definePlugin({ id: "official.plot", uses, state, settings })
   .provide(plot, {
     async happened({ id }, ctx) {
@@ -318,11 +301,27 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       if (choice.rewards.length > 0) await grantRewards(ctx, choice.rewards);
       return null;
     },
-    search: async (query, ctx) => { const k = await getKnown(ctx); return collectQuests(await goals(ctx, k), k).filter((q) => matches(q, query)); },
+    search: async (query, ctx) => { const k = await getKnown(ctx); return collectQuests(await goals(ctx, k), k).filter((q) => matchesQuest(q, query)); },
     settle: (_, ctx) => settle(ctx),
-    facts: (_, ctx) => readPlotFacts(ctx),
+    async facts(_, ctx) {
+      const facts = await readPlotFacts(ctx);
+      const places = [...(arrivals.get(ctx.signal) ?? [])].filter(([id, hit]) => facts[id] === hit.text);
+      return { facts, arrivals: Object.fromEntries(places.map(([id, hit]) => [id, hit.place])) };
+    },
   })
-  .provide(changes, { changed: (_, ctx) => settle(ctx) })
+  .provide(changes, {
+    async changed({ id, now }, ctx) {
+      if (id !== "place" || typeof now !== "string") return settle(ctx);
+      const before = await readPlotFacts(ctx);
+      await settle(ctx);
+      const hits = arrivals.get(ctx.signal) ?? new Map<string, { text: string; place: string }>();
+      for (const [key, text] of Object.entries(await readPlotFacts(ctx))) {
+        if (before[key] !== text) hits.set(key, { text, place: now });
+      }
+      arrivals.set(ctx.signal, hits);
+      return null;
+    },
+  })
   .provide(after, { async after(passage, ctx) { if (!isStartNews(passage.news)) await verifyOpenPoints(ctx, passage); return null; } })
   .provide(review, {
     async review(passage, ctx) {
