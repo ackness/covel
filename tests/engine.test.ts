@@ -45,7 +45,7 @@ test("engine ships portable ESM and the README examples typecheck in NodeNext an
   assert.equal(storage, sdk.storage);
 
   const readme = await readFile(join(source, "README.md"), "utf8");
-  const examples = Array.from(readme.matchAll(/`{3}ts\n([\s\S]*?)`{3}/g), (match) => match[1]);
+  const examples = Array.from(readme.matchAll(/`{3}ts\r?\n([\s\S]*?)`{3}/g), (match) => match[1]);
   assert.equal(examples.length, 3);
   await writeFile(join(host, "game.mts"), examples.join("\n"));
   const tsc = join(root, "node_modules/typescript/bin/tsc");
