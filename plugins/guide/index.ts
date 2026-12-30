@@ -60,7 +60,7 @@ export default definePlugin({
       } catch (error) {
         if (ctx.signal.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
         await ctx.state.set("ideas", []);
-        return { ok: false as const };
+        return null;
       }
       const lines = text.split("\n").map((line) => line.replace(/^\s*([-*]|\d+[.)])\s*/, "").trim());
       await ctx.state.set("ideas", lines.filter(Boolean).slice(0, COUNT));

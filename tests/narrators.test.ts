@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -17,6 +17,7 @@ import { model, type Message } from "#contracts/model";
 import { narration } from "#contracts/narration";
 import { plot } from "#contracts/plot";
 import { signals } from "#contracts/watch";
+import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { castFromScene, matchDialogueLine, parseDialogue } from "../web/shared/dialogue.ts";
 import { cleanup, closeHttp } from "./cleanup.ts";
@@ -854,7 +855,11 @@ test("seeded openings work across narrators with zero-LLM start, focus picker, u
   assert.ok(failedShows.some((b) => b.type === "text" && /Background state or suggestions update did not finish/.test(b.text)));
 });
 
-test("review@1 partial failures clear Guide stale ideas without rollback and surface Bookkeeper retry failures", async () => {
+test("review@1 partial failures clear Guide stale ideas silently while surfacing Bookkeeper retry failures", async (t) => {
+  const clean = cleanup(t);
+  const traceDir = await mkdtemp(join(tmpdir(), "covel-guide-trace-"));
+  clean.dir(traceDir);
+  const tracePath = join(traceDir, "debug.jsonl");
   let guideMode: "ok" | "fail" = "ok";
   let bookMode: "ok" | "prose_retry_fail" | "prose_retry_prose" | "refuse_ask_fail" | "refuse_tool_fail" = "ok";
   let viewShouldFail = false;
@@ -914,7 +919,7 @@ test("review@1 partial failures clear Guide stale ideas without rollback and sur
       return [];
     },
   });
-  const k = createKernel({ plugins: [storageMemory(), mockModel, flakyView, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const k = createKernel({ plugins: [storageMemory(), debugJsonl(tracePath), mockModel, flakyView, ...official.plugins], texts: official.texts, random: () => 0.5 });
   const g = await k.create({
     id: "review-partial", main: "official.narrator",
     plugins: ["official.narrator", "official.guide", "official.bookkeeper", "official.sheet", "test.flaky-view"],
@@ -930,14 +935,16 @@ test("review@1 partial failures clear Guide stale ideas without rollback and sur
     (await g.views()).filter((v) => v.place === "ideas").map((v) => g.render(v, "en"));
   const trustText = async () => JSON.stringify((await g.views()).map((v) => g.render(v, "en")));
 
-  // 1. Turn 1 generates ideas; Turn 2 Guide fails -> story kept, stale ideas cleared, single hook notice, undo restores ideas.
+  // 1. Turn 1 generates ideas; Turn 2 Guide fails -> story kept, stale ideas cleared silently (no hook_failed), failed suggest recorded in debug-jsonl, undo restores ideas.
   await g.resume();
   assert.equal((await ideas()).length, 1);
   guideMode = "fail";
   assert.ok((await g.call("main@1/respond", { text: "Walk to the pier." })).ok);
   assert.ok(g.steps().at(-1)!.shows.some((s) => s.block.type === "text" && s.block.text === "Scene 2."));
   assert.deepEqual(await ideas(), [], "Guide model failure must clear stale ideas instead of rolling back");
-  assert.equal(hookErrors().length, 1);
+  assert.equal(hookErrors().length, 0, "Guide timeout/failure must degrade silently without showing hook_failed");
+  const traceRows = (await readFile(tracePath, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  assert.ok(traceRows.some((r) => r.name === "model@1/text" && r.input?.purpose === "suggest" && r.result?.ok === false), "Failed suggest call must remain recorded in debug-jsonl");
   assert.ok((await g.call("kernel@1/undo", null)).ok);
   assert.equal((await ideas()).length, 1, "Undo must restore the prior turn's ideas");
 
@@ -965,14 +972,14 @@ test("review@1 partial failures clear Guide stale ideas without rollback and sur
   assert.ok((await g.call("main@1/respond", { text: "Check the ledger." })).ok);
   assert.equal(hookErrors().length, 1);
 
-  // 6. Guide view-collection failure clears stale ideas without rollback and surfaces hook notice.
+  // 6. Guide view-collection failure clears stale ideas silently without rollback or hook_failed notice.
   bookMode = "ok";
   assert.equal((await ideas()).length, 1);
   viewShouldFail = true;
   assert.ok((await g.call("main@1/respond", { text: "Cross the jetty." })).ok);
   viewShouldFail = false;
   assert.deepEqual(await ideas(), []);
-  assert.equal(hookErrors().length, 1);
+  assert.equal(hookErrors().length, 0);
 
   // 7. Bookkeeper pass-1 deduplicates identical duplicate tool calls in a single reply.
   const dedup = await createPluginHarness(

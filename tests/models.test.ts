@@ -61,6 +61,20 @@ test("the model reports context rejection before output without disclosing the u
     assert.equal(requests.length, 1);
     assert.deepEqual(previews, []);
   }
+  // Concise purposes ("compact", "judge", "suggest") with autoReasoning active must NOT trigger a duplicate
+  // noAutoReasoning retry or poison autoReasoning on a context-limit HTTP 400.
+  let compactCalls = 0;
+  const compactCtx = setup(() =>
+    ++compactCalls === 1
+      ? Response.json({ error: { code: "context_length_exceeded", message: "private details" } }, { status: 400 })
+      : new Response(chunk({ content: "Episode summary." }, "stop") + "data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } }),
+  );
+  await assert.rejects(compactCtx.ask([{ role: "user", text: "Oversized excerpt" }], "compact"), /context length exceeded/);
+  assert.equal(compactCtx.requests.length, 1);
+  assert.equal(compactCtx.requests[0].reasoning_effort, "low");
+  assert.equal((await compactCtx.ask([{ role: "user", text: "Shorter excerpt" }], "compact")).text, "Episode summary.");
+  assert.equal(compactCtx.requests.length, 2);
+  assert.equal(compactCtx.requests[1].reasoning_effort, "low");
   const input = "Is this prompt too long?";
   const detail = [{ input, msg: "Required field missing" }];
   const reason = "prompt is too long: 123 > 100";
@@ -463,6 +477,25 @@ test("reasoning-delta streams only when preview=true, scrubs keys, caps at 16KB,
   assert.equal(choiceBodies[1].reasoning_effort, "low");
   assert.equal("reasoning_effort" in choiceBodies[2], false);
   assert.equal("reasoning_effort" in choiceBodies[3], false);
+
+  // "compact" defaults to auto reasoning_effort "low" unless overridden (or cleared via "provider-default").
+  const compactBodies: any[] = [];
+  const makeCompactP = (params?: Record<string, any>) =>
+    models(
+      { providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" } }, text: { default: "one/m" }, ...(params ? { params } : {}) },
+      {
+        fetch: async (_u, init) => {
+          compactBodies.push(JSON.parse(String(init?.body)));
+          return new Response(chunk({ content: "Summary." }, "stop") + "data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+        },
+      },
+    );
+  for (const p of [makeCompactP(), makeCompactP({ compact: { reasoningEffort: "medium" } }), makeCompactP({ compact: { reasoningEffort: "provider-default" } })]) {
+    await p.provides.get("model@1")!.methods.text!({ purpose: "compact", preview: false, messages: [{ role: "user", text: "summarize" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal });
+  }
+  assert.equal(compactBodies[0].reasoning_effort, "low");
+  assert.equal(compactBodies[1].reasoning_effort, "medium");
+  assert.equal("reasoning_effort" in compactBodies[2], false);
 });
 
 test("supportsParallelText checks live config before fallback capability", async () => {

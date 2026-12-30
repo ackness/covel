@@ -13,7 +13,7 @@ import { time } from "#contracts/time";
 import { readValues, values } from "#contracts/values";
 import { formatWatchLine, initialWatchSchema, signals, watch, watchOutcomeSchema, watchRecordSchema, type WatchOutcome, type WatchRecord, type WatchSignal } from "#contracts/watch";
 
-const BATCH_SIZE = 8;
+const BATCH_SIZE = 16;
 const MAX_REVIEW_PER_CALL = 16;
 const MAX_STAGED_BATCH_CHARS = 2_400;
 const BASE_SCOPE_TARGETS = ["player", "you", "party", "all", "world", "scene", "global", "everyone"] as const;
@@ -30,38 +30,31 @@ const settings = z
   }, "initial watch entries must have distinct ids");
 
 const uses = {
-  agents: every(agent),
-  signals: every(signals),
-  time: every(time),
-  providers: every(values),
-  sheet: every(sheet),
-  items: every(items),
-  scenes: every(scene),
-  identities: every(persona),
+  agents: every(agent), signals: every(signals), time: every(time), providers: every(values),
+  sheet: every(sheet), items: every(items), scenes: every(scene), identities: every(persona),
 };
-
 const state = {
-  items: keyed(watchRecordSchema),
-  seededCount: z.int().min(0).default(0),
-  turns: z.int().nonnegative().default(0),
-  reviewCursor: z.int().min(0).default(0),
+  items: keyed(watchRecordSchema), seededCount: z.int().min(0).default(0),
+  turns: z.int().nonnegative().default(0), reviewCursor: z.int().min(0).default(0),
 };
-
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 // Per-step in-flight tracking keyed by the kernel's unique per-step AbortSignal (zero Step.changes pollution, zero cross-game sharing).
 const dispatching = new WeakSet<AbortSignal>();
 type Passage = {
-  evidence?: ReviewInput;
-  verified: number;
-  touched: Set<string>;
-  pending: Map<string, WatchRecord>;
-  ended: Map<string, WatchSignal>;
+  evidence?: ReviewInput; startup?: boolean; verified: number;
+  touched: Set<string>; kept: Set<string>; pending: Map<string, WatchRecord>; ended: Map<string, WatchSignal>;
 };
 const passages = new WeakMap<AbortSignal, Passage>();
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const optStr = (v?: string) => (v && v.trim() ? v.trim() : undefined);
+const normText = (v?: string) => v?.trim().replace(/\s+/g, " ") || undefined;
+const dedupeKey = (r: { target: string; state: string; impact?: string; endWhen?: string; expiresAt?: WatchRecord["expiresAt"]; absentFrom?: readonly string[] }) =>
+  canonicalJson({
+    target: normText(r.target)?.toLowerCase(), state: normText(r.state), impact: normText(r.impact), endWhen: normText(r.endWhen),
+    expiresAt: r.expiresAt ?? null, absentFrom: r.absentFrom?.length ? [...new Set(r.absentFrom.map((p) => p.trim()))].sort() : [],
+  });
 const autoVerified = (ctx: C) => ctx.settings.autoReview && ctx.use.agents.length > 0;
 
 function assertNotDispatching(ctx: C): void {
@@ -69,7 +62,7 @@ function assertNotDispatching(ctx: C): void {
 }
 
 function passageFor(ctx: C): Passage {
-  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), pending: new Map(), ended: new Map() };
+  const passage: Passage = passages.get(ctx.signal) ?? { verified: 0, touched: new Set(), kept: new Set(), pending: new Map(), ended: new Map() };
   passages.set(ctx.signal, passage);
   return passage;
 }
@@ -293,6 +286,11 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
       assertNotDispatching(ctx);
       const existingMap = await records(ctx, true);
       const passage = passageFor(ctx);
+      if (ctx.caller === "model" && !input.id && !input.newOccurrence && !input.managed) {
+        const key = dedupeKey({ ...input, impact: optStr(input.impact), endWhen: optStr(input.endWhen), expiresAt: input.expiresAt ?? undefined });
+        const dup = Object.values(existingMap).find((r) => !r.managed && dedupeKey(r) === key);
+        if (dup) return dup;
+      }
       const active = input.id ? existingMap[input.id] : undefined;
       const changesDeadline = input.expiresAt !== undefined;
       if (active && input.newOccurrence) throw fail("conflict", "A new occurrence cannot replace an active watch");
@@ -378,6 +376,20 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
 
     review: (input, ctx) => runReview(ctx, input),
     autoReview: (_, ctx) => Promise.resolve(autoVerified(ctx)),
+    async verifyAbsence({ target, place }, ctx) {
+      assertNotDispatching(ctx);
+      const blocking = (await readActive(ctx, true)).filter((w) => w.target === target && w.absentFrom?.includes(place));
+      if (!blocking.length) return true;
+      const passage = passageFor(ctx);
+      if (!autoVerified(ctx) || !passage.evidence || passage.startup) return false;
+      if (blocking.some((w) => w.managed || (w.expiresAt && !w.endWhen) || passage.kept.has(w.id))) return false;
+      if (blocking.length > MAX_REVIEW_PER_CALL - passage.pending.size - passage.verified) return false;
+      const { changed } = await judgeRecords(ctx, passage.evidence, blocking, undefined);
+      passage.verified += blocking.length;
+      const cleared = new Set(changed.map((ev) => ev.record.id));
+      for (const w of blocking) if (!cleared.has(w.id)) { passage.kept.add(w.id); passage.touched.add(w.id); }
+      return cleared.size === blocking.length;
+    },
   })
   .provide(changes, {
     async changed({ id }, ctx) {
@@ -387,7 +399,7 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
   })
   .provide(review, {
     async review(payload, ctx) {
-      passageFor(ctx).evidence = passageEvidence(payload);
+      Object.assign(passageFor(ctx), { evidence: passageEvidence(payload), startup: isStartNews(payload.news) });
       return null;
     },
   })

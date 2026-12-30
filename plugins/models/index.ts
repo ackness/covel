@@ -21,7 +21,7 @@ type DecisionOutput = z.output<typeof decision.methods.decide.output>;
 
 const IDLE_TIMEOUT = 90_000, MAX_STREAM_TIMEOUT = 30 * 60_000, TIMEOUT = 180_000, TEST_TIMEOUT = 60_000, MAX_REASONING_CHARS = 16_384;
 const SUGGEST_TIMEOUT = 8_000;
-const CONCISE_PURPOSES = new Set(["judge", "suggest"]);
+const CONCISE_PURPOSES = new Set(["judge", "suggest", "compact"]);
 
 const hasNum = (r: Record<string, unknown>, keys: readonly string[]) =>
   keys.some((k) => typeof r[k] === "number" && Number.isFinite(r[k]));
@@ -251,7 +251,9 @@ export function models(
           for (const delay of [1000, 4000]) {
             try { return await attempt(); }
             catch (error) {
-              const apiErr = errorChain(error).find((e): e is APICallError => APICallError.isInstance(e));
+              const chain = errorChain(error);
+              if (!output && !abortSignal.aborted && chain.some(contextRejected)) throw error;
+              const apiErr = chain.find((e): e is APICallError => APICallError.isInstance(e));
               if (autoReasoning && !output && !abortSignal.aborted && apiErr?.statusCode === 400) {
                 noAutoReasoning.add(name); autoReasoning = false; continue;
               }

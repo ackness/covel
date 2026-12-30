@@ -5,16 +5,14 @@ import { isContextLimit, messageChars, type Message } from "./model.ts";
 /** Keep at least the two most recent turn pairs verbatim, and wait until a chunk has accumulated. */
 export const KEEP_RECENT_PAIRS = 2;
 export const MIN_COMPACT_PAIRS = 6;
+export const MIN_BACKLOG_ENTRIES = 4;
 const MAX_COMPACT_EXCERPT_CHARS = 220_000;
 export const compactRetry = keyed(z.strictObject({ next: z.int().min(0), skip: z.int().min(1).max(4), limit: z.int().positive() }));
 export type RetryState = Pick<Ctx<{}, { compactRetry: typeof compactRetry }>["state"], "entry" | "put" | "del">;
 
-export const compactAtSchema = z
-  .int()
-  .min(1000)
-  .max(500_000)
-  .default(24_000)
-  .describe("Compact older passages once uncompacted conversation length reaches this many characters");
+export const compactAtSchema = z.int().min(1000).max(500_000).default(96_000)
+  .describe("Compact older passages once uncompacted conversation length reaches this many characters")
+  .meta({ player: true });
 
 /** Immutable episode/act summary covering complete 0-based turn pairs `[from, until)` in a narrator's talk stream. */
 export const episodeSummarySchema = z.strictObject({
@@ -77,6 +75,7 @@ export function buildCompactedMessages(
 export type ExcerptBounds = Map<string, { high: number; best: number; gains: number[]; exhausted: boolean }>;
 export type SummaryModelParams = Pick<Ctx, "signal" | "language" | "t"> & {
   compactAt: number;
+  force?: boolean;
   retry?: { state: RetryState; stream: string; turn: number; bounds: ExcerptBounds; paired: boolean; manual?: boolean; resume?: "deferred" | number };
   compact: (messages: Message[]) => Promise<string>;
 };
@@ -91,11 +90,11 @@ export type CompactParams = SummaryModelParams & {
 async function runSummaryModel(
   params: SummaryModelParams, chars: number, from: number, count: number, entry: (i: number) => { text: string; chars: number } | undefined,
 ): Promise<EpisodeSummary | undefined> {
-  const { retry, compactAt, t } = params;
-  if (chars < compactAt) return;
+  const { retry, compactAt, force, t } = params;
+  if (!force && chars < compactAt) return;
   const prior = await retry?.state.entry("compactRetry", retry.stream);
   const resume = retry?.resume;
-  if (retry && !resume && !retry.manual && prior && retry.turn < prior.next && chars < prior.limit) {
+  if (retry && !force && !resume && !retry.manual && prior && retry.turn < prior.next && chars < prior.limit) {
     retry.resume = "deferred";
     return;
   }
@@ -176,6 +175,11 @@ async function runSummaryModel(
   }
 }
 
+export function uncompactedPairCount(talk: readonly Message[], stored: readonly StoredSummary[]): number {
+  const covered = selectCoveringSummaries(stored).at(-1)?.until ?? 0;
+  return Math.floor(talk.slice(1 + covered * 2).length / 2);
+}
+
 /** Summaries are immutable. Never trim raw talk or include narrator-only facts. */
 export async function maybeCompactTalk(params: CompactParams): Promise<EpisodeSummary | undefined> {
   const { talk, stored, labels } = params;
@@ -196,7 +200,7 @@ export async function maybeCompactTalk(params: CompactParams): Promise<EpisodeSu
 export async function compactBacklog(params: SummaryModelParams & { entries: readonly string[] }): Promise<string> {
   const { entries, t } = params;
   const joined = entries.join("\n\n");
-  if (entries.length < 4) return joined;
+  if (entries.length < MIN_BACKLOG_ENTRIES) return joined;
   const summary = await runSummaryModel(params, joined.length, 0, entries.length, (i) => ({ text: visibleInput(entries[i]!), chars: entries[i]!.length + 2 }));
   if (!summary) return joined;
   const reduced = `${t("summary_prefix", { summary: summary.text })}\n\n${entries.slice(summary.until).join("\n\n")}`;
@@ -207,16 +211,7 @@ export async function compactBacklog(params: SummaryModelParams & { entries: rea
 export function summaryPanelBlocks(stored: readonly StoredSummary[]) {
   const covering = selectCoveringSummaries(stored);
   if (covering.length === 0) return [];
-  const turns = covering.at(-1)!.until;
-  return [
-    {
-      place: "panel" as const,
-      block: {
-        type: "card" as const,
-        title: { key: "summary_title" },
-        text: covering.map((ep) => ep.text).join("\n\n"),
-        rows: [{ name: { key: "summary_covered" }, value: { key: "summary_turns", values: { count: turns } } }],
-      },
-    },
-  ];
+  const count = covering.at(-1)!.until;
+  const rows = [{ name: { key: "summary_covered" }, value: { key: "summary_turns", values: { count } } }];
+  return [{ place: "panel" as const, block: { type: "card" as const, title: { key: "summary_title" }, text: covering.map((ep) => ep.text).join("\n\n"), rows } }];
 }

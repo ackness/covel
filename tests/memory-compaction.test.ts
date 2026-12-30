@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { definePlugin, fail, kernel as kernelContract, main, type Json } from "#kernel";
-import { buildCompactedMessages, compactBacklog, maybeCompactTalk, normalizeSummaries } from "#contracts/compaction";
+import { buildCompactedMessages, compactAtSchema, compactBacklog, maybeCompactTalk, normalizeSummaries } from "#contracts/compaction";
 import { facts } from "#contracts/facts";
 import { searchHistoryTurns } from "#contracts/history";
 import type { Message } from "#contracts/model";
@@ -127,7 +127,7 @@ test("a deferred summary can recover from a context rejection without replaying 
     const purpose = cast?.length ? "actor" : "narrate";
     const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
     let mode = "down";
-    const h = await createPluginHarness({ [main]: cast ? { cast } : {} }, {
+    const h = await createPluginHarness({ [main]: { compactAt: 24_000, ...(cast ? { cast } : {}) } }, {
       main, plugins: [main, keeper.id], extraPlugins: [keeper],
       onModel: async ({ purpose, messages }) => {
         if (purpose === "compact") {
@@ -941,4 +941,90 @@ test("history@1 multilingual search, expand, privacy isolation, branch sentinels
   const hit2k = searchHistoryTurns(corpus2000, [], { query: "sapphire compass \u96fe\u6e2f", limit: 10, cursor: 0 });
   assert.equal(hit2k.hits[0]!.turn, 1337);
   assert.ok(performance.now() - t2k < 500);
+});
+
+test("compactAt defaults to 96_000 as player-adjustable and recovers via forced compaction below compactAt", async () => {
+  assert.equal(compactAtSchema.parse(undefined), 96_000);
+  assert.equal(compactAtSchema.meta()?.player, true);
+
+  let factReads = 0;
+  const keeper = definePlugin({ id: "test.low-ctx-facts" }).provide(facts, {
+    async tell() { factReads++; return { "test/lantern": "Blue harbor beacon" }; },
+    async check() { return ""; },
+  });
+
+  // Default compactAt (96_000) with a small-context model rejecting below 96_000 chars:
+  // - < MIN_COMPACT_PAIRS (turn 2) fails fast without calling compact;
+  // - >= MIN_COMPACT_PAIRS (turn 7, ~32_000 chars < 96_000) forces compaction on context limit, retries with shorter prompt, and calls facts.tell() once.
+  let storyLimit = 70_000, summaryLimit = 30_000;
+  const h = await createPluginHarness({ "official.narrator": { world: "Harbor." } }, {
+    plugins: ["official.narrator", keeper.id],
+    extraPlugins: [keeper],
+    onModel: async ({ purpose, messages }) => {
+      const size = promptChars(messages);
+      if (purpose === "compact") {
+        if (size > summaryLimit) throw fail("unavailable", "context length exceeded");
+        return { text: "Condensed harbor episode." };
+      }
+      if (size > storyLimit) throw fail("unavailable", "context length exceeded");
+      return { text: "x".repeat(4400) };
+    },
+  });
+  // Player can adjust compactAt live via kernel@1/change within [1000, 500_000].
+  assert.equal((await h.game.call("kernel@1/change", { set: { "official.narrator": { compactAt: 999 } } })).ok, false);
+  assert.ok((await h.game.call("kernel@1/change", { set: { "official.narrator": { compactAt: 96_000 } } })).ok);
+
+  await h.turn("Step 1");
+  storyLimit = 100;
+  h.asked.length = 0;
+  assert.equal((await h.game.call("main@1/respond", { text: "Too few turns" })).ok, false);
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["narrate"]);
+
+  storyLimit = 70_000;
+  for (let i = 2; i <= 6; i++) await h.turn(`Step ${i}`);
+
+  // Direct single-step forced recovery below compactAt = 96_000 without re-reading facts.
+  const direct = await h.roundTrip("forced-direct");
+  storyLimit = 25_000;
+  factReads = 0;
+  h.asked.length = 0;
+  const res = await direct.call("main@1/respond", { text: "Cross pier" });
+  assert.ok(res.ok, JSON.stringify(res));
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["narrate", "compact", "narrate"]);
+  assert.equal(factReads, 1);
+  assert.ok(promptChars(h.asked[2]!.messages) < promptChars(h.asked[0]!.messages));
+  assert.match(h.asked[2]!.messages[1]!.text, /Condensed harbor episode\./);
+  assert.match(h.asked[2]!.last, /Blue harbor beacon/);
+
+  // Small summaryLimit exhausting 3 forced compact tries (9 -> 4 -> 2 pairs), then manual retry resuming bounds at 1 pair below compactAt.
+  storyLimit = 70_000;
+  for (let i = 7; i <= 13; i++) await h.turn(`Step ${i}`);
+  storyLimit = 60_000;
+  summaryLimit = 6_000;
+  h.asked.length = 0;
+  assert.equal((await h.game.call("main@1/respond", { text: "Recover" }, "forced-req")).ok, false);
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["narrate", "compact", "compact", "compact"]);
+  h.asked.length = 0;
+  assert.ok((await h.game.call("main@1/respond", { text: "Recover" }, "forced-req")).ok);
+  assert.deepEqual(h.asked.map((q) => q.purpose), ["compact", "narrate"]);
+
+  // Cast actor missed-backlog (< 96_000 chars, >= 4 entries, < 6 talk pairs) also recovers via forced backlog compaction.
+  const hc = await createPluginHarness({
+    "official.narrator-cast": { world: "Pier.", cast, maxSpeakers: 1 },
+  }, {
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast"],
+    onModel: async ({ purpose, messages }) => {
+      if (purpose === "compact") return { text: "Ada guarded the pier." };
+      if (purpose === "actor" && messages[0]!.text.includes("ONLY as Bob") && promptChars(messages) > 2_000) {
+        throw fail("unavailable", "context length exceeded");
+      }
+      return { text: "Rain lashes the pier. ".repeat(30) };
+    },
+  });
+  for (let i = 1; i <= 4; i++) await hc.turn(`Ada, watch ${i}`);
+  hc.asked.length = 0;
+  assert.ok((await hc.game.call("main@1/respond", { text: "Bob, report." })).ok);
+  assert.deepEqual(hc.asked.map((q) => q.purpose), ["actor", "compact", "actor"]);
+  assert.match(hc.asked[2]!.last, /Ada guarded the pier\./);
 });

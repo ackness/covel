@@ -2,7 +2,7 @@ import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, kernel, main, stepKey, view, type BlockInput, type Ctx, type Place } from "#kernel";
 import { activity, requireUnlocked } from "./activity.ts";
 import { after } from "./after.ts";
-import { buildCompactedMessages, compactAtSchema, compactBacklog, compactRetry, maybeCompactTalk, summaryPanelBlocks, type CompactParams, type EpisodeSummary, type ExcerptBounds, type RetryState, type SummaryModelParams } from "./compaction.ts";
+import { buildCompactedMessages, compactAtSchema, compactBacklog, compactRetry, maybeCompactTalk, MIN_BACKLOG_ENTRIES, MIN_COMPACT_PAIRS, summaryPanelBlocks, uncompactedPairCount, type CompactParams, type EpisodeSummary, type ExcerptBounds, type RetryState, type SummaryModelParams } from "./compaction.ts";
 import { diffFacts, facts } from "./facts.ts";
 import { history, talkHistoryMethods, talkState } from "./history.ts";
 import { isContextLimit, messageChars, model, type Message } from "./model.ts";
@@ -81,13 +81,19 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
   const backlogId = `backlog:${actor?.id}`;
   const prior = bounds.get(historyId), priorBacklog = actor && bounds.get(backlogId);
   const paired = !!(prior && priorBacklog && !(prior.exhausted && priorBacklog.exhausted));
-  const params = (stream: string): SummaryModelParams => ({
-    compactAt, signal: ctx.signal, language: ctx.language, t: ctx.t,
+  const params = (stream: string, force: boolean): SummaryModelParams => ({
+    compactAt, force, signal: ctx.signal, language: ctx.language, t: ctx.t,
     retry: { state: ctx.state, stream, turn, bounds, paired, manual: ctx.step.retry },
     compact: async (messages: Message[]) => (await ctx.use.model.text({ purpose: "compact", messages })).text,
   });
-  const history = { ...params(historyId), talk, stored, labels };
-  const backlog = actor && { ...params(backlogId), entries: actor.missed };
+  const history = { ...params(historyId, Boolean(prior)), talk, stored, labels };
+  const backlog = actor && { ...params(backlogId, Boolean(priorBacklog)), entries: actor.missed };
+  const armForce = (target: SummaryModelParams | undefined, ready: boolean) => {
+    if (target && ready && !target.force && !target.retry?.resume && !bounds.has(target.retry!.stream)) {
+      target.force = true;
+      target.retry!.resume = "deferred";
+    }
+  };
   const canResume = () => history.retry?.resume || backlog?.retry?.resume;
   const prepare = (prompt: string, compacted?: EpisodeSummary) => {
     const { text: updates, changes } = options.facts(Boolean(compacted));
@@ -121,7 +127,10 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
   catch (error) {
     if (ctx.signal.aborted) throw error;
     searches.set(key, bounds);
-    if (!isContextLimit(error) || !canResume()) throw error;
+    if (!isContextLimit(error)) throw error;
+    armForce(history, uncompactedPairCount(talk, stored) >= MIN_COMPACT_PAIRS);
+    armForce(backlog, Boolean(backlog && backlog.entries.length >= MIN_BACKLOG_ENTRIES));
+    if (!canResume()) throw error;
     return ask(error);
   }
 }

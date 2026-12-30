@@ -32,7 +32,7 @@ export const scene = defineContract("scene@1", {
     },
     move: {
       description:
-        "Move the scene to another place when the characters actually arrive there in this passage, optionally updating mood, time of day, or who is present. Do not call for places only mentioned or planned.",
+        "Move the scene to another place when the characters actually arrive there in this passage, optionally updating mood, time of day, or who is present. Do not call for places only mentioned or planned. When a scene cast list is provided, pass only listed cast ids in present and omit dynamic lore NPCs or unlisted names.",
       input: z.object({
         place: z.string().trim().min(1).describe("Place id or name from the scene list"),
         mood: z.string().trim().optional().describe("Optional scene mood; empty string clears the current mood"),
@@ -41,7 +41,7 @@ export const scene = defineContract("scene@1", {
           .array(z.string().trim().min(1))
           .max(12)
           .optional()
-          .describe("Character ids or names present in the new scene; omit to clear previous actors when moving to a new place"),
+          .describe("Character ids or names present in the new scene (only from the listed scene cast when a cast list is defined; omit dynamic lore NPCs or unlisted names); omit to clear previous actors when moving to a new place"),
       }),
       output: z.null(),
       effect: "write",
@@ -49,14 +49,14 @@ export const scene = defineContract("scene@1", {
     },
     cast: {
       description:
-        "Update who is present in the current scene, their expressions, or the scene mood when characters arrive, leave, or clearly shift tone in this passage.",
+        "Update who is present in the current scene, their expressions, or the scene mood when characters arrive, leave, or clearly shift tone in this passage. When a scene cast list is provided, enter, leave, and expressions accept only listed cast ids; never pass dynamic lore NPCs or unlisted names.",
       input: z.object({
-        enter: z.array(z.string().trim().min(1)).max(12).default([]).describe("Character ids or names who just entered the scene"),
-        leave: z.array(z.string().trim().min(1)).max(12).default([]).describe("Character ids or names who just left the scene"),
+        enter: z.array(z.string().trim().min(1)).max(12).default([]).describe("Character ids or names who just entered the scene (only from the listed scene cast when defined; never pass dynamic lore NPCs or unlisted names)"),
+        leave: z.array(z.string().trim().min(1)).max(12).default([]).describe("Character ids or names who just left the scene (only from the listed scene cast when defined)"),
         expressions: z
           .record(z.string(), z.string().trim())
           .default({})
-          .describe("Expression name by character id or name; empty string resets to default"),
+          .describe("Expression name by character id or name (only from the listed scene cast when defined); empty string resets to default"),
         mood: z.string().trim().optional().describe("Optional scene mood; empty string clears the current mood"),
       }),
       output: z.null(),
