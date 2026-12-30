@@ -135,6 +135,9 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
     const { messages, user, changes, compacted } = best;
     const { text } = await ctx.use.model.text({ purpose: actor ? "actor" : "narrate", messages, preview: !actor });
     if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
+    if (compacted && compacted === pending && (await ctx.state.entry("compactRetry", historyId))) {
+      await ctx.state.del("compactRetry", historyId);
+    }
     return { text, user, changes, compacted, compactAt };
   };
   try { return await ask(); }

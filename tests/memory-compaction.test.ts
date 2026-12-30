@@ -1304,6 +1304,13 @@ test("settling-phase parallel pre-compaction overlaps review, adopts in 0 pre-na
   const turn7RecoverChanges = gRecover.steps().at(-1)!.changes;
   assert.ok(turn7RecoverChanges.some((c) => c.key === "compactRetry" && c.op === "del"));
   assert.ok(turn7RecoverChanges.some((c) => c.key === "pendingSummary" && c.value !== null));
+  // Earlier versions kept the retry record alongside a successful speculative summary.
+  const priorSave = structuredClone([...gRecover.allSteps()]);
+  const last = priorSave.at(-1)!;
+  last.changes = last.changes.filter((c) => c.key !== "compactRetry");
+  const upgraded = await makeKernel().restore("spec-upgraded", priorSave);
+  assert.ok((await upgraded.call("main@1/respond", { text: "F8" })).ok);
+  assert.ok(upgraded.steps().at(-1)!.changes.some((c) => c.key === "compactRetry" && c.op === "del"));
   events.length = 0;
   narratePrompts.length = 0;
   assert.ok((await gRecover.call("main@1/respond", { text: "F8" })).ok);
