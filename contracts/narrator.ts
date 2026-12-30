@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, kernel, main, stepKey, toFailure, view, type BlockInput, type Ctx, type Place } from "#kernel";
 import { activity, requireUnlocked } from "./activity.ts";
+import { adjudicationUses, checkAction, type Ruling } from "./adjudicate.ts";
 import { after } from "./after.ts";
 import { buildCompactedMessages, compactAtSchema, compactBacklog, compactRetry, episodeSummarySchema, isCandidateValid, maybeCompactTalk, MIN_BACKLOG_ENTRIES, MIN_COMPACT_PAIRS, resolveCompactAt, summaryPanelBlocks, uncompactedChars, uncompactedPairCount, type CompactParams, type EpisodeSummary, type ExcerptBounds, type RetryState, type StoredSummary, type SummaryModelParams } from "./compaction.ts";
 import { diffFacts, facts } from "./facts.ts";
 import { history, talkHistoryMethods, talkState } from "./history.ts";
-import { isContextLimit, messageChars, model, type Message } from "./model.ts";
+import { isContextLimit, languageName, messageChars, model, type Message } from "./model.ts";
 import { narration } from "./narration.ts";
 import { handleOpeningPick, handleOpeningRespond, handleOpeningTakeOver, opening, openingFocusIfAwaiting, openingsSchema, type Opening } from "./opening.ts";
 import { plot } from "./plot.ts";
@@ -21,6 +22,7 @@ export const standardStyleFields = {
 
 export const standardNarratorUses = {
   kernel,
+  ...adjudicationUses,
   locks: every(activity),
   model,
   facts: every(facts),
@@ -67,16 +69,17 @@ export function factUpdates(ctx: Narration, previous: Changes[], groups: [string
 }
 
 const searches = new WeakMap<object, ExcerptBounds>();
-const userMessage = (prompt: string, updates: string): Message =>
+export const userMessage = (prompt: string, updates: string): Message =>
   ({ role: "user", text: updates ? `${prompt}\n\n[facts]\n${updates}` : prompt });
 
 export async function generatePassage(ctx: Narration, options: Pick<CompactParams, "talk" | "stored" | "labels"> & {
   compactAt: number | null;
   pending?: EpisodeSummary | null;
+  ruling: Ruling;
   turn: number; news: string; actor?: { id: string; missed: string[] };
   facts: (reset: boolean) => ReturnType<typeof factUpdates>;
 }) {
-  const { turn, news, actor, talk, stored, labels, pending } = options;
+  const { turn, news, ruling, actor, talk, stored, labels, pending } = options;
   const compactAt = await resolveCompactAt(ctx.use.model, options.compactAt, actor ? "actor" : "narrate", ctx.signal);
   const key = stepKey(ctx.signal);
   const bounds: ExcerptBounds = searches.get(key) ?? new Map();
@@ -101,7 +104,12 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
   const prepare = (prompt: string, compacted?: EpisodeSummary) => {
     const { text: updates, changes } = options.facts(Boolean(compacted));
     const user = userMessage(prompt, updates);
-    const messages = buildCompactedMessages([...talk, user], compacted ? [...stored, compacted] : stored, {
+    // A ruling constrains only this request. Keep the original user message for history and compaction.
+    const live = ruling ? {
+      ...user,
+      text: `${user.text}\n\n[ruling]\nBinding limit (reflect in prose, do not override or quote): ${ruling.outcome} ${ruling.ruling}`.trimEnd(),
+    } : user;
+    const messages = buildCompactedMessages([...talk, live], compacted ? [...stored, compacted] : stored, {
       prefix: (ep) => ctx.t("summary_prefix", { summary: ep.text }), ack: ctx.t("summary_ack"),
     });
     return { messages, size: messageChars(messages), user, changes, compacted };
@@ -161,8 +169,10 @@ export async function finishPassage(
   ctx: Pick<Ctx<typeof standardNarratorUses>, "show" | "emit" | "use">,
   passage: Passage,
   speculative?: SpeculativeCompact,
+  ruling?: Ruling,
 ): Promise<null> {
   await ctx.show({ type: "text", text: passage.story });
+  if (ruling) await ctx.show({ type: "text", text: ruling.notice });
   await ctx.emit("narration", "settling");
   const hooks = runTurnHooks(ctx.use.reviewers, ctx.use.after, passage, () => ctx.show({ type: "text", text: { key: "hook_failed" } }));
   if (!speculative) {
@@ -201,7 +211,7 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
 }) {
   const systemOf = (ctx: StandardNarratorCtx<G>): { role: "system"; text: string } => {
     // A model follows a language's English name more reliably than its tag.
-    const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+    const language = languageName(ctx.language);
     if (spec.buildSystem) return spec.buildSystem(ctx, language);
     const { world } = ctx.settings as BaseSettings;
     const rules = ctx.t("rules", { language });
@@ -213,7 +223,7 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
     for (const keeper of ctx.use.plots) await keeper.settle(null);
     const prevTold = await ctx.state.get("told");
     const facts = await collectFacts(ctx, news, before);
-    return (reset: boolean) => {
+    const updates = (reset: boolean) => {
       const groups = [...facts];
       if (spec.styleDefaults) {
         const prev = new Map(prevTold.flatMap(Object.entries<string | null>));
@@ -236,6 +246,7 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
       }
       return factUpdates(ctx, prevTold, groups, reset, spec.styleDefaults ? stylePrefix : undefined);
     };
+    return { facts, updates };
   }
 
   async function record(ctx: StandardNarratorCtx<G>, user: Message, text: string, changes: Changes) {
@@ -247,7 +258,7 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
   const seed = (ctx: StandardNarratorCtx<G>, chosen: Opening) => runNarration(ctx.signal, async () => {
     await ctx.state.append("talk", systemOf(ctx));
     const news = '[event] {"reason":"start"}';
-    const { text, changes } = (await learn(ctx, news, ""))(false);
+    const { text, changes } = (await learn(ctx, news, "")).updates(false);
     await record(ctx, userMessage(news, text), chosen.text, changes);
     await ctx.show({ type: "text", text: chosen.text });
     return null;
@@ -303,9 +314,11 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
       talk.push(system);
       await ctx.state.append("talk", system);
     }
+    const { facts, updates } = await learn(ctx, hookNews, before);
+    const ruling = await checkAction(ctx, promptNews, before, facts);
     const { text, user, changes, compacted, compactAt } = await generatePassage(ctx, {
       talk, stored, pending, compactAt: (ctx.settings as BaseSettings).compactAt,
-      turn: Math.floor(talk.length / 2), news: promptNews, labels: spec.compactLabels, facts: await learn(ctx, hookNews, before),
+      turn: Math.floor(talk.length / 2), news: promptNews, labels: spec.compactLabels, facts: updates, ruling,
     });
     if (compacted) await ctx.state.append("summary", compacted);
     if (pending !== null) await ctx.state.set("pendingSummary", null);
@@ -313,7 +326,7 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
     const nextTalk = [...talk, user, { role: "assistant" as const, text }];
     const nextStored = compacted ? [...stored, compacted] : stored;
     const speculative = await prepareSpeculativeCompact(ctx, nextTalk, nextStored, compactAt);
-    return finishPassage(ctx, { before, news: hookNews, story: text }, speculative);
+    return finishPassage(ctx, { before, news: hookNews, story: text }, speculative, ruling);
   });
   const promptPrefix = spec.promptPrefix ?? "[player]", hookPrefix = spec.hookPrefix ?? "[player]";
   const openCtx = (ctx: StandardNarratorCtx<G>) => ({ state: ctx.state, show: ctx.show, settings: ctx.settings as BaseSettings });

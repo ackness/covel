@@ -4,7 +4,7 @@ Reference for the standalone headless **`covel` CLI** (interactive REPL, statele
 
 ## Standalone headless CLI installation
 
-The `covel` CLI is a first-class, **frontend-free** host for the Covel kernel, all 35 official plugins, bundled worlds, QuickJS external-plugin sandbox, SQLite/PostgreSQL saves, and model clients—it ships no `web/`, `web-ui/`, `themes/` CSS/fonts, or desktop shell.
+The `covel` CLI is a first-class, **frontend-free** host for the Covel kernel, all 36 official plugins, bundled worlds, QuickJS external-plugin sandbox, SQLite/PostgreSQL saves, and model clients—it ships no `web/`, `web-ui/`, `themes/` CSS/fonts, or desktop shell.
 
 Install on Linux or macOS (`x64` / `arm64`):
 

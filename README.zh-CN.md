@@ -90,7 +90,7 @@ export default definePlugin({
 
 ## 核心能力
 
-- **按需组合玩法，边玩边改** —— 内置 35 个官方插件、8 套玩法预设（故事、跑团、视觉小说、编年史、群像、主持人、旁观、极简）与 5 种叙事模式，支持声明式选项布局（`grid` 网格、`hand` 手牌、`spatial` 空间地图）及按契约替换玩法槽位（如开局或局内切换战斗插件）。
+- **按需组合玩法，边玩边改** —— 内置 36 个官方插件、8 套玩法预设（故事、跑团、视觉小说、编年史、群像、主持人、旁观、极简）与 5 种叙事模式，支持声明式选项布局（`grid` 网格、`hand` 手牌、`spatial` 空间地图）及按契约替换玩法槽位（如开局或局内切换战斗插件）。
 - **完整的 RPG 与世界状态系统** —— 预掷骰检定与可视化回执、战术战斗、含隐藏分支与截止期限的任务线、背包与装备、可缩放拖拽的人物/势力关系图、世界时钟、自然语言持续状态（`watch`）、按目击者隔离信息的群像叙事，以及可选的自主角色代理。
 - **非线性剧情树** —— 支持撤销已提交步骤、原地改写发言、并排对比多版回复、回溯到任意节点、从任意步骤派生独立新存档，以及跨压缩章节的全文历史检索。
 - **面向前缀缓存的叙事与模型分流** —— 叙述者默认做一次不带工具的长文本流式输出，再由短上下文的记账员（`review@1`）事后更新状态；叙述、裁决、语音、转写和配图可分别指定不同模型，开启开发者模式后可在**设置 → 开发者**查看汇总与单次调用的缓存命中占比、耗时与估算费用。
@@ -164,7 +164,7 @@ docker run --rm -p 127.0.0.1:3300:3300 -e COVEL_PUBLIC_MODEL_ORIGINS=default cov
 - **[沙箱插件开发](docs/zh/plugins.md)** —— 从 [`templates/plugin/`](templates/plugin/) 起步，覆盖契约、视图、声明式选项布局、`form` 表单块与 QuickJS 沙箱。
 - **[主题包与安全模式](docs/zh/themes.md)** —— 用纯 CSS、声明式控件与 `data-slot` 钩子定制深浅双色外观。
 - **[安装与创作资源包](docs/zh/packs.md)** —— 创作工坊、对话生成世界、世界编辑器与社区目录规范。
-- **[插件与 CLI 参考](docs/zh/reference/plugins.md)** —— 全部 35 个官方插件、三方可见性矩阵，以及 [CLI、模型与存档](docs/zh/reference/cli-and-models.md)。
+- **[插件与 CLI 参考](docs/zh/reference/plugins.md)** —— 全部 36 个官方插件、三方可见性矩阵，以及 [CLI、模型与存档](docs/zh/reference/cli-and-models.md)。
 - **[部署与更新源](docs/zh/deployment.md)** —— Docker、PostgreSQL、Render Blueprint 与[更新日志/更新源说明](docs/zh/updates.md)。
 - **官方社区目录** —— 浏览或投稿资源包：[covel-plugins](https://github.com/covel-ai/covel-plugins)（含官方可选 `atlas`、`combat-card`、`schedules` 插件） · [covel-worlds](https://github.com/covel-ai/covel-worlds)。
 

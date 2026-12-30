@@ -53,7 +53,7 @@ function extractDetail(purpose: string, rawIn: Record<string, Json> | undefined,
       const role = SAFE_ID.test(m.role as string) ? (m.role as string) : "message", rawText = m.text as string;
       if (role === "system") return { role, text: `[system prompt redacted, ${rawText.length} chars]` };
       if (!safeBody) return { role, text: `[${purpose} context redacted, ${rawText.length} chars]` };
-      const cut = rawText.indexOf("\n\n[facts]\n");
+      const cut = rawText.search(/\n\n\[(?:facts|ruling)\]\n/);
       return { role, text: redactText(cut >= 0 ? `${rawText.slice(0, cut)}\n\n[facts redacted]` : rawText, MAX_MSG_CHARS) };
     });
     if (messages.length) detail.messages = messages;

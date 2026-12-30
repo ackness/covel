@@ -33,10 +33,18 @@
 covel play --world mistport --gameplay ensemble --without official.watch
 
 # 启动提灯冢并指定明确的插件清单（支持逗号分隔或重复传参）
-covel play --world lantern-barrow --plugins official.narrator,official.bookkeeper,official.sheet
+covel play --world lantern-barrow --plugins official.narrator,official.bookkeeper,official.sheet,official.adjudicate
 ```
 
 存在互斥冲突、未授权的外部插件或空插件集合时，会在建档前直接拒绝。
+
+## 可选的行动裁定
+
+`official.adjudicate` 默认关闭。开局前可在**附加插件**中勾选**行动裁定**。世界作者也可以把 `"official.adjudicate"` 加入 `world.json` 的 `plugins` 列表。上面的 CLI 示例用 `--plugins` 指定了完整列表。
+
+当玩家尝试违反明确限制的行动时（例如角色双手被绑却想拉弓），插件会在叙述前判断哪些部分无法完成。结果不确定的行动仍交给掷骰或检定。裁定只约束本次叙述，受限或受阻时，正文后会显示简短说明。
+
+普通、对白和群像叙述者仅在有公开事实可用时，才会为玩家行动额外调用一次 `judge` 模型。模型会参考公开规则、物品和当前场景等信息。群像模式下，所有发言角色共用一次裁定，只参考他们共同知晓的事实和共同在场时听到的上段内容。主持人模式、旁观模式和游戏事件跳过裁定。模型出错或等待超过 12 秒时，叙述照常继续。点击**停止**仍会取消整个回合。
 
 ## 五个官方叙述者对比
 

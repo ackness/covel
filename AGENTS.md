@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Covel: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 35 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), Pack Studio, pack installer, world editor, and docs site (`site/`); external plugins run in QuickJS after consent (see `docs/plugins.md`).
+Covel: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 36 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), Pack Studio, pack installer, world editor, and docs site (`site/`); external plugins run in QuickJS after consent (see `docs/plugins.md`).
 
 ## Principles that matter most
 

@@ -33,10 +33,18 @@ When you switch between official narrators, the server and CLI automatically car
 covel play --world mistport --gameplay ensemble --without official.watch
 
 # Start Lantern Barrow with an explicit plugin list (comma-separated or repeatable)
-covel play --world lantern-barrow --plugins official.narrator,official.bookkeeper,official.sheet
+covel play --world lantern-barrow --plugins official.narrator,official.bookkeeper,official.sheet,official.adjudicate
 ```
 
 Conflicting slots, untrusted external plugins, or empty plugin sets are rejected before creating a save.
+
+## Optional action adjudication
+
+`official.adjudicate` is off by default. Select **Action adjudication** under **Additional plugins** before starting, or add `"official.adjudicate"` to the `plugins` list in `world.json`. The CLI example above supplies the full list with `--plugins`.
+
+If a player tries to draw a bow with their hands tied, the adjudicator can flag the impossible part before narration. Risky actions stay open for dice or checks. The ruling guides only the current passage. A short notice follows the story when an action is limited or blocked.
+
+The standard, dialogue and cast narrators make one extra `judge` request per player action when public facts are available, such as visible rules, inventory or the current scene. Cast speakers share one ruling based on facts they all know and the previous passage only if they all witnessed it in the same place. GM mode, spectator mode and game events skip adjudication. Narration proceeds if the judge fails or takes longer than 12 seconds. **Stop** still cancels the entire turn.
 
 ## Five official narrators
 

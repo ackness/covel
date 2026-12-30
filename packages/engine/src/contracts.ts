@@ -3,6 +3,7 @@ export { model, CONTEXT_LIMIT, isContextLimit, type Message } from "#contracts/m
 export { decision, type DecisionQuestion, type DecisionAnswer } from "#contracts/decision";
 export type { TextRequest, TextResult } from "./index.ts";
 export { activity } from "#contracts/activity";
+export { adjudicate, type Ruling } from "#contracts/adjudicate";
 export { after } from "#contracts/after";
 export { agent } from "#contracts/agent";
 export { assets } from "#contracts/assets";

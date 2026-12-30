@@ -86,5 +86,5 @@ covel --demo --new --world mistport --language zh
 | 把一份故事设定做成双语世界包 | [世界包创作指南](../authors.md) |
 | 在沙箱中编写自定义规则插件 | [沙箱插件开发](../plugins.md) |
 | 制作明暗双色纯 CSS 主题包 | [主题包与安全模式](../themes.md) |
-| 查阅全部 35 个官方插件与可见性规则 | [插件与可见性矩阵](../reference/plugins.md) |
+| 查阅全部 36 个官方插件与可见性规则 | [插件与可见性矩阵](../reference/plugins.md) |
 | 用 Docker、PostgreSQL 或 Render 自托管 | [部署、配置与环境变量](../deployment.md) |
