@@ -9,10 +9,12 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Resolve Playwright version
+    - name: Key the browser cache by runner image, font set and Playwright version
       id: pw
       shell: bash
-      run: echo "version=$(node -p 'require("./node_modules/playwright/package.json").version')" >> "$GITHUB_OUTPUT"
+      run: |
+        version=$(node -p 'require("./node_modules/playwright/package.json").version')
+        echo "key=playwright-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-shell-cjk-v1-$version" >> "$GITHUB_OUTPUT"
 
     - name: Restore Chromium headless shell and CJK fonts
       id: pw-cache
@@ -21,7 +23,7 @@ runs:
         path: |
           ~/.cache/ms-playwright
           ~/.local/share/fonts/covel-ci
-        key: playwright-${{ runner.os }}-${{ runner.arch }}-shell-cjk-${{ steps.pw.outputs.version }}
+        key: ${{ steps.pw.outputs.key }}
 
     - name: Ensure Chromium headless shell, shared libraries, and CJK fonts
       shell: bash
@@ -90,4 +92,4 @@ runs:
         path: |
           ~/.cache/ms-playwright
           ~/.local/share/fonts/covel-ci
-        key: playwright-${{ runner.os }}-${{ runner.arch }}-shell-cjk-${{ steps.pw.outputs.version }}
+        key: ${{ steps.pw.outputs.key }}
