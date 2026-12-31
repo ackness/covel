@@ -2,13 +2,13 @@ import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, view, type Ctx, type Json } from "#kernel";
 import { activity, requireUnlocked } from "#contracts/activity";
 import { after } from "#contracts/after";
-import { agent, clipText, isStartNews, MAX_CONTEXT, MAX_INPUT, MAX_QUESTION, passageEvidence } from "#contracts/agent";
+import { agent, clipText, isStartNews, judgeBatches, MAX_QUESTION } from "#contracts/agent";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 import { model } from "#contracts/model";
 import { matchesQuest, plot } from "#contracts/plot";
-import { review } from "#contracts/review";
+import { review, type Passage } from "#contracts/review";
 import { scene } from "#contracts/scene";
 import { sheet } from "#contracts/sheet";
 import { holds, readValues, values } from "#contracts/values";
@@ -144,21 +144,35 @@ async function mark(ctx: C, p: Entry, status: PointStatus, extra: Record<string,
   await ctx.state.set(key, { ...(await ctx.state.get(key)), ...extra, [p.id]: status });
 }
 
-/** Marks a point, then every one that needs no judgement or whose deadline passed. */
+// A review can close a goal before the after-hook sees the passage that earned it.
+const reviewing = new WeakMap<AbortSignal, { passage: Passage; eligible: Entry[]; decided: Map<string, boolean> }>();
+
 async function settle(ctx: C, first?: Entry): Promise<null> {
+  const prior = reviewing.get(ctx.signal);
   for (let point = first; ; point = undefined) {
     if (!point) {
-      const [k, current] = [await getKnown(ctx), await readValues(ctx.use.providers)];
-      const expired = (await all(ctx)).find((p) => !statusOf(p, k) && p.goal && p.deadline && prereqsMet(p, k) && holds(current, p.deadline.if));
-      if (expired) {
-        await mark(ctx, expired, "expired");
-        if (!expired.hidden) {
-          const label = expired.deadline!.label;
-          await ctx.show({ type: "text", text: label ? { key: "expired_labeled", values: { goal: expired.goal!, label } } : { key: "expired", values: { goal: expired.goal! } } });
+      const [known, current, points] = await Promise.all([getKnown(ctx), readValues(ctx.use.providers), all(ctx)]);
+      const ready = points.filter((p) => !statusOf(p, known) && prereqsMet(p, known));
+      const expired = ready.filter((p) => p.goal && p.deadline && holds(current, p.deadline.if));
+      const automatic = ready.find((p) => !p.when && holds(current, p.if));
+      if (prior && (expired.length || automatic?.cancels.length)) {
+        const closing = new Set(expired.length ? expired.map((p) => p.id) : automatic!.cancels);
+        const { eligible, decided } = prior;
+        const due = eligible.filter((p) => closing.has(p.id) && !known.preset[p.id]);
+        const fresh = due.filter((p) => !decided.has(p.id));
+        for (const [p, choice] of await judgePoints(ctx, prior.passage, fresh, true)) decided.set(p.id, choice === "done");
+        point = due.find((p) => decided.get(p.id));
+      }
+      const late = expired[0];
+      if (!point && late) {
+        await mark(ctx, late, "expired");
+        if (!late.hidden) {
+          const label = late.deadline!.label;
+          await ctx.show({ type: "text", text: label ? { key: "expired_labeled", values: { goal: late.goal!, label } } : { key: "expired", values: { goal: late.goal! } } });
         }
         continue;
       }
-      point = (await open(ctx)).find(({ when }) => !when);
+      point ??= automatic;
       if (!point) break;
     }
     const { goal, stage, cancels, rewards } = point;
@@ -217,15 +231,9 @@ async function readPlotFacts(ctx: C) {
   return { facts, arrivals };
 }
 
-async function verifyOpenPoints(ctx: C, passage: { before: string; news: string; story: string }): Promise<void> {
+async function judgePoints(ctx: C, passage: Passage, candidates: Entry[], closing = false) {
   const evaluator = ctx.use.agents[0];
-  if (!evaluator) return;
-  const candidates = (await open(ctx)).filter((p) => Boolean(p.when));
-  if (candidates.length === 0) return;
-  const { context: rawContext, input: rawInput } = passageEvidence(passage);
-  if (!rawContext) return;
-  const context = clipText(rawContext, MAX_CONTEXT);
-  const playerInput = rawInput ? clipText(rawInput, MAX_INPUT) : undefined;
+  if (!evaluator || !candidates.length) return [];
   const [vals, hiddenLists, carried, curScene, activeWatches] = await Promise.all([
     readValues(ctx.use.providers),
     Promise.all(ctx.use.sheet.map((s) => s.hidden(null))),
@@ -246,45 +254,13 @@ async function verifyOpenPoints(ctx: C, passage: { before: string; news: string;
     [candidates.filter((p) => Boolean(p.goal) && !p.hidden), pubState],
     [candidates.filter((p) => !p.goal || p.hidden), privState],
   ];
-  const batches = groups.flatMap(([points, state]) => chunk(points, 8).map((part) => ({ part, state })));
-  // A judge can write state. Older providers and failed capability checks stay serial.
-  const parallel = batches.length > 1 && await evaluator.canJudgeConcurrently(null).catch(() => false);
-  for (const group of chunk(batches, parallel ? 2 : 1)) {
-    const results = await Promise.allSettled(group.map(async ({ part, state }) => {
-      // Map arbitrary plot point IDs to short batch keys so >80-char valid point IDs never exceed questionSchema.id.
-      const byQid = new Map(part.map((p, idx) => [`q${idx}`, p]));
-      const verdicts = await evaluator.judge({
-        role: ctx.t("verify_role"),
-        evidence: { state, context, ...(playerInput ? { input: playerInput } : {}) },
-        questions: [...byQid.entries()].map(([qid, p]) => ({
-          id: qid,
-          question: clipText(
-            p.goal
-              ? ctx.t("verify_goal_q", { goal: clipText(p.goal, 180), when: clipText(p.when!, 280) })
-              : ctx.t("verify_event_q", { when: clipText(p.when!, 420) }),
-            MAX_QUESTION,
-          ),
-          choices: p.goal ? ["done", "pending", "lost"] : ["done", "pending"],
-        })),
-        purpose: "judge",
-      });
-      return { byQid, verdicts };
-    }));
-    for (const result of results) {
-      if (result.status === "rejected") throw result.reason;
-      const { byQid, verdicts } = result.value;
-      for (const v of verdicts) {
-        if (v.choice !== "done" && v.choice !== "lost") continue;
-        const target = byQid.get(v.id);
-        if (!target) continue;
-        // Re-read open points because earlier verdicts may settle or cancel prerequisites.
-        const live = (await open(ctx)).find((p) => p.id === target.id && p.dyn === target.dyn);
-        if (!live) continue;
-        if (v.choice === "done") await settle(ctx, live);
-        else if (live.goal) { await mark(ctx, live, "missed"); if (!live.hidden) await showLost(ctx, live); }
-      }
-    }
-  }
+  const role = ctx.t("verify_role") + (closing ? "\n" + ctx.t("verify_closing") : "");
+  return judgeBatches(evaluator, role, passage, groups, (p) => ({
+    question: clipText(p.goal
+      ? ctx.t("verify_goal_q", { goal: clipText(p.deadline?.label ? `${p.goal} (${p.deadline.label})` : p.goal, 200), when: clipText(p.when!, 280) })
+      : ctx.t("verify_event_q", { when: clipText(p.when!, 420) }), MAX_QUESTION),
+    choices: p.goal ? ["done", "pending", "lost"] : ["done", "pending"],
+  }));
 }
 
 /** Settle each point once and reveal its facts only when due. */
@@ -335,9 +311,27 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       return settle(ctx);
     },
   })
-  .provide(after, { async after(passage, ctx) { if (!isStartNews(passage.news)) await verifyOpenPoints(ctx, passage); return null; } })
+  .provide(after, {
+    async after(passage, ctx) {
+      reviewing.delete(ctx.signal);
+      if (!ctx.use.agents.length || isStartNews(passage.news)) return null;
+      const candidates = (await open(ctx)).filter((p) => p.when);
+      for (const [target, choice] of await judgePoints(ctx, passage, candidates)) {
+        if (choice !== "done" && choice !== "lost") continue;
+        const live = (await open(ctx)).find((p) => p.id === target.id && p.dyn === target.dyn);
+        if (!live) continue;
+        if (choice === "done") await settle(ctx, live);
+        else if (live.goal) { await mark(ctx, live, "missed"); if (!live.hidden) await showLost(ctx, live); }
+      }
+      return null;
+    },
+  })
   .provide(review, {
     async review(passage, ctx) {
+      if (ctx.use.agents.length && !isStartNews(passage.news)) {
+        const eligible = (await open(ctx)).filter((p) => !p.dyn && p.goal && p.when);
+        reviewing.set(ctx.signal, { passage, eligible, decided: new Map() });
+      }
       const { enabled, every: interval, maxPlanned } = ctx.settings.planner;
       if (!enabled || (!passage.news.startsWith("[player]") && !passage.news.startsWith("[gm]"))) return null;
       const turns = (await ctx.state.get("plannerTurns")) + 1;
@@ -356,7 +350,8 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       return (await readPlotFacts(ctx)).facts;
     },
     async check(_, ctx) {
-      const quests = new Set(goals(await all(ctx), await getKnown(ctx)).map(({ quest }) => quest)), auto = Boolean(ctx.use.agents[0]);
+      const known = await getKnown(ctx), auto = Boolean(ctx.use.agents[0]);
+      const quests = new Set(goals(await all(ctx), known).map((p) => statusOf(p, known) ? p.quest : `${p.quest}: ${p.goal}`));
       const points = auto ? [] : (await open(ctx)).filter(({ when }) => when);
       return [...(auto ? [ctx.t("auto_note")] : []), ...(quests.size > 0 ? [ctx.t("quests"), ...[...quests].map((q) => `- ${q}`)] : []), ...(points.length > 0 ? [ctx.t("list"), ...points.map(({ id, when }) => `- ${id}: ${when}`)] : [])].join("\n");
     },

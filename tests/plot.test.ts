@@ -92,6 +92,40 @@ test("plot overlaps at most two verdict batches and rechecks cancellations in po
   assert.deepEqual(statuses?.value, { public: "done", "hidden-0": "missed", "hidden-8": "done" });
 });
 
+test("an open goal can be earned before a same-turn deadline or cancellation, never after it", async () => {
+  for (const deadline of [false, true]) for (const confirmed of [false, true]) {
+    const flood = { tide: ["flood"] };
+    const h = await createPluginHarness({
+      "official.sheet": { values: sampleValues },
+      "official.plot": { points: [
+        { id: "copy", quest: "Archive", goal: "Keep copy", when: "Copy sealed", if: { tide: ["low"] },
+          ...(deadline && { deadline: { if: flood, label: "Before flood" } }), rewards: [{ value: "trust", by: 1 }] },
+        { id: "flood", if: flood, cancels: deadline ? [] : ["copy"] },
+        { id: "safe", if: flood, after: ["copy"] },
+        { id: "locked", quest: "Archive", goal: "Other", when: "Other", if: { tide: ["rising"] }, deadline: { if: flood } },
+      ] },
+    }, {
+      plugins: [...PLOT_PLUGINS, "official.agent"], spy: true,
+      onModel({ tools }) {
+        if (tools[0]?.name === "submit_verdicts")
+          return Promise.resolve({ text: JSON.stringify({ verdicts: [{ id: "q0", choice: confirmed ? "done" : "pending" }] }) });
+      },
+    });
+    const turn = await h.turn("I seal it", confirmed ? "You seal it, then the flood arrives." : "The flood washes the paper away.",
+      { name: "sheet@1/move", input: { id: "tide", to: "flood" } });
+    const queries = h.asked.filter((a) => a.tools[0] === "submit_verdicts");
+    assert.equal(queries.length, 1);
+    assert.match(queries[0]!.last, /Keep copy/);
+    assert.doesNotMatch(queries[0]!.last, /Other/);
+    const final = turn.added[0]!.changes.findLast((c) => c.key === "points")!.value;
+    const failure = deadline ? "expired" : "missed";
+    assert.deepEqual(final, { flood: "done", locked: "expired", copy: confirmed ? "done" : failure, ...(confirmed && { safe: "done" }) });
+    await h.turn("Claim again", "I had a copy.");
+    assert.equal((await h.read()).trust, confirmed ? 3 : 2);
+    assert.ok(!h.asked.some((a) => a.last.includes("Keep copy") && a.tools[0] === "submit_verdicts"));
+  }
+});
+
 test("hidden events stay secret until unlocked, expose localized hidden choices, grant rewards, and survive undo/branch/restore", async () => {
   const points: Json = [
     {

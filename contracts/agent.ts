@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineContract, type Json } from "#kernel";
+import { defineContract, type Client, type Json } from "#kernel";
 
 const json = z.json() as z.ZodType<Json>;
 
@@ -118,6 +118,38 @@ export function passageEvidence(passage: { before: string; news: string; story: 
     passage.story ? `[narrator]\n${passage.story}` : "",
   ].filter(Boolean).join("\n\n");
   return { context, ...(input ? { input } : {}) };
+}
+
+/** Keep evidence scopes separate and question IDs short. Only overlap batches for stateless judges. */
+export async function judgeBatches<T>(
+  evaluator: Client<typeof agent.methods>, role: string, passage: Parameters<typeof passageEvidence>[0],
+  groups: [T[], Json][], question: (item: T) => Omit<AgentQuestion, "id">,
+) {
+  const { context, input } = passageEvidence(passage);
+  const out: [T, string | null][] = [];
+  if (!context) return out;
+  const batches: { part: T[]; state: Json }[] = [];
+  for (const [items, state] of groups) {
+    for (let i = 0; i < items.length; i += 8) batches.push({ part: items.slice(i, i + 8), state });
+  }
+  const parallel = batches.length > 1 && await evaluator.canJudgeConcurrently(null).catch(() => false);
+  const width = parallel ? 2 : 1;
+  for (let i = 0; i < batches.length; i += width) {
+    const results = await Promise.allSettled(batches.slice(i, i + width).map(async ({ part, state }) => {
+      const byId = new Map(part.map((item, index) => [`q${index}`, item]));
+      const verdicts = await evaluator.judge({
+        role, evidence: { state, context: clipText(context, MAX_CONTEXT), ...(input && { input: clipText(input, MAX_INPUT) }) },
+        questions: Array.from(byId, ([id, item]) => ({ ...question(item), id })),
+      });
+      return { byId, verdicts };
+    }));
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+      const { byId, verdicts } = result.value;
+      for (const v of verdicts) if (byId.has(v.id)) out.push([byId.get(v.id)!, v.choice]);
+    }
+  }
+  return out;
 }
 
 /** Filters out structurally identical tool calls while preserving first-seen order. */
