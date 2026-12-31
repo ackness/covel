@@ -309,7 +309,7 @@ export function models(
             reasoning += piece; if (preview) emitReasoning(piece);
           });
           for await (const part of result.stream) {
-            if (part.type === "text-delta" || part.type === "reasoning-delta" || part.type.startsWith("tool-")) { output = true; idleAbort.touch(); }
+            if (((part.type === "text-delta" || part.type === "reasoning-delta") && part.text) || part.type.startsWith("tool-")) { output = true; idleAbort.touch(); }
             if (part.type === "text-delta") await textOut?.push(part.text);
             else if (part.type === "reasoning-delta" && !reasoningFull && part.text) await thinkOut.push(part.text);
           }

@@ -156,6 +156,8 @@ test("first-token/idle timeouts and total caps cover retries, thinking streams, 
   assert.equal(streams.length, 4);
 
   t.mock.timers.tick(8_000);
+  // Empty reasoning/text keepalive deltas must not reset the first-token timeout.
+  streams[0]!.stream.enqueue(Buffer.from(chunk({ reasoning_content: "" })));
   streams[1]!.stream.enqueue(Buffer.from(chunk({ reasoning_content: "Thinking..." })));
   streams[2]!.stream.enqueue(Buffer.from(chunk({ reasoning_content: "Checking..." })));
   await flush();
