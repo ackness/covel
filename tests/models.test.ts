@@ -27,7 +27,7 @@ function setup(body: string | ((signal: AbortSignal) => Response | Promise<Respo
   const plugin = models(
     { providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" }, two: { url: "http://two.test/v1" } }, text: { default: "one/maker/large", judge: "two/small" } },
     {
-      timeout: typeof body === "string" ? 50 : 10_000,
+      timeout: typeof body === "string" ? 50 : undefined,
       fetch: async (url, init) => {
         requests.push({ url, ...JSON.parse(String(init?.body)) });
         if (typeof body === "function") return body(init!.signal!);
@@ -38,8 +38,8 @@ function setup(body: string | ((signal: AbortSignal) => Response | Promise<Respo
   );
   const previews: string[] = [];
   const text = plugin.provides.get("model@1")!.methods.text!;
-  const ask = (messages: unknown[], purpose = "test", signal = new AbortController().signal, timeoutMs?: number) =>
-    text({ purpose, timeoutMs, preview: true, messages, tools: [{ name: "combat@1/start", description: "d", input: { type: "object" } }] },
+  const ask = (messages: unknown[], purpose = "test", signal = new AbortController().signal, timeoutMs?: number, maxTimeoutMs?: number) =>
+    text({ purpose, timeoutMs, maxTimeoutMs, preview: true, messages, tools: [{ name: "combat@1/start", description: "d", input: { type: "object" } }] },
       { preview: async (part: string) => void previews.push(part), signal }) as Promise<any>;
   return { ask, requests, previews };
 }
@@ -124,7 +124,7 @@ test("the model reports context rejection before output without disclosing the u
   }
 });
 
-test("suggestion and caller deadlines cover retries and streaming independently of narration", async (t) => {
+test("first-token/idle timeouts and total caps cover retries, thinking streams, and narration independently", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
   const messages = [{ role: "user", text: "Look around." }];
@@ -141,27 +141,49 @@ test("suggestion and caller deadlines cover retries and streaming independently 
       },
     }), { headers: { "content-type": "text/event-stream" } });
   });
-  const suggestion = assert.rejects(ask(messages, "suggest"), /request timed out/);
+  // [0] suggest: 2s retry + no tokens -> aborts at 12s first-token timeout.
+  const silentSuggest = assert.rejects(ask(messages, "suggest"), /request timed out/);
   await flush();
+  // [1] suggest: streams reasoning/text past 12s -> succeeds within 60s total cap.
+  const streamingSuggest = ask(messages, "suggest");
+  await flush();
+  // [2] judge: custom 9s idle + 20s total cap -> refreshes on reasoning, aborts at 20s total cap.
+  const cappedJudge = assert.rejects(ask(messages, "judge", undefined, 9_000, 20_000), /request timed out/);
+  await flush();
+  // [3] narrate: unaffected by short suggest/judge timeouts.
   const narration = ask(messages, "narrate");
   await flush();
-  const judging = assert.rejects(ask(messages, "judge", undefined, 9_000), /request timed out/);
+  assert.equal(streams.length, 4);
+
+  t.mock.timers.tick(8_000);
+  streams[1]!.stream.enqueue(Buffer.from(chunk({ reasoning_content: "Thinking..." })));
+  streams[2]!.stream.enqueue(Buffer.from(chunk({ reasoning_content: "Checking..." })));
   await flush();
-  assert.equal(streams.length, 3);
-  t.mock.timers.tick(5_999);
-  streams[0]!.stream.enqueue(Buffer.from(chunk({ content: "Try" })));
-  await flush();
-  assert.deepEqual(previews, ["Try"]);
-  t.mock.timers.tick(1);
-  assert.deepEqual(streams.map(({ signal }) => signal.aborted), [true, false, false]);
-  t.mock.timers.tick(3_000);
-  assert.deepEqual(streams.map(({ signal }) => signal.aborted), [true, false, true]);
-  await judging;
-  streams[1]!.stream.enqueue(Buffer.from(chunk({ content: "Dusk." }, "stop") + "data: [DONE]\n\n"));
+  assert.deepEqual(streams.map(({ signal }) => signal.aborted), [false, false, false, false]);
+
+  // At t=12s (2s retry + 10s silent), silentSuggest hits its 12s first-token timeout.
+  t.mock.timers.tick(2_000);
+  assert.deepEqual(streams.map(({ signal }) => signal.aborted), [true, false, false, false]);
+
+  // Keep streamingSuggest and cappedJudge alive past their initial idle windows (12s / 9s).
+  t.mock.timers.tick(6_000);
+  streams[1]!.stream.enqueue(Buffer.from(chunk({ content: "Check the door." }, "stop") + "data: [DONE]\n\n"));
   streams[1]!.stream.close();
-  await suggestion;
+  streams[2]!.stream.enqueue(Buffer.from(chunk({ reasoning_content: "Still checking..." })));
+  await flush();
+  assert.deepEqual(previews, ["Check the door."]);
+  assert.equal((await streamingSuggest).text, "Check the door.");
+  assert.equal(streams[2]!.signal.aborted, false);
+
+  // At 20s elapsed for cappedJudge (8 + 2 + 6 + 4), total maxTimeoutMs aborts it even while streaming.
+  t.mock.timers.tick(4_000);
+  assert.deepEqual(streams.map(({ signal }) => signal.aborted), [true, false, true, false]);
+  await cappedJudge;
+  streams[3]!.stream.enqueue(Buffer.from(chunk({ content: "Dusk." }, "stop") + "data: [DONE]\n\n"));
+  streams[3]!.stream.close();
+  await silentSuggest;
   assert.equal((await narration).text, "Dusk.");
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 5);
 });
 
 test("streaming, tool round-trip, purpose routing, generation params, prices, and config validation", async () => {
