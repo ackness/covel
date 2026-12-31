@@ -45,6 +45,7 @@
     "after": [
       "examine-half-letter"
     ],
+    "if": { "deep-ebb": ["Past step ninety", "Ruins fully exposed", "Flood bell"] },
     "when": "Inside the Echo Gallery, the player examines and compares the tide lines against Qi's tide-sigil, the private unit's fresh rope marks, and the nursery-rhyme copper plate to note their conflicting sequence."
   },
   {
@@ -54,7 +55,8 @@
     "after": [
       "examine-half-letter"
     ],
-    "when": "Before Deep Ebb reaches Sudden flood, the player secures a record of the Echo Gallery's traces and timing contradictions by rubbing, written notes, waterproof storage, or a named witness."
+    "if": { "deep-ebb": ["Past step ninety", "Ruins fully exposed", "Flood bell"] },
+    "when": "The player secures a record of the Echo Gallery's traces and timing contradictions by rubbing, written notes, waterproof storage, or a named witness."
   },
   {
     "id": "read-first-record",

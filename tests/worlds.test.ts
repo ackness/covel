@@ -6,6 +6,7 @@ import { describe, test, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { createKernel, defineContract, definePlugin, type Game } from "#kernel";
+import { plot } from "#contracts/plot";
 import { sheet } from "#contracts/sheet";
 import { checkPack } from "../cli/check.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
@@ -15,7 +16,7 @@ import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { cleanup } from "./cleanup.ts";
 import { runNodeStdin, tempDir } from "./http-harness.ts";
-import { faces, official } from "./plugin-harness.ts";
+import { createPluginHarness, faces, official } from "./plugin-harness.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const IMAGE_EXT = /\.(webp|png|jpe?g|gif|avif)$/i;
@@ -253,6 +254,39 @@ test("Lantern Barrow plays through point-buy, checks, combat, ending, undo/resta
   assert.ok((await bZh.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
   assert.ok((await bZh.call("sheet@1/set", { id: "lantern_heart", value: "\u5df2\u5f52\u4f4d\u91cd\u71c3" })).ok);
   assert.match(await viewJson(bZh), /\u53e4\u706f\u7684\u5f52\u5904/);
+});
+
+test("Mistport keeps the gallery open at the warning and washes away only unfinished work", async () => {
+  const { start } = await loadWorld(join(worldsFolder, "mistport"), "en");
+  const h = await createPluginHarness(start.settings);
+  const gallery = async () => {
+    const result = await h.game.call("plot@1/search", { query: "Three Times" });
+    assert.ok(result.ok);
+    return plot.methods.search.output.parse(result.value)[0]!.goals.map((g) => g.status);
+  };
+  await h.turn("Read it", "The seal breaks.", { name: "plot@1/happened", input: { id: "examine-half-letter" } });
+  await h.turn("Check the tide", "Someone claims the window has closed.",
+    { name: "plot@1/lost", input: { id: "compare-tide-lines" } },
+    { name: "plot@1/lost", input: { id: "preserve-gallery-record" } });
+  assert.deepEqual(await gallery(), ["open", "open"]);
+  await h.turn("Record the traces", "The gallery emerges. You make a rubbing.",
+    { name: "sheet@1/move", input: { id: "deep-ebb", to: "Ruins fully exposed" } },
+    { name: "plot@1/happened", input: { id: "preserve-gallery-record" } });
+  await h.turn("Run", "The gallery floods.", { name: "sheet@1/move", input: { id: "deep-ebb", to: "Sudden flood" } });
+  assert.deepEqual(await gallery(), ["missed", "done"]);
+});
+
+test("Last Train keeps a public report separate from verifying the photo", async () => {
+  const { start } = await loadWorld(join(worldsFolder, "last-train"), "en");
+  const h = await createPluginHarness(start.settings, { spy: true });
+  await h.turn("Tell the car", "You share the gaps in the evidence.",
+    { name: "sheet@1/move", input: { id: "messages_state", to: "Truth told" } });
+  const proof = await h.turn("Check the original", "Both the time and station are confirmed.",
+    { name: "plot@1/happened", input: { id: "q-check-photo" } });
+  assert.doesNotMatch(proof.narrator, /livestream chat/);
+  assert.match(proof.messages.join(" "), /where and when/);
+  assert.equal((await h.read()).messages_state, "Truth told");
+  assert.match((await h.turn("Ask Kit")).narrator, /livestream chat/);
 });
 
 test("Last Train plays through point-buy, deadlines, ending, undo/restart/restore, and zh", async (t) => {

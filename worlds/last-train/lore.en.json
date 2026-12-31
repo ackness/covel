@@ -26,8 +26,8 @@
   {
     "id": "kit-alvarez", "name": "Kit Alvarez", "keys": ["Kit", "Alvarez", "courier"],
     "person": true, "category": "person", "image": { "image": "kit-alvarez.webp" },
-    "about": "Twenty, food delivery rider in a bright courier jacket with a power bank and the flooded Wharf Street photo on his phone.",
-    "text": "Wants to help and wants to be believed. Claims his sister sent the 23:56 photo, though it actually came from a viewer in his livestream chat—never reveal that until the player checks the photo."
+    "about": "A twenty-year-old courier in a bright jacket, carrying a power bank. He says his photo shows flooding at Wharf Street.",
+    "text": "Wants to help and wants to be believed. He says his sister sent the photo. Treat this as his account while the time and place of capture are unverified."
   },
   {
     "id": "stalled-carriage", "name": "Stalled Line 4 Train", "keys": ["carriage", "cab", "battery"],

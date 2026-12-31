@@ -102,7 +102,7 @@
   {
     "id": "q-wall-verify",
     "quest": "Fact-or-Rumor Wall",
-    "goal": "Cross-check the clubroom merger rumor with Student Council records",
+    "goal": "Check the Student Council ledger with Rin to see how the renovation budget affects the clubroom review",
     "giver": "Rin Asakura",
     "reward": "Verified festival special bulletin and calmer hallways",
     "about": "Three conflicting rumors about the old club wing are heating up the corridor board.",

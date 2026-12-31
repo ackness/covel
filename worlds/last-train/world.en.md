@@ -19,7 +19,7 @@ Line 4 dips beneath the River Calder between **Wharf Street** on the low bank an
 - **Theo Marsh** (27, off-duty signal maintainer): already climbed onto the walkway shortly after the 23:56 stop—about ten minutes before the 00:06 opening—with engineering students **Priya Nair** and **Ben Ortiz**, carrying one of the train's two portable lamps toward the crossover.
 - **Nadia Haddad** (38, night-shift nurse): tending **Arthur Bell**, a seventy-three-year-old retired dock clerk with asthma who needs steady ventilation.
 - **Graham Pike** (61, retired civil engineer): helped refit the Wharf Street pump room and insists the manual bypass wheel can still be cranked by hand.
-- **Kit Alvarez** (20, courier): carries a power bank and a phone catching one shaky bar near the doors, passing around a 23:56 photo of Wharf Street ticket gates underwater.
+- **Kit Alvarez** (20, courier): carries a power bank and a phone catching one shaky bar near the doors, passing around a photo he claims was taken at Wharf Street at 23:56. Both the place and time need verification.
 - Recurring passengers: **Tomas Lind** (cellist guarding a wooden cello case) and **Maya & Sam Patel** (soaked newlyweds with a thermos of cooling tea).
 
 ## Running the Night
@@ -34,4 +34,4 @@ This is an ordinary group of strangers having the worst night of their year, not
 
 Emergency yellow washes over two damp carriages stopped at the bottom of the tunnel dip. Outside the rear doors, dark water already laps at the bottom step. You are an off-duty platform attendant from Wharf Street wearing your reflective staff jacket; you hold a staff key, a pocket torch, two sticks of track chalk, and a phone at twelve percent.
 
-In the cab ahead, Dara Quinn keeps one hand on the crackling radio—Control's 23:51 order to hold position still ringing in everyone's ears. Halfway down the aisle, Kit Alvarez tilts his phone screen toward you, showing a 23:56 photo of black water standing at Wharf Street's ticket gates: *"Nobody's getting through here."* Half the car is waiting to hear what you say first.
+In the cab ahead, Dara Quinn keeps one hand on the crackling radio—Control's 23:51 order to hold position still ringing in everyone's ears. Halfway down the aisle, Kit Alvarez tilts his phone screen toward you, showing a photo of black water around the ticket gates. *"Wharf Street, 23:56. Nobody's getting through here."* Half the car is waiting to hear what you say first.

@@ -19,7 +19,7 @@
   {
     "id": "clocktower",
     "name": "Upper City Tide Clocktower",
-    "aliases": ["Clocktower", "Guild Tower", "Upper City", "Council Hall"],
+    "aliases": ["Clocktower", "Upper City", "Council Hall"],
     "about": "Stone Gothic spire overlooking the sea-mist cliff, its brass tide-dial marking every ebb and warning bell.",
     "image": { "image": "tide-clocktower.webp" },
     "foreground": { "image": "fg-harbor-mist.webp" },
@@ -27,8 +27,8 @@
   },
   {
     "id": "guild-archive",
-    "name": "Tide-Reader Sealed Archive",
-    "aliases": ["Sealed Archive", "Guild Archive", "archive", "library"],
+    "name": "Guild Tower and Sealed Archive",
+    "aliases": ["Guild Tower", "Tide-Reader Guild Tower", "Tide-Reader Sealed Archive", "Sealed Archive", "Guild Archive", "archive", "library"],
     "about": "Vaulted damp stone archive beneath Guild Tower packed with sea-charts, brass astrolabes, and locked iron grilles.",
     "image": { "image": "guild-archive.webp" },
     "foreground": { "image": "fg-harbor-mist.webp" },

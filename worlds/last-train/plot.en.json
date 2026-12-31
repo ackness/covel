@@ -9,7 +9,7 @@
     "id": "stage-walkers",
     "stage": "Find the Three Who Walked Ahead",
     "about": "Get word to Theo, Priya, and Ben on the walkway before they commit to the crossover alone.",
-    "if": { "messages_state": ["Photo checked", "Control reached", "Truth told"] },
+    "if": { "messages_state": ["Photo time and place verified", "Control reached", "Truth told"] },
     "after": ["stage-messages"]
   },
   {
@@ -33,7 +33,7 @@
     "goal": "Get a clear answer from Control over the cab radio",
     "giver": "The Carriage",
     "reward": "A plan forty passengers can actually follow",
-    "about": "Control says help is coming from Wharf Street; Kit's photo shows black water at the ticket gates.",
+    "about": "Control says help is coming from Wharf Street; Kit says the flooded gates in the photo are there.",
     "when": "Control gave a clear answer over the cab radio about where rescue is coming from or why it is delayed.",
     "deadline": {
       "if": { "elapsed": { "min": 10 } },
@@ -45,7 +45,9 @@
     "id": "q-check-photo",
     "quest": "Two Messages",
     "goal": "Find out where and when Kit's flooded-station photo was taken",
-    "if": { "messages_state": ["Photo checked", "Truth told"] }
+    "when": "Evidence establishes BOTH the actual place and the time of capture. A sender, a claim, an edit or message timestamp, or a partial station sign is insufficient.",
+    "rewards": [{ "value": "messages_state", "to": "Photo time and place verified" }],
+    "tell": "Kit pulls you aside and admits the photo of the flooded gates came from a viewer in his livestream chat, not his sister—he lied because he feared nobody would listen to a stranger online."
   },
   {
     "id": "q-tell-car",
@@ -104,11 +106,6 @@
     "id": "ev-second-train",
     "if": { "floodline": ["Ankle-deep", "Knee-deep"] },
     "tell": "Over the cab radio, Control finally admits a second Line 4 train stopped closer to Wharf Street in deeper water; the rescue crew is going there first. Let Dara hear it first and weigh telling the car."
-  },
-  {
-    "id": "ev-kit-truth",
-    "if": { "messages_state": ["Photo checked", "Truth told"] },
-    "tell": "Kit pulls you aside and admits the Wharf Street photo came from a viewer in his livestream chat, not his sister—he lied because he feared nobody would listen to a stranger online."
   },
   {
     "id": "ev-chained-door",
