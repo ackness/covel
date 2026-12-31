@@ -96,6 +96,7 @@ Build crisis clocks without writing code: define a `forward: true` number on `of
 ```
 
 - **Specificity & fallback**: a failed check pays at most one cost, matching most specific first (`kind` → `difficulty` → `outcome` → list order). Costs without `outcome` match both `failure` and `critical-failure`; `cost` (partial success) pays nothing unless explicitly listed with `"outcome": "cost"`. Already-lost items or maxed clocks are skipped in favor of the next matching cost.
+- **Paid costs** travel with the check result. The event carries the story text in `cost` and the applied item count, numeric delta or destination stage in `costApplied`. Record a separate later transfer only once, even when it involves the same item.
 - **Target types**: `{ value, by }` (default `by: 1`, non-zero), `{ value, to }` (stage move), or `{ item, count }` (default `1`, matching `items@1/lose` IDs like `item-1`). Note in the sheet `rule` that the bookkeeper should not double-charge clock ticks already settled by checks.
 - **Escalation (`harder[]`)**: reuses `official.plot`'s `if` syntax. Active rules raise matching `kinds` (or all checks when `kinds` is empty) by `1..3` steps (capped at `extreme`), show `reason` on the roll card, and report it to the narrator once while active. All three lists support mid-game growth (`grows: true`).
 
@@ -137,6 +138,7 @@ Both plugins implement `combat@1`, so worlds pick one (never both):
 ```
 
 - **Derived combat stats**: player AC = `10 + armorAttr mod + best equipped armor` (from `official.items`), attack bonus = `best attackAttrs mod + proficiency`, weapon dice = best usable equipped `effects.damage` (or `1d4` unarmed). Missing `official.character` or `official.items` degrades cleanly.
+- **Preset foes** keep their authored combat stats when a model starts a fight. The encounter may still set initiative. Plugins can supply explicit stat overrides. Numbered labels distinguish identical targets.
 - **Conditions & crits**: `prone` grants foes advantage until you stand up; `poisoned` / `frightened` impose disadvantage on your attacks; `stunned` skips one action. Natural 20 doubles weapon dice, natural 1 always misses, and **Defend** imposes disadvantage on foe attacks.
 - **Morale & parley**: living foes with `morale` flee at or below that HP. When any standing foe allows `parley: true`, `encounter@1/parley` resolves in initiative order against DC 12 (DC 10 once any foe is wounded or down).
 - **Attack rulings.** With `official.agent` and relevant watches, the encounter checks each foe and equipped weapon. A blocked weapon remains equipped. If the model is offline or uncertain, the affected target or weapon stays pending and unavailable. Automatic attacks use the best confirmed weapon and never fall back to unarmed damage just because a ruling is missing. Use `encounter@1/reassess` to retry only pending decisions without rolling dice or spending a round. Defending and fleeing remain available.

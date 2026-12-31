@@ -13,7 +13,7 @@ Covel 共内置 **36 个官方插件**：26 个游戏插件（可在 `world.json
 | `official.narrator-spectator` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt` | [玩法与叙述者](../start/gameplay.md) |
 | `official.adjudicate` | `adjudicate@1` | *（无）* | [玩法](../start/gameplay.md) |
 | `official.bookkeeper` | `review@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
-| `official.guide` | `review@1`、`view@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
+| `official.guide` | `after@1`、`view@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
 | `official.author` | `propose@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
 | `official.character` | `main@1`、`character@1`、`activity@1`、`values@1`、`persona@1`、`modifiers@1`、`facts@1`、`view@1` | `questions[]`、`profile`、`attributes[]`、`pointBuy` | [检定与战斗](../mechanics/checks-and-combat.md) |
 | `official.persona` | `persona@1`、`facts@1`、`view@1` | `name`、`text`（无 `character` 时自动启用） | [检定与战斗](../mechanics/checks-and-combat.md) |

@@ -13,7 +13,7 @@ Covel ships **36 official plugins**: 26 game plugins (selectable in `world.json`
 | `official.narrator-spectator` | `main@1`, `narration@1`, `opening@1`, `activity@1`, `history@1`, `view@1` | `world`, `openings[]`, `compactAt` | [Gameplay](../start/gameplay.md) |
 | `official.adjudicate` | `adjudicate@1` | *(none)* | [Gameplay](../start/gameplay.md) |
 | `official.bookkeeper` | `review@1` | *(none)* | [Agents & Actors](../mechanics/agents-and-actors.md) |
-| `official.guide` | `review@1`, `view@1` | *(none)* | [Agents & Actors](../mechanics/agents-and-actors.md) |
+| `official.guide` | `after@1`, `view@1` | *(none)* | [Agents & Actors](../mechanics/agents-and-actors.md) |
 | `official.author` | `propose@1` | *(none)* | [Agents & Actors](../mechanics/agents-and-actors.md) |
 | `official.character` | `main@1`, `character@1`, `activity@1`, `values@1`, `persona@1`, `modifiers@1`, `facts@1`, `view@1` | `questions[]`, `profile`, `attributes[]`, `pointBuy` | [Checks & Combat](../mechanics/checks-and-combat.md) |
 | `official.persona` | `persona@1`, `facts@1`, `view@1` | `name`, `text` (auto-enabled when `character` is absent) | [Checks & Combat](../mechanics/checks-and-combat.md) |
