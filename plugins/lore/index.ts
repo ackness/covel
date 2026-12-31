@@ -190,7 +190,7 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
       if (ctx.caller === "model" && author && category === "person") {
         const known = new Set([author.name, ...baseKeys].map(norm));
         if (![name, ...keys].every((key) => known.has(norm(key))))
-          throw fail("conflict", "Use the listed name for this person. Keep disputed names in attributed testimony only.");
+          throw fail("conflict", "Copy the listed name exactly and omit keys. Put any disputed name in an attributed journal note only.");
       }
       if (alreadyVisible && nextAbout === baseAbout && mergeKeys(baseKeys, keys).length === baseKeys.length)
         return { id: targetId, created: false };
