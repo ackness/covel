@@ -400,6 +400,12 @@ test("Last Train plays through point-buy, deadlines, ending, undo/restart/restor
   assert.ok((await tZh.call("character@1/allocate", { scores: { stamina: 2, mechanics: 2, wayfinding: 2, insight: 2, rapport: 2 } })).ok);
   assert.ok((await tZh.call("main@1/respond", { text: "\u6211\u8d70\u5411\u9a7e\u9a76\u5ba4\u3002" })).ok);
   assert.ok((await tZh.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
+  assert.ok((await tZh.call("sheet@1/set", { id: "walkers", value: "\u53d6\u5f97\u8054\u7cfb" })).ok);
+  const wq = await questOf(tZh, "\u5148\u8d70");
+  assert.deepEqual(wq.goals.map((g) => g.status), ["done", "open"]);
+  assert.doesNotMatch(wq.about ?? "", /\u81f3\u4eca\u6beb\u65e0\u97f3\u8baf/);
+  assert.ok((await tZh.call("scene@1/move", { place: "pump-room" })).ok);
+  assert.doesNotMatch(await viewJson(tZh, "zh"), /\u4e24\u6839\u9ec4\u8272|\u55e1\u55e1\u4f5c\u54cd/);
   assert.ok((await tZh.call("sheet@1/set", { id: "walkers", value: "\u62b5\u8fbe\u6e21\u7ebf\u5ba4" })).ok);
   assert.ok((await tZh.call("plot@1/choose", { id: "force-chain-bar" })).ok);
   assert.match(await viewJson(tZh), /\u6700\u540e\u7684\u51fa\u53e3/);

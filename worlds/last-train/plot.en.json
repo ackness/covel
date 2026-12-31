@@ -39,7 +39,7 @@
     "deadline": {
       "if": { "elapsed": { "min": 10 } },
       "label": "Before water reaches the battery boxes (02:36)",
-      "missed": "Water reached the battery boxes and the car went dark before anyone knew which report held."
+      "missed": "Water reached the battery boxes and the cab radio went dead before Control gave a clear answer."
     }
   },
   {
@@ -63,7 +63,7 @@
     "goal": "Get word to Theo's group on the walkway",
     "giver": "Dara Quinn",
     "reward": "Theo's tunnel knowledge and three people accounted for",
-    "about": "Theo and two students walked ahead toward the crossover shortly after the 23:56 stop—ten minutes before the opening—with one portable lamp.",
+    "about": "Shortly after the 23:56 stop—ten minutes before the opening—Theo and two students walked ahead toward the crossover with one portable lamp.",
     "if": { "walkers": ["Contact made", "At crossover", "Reunited"] },
     "deadline": {
       "if": { "elapsed": { "min": 3 } },

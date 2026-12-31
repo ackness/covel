@@ -4,5 +4,5 @@
   { "id": "pocket-torch", "name": "袖珍手电", "about": "剩半格电的小 LED 手电，隧道里辨认标记全靠它", "count": 1, "slot": "照明", "equipped": true, "effects": { "check": { "attribute": "wayfinding", "modifier": 2 } } },
   { "id": "phone", "name": "手机", "about": "仅剩 12% 电量，举到车门边能蹭到一格信号，群聊不断震动", "count": 1 },
   { "id": "water-bottle", "name": "半瓶水", "about": "干净的纯净水，不多却管用", "count": 1, "usable": true },
-  { "id": "track-chalk", "name": "轨道标记笔", "about": "两根黄色工务标记蜡笔，用来在隧道壁标明走过的岔口", "count": 2, "equippable": true, "effects": { "check": { "attribute": "wayfinding", "modifier": 1 } } }
+  { "id": "track-chalk", "name": "轨道标记笔", "about": "黄色工务标记蜡笔，用来在隧道壁标明走过的岔口", "count": 2, "equippable": true, "effects": { "check": { "attribute": "wayfinding", "modifier": 1 } } }
 ]
