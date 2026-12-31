@@ -250,7 +250,7 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
     },
     async check(_, ctx) {
       const { all } = await collect(ctx);
-      const fmt = (e: Merged) => `- ${e.id}: ${e.name} [${e.category}]${e.keys.length ? ` (${e.keys.join(", ")})` : ""}`;
+      const fmt = ({ id, name, category, keys }: Merged) => JSON.stringify({ id, name, category, ...(keys.length && { keys }) });
       const known = all.filter((e) => e.visible);
       const locked = all.filter((e) => !e.visible);
       return [

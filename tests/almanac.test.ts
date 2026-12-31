@@ -57,6 +57,7 @@ test("unlearned and hidden lore stay secret until unlocked, bookkeeper discovers
     { name: "lore@1/learn", input: { name: "old wharf", category: "place", about: "Watched by Salt Fangs." } },
     { name: "lore@1/learn", input: { name: "Lantern Wharf", category: "place", about: "Watched by Salt Fangs." } },
   );
+  assert.ok(t2.judge.includes(JSON.stringify({ id: "su", name: "Su Yao", category: "person", keys: ["Yao"] })));
   const su = (await h.search({ category: "person" })).entries[0]!;
   assert.deepEqual([su.name, su.keys, su.about], ["Su Yao", ["Yao"], "Appraiser. Checks the seals."]);
   assert.match(t2.narrator, /Sunken Crypt: SECRET_CRYPT[\s\S]*Old Bell: SECRET_BELL/);
