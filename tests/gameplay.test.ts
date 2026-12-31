@@ -258,6 +258,42 @@ test("plot dependencies, guide privacy, belongings, checks, fact withdrawal, lat
   await pl.turn("Fight", "Wolf!", { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } });
   assert.deepEqual(await pl.ideas(), []);
 
+  // 1b. Guide runs in after@1 with current scene & inventory ahead of card overflow, suppresses stale self-description when inventory is present, and degrades when items/scene are absent.
+  const bulkQuests: Json = Array.from({ length: 20 }, (_, i) => ({ id: `q${i}`, quest: `Quest ${i}`, about: `Long station dossier note ${i} `.repeat(4).trim(), goal: `Check relay ${i}`, when: "Done." }));
+  const gd = await createPluginHarness(
+    {
+      "official.character": { questions: [{ id: "role", title: "Role", options: [{ id: "helper", name: "Helper", items: [{ name: "Foil blanket" }] }] }] },
+      "official.plot": { points: bulkQuests },
+      "official.scene": { places: [{ id: "car", name: "Carriage" }, { id: "cab", name: "Cab" }], cast: [{ id: "dara", name: "Dara" }, { id: "nadia", name: "Nadia" }], start: { place: "car", present: ["dara", "nadia"] } },
+    },
+    { first: "official.character", plugins: ["official.character", "official.narrator", "official.bookkeeper", "official.journal", "official.plot", "official.items", "official.scene", "official.guide"] },
+  );
+  await gd.game.call("character@1/choose", { option: "helper" });
+  await gd.game.call("main@1/respond", { text: "Carrying my foil blanket." });
+  const guidePrompt = () => gd.asked.find((r) => r.purpose === "suggest")?.last ?? "";
+  const firstItemId = async () => ((await gd.game.call("items@1/list", null)) as { ok: true; value: { id: string }[] }).value[0]!.id;
+  await gd.turn("Hand over blanket", "You pass it over and step into the cab.",
+    { name: "journal@1/note", input: { text: "Checked pump 2." } },
+    { name: "items@1/lose", input: { id: await firstItemId(), count: 1 } },
+    { name: "items@1/gain", input: { name: "Torch", about: "Dim beam" } },
+    { name: "scene@1/move", input: { place: "cab", present: ["nadia"] } },
+  );
+  const g1 = guidePrompt();
+  assert.match(g1, /\[current\]\nscene: place=Cab; present=Nadia\nitems: Torch \(Dim beam\)/);
+  assert.doesNotMatch(g1, /Foil blanket|Carrying my foil blanket|present=.*Dara/);
+  assert.match(g1, /Role=Helper/);
+  assert.match(g1, /Checked pump 2\./);
+  assert.match(g1, /Quest 0/);
+  assert.doesNotMatch(g1, /Quest 19/);
+  assert.ok(g1.split("\n\n[passage]")[0]!.length <= 1850);
+  await gd.turn("Drop torch", "The torch slips away.", { name: "items@1/lose", input: { id: await firstItemId(), count: 1 } });
+  assert.match(guidePrompt(), /\[current\]\nscene: place=Cab; present=Nadia\nitems: none/);
+  assert.ok((await gd.game.call("kernel@1/change", { off: ["official.items", "official.scene"] })).ok);
+  await gd.turn("Look around", "Quiet.");
+  const g3 = guidePrompt();
+  assert.doesNotMatch(g3, /\[current\]|items:|scene:/);
+  assert.match(g3, /Carrying my foil blanket\./);
+
   // 2. Belongings pile up/empty, checks decide once & don't lose handoff to combat, fact withdrawal + undo, and notebook 12-note cap + replace/drop.
   const dice = [11, 2, 12, 20, 7, 11, 11].map((n) => n / 20 - 0.01);
   const misc = await fullHarness({ "official.items": { start: [{ name: "Coin", count: 5 }] } }, {
