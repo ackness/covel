@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, keyed, main, toFailure, view, type Ctx } from "#kernel";
 import { activity } from "#contracts/activity";
-import { checkAction } from "#contracts/adjudicate";
+import { checkAction, isWorldRule } from "#contracts/adjudicate";
 import { clipText } from "#contracts/agent";
 import { compactAtSchema, compactRetry, episodeSummarySchema } from "#contracts/compaction";
 import { decision } from "#contracts/decision";
@@ -312,7 +312,7 @@ async function witnessFacts(
   if (!sceneIds && !known.size) return;
   const present = sceneIds ?? ctx.settings.cast.map((a) => a.id);
   const shared = (ids: string[] | null) => !ids || present.every((who) => ids.includes(who));
-  const pending = new Map(groups.flat());
+  const pending = new Map(groups.flat().filter(([id]) => id !== "time" && id !== "scene/current" && !isWorldRule(id)));
   // Seed witnesses once when upgrading saves recorded before per-fact tracking existed.
   if (!(await ctx.state.get("witnessed"))) {
     await ctx.state.set("witnessed", true);
@@ -325,7 +325,6 @@ async function witnessFacts(
         for (const [id, val] of Object.entries(row.changes)) seen.set(id, val);
       }
       for (const [id, text] of pending) {
-        if (id === "time" || id === "scene/current" || id.startsWith("sheet/rule/")) continue;
         const seenBy = [...byActor.entries()].filter(([, m]) => m.get(id) === text).map(([who]) => who);
         if (seenBy.length > 0) {
           known.set(id, { text, ids: seenBy });
@@ -337,8 +336,7 @@ async function witnessFacts(
   for (const id of known.keys()) if (!pending.has(id)) await ctx.state.del("witnesses", id);
   for (const [id, text] of pending) {
     const old = known.get(id);
-    if (id === "time" || id === "scene/current" || id.startsWith("sheet/rule/")) pending.delete(id);
-    else if (old?.text === text && shared(old.ids)) pending.delete(id);
+    if (old?.text === text && shared(old.ids)) pending.delete(id);
   }
 
   async function hear(line: string) {

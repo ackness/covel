@@ -483,10 +483,11 @@ test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/share
 
   // Shared diffFacts: sends revocation once, resends after undo, and queries facts@1 once per turn in narrator-cast.
   let activeFact: string | undefined = "Lantern glows pale blue.";
+  const shared: Record<string, string> = {};
   let tellCount = 0;
   const userPrompts: string[] = [];
   const probeFacts = definePlugin({ id: "test.probe-facts" }).provide(facts, {
-    async tell(): Promise<Record<string, string>> { tellCount += 1; return activeFact ? { "test.probe/lantern": activeFact } : {}; },
+    async tell(): Promise<Record<string, string>> { tellCount += 1; return activeFact ? { "test.probe/lantern": activeFact, ...shared } : shared; },
     async check() { return ""; },
   });
   const capModel = definePlugin({ id: "test.cap", scope: "host" }).provide(model, {
@@ -525,11 +526,13 @@ test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/share
   assert.equal(userPrompts.slice(-2).filter((p) => p.includes("No longer true:")).length, 2);
   assert.ok((await cg.call("scene@1/move", { place: "dock", present: ["a"] })).ok);
   activeFact = "Blue lantern signals danger.";
+  shared["time/rule"] = "Dusk at six.";
   assert.ok((await cg.call("main@1/respond", { text: "Look." })).ok);
   assert.match(userPrompts.at(-1)!, /Blue lantern/);
   assert.ok((await cg.call("scene@1/move", { place: "dock", present: ["b"] })).ok);
   assert.ok((await cg.call("main@1/respond", { text: "Ben, look." })).ok);
   assert.doesNotMatch(userPrompts.at(-1)!, /Blue lantern/);
+  assert.match(userPrompts.at(-1)!, /Dusk at six/);
   assert.ok((await cg.call("main@1/respond", { text: activeFact })).ok);
   assert.match(userPrompts.at(-1)!, /\[facts\]\nBlue lantern/);
   assert.equal(tellCount, 5);

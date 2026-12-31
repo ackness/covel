@@ -49,6 +49,7 @@ test("adjudication receives only public facts, rules first, with no second tell 
         { id: "rule/spy", name: "PRIVATE_GAUGE", start: 3, min: 0, max: 10, rule: "PRIVATE_RULE", hidden: true },
       ],
     },
+    "official.time": { clock: { rule: "Dusk at six." } },
     "official.watch": { autoReview: false, initial: [{ id: "cold", target: "player", state: "Frostbite" }] },
     "official.scene": {
       places: [{ id: "pier", name: "Pier" }, { id: "vault", name: "PRIVATE_PLACE" }],
@@ -64,7 +65,7 @@ test("adjudication receives only public facts, rules first, with no second tell 
   assert.equal(checks, 0);
   assert.match(JSON.stringify(narrateMessages), /PRIVATE_GAUGE/);
   assert.doesNotMatch(JSON.stringify(judgeMessages), /PRIVATE_/);
-  for (const text of ["Lantern", "Health", "Frostbite", "Pier", "Slippery"]) assert.ok(input.includes(text), text);
+  for (const text of ["Lantern", "Health", "Frostbite", "Pier", "Slippery", "Dusk at six."]) assert.ok(input.includes(text), text);
   assert.match(input, /^\[authoritative_state\]\n\["Gravity: No flight\."/);
 
   let snapshot: unknown;
