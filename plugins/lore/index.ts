@@ -149,7 +149,8 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
       const { all } = await collect(ctx);
       let author: z.output<typeof entrySchema> | undefined;
       let existing: Merged | undefined;
-      let isDynamic = true;
+      const hiddenIds = new Set(ctx.settings.entries.filter((e) => e.hidden).map((e) => e.id));
+      const available = (e: Merged) => e.category === category && (e.dynamic || !hiddenIds.has(e.id) || e.visible);
       if (id !== undefined) {
         const presetAuthor = ctx.settings.entries.find((e) => e.id === id);
         const presetEntry = all.find((e) => !e.dynamic && e.id === id);
@@ -161,23 +162,13 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
         if (presetFits && dynFits) throw fail("conflict", `Almanac entry "${id}" is ambiguous in ${category}`);
         if (!presetFits && !dynFits)
           throw fail("conflict", `Almanac entry "${id}" belongs to ${presetCat ?? dynEntry?.category ?? "another category"}, not ${category}`);
-        if (presetFits) {
-          author = presetAuthor;
-          existing = presetEntry;
-          isDynamic = false;
-        } else {
-          existing = dynEntry;
-          isDynamic = true;
-        }
+        if (presetFits) author = presetAuthor;
+        existing = presetFits ? presetEntry : dynEntry;
       } else {
-        const hiddenIds = new Set(ctx.settings.entries.filter((e) => e.hidden).map((e) => e.id));
-        const matches = all.filter(
-          (e) => e.category === category && (e.dynamic || !hiddenIds.has(e.id) || e.visible) && (same(e.name, name) || e.keys.some((k) => same(k, name))),
-        );
+        const matches = all.filter((e) => available(e) && (same(e.name, name) || e.keys.some((k) => same(k, name))));
         if (matches.length > 1) throw fail("conflict", `Ambiguous almanac entry "${name}" in ${category}`);
         existing = matches[0];
         author = existing && !existing.dynamic ? ctx.settings.entries.find((e) => e.id === existing!.id) : undefined;
-        isDynamic = !author;
       }
       const targetId = existing?.id ?? author?.id ?? ctx.id("lore", (c) => all.some((e) => e.id === c) || ctx.settings.entries.some((e) => e.id === c));
       const targetName = existing?.name ?? author?.name ?? name;
@@ -187,15 +178,20 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
 
       const alreadyVisible = Boolean(existing?.visible);
       const baseKeys = existing?.keys ?? author?.keys ?? [];
-      if (ctx.caller === "model" && author && category === "person") {
+      const modelPerson = ctx.caller === "model" && category === "person";
+      if (modelPerson && author) {
         const known = new Set([author.name, ...baseKeys].map(norm));
         if (![name, ...keys].every((key) => known.has(norm(key))))
           throw fail("conflict", "Copy the listed name exactly and omit keys. Put any disputed name in an attributed journal note only.");
+      } else if (modelPerson && keys.length) {
+        const aliases = new Set(keys.map(norm));
+        if (all.some((e) => !e.dynamic && available(e) && aliases.has(norm(e.name))))
+          throw fail("conflict", "A different person already has that name. Omit keys and attribute disputed names in the journal.");
       }
       if (alreadyVisible && nextAbout === baseAbout && mergeKeys(baseKeys, keys).length === baseKeys.length)
         return { id: targetId, created: false };
 
-      await ctx.state.append("found", { id: targetId, name: targetName, category: existing?.category ?? category, about, keys, dynamic: isDynamic });
+      await ctx.state.append("found", { id: targetId, name: targetName, category: existing?.category ?? category, about, keys, dynamic: !author });
       await ctx.show({ type: "text", text: { key: alreadyVisible ? "updated" : "discovered", values: { name: targetName } } });
       return { id: targetId, created: !alreadyVisible };
     },
