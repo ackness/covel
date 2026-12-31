@@ -32,6 +32,35 @@ async function viewJson(game: Game, language?: string): Promise<string> {
   return JSON.stringify((await game.views()).map((v) => game.render(v, language)));
 }
 
+async function judgeWorld(slug: string, lang: "en" | "zh") {
+  let asked: string[] = [];
+  let accept: (q: string) => boolean = () => false;
+  const h = await createPluginHarness((await loadWorld(join(worldsFolder, slug), lang)).start.settings, {
+    language: lang,
+    plugins: ["official.narrator", "official.agent", "official.sheet", "official.plot", "official.scene"],
+    onModel: ({ messages, tools }) => {
+      if (!tools.some((x) => x.name === "submit_verdicts")) return;
+      const qs = JSON.parse(messages.at(-1)!.text.split("[questions]\n")[1]!) as { id: string; question: string }[];
+      asked.push(...qs.map((q) => q.question));
+      return Promise.resolve({ text: JSON.stringify({ verdicts: qs.map((q) => ({ id: q.id, choice: accept(q.question) ? "done" : "pending" })) }) });
+    },
+  });
+  const ask = async (place: string | null, story: string, allow: (q: string) => boolean = () => false) => {
+    if (place) assert.ok((await h.game.call("scene@1/move", { place })).ok);
+    asked = [];
+    accept = allow;
+    await h.turn(story, story);
+    return asked;
+  };
+  return { game: h.game, ask };
+}
+
+const questOf = async (game: Game, query: string) => {
+  const res = await game.call("plot@1/search", { query });
+  assert.ok(res.ok);
+  return plot.methods.search.output.parse(res.value)[0]!;
+};
+
 const runNode = (args: string[], input = "") => runNodeStdin(args, input, REPO_ROOT);
 
 describe("worlds", { concurrency: true }, () => {
@@ -259,11 +288,7 @@ test("Lantern Barrow plays through point-buy, checks, combat, ending, undo/resta
 test("Mistport keeps the gallery open at the warning and washes away only unfinished work", async () => {
   const { start } = await loadWorld(join(worldsFolder, "mistport"), "en");
   const h = await createPluginHarness(start.settings);
-  const gallery = async () => {
-    const result = await h.game.call("plot@1/search", { query: "Three Times" });
-    assert.ok(result.ok);
-    return plot.methods.search.output.parse(result.value)[0]!.goals.map((g) => g.status);
-  };
+  const gallery = async () => (await questOf(h.game, "Three Times")).goals.map((g) => g.status);
   await h.turn("Read it", "The seal breaks.", { name: "plot@1/happened", input: { id: "examine-half-letter" } });
   await h.turn("Check the tide", "Someone claims the window has closed.",
     { name: "plot@1/lost", input: { id: "compare-tide-lines" } },
@@ -274,6 +299,22 @@ test("Mistport keeps the gallery open at the warning and washes away only unfini
     { name: "plot@1/happened", input: { id: "preserve-gallery-record" } });
   await h.turn("Run", "The gallery floods.", { name: "sheet@1/move", input: { id: "deep-ebb", to: "Sudden flood" } });
   assert.deepEqual(await gallery(), ["missed", "done"]);
+
+  for (const [lang, query, anchor, rec, hear, ret] of [
+    ["en", "Survivor", /three years ago.*not another patient/i, /earliest ward record/i, /hears the lone survivor.*firsthand/i, /differing/i],
+    ["zh", "幸存者", /三年前深潜队.*不含其他病人/, /最初的病房记录/, /底层亲耳听取/, /不同于/],
+  ] as const) {
+    const { game, ask } = await judgeWorld("mistport", lang);
+    await ask(null, "Read half-letter.", (q) => /half-letter|半封信/.test(q));
+    await ask(null, "Check Report 74.", (q) => /Report 74|第七十四号/.test(q));
+    const harbor = await ask(null, "Today's fallen porter is logged.");
+    assert.ok(harbor.some((q) => rec.test(q) && anchor.test(q)) && !harbor.some((q) => hear.test(q) || ret.test(q)));
+    const asylum = await ask("stilltide-asylum", "The three-years-ago survivor speaks, then retracts.", (q) => hear.test(q) || ret.test(q));
+    assert.ok(asylum.some((q) => hear.test(q) && anchor.test(q)) && asylum.some((q) => ret.test(q) && anchor.test(q)));
+    assert.deepEqual((await questOf(game, query)).goals.map((g) => g.status), ["open", "done"]);
+    await ask("guild-archive", "Smuggled admission copy confirmed.", (q) => rec.test(q));
+    assert.deepEqual((await questOf(game, query)).goals.map((g) => g.status), ["done", "done"]);
+  }
 });
 
 test("Last Train verifies the photo independently of radio contact and public reports", async () => {
