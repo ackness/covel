@@ -321,45 +321,59 @@ test("failure costs settle by specificity, advance clocks and stages, fall throu
     "official.checks": checkSettings,
   });
 
-  // Specificity: kind+difficulty (+2 exposure) > kind+outcome (+1) > full-clock clamp + plot trigger > fallback panic (+2).
+  // Specificity: kind+difficulty (+2 exposure) > kind+outcome (+1) > full-clock clamp (+1 actual delta) + plot trigger > fallback panic (+2).
   const first = await attempt({ what: "shove the door", difficulty: "hard", kind: "stamina" }, ...faces(20, 4));
   assert.equal(first.card.rows.at(-1)?.value, "Freezing water floods your boots.");
+  assert.deepEqual((first.told as { data: Record<string, Json> }).data.costApplied, { value: "exposure", by: 2 });
   assert.match(first.judge, /Check kinds for check@1\/attempt\.kind:\n- stamina: Enduring cold/);
   assert.match(first.narrations[1]!, /Cold and wet: 2\/4/);
   assert.equal((await attempt({ what: "wade", difficulty: "normal", kind: "stamina" }, ...faces(20, 3))).card.rows.at(-1)?.value, "Cold bites deep into your hands.");
   const fullExp = await attempt({ what: "brace", difficulty: "hard", kind: "stamina" }, ...faces(20, 2));
+  assert.deepEqual((fullExp.told as { data: Record<string, Json> }).data.costApplied, { value: "exposure", by: 1 });
   assert.match(fullExp.narrations[1]!, /Your hands shake with cold and refuse to stay steady\./);
   assert.equal((await attempt({ what: "lift", difficulty: "hard", kind: "stamina" }, ...faces(20, 2))).card.rows.at(-1)?.value, "A hard slip rattles everyone nearby.");
   await attempt({ what: "steady", difficulty: "normal" }, ...faces(20, 2));
   const capped = await attempt({ what: "steady", difficulty: "normal" }, ...faces(20, 2));
   assert.equal(capped.card.rows.some((r) => r.name === "Cost"), false);
+  assert.equal("cost" in (capped.told as { data: Record<string, Json> }).data || "costApplied" in (capped.told as { data: Record<string, Json> }).data, false);
 
-  // Item fall-through + partial success ("cost") skipping default failure costs.
+  // Item fall-through + partial success ("cost") skipping default failure costs; handoff carries actual applied item/sheet cost to bookkeeper.
   const itemFlow = await checkHarness({
     "official.sheet": { values: clockValues },
     "official.items": { start: startItems },
     "official.checks": checkSettings,
   });
   assert.equal((await itemFlow.attempt({ what: "map", difficulty: "normal", kind: "wayfinding" }, ...faces(20, 18))).card.rows.some((r) => r.name === "Cost"), false);
-  assert.equal((await itemFlow.attempt({ what: "mark", difficulty: "normal", kind: "wayfinding" }, ...faces(20, 9))).card.rows.at(-1)?.value, "You make it, grinding down a piece of chalk.");
+  const partialMark = await itemFlow.attempt({ what: "mark", difficulty: "normal", kind: "wayfinding" }, ...faces(20, 9));
+  assert.equal(partialMark.card.rows.at(-1)?.value, "You make it, grinding down a piece of chalk.");
+  assert.deepEqual((partialMark.told as { data: Record<string, Json> }).data.costApplied, { item: "item-2", count: 1 });
+  assert.match(itemFlow.asked.findLast((r) => r.purpose === "judge")!.last, /"cost":"You make it, grinding down a piece of chalk\.","costApplied":\{"item":"item-2","count":1\}/);
   assert.equal((await itemFlow.attempt({ what: "step", difficulty: "normal", kind: "stamina" }, ...faces(20, 9))).card.rows.some((r) => r.name === "Cost"), false);
   assert.equal((await itemFlow.attempt({ what: "scan", difficulty: "hard", kind: "wayfinding" }, ...faces(20, 2))).card.rows.at(-1)?.value, "Your torch slips into the black water.");
-  assert.equal((await itemFlow.attempt({ what: "spot", difficulty: "hard", kind: "wayfinding" }, ...faces(20, 2))).card.rows.at(-1)?.value, "A stick of chalk is worn to nothing.");
-  assert.equal((await itemFlow.attempt({ what: "exit", difficulty: "hard", kind: "wayfinding" }, ...faces(20, 2))).card.rows.at(-1)?.value, "A hard slip rattles everyone nearby.");
+  const wornChalk = await itemFlow.attempt({ what: "spot", difficulty: "hard", kind: "wayfinding" }, ...faces(20, 2));
+  assert.equal(wornChalk.card.rows.at(-1)?.value, "A stick of chalk is worn to nothing.");
+  assert.deepEqual((wornChalk.told as { data: Record<string, Json> }).data.costApplied, { item: "item-2", count: 1 });
+  const fallPanic = await itemFlow.attempt({ what: "exit", difficulty: "hard", kind: "wayfinding" }, ...faces(20, 2));
+  assert.equal(fallPanic.card.rows.at(-1)?.value, "A hard slip rattles everyone nearby.");
+  assert.deepEqual((fallPanic.told as { data: Record<string, Json> }).data.costApplied, { value: "panic", by: 2 });
 
-  // Staged forward costs advance once per stage and stop at max.
+  // Staged forward costs advance once per stage and stop at max; missing-only item cost emits neither cost nor costApplied.
   const staged = await checkHarness({
     "official.sheet": { values: [{ id: "chill", name: "Chill", stages: ["dry", "damp", "frozen"], start: 0, forward: true, rule: "Cold." }] },
+    "official.items": { start: [] },
     "official.checks": {
       costs: [
         { id: "c1", kind: "stamina", text: "Hem soaked.", value: "chill", to: "damp" },
         { id: "c2", kind: "stamina", text: "Bones frozen.", value: "chill", to: "frozen" },
+        { id: "c3", kind: "wayfinding", text: "Chalk lost.", item: "chalk" },
       ],
     },
   });
-  await staged.attempt({ what: "wade", difficulty: "normal", kind: "stamina" }, ...faces(20, 2));
+  assert.deepEqual(((await staged.attempt({ what: "wade", difficulty: "normal", kind: "stamina" }, ...faces(20, 2))).told as { data: Record<string, Json> }).data.costApplied, { value: "chill", to: "damp" });
   assert.equal((await staged.attempt({ what: "wade2", difficulty: "normal", kind: "stamina" }, ...faces(20, 2))).card.rows.at(-1)?.value, "Bones frozen.");
   assert.equal((await staged.attempt({ what: "wade3", difficulty: "normal", kind: "stamina" }, ...faces(20, 2))).card.rows.some((r) => r.name === "Cost"), false);
+  const missingItem = await staged.attempt({ what: "trace", difficulty: "normal", kind: "wayfinding" }, ...faces(20, 2));
+  assert.equal("cost" in (missingItem.told as { data: Record<string, Json> }).data || "costApplied" in (missingItem.told as { data: Record<string, Json> }).data, false);
 
   // Full clock raises matching checks (capping at 19), tells narrator once, reverts on undo, and supports runtime kernel@1/change add.
   const hard = await checkHarness({
@@ -417,6 +431,7 @@ test("failure costs settle by specificity, advance clocks and stages, fall throu
   assert.equal((await sec.attempt({ what: "slip", difficulty: "normal", kind: "stealth" }, ...faces(20, 11))).card.rows.length, 2);
   const failSec = await sec.attempt({ what: "slip", difficulty: "normal", kind: "stealth" }, ...faces(20, 2));
   assert.equal(failSec.card.rows.at(-1)?.value, "Visible panic.");
+  assert.deepEqual((failSec.told as { data: Record<string, Json> }).data.costApplied, { value: "panic", by: 1 });
   assert.doesNotMatch(failSec.narrations[1]!, /Secret:/);
   const held = await sec.game.call("items@1/list", null);
   assert.ok(held.ok && (held.value as { count: number }[])[0]!.count === 1);

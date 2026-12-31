@@ -79,37 +79,47 @@ function kindList(ctx: C): string[] {
 }
 
 const specificity = (cost: Cost) => (cost.kind ? 4 : 0) + (cost.difficulty ? 2 : 0) + (cost.outcome ? 1 : 0);
+type AppliedCost = { item: string; count: number } | { value: string; by: number } | { value: string; to: string };
 
-/** Tries to apply one cost; returns false if the item is gone or the clock is already full. */
-async function applyCost(cost: Cost, ctx: C): Promise<boolean> {
+/** Tries to apply one cost; returns the actual change, or undefined if nothing changed. */
+async function applyCost(cost: Cost, ctx: C): Promise<AppliedCost | undefined> {
   try {
     if ("item" in cost) {
       const bag = ctx.use.items[0];
-      const heldItem = bag ? (await bag.list(null)).find((i) => i.id === cost.item) : undefined;
-      if (!heldItem || heldItem.count < cost.count) return false;
+      const countOf = async () => (bag ? (await bag.list(null)).find((i) => i.id === cost.item)?.count ?? 0 : 0);
+      const before = await countOf();
+      if (before < cost.count) return undefined;
       await bag!.lose({ id: cost.item, count: cost.count });
-      return true;
+      const lost = before - (await countOf());
+      return lost > 0 ? { item: cost.item, count: lost } : undefined;
     }
     const keeper = ctx.use.sheet[0];
-    if (!keeper || (await hiddenIds(ctx)).has(cost.value)) return false;
+    if (!keeper || (await hiddenIds(ctx)).has(cost.value)) return undefined;
     const before = (await readValues(ctx.use.values)).get(cost.value);
-    if (before === undefined) return false;
+    if (before === undefined) return undefined;
     if ("to" in cost) await keeper.move({ id: cost.value, to: cost.to });
     else await keeper.change({ id: cost.value, by: cost.by });
-    return (await readValues(ctx.use.values)).get(cost.value) !== before;
+    const after = (await readValues(ctx.use.values)).get(cost.value);
+    if (after === undefined || after === before) return undefined;
+    return typeof after === "number" && typeof before === "number"
+      ? { value: cost.value, by: after - before }
+      : { value: cost.value, to: String(after) };
   } catch (error) {
-    if (SKIP.has(toFailure(error).code)) return false;
+    if (SKIP.has(toFailure(error).code)) return undefined;
     throw error;
   }
 }
 
-async function settleCost(ctx: C, kind: string, difficulty: Difficulty, outcome: Outcome): Promise<Cost | undefined> {
+async function settleCost(ctx: C, kind: string, difficulty: Difficulty, outcome: Outcome): Promise<{ text: string; applied: AppliedCost } | undefined> {
   const isFailure = outcome === "failure" || outcome === "critical-failure";
   if ((!isFailure && outcome !== "cost") || ctx.settings.costs.length === 0) return undefined;
   const candidates = ctx.settings.costs
     .filter((c) => (!c.kind || (kind !== "" && same(c.kind, kind))) && (!c.difficulty || c.difficulty === difficulty) && (c.outcome ? c.outcome === outcome : isFailure))
     .sort((a, b) => specificity(b) - specificity(a));
-  for (const cost of candidates) if (await applyCost(cost, ctx)) return cost;
+  for (const cost of candidates) {
+    const applied = await applyCost(cost, ctx);
+    if (applied) return { text: cost.text, applied };
+  }
   return undefined;
 }
 
@@ -167,21 +177,16 @@ async function evaluateWatches(ctx: C, args: CheckArgs, system: CheckSystem, mod
   const action = verdicts.get("check_edge");
   const choice = action?.choice ?? null;
   const reason = action?.reason.trim() || clipText(rel.map(r => r.state).join("; "), 120);
-  let confirmedRating = baseRating;
-  for (const [i, mod] of candidates.entries()) {
+  const judged = candidates.map((mod, i) => {
     const item = mod.itemId ? equipped.get(mod.itemId) : undefined;
-    const use = item ? verdicts.get(`item_${i}`)?.choice : "applicable";
-    if (use === "applicable" && mod.rating !== undefined) confirmedRating = mod.rating;
-  }
+    return { mod, item, applicable: !item || verdicts.get(`item_${i}`)?.choice === "applicable" };
+  });
+  const confirmedRating = judged.findLast((e) => e.applicable && e.mod.rating !== undefined)?.mod.rating ?? baseRating;
   const applied: CheckModifier[] = [];
-  for (const [i, mod] of candidates.entries()) {
-    const item = mod.itemId ? equipped.get(mod.itemId) : undefined;
-    const use = item ? verdicts.get(`item_${i}`)?.choice : "applicable";
-    if (item && use !== "applicable" && (helps === item.id || same(helps, item.name))) helps = "";
-    const allowed = use === "applicable" ? mod : burdens(mod, confirmedRating);
-    if (use === "applicable" || allowed.bonus !== undefined || allowed.steps !== undefined || allowed.rating !== undefined) {
-      applied.push(allowed);
-    }
+  for (const { mod, item, applicable } of judged) {
+    if (item && !applicable && (helps === item.id || same(helps, item.name))) helps = "";
+    const allowed = applicable ? mod : burdens(mod, confirmedRating);
+    if (applicable || allowed.bonus !== undefined || allowed.steps !== undefined || allowed.rating !== undefined) applied.push(allowed);
   }
   return { mods: applied, helps, choice, reason };
 }
@@ -244,7 +249,7 @@ async function attempt(args: CheckArgs, ctx: C) {
       reason: "check", tried: what, outcome: result.outcome,
       ...(kind && { kind }), ...(modReasons.length > 0 && { modifiers: modReasons }),
       ...(isHarder && { harder: reasons }), ...((choice === "advantage" || choice === "disadvantage") && { activeState: reason }),
-      ...(settled && { cost: settled.text }),
+      ...(settled && { cost: settled.text, costApplied: settled.applied }),
     },
   });
   return null;
