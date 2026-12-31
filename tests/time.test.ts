@@ -101,8 +101,10 @@ test("time keeps narrator prefix stable, supports time@1/skip, undo/branch/resto
     },
     { plugins: TIME_PLUGINS, spy: true },
   );
+  assert.match(sk.asked.find((r) => r.purpose === "narrate")!.last, /Crossing the ridge takes three days\./);
   const beforeSkip = sk.game.steps().at(-1)!.seq;
   const skipped = await sk.turn("March 3 days", "Marched.", { name: "plot@1/happened", input: { id: "camp" } }, { name: "time@1/skip", input: { days: 3 } });
+  assert.doesNotMatch(skipped.narrator, /Crossing the ridge/);
   assert.match(skipped.judge, /Crossing the ridge takes three days\./);
   assert.deepEqual(await sk.read(), { day: 4, part: "Morning", days: 3, elapsed: 12 });
   assert.deepEqual(skipped.messages, ["Goal reached: Make camp", "Time passed: Day 4, Morning", "Goal reached: Day 4"]);

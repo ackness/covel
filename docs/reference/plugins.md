@@ -68,7 +68,7 @@ Direct readers only (the narrator may repeat what it learns; players can always 
 | `official.lore` | Discovered codex entries (`name`, `category`, `tags`, `rarity`, `about`, `image`) | `name`, `text`, bounded `voice`/`rules` (in-scene first; never `hidden`; never `secrets[]`) | `learn` tool and known entries |
 | `official.sheet` | Visible values, levels, world rules, notices | All values (incl. hidden), levels, world rules | ID, name, rule, hidden flag, levels, value |
 | `official.plot` | Reached stages, visible quests/deadlines, unlocked hidden choices | `tell` once reached, active stage, open quests | Quest names (and eligible `when` only when `agent` is off) |
-| `official.time` | Date, weekday, part, `/time` | Current time | Parts, pacing, rule, time, `time@1/skip` |
+| `official.time` | Date, weekday, part, `/time` | Current time and clock rule | Parts, pacing, rule, time, `time@1/skip` |
 | `official.scene` | Backdrop, foreground, present cast portraits (stage clients) | Place, mood, present cast, expressions | IDs, aliases, expressions, scene, `move`/`cast`/`setMedia` |
 | `official.music` | Audio + topbar Soundtrack switcher (when Sound is on) | *(none)* | Track list/tags, mode, `play`/`auto`/`silence` |
 | `official.relations` | Visible entities & SVG graph/list | Visible ties in latest message | Visible entities/ties, `set`/`remove` |

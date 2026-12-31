@@ -68,7 +68,7 @@ Covel 共内置 **36 个官方插件**：26 个游戏插件（可在 `world.json
 | `official.lore` | 已发现图鉴（`name`、`category`、`tags`、`rarity`、`about`、`image`） | `name`、`text`、受限 `voice`/`rules`（在场优先，跳过 `hidden`，不含 `secrets[]`） | `learn` 工具与已知条目 |
 | `official.sheet` | 非隐藏数值、等级、世界规则、通知 | 全部数值（含隐藏）、等级、世界规则 | ID、名称、规则、隐藏标记、等级、当前值 |
 | `official.plot` | 已达主线阶段、可见任务/期限、已解锁隐藏选项 | 达成后的 `tell`、当前阶段、进行中任务 | 任务名（关闭 `agent` 时含符合条件的 `when`） |
-| `official.time` | 日期、星期、时段、`/time` | 当前时间 | 时段、节奏、规则、时间、`time@1/skip` |
+| `official.time` | 日期、星期、时段、`/time` | 当前时间和时钟规则 | 时段、节奏、规则、时间、`time@1/skip` |
 | `official.scene` | 背景、前景、在场立绘（舞台端） | 地点、氛围、在场角色与表情 | ID、别名、表情、场景、`move`/`cast`/`setMedia` |
 | `official.music` | 音频与顶栏曲目切换（开启声音后） | *（无）* | 曲目列表/标签、模式、`play`/`auto`/`silence` |
 | `official.relations` | 可见实体与 SVG 关系图/列表 | 最新消息中的可见关系 | 可见实体/关系、`set`/`remove` |
