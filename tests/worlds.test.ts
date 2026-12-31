@@ -250,6 +250,8 @@ test("Lantern Barrow plays through point-buy, checks, combat, ending, undo/resta
   assert.ok((await bg.call("sheet@1/set", { id: "hp", value: 8 })).ok);
   // Outside the Crooked Antler, shop & player long rest are unavailable while short rest advances 1 time part.
   assert.ok((await bg.call("scene@1/move", { place: "bronze-doors" })).ok);
+  assert.ok((await bg.call("sheet@1/set", { id: "delve_depth", value: "Bronze Doors" })).ok);
+  assert.equal((await questOf(bg, "Find the Lampkeeper")).goals[1]!.status, "open", "Bronze Doors threshold must not complete crossing");
   assert.equal((await bg.call("items@1/buy", { name: "Torch", price: 2, count: 1 })).ok, false);
   assert.equal((await bg.call("encounter@1/rest", { kind: "long" })).ok, false);
   queue.push(...faces(8, 3));
@@ -261,6 +263,7 @@ test("Lantern Barrow plays through point-buy, checks, combat, ending, undo/resta
   for (const [id, value] of [["delve_depth", "Hall of Lamps"], ["lantern_heart", "Traced"], ["delve_depth", "Choir Gallery"], ["delve_depth", "Throne Room"], ["keeper_status", "Found"], ["keeper_status", "Brought Home"], ["lantern_heart", "Returned"]] as const) {
     assert.ok((await bg.call("sheet@1/set", { id, value })).ok);
   }
+  assert.equal((await questOf(bg, "Find the Lampkeeper")).goals[1]!.status, "done");
   const bEnd = await viewJson(bg);
   assert.match(bEnd, /The Lantern's Fate/);
   assert.match(bEnd, /40/);
@@ -281,8 +284,18 @@ test("Lantern Barrow plays through point-buy, checks, combat, ending, undo/resta
   assert.ok((await bZh.call("main@1/respond", { text: "\u6211\u8d70\u8fdb\u6b6a\u89d2\u9e7f\u9152\u9986\u3002" })).ok);
   assert.doesNotMatch(await viewJson(bZh, "zh"), /\u4f2a\u88c5|\u62ff\u8d70\u4e86\u706f\u82af/);
   assert.ok((await bZh.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
+  assert.ok((await bZh.call("sheet@1/set", { id: "delve_depth", value: "\u9752\u94dc\u5893\u95e8" })).ok);
+  assert.equal((await questOf(bZh, "\u5bfb\u627e\u5b88\u706f\u4eba")).goals[1]!.status, "open");
+  assert.ok((await bZh.call("sheet@1/set", { id: "delve_depth", value: "\u5893\u5ba4\u652f\u9053" })).ok);
+  assert.equal((await questOf(bZh, "\u5bfb\u627e\u5b88\u706f\u4eba")).goals[1]!.status, "done");
   assert.ok((await bZh.call("sheet@1/set", { id: "lantern_heart", value: "\u5df2\u5f52\u4f4d\u91cd\u71c3" })).ok);
   assert.match(await viewJson(bZh), /\u53e4\u706f\u7684\u5f52\u5904/);
+
+  for (const lang of ["en", "zh"] as const) {
+    const { ask } = await judgeWorld("lantern-barrow", lang);
+    assert.equal((await ask("bone-hall", "Ossuary flagstones.")).some((q) => /oil case|油匣/i.test(q)), false);
+    assert.ok((await ask("flooded-chamber", "Rusted shield and wooden box.")).some((q) => /oil case|油匣/i.test(q) && /wooden box|木匣/i.test(q)));
+  }
 });
 
 test("Mistport keeps the gallery open at the warning and washes away only unfinished work", async () => {

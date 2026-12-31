@@ -47,7 +47,7 @@
     "id": "q-enter-barrow",
     "quest": "Find the Lampkeeper",
     "goal": "Step through the open bronze tomb doors",
-    "if": { "delve_depth": ["Bronze Doors", "Hall of Lamps", "Inner Chambers", "Choir Gallery", "Throne Room"] }
+    "if": { "delve_depth": ["Hall of Lamps", "Inner Chambers", "Choir Gallery", "Throne Room"] }
   },
   {
     "id": "q-find-ysolde",
@@ -117,8 +117,8 @@
   },
   {
     "id": "ev-drowned-reliquary",
-    "if": { "delve_depth": ["Inner Chambers"] },
-    "when": "The party explored the Flooded Chamber where black water parts over a rusted iron shield and sealed bronze oil case.",
+    "if": { "place": ["flooded-chamber"] },
+    "when": "In the Flooded Chamber, both the rusted iron shield and the wax-sealed Order bronze oil case itself are separately revealed and confirmed (an unopened wooden box or outer container does not count).",
     "tell": "The black water parts to show a rusted shield from Brannoc's band twenty years ago pinning a wax-sealed Order bronze oil case, tethered by an iron chain toward a deeper sluice.",
     "choices": [
       {
