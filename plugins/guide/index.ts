@@ -36,9 +36,9 @@ function summarizeCards(entries: readonly { place: Place; block: Block }[], budg
   let len = 0;
   for (const { place, block } of [...entries.filter((e) => e.place === "status"), ...entries.filter((e) => e.place !== "status")]) {
     if (block.type !== "card" || (hasScene && place === "scene")) continue;
-    if (hasItems && place === "panel" && !block.text && block.rows.length > 0 && block.rows.every((r) => typeof r.name !== "string" && r.name.key === "item")) continue;
-    const dropText = hasItems && place === "panel" && typeof block.title !== "string" && block.title.key === "title" && !block.title.values && block.rows.length > 0;
-    const parts = [...(block.text && !dropText ? [brief(block.text, 120)] : []), ...block.rows.slice(0, 8).map((r) => `${brief(r.name, 32)}=${brief(r.value, 60)}`)].filter(Boolean);
+    // Background prose can describe starting gear. Keep live rows and standalone notes.
+    const parts = block.rows.slice(0, 8).map((r) => `${brief(r.name, 32)}=${brief(r.value, 60)}`);
+    if (block.text && (!hasItems || !parts.length || place !== "panel")) parts.unshift(brief(block.text, 120));
     if (!parts.length) continue;
     const line = `${brief(block.title, 40)}: ${parts.join("; ")}`;
     if (len + line.length > budget) break;
@@ -49,7 +49,11 @@ function summarizeCards(entries: readonly { place: Place; block: Block }[], budg
 }
 
 /** Next-action ideas grounded in current public state and player-visible views, so secrets never leak. */
-export default definePlugin({ id: "official.guide", uses: { model, views: every(view), items: every(items), scenes: every(scene) }, state: { ideas: z.array(z.string()).default([]) } })
+export default definePlugin({
+  id: "official.guide",
+  uses: { model, views: every(view), items: every(items), scenes: every(scene) },
+  state: { ideas: z.array(z.string()).default([]) },
+})
   .provide(after, {
     async after({ news, story }, ctx) {
       try {
@@ -58,12 +62,15 @@ export default definePlugin({ id: "official.guide", uses: { model, views: every(
           Promise.all(ctx.use.items.map((b) => b.list(null))),
           Promise.all(ctx.use.scenes.map((s) => s.current(null))),
         ]);
-        const sceneLine = summarizeScene(scenes.find((s) => Boolean(s.place || s.present.length || s.mood)));
+        const sceneLine = summarizeScene(scenes.find((s) => Boolean(s.place || s.present.length || s.mood || s.timeOfDay)));
         const current = [sceneLine, ...(bags.length ? [summarizeItems(bags.flat())] : [])].filter(Boolean).join("\n");
         const known = summarizeCards(seen.flat(), Math.max(0, MAX_KNOWN_CHARS - current.length), bags.length > 0, Boolean(sceneLine));
         const said = news.startsWith("[player]") || news.startsWith("[gm]") ? `${news}\n\n` : "";
         const user = [current && `[current]\n${current}`, known && `[known]\n${known}`, `[passage]\n${said}[narrator] ${story}`].filter(Boolean).join("\n\n");
-        const messages = [{ role: "system" as const, text: ctx.t("rules", { language: languageName(ctx.language), count: COUNT }) }, { role: "user" as const, text: user }];
+        const messages = [
+          { role: "system" as const, text: ctx.t("rules", { language: languageName(ctx.language), count: COUNT }) },
+          { role: "user" as const, text: user },
+        ];
         const { text } = await ctx.use.model.text({ purpose: "suggest", messages });
         await ctx.state.set("ideas", text.split("\n").map((l) => l.replace(/^\s*([-*]|\d+[.)])\s*/, "").trim()).filter(Boolean).slice(0, COUNT));
       } catch (error) {
@@ -76,6 +83,8 @@ export default definePlugin({ id: "official.guide", uses: { model, views: every(
   .provide(view, {
     async show(_, ctx) {
       const ideas = await ctx.state.get("ideas");
-      return ideas.length ? [{ place: "ideas" as const, block: { type: "choices" as const, options: ideas.map((text) => ({ label: text, call: "main@1/respond", input: { text } })) } }] : [];
+      if (!ideas.length) return [];
+      const options = ideas.map((text) => ({ label: text, call: "main@1/respond", input: { text } }));
+      return [{ place: "ideas" as const, block: { type: "choices" as const, options } }];
     },
   });

@@ -259,7 +259,7 @@ test("plot dependencies, guide privacy, belongings, checks, fact withdrawal, lat
   assert.deepEqual(await pl.ideas(), []);
 
   // 1b. Guide runs in after@1 with current scene & inventory ahead of card overflow, suppresses stale self-description when inventory is present, and degrades when items/scene are absent.
-  const bulkQuests: Json = Array.from({ length: 20 }, (_, i) => ({ id: `q${i}`, quest: `Quest ${i}`, about: `Long station dossier note ${i} `.repeat(4).trim(), goal: `Check relay ${i}`, when: "Done." }));
+  const bulkQuests: Json = Array.from({ length: 20 }, (_, i) => ({ id: `q${i}`, quest: `Quest ${i}`, giver: "The station engineer", reward: "An extra fuse", goal: `Check the station relay ${i} in the engine room`, when: "Done." }));
   const gd = await createPluginHarness(
     {
       "official.character": { questions: [{ id: "role", title: "Role", options: [{ id: "helper", name: "Helper", items: [{ name: "Foil blanket" }] }] }] },
