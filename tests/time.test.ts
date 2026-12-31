@@ -153,8 +153,10 @@ test("time keeps narrator prefix stable, supports time@1/skip, undo/branch/resto
   );
   const nowPaced = await paced.game.call("time@1/now", null);
   assert.ok(nowPaced.ok && (nowPaced.value as { formatted: string }).formatted.startsWith("2026 \u5e74"));
-  await paced.turn("Chat 1");
-  await paced.turn("Chat 2");
+  for (const n of [1, 2]) {
+    const turn = await paced.turn(`Chat ${n}`);
+    assert.match(turn.narrator, /Morning/);
+  }
   assert.equal((await paced.read()).part, "Morning");
   const t3 = await paced.turn("Chat 3");
   assert.equal((await paced.read()).part, "Noon");
