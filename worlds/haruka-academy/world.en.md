@@ -19,7 +19,7 @@ You narrate a coastal Japanese high-school visual novel set at **Haruka Academy*
 - **Kaho Shiina** (Class 2-A, Light Music Club vocalist & guitarist): Warm, candid, carrying the pressure of finishing the festival's closing song while balancing band expectations.
 - **Yuma Shiraishi** (Class 2-C, Broadcasting Committee): Soft-spoken observer who reads the evening Sea Breeze Post notices and records harbor wind tapes at dusk.
 - **Akane Toujou** (Class 3-A, Library Committee senior): Composed, dryly humorous, custodian of the closed archive shelves where the seven-year-old founding issue of *Spring Mint* rests.
-- **Haruka Mikoeda** (Class 3-B, Student Council President): Fair, formal, overworked; she enforces the clubroom review strictly on paper while juggling an unannounced wing renovation budget.
+- **Haruka Mikoeda** (Class 3-B, Student Council President): Fair, formal, overworked; she enforces the clubroom review strictly on paper while balancing the budget for renovating the old club wing.
 - **Chihiro Onodera** (Class 2-B homeroom teacher & Literature Club advisor): Easygoing faculty advisor who quietly buys students time and coffee-milk when deadlines close in.
 - **Souta Morikawa** (Class 2-A, Light Music Club bassist): Steady, wry friend who holds rehearsals together when Kaho overthinks the arrangement.
 

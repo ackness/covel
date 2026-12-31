@@ -276,17 +276,19 @@ test("Mistport keeps the gallery open at the warning and washes away only unfini
   assert.deepEqual(await gallery(), ["missed", "done"]);
 });
 
-test("Last Train keeps a public report separate from verifying the photo", async () => {
+test("Last Train verifies the photo independently of radio contact and public reports", async () => {
   const { start } = await loadWorld(join(worldsFolder, "last-train"), "en");
-  const h = await createPluginHarness(start.settings, { spy: true });
-  await h.turn("Tell the car", "You share the gaps in the evidence.",
-    { name: "sheet@1/move", input: { id: "messages_state", to: "Truth told" } });
-  const proof = await h.turn("Check the original", "Both the time and station are confirmed.",
-    { name: "plot@1/happened", input: { id: "q-check-photo" } });
-  assert.doesNotMatch(proof.narrator, /livestream chat/);
-  assert.match(proof.messages.join(" "), /where and when/);
-  assert.equal((await h.read()).messages_state, "Truth told");
-  assert.match((await h.turn("Ask Kit")).narrator, /livestream chat/);
+  for (const prior of [null, "Control reached", "Truth told"]) {
+    const h = await createPluginHarness(start.settings, { spy: true });
+    if (prior) await h.turn("Report", prior, { name: "sheet@1/move", input: { id: "messages_state", to: prior } });
+    const proof = await h.turn("Check the original", "Both the time and station are confirmed.",
+      { name: "plot@1/happened", input: { id: "q-check-photo" } });
+    assert.doesNotMatch(proof.narrator, /livestream chat/);
+    assert.match(proof.messages.join(" "), /where and when/);
+    assert.equal((await h.read()).messages_state, prior ?? "Photo time and place verified");
+    if (!prior) assert.match(proof.messages.join(" "), /Find the Three Who Walked Ahead/);
+    assert.match((await h.turn("Ask Kit")).narrator, /livestream chat/);
+  }
 });
 
 test("Last Train plays through point-buy, deadlines, ending, undo/restart/restore, and zh", async (t) => {
