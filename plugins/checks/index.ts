@@ -86,12 +86,11 @@ async function applyCost(cost: Cost, ctx: C): Promise<AppliedCost | undefined> {
   try {
     if ("item" in cost) {
       const bag = ctx.use.items[0];
-      const countOf = async () => (bag ? (await bag.list(null)).find((i) => i.id === cost.item)?.count ?? 0 : 0);
-      const before = await countOf();
-      if (before < cost.count) return undefined;
-      await bag!.lose({ id: cost.item, count: cost.count });
-      const lost = before - (await countOf());
-      return lost > 0 ? { item: cost.item, count: lost } : undefined;
+      if (!bag) return;
+      const held = (await bag.list(null)).find((i) => i.id === cost.item);
+      if (!held || held.count < cost.count) return;
+      await bag.lose({ id: cost.item, count: cost.count });
+      return { item: cost.item, count: cost.count };
     }
     const keeper = ctx.use.sheet[0];
     if (!keeper || (await hiddenIds(ctx)).has(cost.value)) return undefined;
