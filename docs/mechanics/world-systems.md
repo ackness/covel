@@ -104,7 +104,7 @@ Visibility and triggering rules:
 
 - **Player-safe vs narrator-only**: `text`, `voice`, and `rules[]` never appear in `view@1`, `lore@1/search`, or `facts@1/check`. Character `secrets[]` never even enter `facts@1/tell`—only plugins such as `official.narrator-cast` and `official.actors` read them via `lore@1/profiles`.
 - **Triggering order**: non-hidden entries fire on `always: true`, on matching `name` / `keys[]` (requiring at least one `secondaryKeys[]` match if set, respecting `caseSensitive`), or automatically when a `person` entry is present in `scene@1/current`. In-scene `person` entries sort ahead of off-scene matches, then by descending `priority`.
-- **Hidden & discovery (`lore@1/learn`)**: `hidden: true` entries stay invisible and **never** auto-trigger until unlocked via `lore@1/learn` by the bookkeeper or another plugin. Dynamic discoveries accept a player-safe `about` summary; repeating a known name/alias appends facts without creating duplicates.
+- **Hidden & discovery (`lore@1/learn`)**: `hidden: true` entries stay invisible and **never** auto-trigger until unlocked via `lore@1/learn` by the bookkeeper or another plugin. Dynamic discoveries accept a player-safe `about` summary; repeating a known name/alias appends facts without creating duplicates. For a preset person the bookkeeper can add facts under a listed name, but cannot add aliases. Record disputed names as attributed claims in the journal.
 - **Search (`lore@1/search`)**: read-only category and keyword queries with zero history steps written.
 
 ## Core memory & structured blocks (`official.journal`)

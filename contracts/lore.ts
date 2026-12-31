@@ -42,7 +42,7 @@ export const lore = defineContract("lore@1", {
         name: z.string().trim().min(1).max(60).describe("Exact canonical name from the passage, excluding adjacent verbs, adverbs, or modifiers"),
         category: loreCategorySchema.describe("Kind of entry: person, place, item or legend"),
         about: z.string().trim().max(240).default("").describe("Brief player-safe summary of what was just learned; omit only when unlocking a listed entry that already has a summary"),
-        keys: z.array(z.string().trim().min(1).max(40)).max(6).default([]).describe("Other names or aliases used for this entry"),
+        keys: z.array(z.string().trim().min(1).max(40)).max(6).default([]).describe("Confirmed aliases. For a preset person use only names already listed."),
       }),
       output: z.object({
         id: z.string(),

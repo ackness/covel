@@ -187,6 +187,11 @@ export default definePlugin({ id: "official.lore", uses, state, settings })
 
       const alreadyVisible = Boolean(existing?.visible);
       const baseKeys = existing?.keys ?? author?.keys ?? [];
+      if (ctx.caller === "model" && author && category === "person") {
+        const known = new Set([author.name, ...baseKeys].map(norm));
+        if (![name, ...keys].every((key) => known.has(norm(key))))
+          throw fail("conflict", "Use the listed name for this person. Keep disputed names in attributed testimony only.");
+      }
       if (alreadyVisible && nextAbout === baseAbout && mergeKeys(baseKeys, keys).length === baseKeys.length)
         return { id: targetId, created: false };
 

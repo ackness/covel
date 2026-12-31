@@ -23,7 +23,7 @@ async function loreHarness(entries: Json = []) {
 
 test("unlearned and hidden lore stay secret until unlocked, bookkeeper discovers 4 categories with dedup, and filters work across undo/restore", async () => {
   const h = await loreHarness([
-    { id: "su", name: "Su Yao", category: "person", about: "Appraiser.", text: "SECRET_SU", image: "w/su.webp" },
+    { id: "su", name: "Su Yao", keys: ["Yao"], category: "person", about: "Appraiser.", text: "SECRET_SU", image: "w/su.webp" },
     { id: "crypt", name: "Sunken Crypt", category: "place", hidden: true, about: "Flooded vault.", text: "SECRET_CRYPT" },
     { id: "back", name: "Backstage", text: "SECRET_NARRATOR_ONLY" },
     { id: "tide", name: "Harbor Tide", always: true, text: "VISIBLE_ALWAYS" },
@@ -44,6 +44,7 @@ test("unlearned and hidden lore stay secret until unlocked, bookkeeper discovers
   // Unlock hidden entries + discover all 4 categories + deduplicate alias update.
   await h.turn(
     "Pry grate and meet Su Yao", "You enter the Sunken Crypt and hear the Old Bell.",
+    { name: "lore@1/learn", input: { id: "su", name: "Su Yao", category: "person", keys: ["Ada"], about: "Born Ada." } },
     { name: "lore@1/learn", input: { id: "crypt", name: "Sunken Crypt", category: "place" } },
     { name: "lore@1/learn", input: { id: "bell", name: "Old Bell", category: "legend" } },
     { name: "lore@1/learn", input: { name: "Lantern Wharf", category: "place", about: "Collapsed dock.", keys: ["Old Wharf"] } },
@@ -51,9 +52,12 @@ test("unlearned and hidden lore stay secret until unlocked, bookkeeper discovers
   );
   assert.doesNotMatch(JSON.stringify(await h.search()) + JSON.stringify(await h.panel()), /SECRET_/);
   const t2 = await h.turn("What else about Old Wharf?", "Salt Fangs watch it.",
+    { name: "lore@1/learn", input: { name: "Yao", category: "person", about: "Checks the seals." } },
     { name: "lore@1/learn", input: { name: "old wharf", category: "place", about: "Watched by Salt Fangs." } },
     { name: "lore@1/learn", input: { name: "Lantern Wharf", category: "place", about: "Watched by Salt Fangs." } },
   );
+  const su = (await h.search({ category: "person" })).entries[0]!;
+  assert.deepEqual([su.name, su.keys, su.about], ["Su Yao", ["Yao"], "Appraiser. Checks the seals."]);
   assert.match(t2.narrator, /Sunken Crypt: SECRET_CRYPT[\s\S]*Old Bell: SECRET_BELL/);
   assert.equal((await h.search({ query: "Salt Fangs" })).entries[0]?.about, "Collapsed dock. Watched by Salt Fangs.");
   assert.deepEqual((await h.search()).counts, { person: 1, place: 2, item: 1, legend: 1 });
