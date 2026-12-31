@@ -4,7 +4,7 @@ import { adjudicate } from "#contracts/adjudicate";
 import { clipText, formatEvidence, MAX_CONTEXT, MAX_INPUT, parseLooseJson } from "#contracts/agent";
 import { languageName, model } from "#contracts/model";
 
-const TIMEOUT = 12_000;
+const IDLE_TIMEOUT = 12_000, MAX_TIMEOUT = 60_000;
 const verdict = z.object({ outcome: z.enum(["allow", "partial", "blocked"]), ruling: z.string().default("") });
 const schema = z.toJSONSchema(verdict, { io: "input" }) as Json;
 
@@ -18,13 +18,13 @@ export default definePlugin({ id: "official.adjudicate", uses: { model } }).prov
   async check({ news, before, facts }, ctx) {
     if (!news.startsWith("[player]") || !facts.length) return null;
     const deadline = Promise.withResolvers<null>();
-    const timer = setTimeout(() => deadline.resolve(null), TIMEOUT);
+    const timer = setTimeout(() => deadline.resolve(null), MAX_TIMEOUT);
     const stop = () => deadline.reject(ctx.signal.reason);
     ctx.signal.addEventListener("abort", stop, { once: true });
     try {
       ctx.signal.throwIfAborted();
       const request = ctx.use.model.text({
-        purpose: "judge", timeoutMs: TIMEOUT,
+        purpose: "judge", timeoutMs: IDLE_TIMEOUT, maxTimeoutMs: MAX_TIMEOUT,
         messages: [
           { role: "system", text: ctx.t("rules", { language: languageName(ctx.language) }) },
           { role: "user", text: formatEvidence({ state: facts, context: clipText(before, MAX_CONTEXT), input: clipText(news, MAX_INPUT) }) },

@@ -154,15 +154,18 @@ test("a slow or failed judge yields to narration, but cancellation aborts the st
   const entered = Promise.withResolvers<void>();
   let failure: Error | undefined;
   let rejectLate: ((error: Error) => void) | undefined;
-  const h = await createPluginHarness({}, { plugins, onModel: ({ purpose }) => {
-    if (purpose !== "judge") return;
+  let seenTimeouts: { timeoutMs?: number; maxTimeoutMs?: number } | undefined;
+  const h = await createPluginHarness({}, { plugins, onModel: (req) => {
+    if (req.purpose !== "judge") return;
+    seenTimeouts = { timeoutMs: req.timeoutMs, maxTimeoutMs: req.maxTimeoutMs };
     if (failure) return Promise.reject(failure);
     entered.resolve();
     return new Promise((_, reject) => { rejectLate = reject; });
   } });
   const pending = h.turn("Jump.");
   await entered.promise;
-  t.mock.timers.tick(12_000);
+  assert.deepEqual(seenTimeouts, { timeoutMs: 12_000, maxTimeoutMs: 60_000 });
+  t.mock.timers.tick(60_000);
   assert.doesNotMatch((await pending).narrator, /\[ruling\]/);
   rejectLate?.(new Error("late upstream abort"));
   await new Promise((resolve) => setImmediate(resolve));

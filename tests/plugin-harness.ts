@@ -40,7 +40,7 @@ export type HarnessOptions = {
   spy?: boolean;
   resume?: boolean;
   storage?: () => Plugin;
-  onModel?: (req: { purpose: string; messages: Message[]; tools: { name: string }[] }) => Promise<{ text: string; toolCalls?: Call[] }> | undefined;
+  onModel?: (req: { purpose: string; messages: Message[]; tools: { name: string }[]; timeoutMs?: number; maxTimeoutMs?: number }) => Promise<{ text: string; toolCalls?: Call[] }> | undefined;
 };
 
 /** Fast in-memory plugin test harness with scripted model@1, deterministic RNG, optional values/changes spy, and view/turn helpers. */
@@ -57,9 +57,9 @@ export async function createPluginHarness(
   const makeKernel = () => {
     const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
       async supportsParallelText() { return true; },
-      async text({ purpose, messages, tools }) {
+      async text({ purpose, messages, tools, timeoutMs, maxTimeoutMs }) {
         asked.push({ purpose, last: messages.at(-1)!.text, messages: structuredClone(messages), tools: (tools ?? []).map((t) => t.name) });
-        const custom = options.onModel?.({ purpose, messages, tools: tools ?? [] });
+        const custom = options.onModel?.({ purpose, messages, tools: tools ?? [], timeoutMs, maxTimeoutMs });
         if (custom) {
           const out = await custom;
           return { model: "test", text: out.text, toolCalls: out.toolCalls ?? [], usage: { input: 0, cached: 0, output: 0 } };

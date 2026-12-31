@@ -44,13 +44,13 @@ Conflicting slots, untrusted external plugins, or empty plugin sets are rejected
 
 If a player tries to draw a bow with their hands tied, the adjudicator can flag the impossible part before narration. Risky actions stay open for dice or checks. The ruling guides only the current passage. A short notice follows the story when an action is limited or blocked.
 
-The standard, dialogue and cast narrators make one extra `judge` request per player action when public facts are available, such as visible rules, inventory or the current scene. Cast speakers share one ruling based on facts they all know and the previous passage only if they all witnessed it in the same place. GM mode, spectator mode and game events skip adjudication. Narration proceeds if the judge fails or takes longer than 12 seconds. **Stop** still cancels the entire turn.
+The standard, dialogue and cast narrators make one extra `judge` request per player action when public facts are available, such as visible rules, inventory or the current scene. Cast speakers share one ruling based on facts they all know and the previous passage only if they all witnessed it in the same place. GM mode, spectator mode and game events skip adjudication. Narration proceeds if the judge fails, produces no token for 12 seconds, or does not finish within 60 seconds. **Stop** still cancels the entire turn.
 
 ## Five official narrators
 
 All five share `openings[]`, `compactAt`, `history@1`, `facts@1`, `review@1`, and `after@1`, so time, sheets, plots, bookkeepers, scenes, undo, and branching work across every mode.
 
-The web app shows when it is writing the story, resolving the turn, or updating choices. When `official.guide` is enabled, its model has 8 seconds in total to suggest actions, including retries. If it times out, the story can still be saved and the previous suggestions disappear. Choosing **Stop** during generation or resolution cancels the pending step.
+The web app shows when it is writing the story, resolving the turn, or updating choices. When `official.guide` is enabled, its model times out if it produces no token for 12 seconds (including retries before output) or does not finish within 60 seconds overall. If it times out, the story can still be saved and the previous suggestions disappear. Choosing **Stop** during generation or resolution cancels the pending step.
 
 | Plugin ID | Style & turn model | Unique settings | Player-editable style fields |
 | --- | --- | --- | --- |
