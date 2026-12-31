@@ -5,6 +5,7 @@ import { createKernel, definePlugin, fail, main, type Json } from "#kernel";
 import { agent } from "#contracts/agent";
 import { changes } from "#contracts/changes";
 import { model } from "#contracts/model";
+import { review } from "#contracts/review";
 import { sheet } from "#contracts/sheet";
 import { values } from "#contracts/values";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -124,6 +125,25 @@ test("an open goal can be earned before a same-turn deadline or cancellation, ne
     assert.equal((await h.read()).trust, confirmed ? 3 : 2);
     assert.ok(!h.asked.some((a) => a.last.includes("Keep copy") && a.tools[0] === "submit_verdicts"));
   }
+  // A fast review@1 plugin ahead of official.plot must not cancel an open goal before plot.review registers the passage.
+  const fastMove = definePlugin({ id: "test.fast-flood", uses: { sheet } }).provide(review, {
+    async review(p, ctx) { if (p.news.startsWith("[player]")) await ctx.use.sheet.move({ id: "tide", to: "flood" }); return null; },
+  });
+  const raced = await createPluginHarness({
+    "official.sheet": { values: sampleValues },
+    "official.plot": { points: [
+      { id: "copy", quest: "Archive", goal: "Keep copy", when: "Copy sealed", if: { tide: ["low"] } },
+      { id: "flood", if: { tide: ["flood"] }, cancels: ["copy"] },
+    ] },
+  }, {
+    plugins: ["official.narrator", "official.sheet", "test.fast-flood", "official.plot", "official.agent"],
+    extraPlugins: [fastMove],
+    onModel({ tools }) {
+      if (tools[0]?.name === "submit_verdicts") return Promise.resolve({ text: JSON.stringify({ verdicts: [{ id: "q0", choice: "done" }] }) });
+    },
+  });
+  const racedTurn = await raced.turn("I seal it", "You seal it just before the flood arrives.");
+  assert.deepEqual(racedTurn.added[0]!.changes.findLast((c) => c.key === "points")!.value, { copy: "done", flood: "done" });
 });
 
 test("hidden events stay secret until unlocked, expose localized hidden choices, grant rewards, and survive undo/branch/restore", async () => {

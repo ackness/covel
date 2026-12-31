@@ -145,7 +145,7 @@ async function mark(ctx: C, p: Entry, status: PointStatus, extra: Record<string,
 }
 
 // A review can close a goal before the after-hook sees the passage that earned it.
-const reviewing = new WeakMap<AbortSignal, { passage: Passage; eligible: Entry[]; decided: Map<string, boolean> }>();
+const reviewing = new WeakMap<AbortSignal, { passage?: Passage; eligible: Entry[]; decided: Map<string, boolean> }>();
 
 async function settle(ctx: C, first?: Entry): Promise<null> {
   const prior = reviewing.get(ctx.signal);
@@ -155,7 +155,7 @@ async function settle(ctx: C, first?: Entry): Promise<null> {
       const ready = points.filter((p) => !statusOf(p, known) && prereqsMet(p, known));
       const expired = ready.filter((p) => p.goal && p.deadline && holds(current, p.deadline.if));
       const automatic = ready.find((p) => !p.when && holds(current, p.if));
-      if (prior && (expired.length || automatic?.cancels.length)) {
+      if (prior?.passage && (expired.length || automatic?.cancels.length)) {
         const closing = new Set(expired.length ? expired.map((p) => p.id) : automatic!.cancels);
         const { eligible, decided } = prior;
         const due = eligible.filter((p) => closing.has(p.id) && !known.preset[p.id]);
@@ -329,8 +329,9 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
   .provide(review, {
     async review(passage, ctx) {
       if (ctx.use.agents.length && !isStartNews(passage.news)) {
-        const eligible = (await open(ctx)).filter((p) => !p.dyn && p.goal && p.when);
-        reviewing.set(ctx.signal, { passage, eligible, decided: new Map() });
+        const slot = reviewing.get(ctx.signal);
+        if (slot) slot.passage = passage;
+        else reviewing.set(ctx.signal, { passage, eligible: (await open(ctx)).filter((p) => !p.dyn && p.goal && p.when), decided: new Map() });
       }
       const { enabled, every: interval, maxPlanned } = ctx.settings.planner;
       if (!enabled || (!passage.news.startsWith("[player]") && !passage.news.startsWith("[gm]"))) return null;
@@ -347,6 +348,7 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
   .provide(facts, {
     async tell(_, ctx) {
       await settle(ctx); // Some points may be due from the start, before anything changes.
+      if (ctx.use.agents.length) reviewing.set(ctx.signal, { eligible: (await open(ctx)).filter((p) => !p.dyn && p.goal && p.when), decided: new Map() });
       return (await readPlotFacts(ctx)).facts;
     },
     async check(_, ctx) {
