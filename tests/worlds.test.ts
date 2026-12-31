@@ -6,6 +6,7 @@ import { describe, test, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { createKernel, defineContract, definePlugin, type Game } from "#kernel";
+import { plot } from "#contracts/plot";
 import { sheet } from "#contracts/sheet";
 import { checkPack } from "../cli/check.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
@@ -15,7 +16,7 @@ import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { cleanup } from "./cleanup.ts";
 import { runNodeStdin, tempDir } from "./http-harness.ts";
-import { faces, official } from "./plugin-harness.ts";
+import { createPluginHarness, faces, official } from "./plugin-harness.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const IMAGE_EXT = /\.(webp|png|jpe?g|gif|avif)$/i;
@@ -30,6 +31,35 @@ async function readScene(game: Game): Promise<SceneState> {
 async function viewJson(game: Game, language?: string): Promise<string> {
   return JSON.stringify((await game.views()).map((v) => game.render(v, language)));
 }
+
+async function judgeWorld(slug: string, lang: "en" | "zh") {
+  let asked: string[] = [];
+  let accept: (q: string) => boolean = () => false;
+  const h = await createPluginHarness((await loadWorld(join(worldsFolder, slug), lang)).start.settings, {
+    language: lang,
+    plugins: ["official.narrator", "official.agent", "official.sheet", "official.plot", "official.scene"],
+    onModel: ({ messages, tools }) => {
+      if (!tools.some((x) => x.name === "submit_verdicts")) return;
+      const qs = JSON.parse(messages.at(-1)!.text.split("[questions]\n")[1]!) as { id: string; question: string }[];
+      asked.push(...qs.map((q) => q.question));
+      return Promise.resolve({ text: JSON.stringify({ verdicts: qs.map((q) => ({ id: q.id, choice: accept(q.question) ? "done" : "pending" })) }) });
+    },
+  });
+  const ask = async (place: string | null, story: string, allow: (q: string) => boolean = () => false) => {
+    if (place) assert.ok((await h.game.call("scene@1/move", { place })).ok);
+    asked = [];
+    accept = allow;
+    await h.turn(story, story);
+    return asked;
+  };
+  return { game: h.game, ask };
+}
+
+const questOf = async (game: Game, query: string) => {
+  const res = await game.call("plot@1/search", { query });
+  assert.ok(res.ok);
+  return plot.methods.search.output.parse(res.value)[0]!;
+};
 
 const runNode = (args: string[], input = "") => runNodeStdin(args, input, REPO_ROOT);
 
@@ -220,6 +250,8 @@ test("Lantern Barrow plays through point-buy, checks, combat, ending, undo/resta
   assert.ok((await bg.call("sheet@1/set", { id: "hp", value: 8 })).ok);
   // Outside the Crooked Antler, shop & player long rest are unavailable while short rest advances 1 time part.
   assert.ok((await bg.call("scene@1/move", { place: "bronze-doors" })).ok);
+  assert.ok((await bg.call("sheet@1/set", { id: "delve_depth", value: "Bronze Doors" })).ok);
+  assert.equal((await questOf(bg, "Find the Lampkeeper")).goals[1]!.status, "open", "Bronze Doors threshold must not complete crossing");
   assert.equal((await bg.call("items@1/buy", { name: "Torch", price: 2, count: 1 })).ok, false);
   assert.equal((await bg.call("encounter@1/rest", { kind: "long" })).ok, false);
   queue.push(...faces(8, 3));
@@ -231,6 +263,7 @@ test("Lantern Barrow plays through point-buy, checks, combat, ending, undo/resta
   for (const [id, value] of [["delve_depth", "Hall of Lamps"], ["lantern_heart", "Traced"], ["delve_depth", "Choir Gallery"], ["delve_depth", "Throne Room"], ["keeper_status", "Found"], ["keeper_status", "Brought Home"], ["lantern_heart", "Returned"]] as const) {
     assert.ok((await bg.call("sheet@1/set", { id, value })).ok);
   }
+  assert.equal((await questOf(bg, "Find the Lampkeeper")).goals[1]!.status, "done");
   const bEnd = await viewJson(bg);
   assert.match(bEnd, /The Lantern's Fate/);
   assert.match(bEnd, /40/);
@@ -251,8 +284,71 @@ test("Lantern Barrow plays through point-buy, checks, combat, ending, undo/resta
   assert.ok((await bZh.call("main@1/respond", { text: "\u6211\u8d70\u8fdb\u6b6a\u89d2\u9e7f\u9152\u9986\u3002" })).ok);
   assert.doesNotMatch(await viewJson(bZh, "zh"), /\u4f2a\u88c5|\u62ff\u8d70\u4e86\u706f\u82af/);
   assert.ok((await bZh.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
+  assert.ok((await bZh.call("sheet@1/set", { id: "delve_depth", value: "\u9752\u94dc\u5893\u95e8" })).ok);
+  assert.equal((await questOf(bZh, "\u5bfb\u627e\u5b88\u706f\u4eba")).goals[1]!.status, "open");
+  assert.ok((await bZh.call("sheet@1/set", { id: "delve_depth", value: "\u5893\u5ba4\u652f\u9053" })).ok);
+  assert.equal((await questOf(bZh, "\u5bfb\u627e\u5b88\u706f\u4eba")).goals[1]!.status, "done");
   assert.ok((await bZh.call("sheet@1/set", { id: "lantern_heart", value: "\u5df2\u5f52\u4f4d\u91cd\u71c3" })).ok);
   assert.match(await viewJson(bZh), /\u53e4\u706f\u7684\u5f52\u5904/);
+
+  for (const lang of ["en", "zh"] as const) {
+    const { ask } = await judgeWorld("lantern-barrow", lang);
+    assert.equal((await ask("bone-hall", "Ossuary flagstones.")).some((q) => /oil case|油匣/i.test(q)), false);
+    assert.ok((await ask("flooded-chamber", "Rusted shield and wooden box.")).some((q) => /oil case|油匣/i.test(q) && /wooden box|木匣/i.test(q)));
+  }
+});
+
+test("Mistport keeps the gallery open at the warning and washes away only unfinished work", async () => {
+  const { start } = await loadWorld(join(worldsFolder, "mistport"), "en");
+  const h = await createPluginHarness(start.settings);
+  const gallery = async () => (await questOf(h.game, "Three Times")).goals.map((g) => g.status);
+  await h.turn("Read it", "The seal breaks.", { name: "plot@1/happened", input: { id: "examine-half-letter" } });
+  await h.turn("Check the tide", "Someone claims the window has closed.",
+    { name: "plot@1/lost", input: { id: "compare-tide-lines" } },
+    { name: "plot@1/lost", input: { id: "preserve-gallery-record" } });
+  assert.deepEqual(await gallery(), ["open", "open"]);
+  await h.turn("Record the traces", "The gallery emerges. You make a rubbing.",
+    { name: "sheet@1/move", input: { id: "deep-ebb", to: "Ruins fully exposed" } },
+    { name: "plot@1/happened", input: { id: "preserve-gallery-record" } });
+  await h.turn("Run", "The gallery floods.", { name: "sheet@1/move", input: { id: "deep-ebb", to: "Sudden flood" } });
+  assert.deepEqual(await gallery(), ["missed", "done"]);
+
+  for (const [lang, query, anchor, rec, hear, ret] of [
+    ["en", "Survivor", /three years ago.*not another patient/i, /earliest ward record/i, /hears the lone survivor.*firsthand/i, /differing/i],
+    ["zh", "幸存者", /三年前深潜队.*不含其他病人/, /最初的病房记录/, /底层亲耳听取/, /不同于/],
+  ] as const) {
+    const { game, ask } = await judgeWorld("mistport", lang);
+    await ask(null, "Read half-letter.", (q) => /half-letter|半封信/.test(q));
+    await ask(null, "Check Report 74.", (q) => /Report 74|第七十四号/.test(q));
+    const harbor = await ask(null, "Today's fallen porter is logged.");
+    assert.ok(harbor.some((q) => rec.test(q) && anchor.test(q)) && !harbor.some((q) => hear.test(q) || ret.test(q)));
+    const asylum = await ask("stilltide-asylum", "The three-years-ago survivor speaks, then retracts.", (q) => hear.test(q) || ret.test(q));
+    assert.ok(asylum.some((q) => hear.test(q) && anchor.test(q)) && asylum.some((q) => ret.test(q) && anchor.test(q)));
+    assert.deepEqual((await questOf(game, query)).goals.map((g) => g.status), ["open", "done"]);
+    await ask("guild-archive", "Smuggled admission copy confirmed.", (q) => rec.test(q));
+    assert.deepEqual((await questOf(game, query)).goals.map((g) => g.status), ["done", "done"]);
+  }
+});
+
+test("Last Train verifies the photo independently of radio contact and public reports", async () => {
+  const { start } = await loadWorld(join(worldsFolder, "last-train"), "en");
+  for (const [first, prior] of [[null, null], ["q-reach-control", "Control reached"], ["q-tell-car", "Truth told"]] as const) {
+    const h = await createPluginHarness(start.settings, { spy: true });
+    if (first === "q-tell-car") {
+      await h.turn("Wait", "A bystander speaks.", { name: "sheet@1/move", input: { id: "messages_state", to: prior } });
+      assert.equal((await h.read()).dara, 8);
+      assert.ok((await h.game.call("kernel@1/undo", null)).ok);
+    }
+    if (first) await h.turn("Report", prior, { name: "plot@1/happened", input: { id: first } });
+    assert.equal((await h.read()).dara, first === "q-tell-car" ? 18 : 8);
+    const proof = await h.turn("Check the original", "Both the time and station are confirmed.",
+      { name: "plot@1/happened", input: { id: "q-check-photo" } });
+    assert.doesNotMatch(proof.narrator, /livestream chat/);
+    assert.match(proof.messages.join(" "), /where and when/);
+    assert.equal((await h.read()).messages_state, prior ?? "Photo time and place verified");
+    if (!prior) assert.match(proof.messages.join(" "), /Find the Three Who Walked Ahead/);
+    assert.match((await h.turn("Ask Kit")).narrator, /livestream chat/);
+  }
 });
 
 test("Last Train plays through point-buy, deadlines, ending, undo/restart/restore, and zh", async (t) => {
@@ -304,6 +400,12 @@ test("Last Train plays through point-buy, deadlines, ending, undo/restart/restor
   assert.ok((await tZh.call("character@1/allocate", { scores: { stamina: 2, mechanics: 2, wayfinding: 2, insight: 2, rapport: 2 } })).ok);
   assert.ok((await tZh.call("main@1/respond", { text: "\u6211\u8d70\u5411\u9a7e\u9a76\u5ba4\u3002" })).ok);
   assert.ok((await tZh.call("kernel@1/change", { set: { "official.sheet": { manualCorrection: true } } })).ok);
+  assert.ok((await tZh.call("sheet@1/set", { id: "walkers", value: "\u53d6\u5f97\u8054\u7cfb" })).ok);
+  const wq = await questOf(tZh, "\u5148\u8d70");
+  assert.deepEqual(wq.goals.map((g) => g.status), ["done", "open"]);
+  assert.doesNotMatch(wq.about ?? "", /\u81f3\u4eca\u6beb\u65e0\u97f3\u8baf/);
+  assert.ok((await tZh.call("scene@1/move", { place: "pump-room" })).ok);
+  assert.doesNotMatch(await viewJson(tZh, "zh"), /\u4e24\u6839\u9ec4\u8272|\u55e1\u55e1\u4f5c\u54cd/);
   assert.ok((await tZh.call("sheet@1/set", { id: "walkers", value: "\u62b5\u8fbe\u6e21\u7ebf\u5ba4" })).ok);
   assert.ok((await tZh.call("plot@1/choose", { id: "force-chain-bar" })).ok);
   assert.match(await viewJson(tZh), /\u6700\u540e\u7684\u51fa\u53e3/);

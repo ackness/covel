@@ -18,8 +18,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
-  static:
-    name: Static checks
+  ui:
+    name: Build and check UI
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,11 +37,40 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir web-ui install --frozen-lockfile
       - run: pnpm run check:ui
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-ui-dist
+          path: web-ui/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  static:
+    name: Static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: mise.toml
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir desktop install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: pnpm exec tsc -p desktop/tsconfig.check.json
       - run: pnpm exec tsc -p site && pnpm run check:site
       - run: pnpm exec tsc && node scripts/check.ts
 
   unit:
     name: Unit (${{ matrix.label }} ${{ matrix.shard }}/${{ matrix.total }})
+    needs: ui
     strategy:
       fail-fast: false
       matrix:
@@ -80,29 +109,33 @@ jobs:
           cache: pnpm
           cache-dependency-path: |
             pnpm-lock.yaml
-            web-ui/pnpm-lock.yaml
+            ${{ matrix.win_static && 'web-ui/pnpm-lock.yaml' || '' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir web-ui install --frozen-lockfile
+        if: matrix.win_static == true
       - name: Check UI (Windows)
         if: matrix.win_static == true
         run: pnpm run check:ui
       - name: Check site (Windows)
         if: matrix.win_static == true
-        run: pnpm run check:site
+        run: pnpm exec tsc -p site && pnpm run check:site
       - name: Typecheck (Windows)
         if: matrix.win_static == true
         run: pnpm exec tsc
       - name: Check borders and hygiene (Windows)
         if: matrix.win_static == true
         run: node scripts/check.ts
-      - name: Build UI
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: matrix.win_static != true
-        run: pnpm run build:ui
+        with:
+          name: web-ui-dist
+          path: web-ui/dist
       - name: Run unit test shard
         run: node --test --test-reporter=dot --test-timeout=60000 --test-shard=${{ matrix.shard }}/${{ matrix.total }}
 
   browser:
     name: Browser (${{ matrix.shard }}/5)
+    needs: ui
     strategy:
       fail-fast: false
       matrix:
@@ -118,12 +151,12 @@ jobs:
         with:
           node-version-file: mise.toml
           cache: pnpm
-          cache-dependency-path: |
-            pnpm-lock.yaml
-            web-ui/pnpm-lock.yaml
+          cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --dir web-ui install --frozen-lockfile
-      - run: pnpm run build:ui
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-ui-dist
+          path: web-ui/dist
       - uses: ./.github/actions/setup-browser
         with:
           save-cache: ${{ matrix.shard == 1 }}
@@ -132,7 +165,7 @@ jobs:
 
   gate:
     name: All checks pass
-    needs: [static, unit, browser]
+    needs: [ui, static, unit, browser]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -140,11 +173,12 @@ jobs:
       - name: Verify required checks passed
         shell: bash
         env:
+          UI_RESULT: ${{ needs.ui.result }}
           STATIC_RESULT: ${{ needs.static.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
         run: |
-          if [[ "$STATIC_RESULT" != "success" || "$UNIT_RESULT" != "success" || "$BROWSER_RESULT" != "success" ]]; then
-            echo "::error::Required checks did not pass (static=$STATIC_RESULT, unit=$UNIT_RESULT, browser=$BROWSER_RESULT)."
+          if [[ "$UI_RESULT" != "success" || "$STATIC_RESULT" != "success" || "$UNIT_RESULT" != "success" || "$BROWSER_RESULT" != "success" ]]; then
+            echo "::error::Required checks did not pass (ui=$UI_RESULT, static=$STATIC_RESULT, unit=$UNIT_RESULT, browser=$BROWSER_RESULT)."
             exit 1
           fi

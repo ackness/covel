@@ -3,7 +3,7 @@ import { appendOnly, definePlugin, every, fail, kernel, main, stepKey, toFailure
 import { activity, requireUnlocked } from "./activity.ts";
 import { adjudicationUses, checkAction, type Ruling } from "./adjudicate.ts";
 import { after } from "./after.ts";
-import { buildCompactedMessages, compactAtSchema, compactBacklog, compactRetry, episodeSummarySchema, isCandidateValid, maybeCompactTalk, MIN_BACKLOG_ENTRIES, MIN_COMPACT_PAIRS, resolveCompactAt, summaryPanelBlocks, uncompactedChars, uncompactedPairCount, type CompactParams, type EpisodeSummary, type ExcerptBounds, type RetryState, type StoredSummary, type SummaryModelParams } from "./compaction.ts";
+import { buildCompactedMessages, compactAtSchema, compactBacklog, compactRetry, episodeSummarySchema, isCandidateValid, isCompactDeferred, maybeCompactTalk, MIN_BACKLOG_ENTRIES, MIN_COMPACT_PAIRS, resolveCompactAt, summaryPanelBlocks, uncompactedChars, uncompactedPairCount, type CompactParams, type EpisodeSummary, type ExcerptBounds, type RetryState, type StoredSummary, type SummaryModelParams } from "./compaction.ts";
 import { diffFacts, facts } from "./facts.ts";
 import { history, talkHistoryMethods, talkState } from "./history.ts";
 import { isContextLimit, languageName, messageChars, model, type Message } from "./model.ts";
@@ -72,6 +72,11 @@ const searches = new WeakMap<object, ExcerptBounds>();
 export const userMessage = (prompt: string, updates: string): Message =>
   ({ role: "user", text: updates ? `${prompt}\n\n[facts]\n${updates}` : prompt });
 
+const compactModel = (ctx: Narration, compactAt: number, force: boolean, retry: NonNullable<SummaryModelParams["retry"]>): SummaryModelParams => ({
+  compactAt, force, signal: ctx.signal, language: ctx.language, t: ctx.t, retry,
+  compact: async (messages) => (await ctx.use.model.text({ purpose: "compact", messages })).text,
+});
+
 export async function generatePassage(ctx: Narration, options: Pick<CompactParams, "talk" | "stored" | "labels"> & {
   compactAt: number | null;
   pending?: EpisodeSummary | null;
@@ -87,11 +92,8 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
   const backlogId = `backlog:${actor?.id}`;
   const prior = bounds.get(historyId), priorBacklog = actor && bounds.get(backlogId);
   const paired = !!(prior && priorBacklog && !(prior.exhausted && priorBacklog.exhausted));
-  const params = (stream: string, force: boolean): SummaryModelParams => ({
-    compactAt, force, signal: ctx.signal, language: ctx.language, t: ctx.t,
-    retry: { state: ctx.state, stream, turn, bounds, paired, manual: ctx.step.retry },
-    compact: async (messages: Message[]) => (await ctx.use.model.text({ purpose: "compact", messages })).text,
-  });
+  const params = (stream: string, force: boolean) =>
+    compactModel(ctx, compactAt, force, { state: ctx.state, stream, turn, bounds, paired, manual: ctx.step.retry });
   const history = { ...params(historyId, Boolean(prior)), talk, stored, labels };
   const backlog = actor && { ...params(backlogId, Boolean(priorBacklog)), entries: actor.missed };
   const armForce = (target: SummaryModelParams | undefined, ready: boolean) => {
@@ -118,7 +120,7 @@ export async function generatePassage(ctx: Narration, options: Pick<CompactParam
   const ask = async (rejection?: unknown) => {
     const sent = best?.size ?? Infinity;
     do {
-      const usePending = !best && !rejection && !prior && !ctx.step.retry && isCandidateValid(pending, talk, stored);
+      const usePending = !best && !rejection && !prior && !ctx.step.retry && isCandidateValid(pending, talk, stored, compactAt);
       const episode = usePending ? pending : !best || history.retry?.resume ? await maybeCompactTalk(history) : undefined;
       if (backlog && (!best || backlog.retry?.resume)) {
         const missed = await compactBacklog(backlog);
@@ -160,10 +162,7 @@ async function optionalSupportsParallel(ctx: Pick<Narration, "use" | "signal">):
   }
 }
 
-export type SpeculativeCompact = {
-  preCompact: () => Promise<EpisodeSummary | undefined>;
-  onCandidate: (episode: EpisodeSummary) => Promise<void>;
-};
+export type SpeculativeCompact = () => Promise<(() => Promise<void>) | undefined>;
 
 export async function finishPassage(
   ctx: Pick<Ctx<typeof standardNarratorUses>, "show" | "emit" | "use">,
@@ -175,14 +174,11 @@ export async function finishPassage(
   if (ruling) await ctx.show({ type: "text", text: ruling.notice });
   await ctx.emit("narration", "settling");
   const hooks = runTurnHooks(ctx.use.reviewers, ctx.use.after, passage, () => ctx.show({ type: "text", text: { key: "hook_failed" } }));
-  if (!speculative) {
-    await hooks;
-    return null;
-  }
-  const [hooksResult, settled] = await Promise.allSettled([hooks, speculative.preCompact()]);
+  if (!speculative) { await hooks; return null; }
+  const [hooksResult, settled] = await Promise.allSettled([hooks, speculative()]);
   if (hooksResult.status === "rejected") throw hooksResult.reason;
   if (settled.status === "rejected") throw settled.reason;
-  if (settled.value) await speculative.onCandidate(settled.value);
+  await settled.value?.();
   return null;
 }
 
@@ -264,40 +260,35 @@ export function defineStandardNarrator<G extends StandardSettingsSpec>(spec: {
     return null;
   });
 
-  async function prepareSpeculativeCompact(
-    ctx: StandardNarratorCtx<G>,
-    nextTalk: readonly Message[],
-    nextStored: readonly StoredSummary[],
-    compactAt: number,
-  ): Promise<SpeculativeCompact | undefined> {
+  async function prepareSpeculativeCompact(ctx: StandardNarratorCtx<G>, nextTalk: readonly Message[], nextStored: readonly StoredSummary[], compactAt: number): Promise<SpeculativeCompact | undefined> {
     // Overlap pre-compaction only when settling turn hooks run alongside it.
     if (!ctx.use.reviewers.length && !ctx.use.after.length) return undefined;
     if (uncompactedPairCount(nextTalk, nextStored) < MIN_COMPACT_PAIRS) return undefined;
     const chars = uncompactedChars(nextTalk, nextStored);
     if (chars < compactAt) return undefined;
+    const turn = Math.floor(nextTalk.length / 2);
     const prior = await ctx.state.entry("compactRetry", "narrator");
-    if (prior && Math.floor(nextTalk.length / 2) < prior.next && chars < prior.limit) return undefined;
-    if (!(await optionalSupportsParallel(ctx))) return undefined;
-    return {
-      async preCompact() {
-        try {
-          return await maybeCompactTalk({
-            compactAt,
-            force: false,
-            signal: ctx.signal,
-            language: ctx.language,
-            t: ctx.t,
-            talk: nextTalk,
-            stored: nextStored,
-            labels: spec.compactLabels,
-            compact: async (messages) => (await ctx.use.model.text({ purpose: "compact", messages })).text,
-          });
-        } catch (error) {
-          if (ctx.signal.aborted || toFailure(error).code === "cancelled") throw error;
-          return undefined;
-        }
-      },
-      onCandidate: (ep) => ctx.state.set("pendingSummary", ep),
+    if (isCompactDeferred(prior, turn, chars) || !(await optionalSupportsParallel(ctx))) return undefined;
+    return async () => {
+      let retryWrite: (() => Promise<void>) | undefined;
+      const retryState: RetryState = {
+        entry: async () => prior,
+        put: async (key, stream, value) => { retryWrite = () => ctx.state.put(key, stream, value); },
+        del: async (key, stream) => { retryWrite = () => ctx.state.del(key, stream); },
+      };
+      try {
+        const episode = await maybeCompactTalk({
+          ...compactModel(ctx, compactAt, false, { state: retryState, stream: "narrator", turn, bounds: new Map(), paired: false }),
+          talk: nextTalk, stored: nextStored, labels: spec.compactLabels,
+        });
+        return async () => {
+          if (retryWrite) await retryWrite();
+          if (episode) await ctx.state.set("pendingSummary", episode);
+        };
+      } catch (error) {
+        if (ctx.signal.aborted || toFailure(error).code === "cancelled") throw error;
+        return undefined;
+      }
     };
   }
 

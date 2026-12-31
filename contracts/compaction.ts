@@ -8,8 +8,16 @@ export const MIN_COMPACT_PAIRS = 6;
 export const MIN_BACKLOG_ENTRIES = 4;
 export const DEFAULT_COMPACT_AT_CHARS = 96_000;
 const MAX_COMPACT_EXCERPT_CHARS = 220_000;
-export const compactRetry = keyed(z.strictObject({ next: z.int().min(0), skip: z.int().min(1).max(4), limit: z.int().positive() }));
-export type RetryState = Pick<Ctx<{}, { compactRetry: typeof compactRetry }>["state"], "entry" | "put" | "del">;
+const compactRetryRecord = z.strictObject({ next: z.int().min(0), skip: z.int().min(1).max(4), limit: z.int().positive() });
+export const compactRetry = keyed(compactRetryRecord);
+export type RetryRecord = z.infer<typeof compactRetryRecord>;
+export type RetryState = {
+  entry(key: "compactRetry", id: string): Promise<RetryRecord | undefined>;
+  put(key: "compactRetry", id: string, value: RetryRecord): Promise<void>;
+  del(key: "compactRetry", id: string): Promise<void>;
+};
+export const isCompactDeferred = (prior: RetryRecord | undefined, turn: number, chars: number): boolean =>
+  Boolean(prior && turn < prior.next && chars < prior.limit);
 
 export const compactAtSchema = z.int().min(1000).max(500_000).nullable().default(null)
   .describe("Compact older passages once uncompacted conversation length reaches this many characters; leave empty for automatic model-aware sizing")
@@ -113,7 +121,7 @@ async function runSummaryModel(
   if (!force && chars < compactAt) return;
   const prior = await retry?.state.entry("compactRetry", retry.stream);
   const resume = retry?.resume;
-  if (retry && !force && !resume && !retry.manual && prior && retry.turn < prior.next && chars < prior.limit) {
+  if (retry && !force && !resume && !retry.manual && isCompactDeferred(prior, retry.turn, chars)) {
     retry.resume = "deferred";
     return;
   }
@@ -162,7 +170,7 @@ async function runSummaryModel(
       rules ??= { role: "system", text: t("compact_rules", { language }) };
       text = (await params.compact([rules, { role: "user", text: prompt }])).trim();
     } catch (error) {
-      if (params.signal.aborted) throw error;
+      if (params.signal.aborted || toFailure(error).code === "cancelled") throw error;
       if (!isContextLimit(error)) break;
       search.high = take - 1;
       const candidate = nextCandidate();
@@ -194,30 +202,26 @@ async function runSummaryModel(
   }
 }
 
-export function uncompactedPairCount(talk: readonly Message[], stored: readonly StoredSummary[]): number {
-  const covered = selectCoveringSummaries(stored).at(-1)?.until ?? 0;
-  return Math.floor(talk.slice(1 + covered * 2).length / 2);
-}
+const coveredUntil = (stored: readonly StoredSummary[]) => selectCoveringSummaries(stored).at(-1)?.until ?? 0;
 
-export function uncompactedChars(talk: readonly Message[], stored: readonly StoredSummary[]): number {
-  const covered = selectCoveringSummaries(stored).at(-1)?.until ?? 0;
-  return messageChars(talk.slice(1 + covered * 2));
-}
+export const uncompactedPairCount = (talk: readonly Message[], stored: readonly StoredSummary[]): number =>
+  Math.max(0, Math.floor((talk.length - 1 - coveredUntil(stored) * 2) / 2));
 
-export function isCandidateValid(
-  candidate: EpisodeSummary | null | undefined,
-  talk: readonly Message[],
-  stored: readonly StoredSummary[],
-): candidate is EpisodeSummary {
+export const uncompactedChars = (talk: readonly Message[], stored: readonly StoredSummary[]): number =>
+  messageChars(talk.slice(1 + coveredUntil(stored) * 2));
+
+export function isCandidateValid(candidate: EpisodeSummary | null | undefined, talk: readonly Message[], stored: readonly StoredSummary[], compactAt: number): candidate is EpisodeSummary {
   if (!candidate || candidate.depth !== 1 || !candidate.text.trim()) return false;
-  const covered = selectCoveringSummaries(stored).at(-1)?.until ?? 0;
-  return candidate.from === covered && candidate.until > candidate.from && 1 + candidate.until * 2 <= talk.length;
+  const covered = coveredUntil(stored);
+  if (candidate.from !== covered || candidate.until <= candidate.from || 1 + candidate.until * 2 > talk.length) return false;
+  const recent = talk.slice(1 + covered * 2);
+  return Math.floor(recent.length / 2) >= MIN_COMPACT_PAIRS && messageChars(recent) >= compactAt;
 }
 
 /** Summaries are immutable. Never trim raw talk or include narrator-only facts. */
 export async function maybeCompactTalk(params: CompactParams): Promise<EpisodeSummary | undefined> {
   const { talk, stored, labels } = params;
-  const covered = selectCoveringSummaries(stored).at(-1)?.until ?? 0;
+  const covered = coveredUntil(stored);
   const recent = talk.slice(1 + covered * 2);
   const pairs = Math.floor(recent.length / 2);
   if (pairs < MIN_COMPACT_PAIRS) return;

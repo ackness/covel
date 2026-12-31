@@ -51,7 +51,7 @@ covel pack <subcommand>            # 资源包列表、校验、授权、安装�
 Covel 严格保持 `plugin · contract · step` 三个核心概念——CLI 不会为每个插件维护硬编码命令表。**全部 36 个官方插件以及任意经授权的外部 QuickJS 沙箱插件**，都通过两条互补路径与 CLI 交互：
 
 1. **声明式视图（`view@1` → `text`、`card`、`choices`、`form`、`sound`）**——*插件当前引导玩家做什么*：
-   - `choices` 选项自带 `{ label, description, call, input, repeat }` 与可选 `layout`（`grid` 网格、`hand` 手牌、`spatial` 空间节点地图）。REPL 输入编号、单步命令用 `covel pick <n>`，或 `--stdio` 直接发出 `{ call, input }` 即可触发。
+   - `choices` 选项自带 `{ label, description, call, input, repeat }` 与可选 `layout`（`grid` 网格、`hand` 手牌、`spatial` 空间节点地图）。REPL 输入编号、单步命令用 `covel pick <n>`，或 `--stdio` 直接发出 `{ call, input }` 即可触发。选项序号仅对**当前**视图有效——视图变化后若用相同的 `--request` 重试 `covel pick 1`，会把 `1` 重新解析为新视图的选项并可能返回 `conflict`。需要可重试的客户端与脚本应保存并重发原始 `call` 与 `input`（使用 `covel call` 或 `--stdio` 的 `op: "call"` 并带上原请求 ID）。
    - `form` 表单块声明 `number`/`select`/`text` 字段、可选 `budget`/`costs`、`nest` 与目标 `call`。REPL 用 `/form <n> [auto | key=val ...]` 提交，自动化脚本可直接 `covel call`。
    - `card` 行上的 `share` 会以百分比展示进度，`media` 打印媒体摘要而不拉起外部程序；`scene` 与 `sound` 在结构化输出（`covel view --json`）与终端摘要中完整保留。
 2. **通用契约发现与直调（`game.methods()` → `inspect` / `call`）**——*插件允许玩家做什么*：
@@ -206,6 +206,7 @@ covel skills sync .                                 # 将当前目录的 .agents
 - `seq` 单调递增，`parent` 指向该步骤接续的父步骤。
 - 相同的 `request` ID 会直接返回首次结果，不会重复执行（重启后依然生效）。
 - `goto`、`undo`、多版回复与分支都是在旧父节点上追加新步骤，游玩过程中绝不删改历史。
+- **导出的存档 JSON 不含标题与资源二进制文件**：`covel games save` 与 `GET /games/:id/save` 仅写入 `{ covel: 1, steps }`，不包含存档显示标题与已存储的 `assets@1` 文件（上传或生成的立绘、图片、音频）。导入到其他数据目录时，标题会为空，且原 `asset-…` 引用在缺少原资源目录文件时无法加载。
 - **派生独立存档（Fork）**：`POST /games/:id/fork`（`{ step?, mode?: "line" | "all" }`）、`covel games fork <id> [--step <n>]` 或 REPL `/fork [step]` 会创建独立存档，在第 0 步记录 `forkedFrom: { game, step }`，并克隆引用的 `assets@1` 文件，此后删除或修改任一存档互不影响。
 
 ## HTTP 与 SSE 接口摘要（供自定义客户端）

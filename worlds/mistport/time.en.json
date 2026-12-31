@@ -3,5 +3,5 @@
   "start": 2,
   "day": 1,
   "turnsPerPart": 3,
-  "rule": "Each 6-hour tide watch shifts the harbor water level and patrol schedules: Ebb Tide (18:00) through Low Tide (00:00) recedes to the lowest water and exposes the ruins, while Rising Tide (06:00) through High Tide (12:00) floods back over the steps. Advance one watch for district crossings, prolonged searches, or rests; short pier conversations stay in the same watch."
+  "rule": "Water falls from Ebb Tide (18:00) to Low Tide (00:00), when the ruins lie exposed. It rises from Rising Tide (06:00) to High Tide (12:00), submerging the steps. Patrols change every six hours. Clock chimes mark the watch only. Track Deep Ebb separately. The triple warning leaves time to reach the Drawdown Steps. Only the sudden flood washes away the gallery traces. Advance one watch for a district crossing, prolonged search or rest. Brief conversations need no extra advance."
 }

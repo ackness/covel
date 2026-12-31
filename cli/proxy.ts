@@ -200,9 +200,6 @@ function inspectEnvProxy(env: NodeJS.ProcessEnv = process.env) {
   return { effective, invalidProxy, ignoredNoProxy, truncatedNoProxy };
 }
 
-/** Reads HTTP(S)_PROXY and NO_PROXY from environment variables, parsing entries individually. */
-export const readEnvProxy = (env: NodeJS.ProcessEnv = process.env): EffectiveProxy | undefined => inspectEnvProxy(env).effective;
-
 /** Resolves active proxy settings from saved files (failing closed on invalid env proxy when useEnv is enabled). */
 export function readEffectiveProxy(modelsPath?: string, env: NodeJS.ProcessEnv = process.env): EffectiveProxy | undefined {
   const loaded = readParsedNetworkConfig(modelsPath);

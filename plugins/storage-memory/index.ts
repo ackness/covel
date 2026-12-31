@@ -3,7 +3,7 @@ import { definePlugin, fail, storage, type Step } from "#kernel";
 export type StorageMemoryLimits = { maxGames?: number; maxStepsPerGame?: number; maxTotalSteps?: number; maxBytes?: number };
 export const defaultStorageMemoryLimits = { maxGames: 16, maxStepsPerGame: 2_000, maxTotalSteps: 4_000, maxBytes: 4 * 1024 * 1024 } as const;
 
-type Entry = { steps: string[]; stepBytes: number; lastTime: string; origin: string; title?: string; titleBytes: number };
+type Entry = { generation: string | null; steps: string[]; stepBytes: number; lastTime: string; origin: string; title?: string; titleBytes: number };
 
 const utf8 = new TextEncoder();
 
@@ -29,11 +29,11 @@ export function createMemoryStorage(limits: StorageMemoryLimits = {}) {
   let totalBytes = 0;
 
   // An append expects an exact length. A restore requires a new game and contiguous steps.
-  function write(game: string, steps: Step[], expected: number | null) {
+  function write(game: string, generation: string | null, steps: Step[], expected: number | null) {
     const entry = games.get(game);
     const current = entry?.steps.length ?? 0;
     const restoring = expected === null;
-    if (restoring ? entry : current !== expected) throw fail("conflict", `Another program has added to game ${game}`);
+    if (restoring ? entry : current !== expected || (entry && entry.generation !== generation)) throw fail("conflict", `Another program has added to game ${game}`);
     if (!entry && games.size >= maxGames) throw fail("save_too_large", "Too many games in memory");
     if (current + steps.length > maxStepsPerGame) throw fail("save_too_large", "Too many steps in this game");
     if (totalSteps + steps.length > maxTotalSteps) throw fail("save_too_large", "Too many steps in memory");
@@ -53,7 +53,7 @@ export function createMemoryStorage(limits: StorageMemoryLimits = {}) {
       entry.stepBytes += addedBytes;
       entry.lastTime = lastTime;
     } else {
-      games.set(game, { steps: rawSteps, stepBytes: addedBytes, lastTime, origin: JSON.stringify(steps[0]!.call.input), titleBytes: 0 });
+      games.set(game, { generation, steps: rawSteps, stepBytes: addedBytes, lastTime, origin: JSON.stringify(steps[0]!.call.input), titleBytes: 0 });
     }
     totalSteps += steps.length;
     totalBytes += addedBytes;
@@ -61,9 +61,16 @@ export function createMemoryStorage(limits: StorageMemoryLimits = {}) {
   }
 
   const plugin = definePlugin({ id: "official.storage-memory", scope: "host" }).provide(storage, {
-    append: async ({ game, expected, step }) => write(game, [step], expected),
-    restore: async ({ game, steps }) => write(game, steps, null),
-    read: async ({ game }) => (games.get(game)?.steps ?? []).map((raw) => JSON.parse(raw) as Step),
+    append: async ({ game, generation, expected, step }) => write(game, generation, [step], expected),
+    restore: async ({ game, generation, steps }) => write(game, generation, steps, null),
+    async head({ game }) {
+      const entry = games.get(game);
+      return entry ? { generation: entry.generation, length: entry.steps.length } : null;
+    },
+    async read({ game }) {
+      const entry = games.get(game);
+      return { generation: entry?.generation ?? null, steps: (entry?.steps ?? []).map((raw) => JSON.parse(raw) as Step) };
+    },
     async rename({ game, title }) {
       const entry = games.get(game);
       if (!entry) throw fail("not_found", `No game ${game}`);

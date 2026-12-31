@@ -114,12 +114,29 @@ test("Story, Undo, Edit-Rewrite, Version Compare (desktop dark/light + phone zh-
   await aside.locator(".world-tab-cover").waitFor({ state: "visible" });
   await aside.getByRole("tab").first().click();
 
+  const statusSummary = page.locator('[data-slot="status-summary"]');
+  assert.equal(await statusSummary.count(), 0);
   await page.getByRole("button", { name: "Toggle side panel" }).click();
   await aside.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => localStorage.getItem("panelClosed")), "1");
+  await statusSummary.waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Toggle side panel" }).click();
   await aside.waitFor({ state: "visible" });
   assert.equal(await page.evaluate(() => localStorage.getItem("panelClosed")), "0");
+  assert.equal(await statusSummary.count(), 0);
+
+  // Narrowing from desktop (with panel expanded) to phone hides aside and shows compact status summary, while Stage mode stays intact.
+  await page.setViewportSize(VIEWPORTS.phone);
+  await aside.waitFor({ state: "hidden" });
+  await statusSummary.waitFor({ state: "visible" });
+  await page.locator(".view-toggle button").nth(1).click();
+  await page.locator('[data-slot="stage-dialogue"]').waitFor({ state: "visible" });
+  assert.equal(await statusSummary.isVisible(), false);
+  await page.locator(".view-toggle button").nth(0).click();
+  await statusSummary.waitFor({ state: "visible" });
+  await page.setViewportSize(VIEWPORTS.desktop);
+  await aside.waitFor({ state: "visible" });
+  assert.equal(await statusSummary.count(), 0);
 
   // Undo via More menu.
   const proseBefore = await page.locator(".story .prose").count();
@@ -172,15 +189,20 @@ test("Story, Undo, Edit-Rewrite, Version Compare (desktop dark/light + phone zh-
   await assertInViewport(phone.page, phone.page.locator('form[data-slot="composer"] textarea'), "phone composer");
   await phone.page.locator(".game header.topbar").getByRole("button", { name: "\u4e16\u754c" }).waitFor({ state: "visible" });
   const panelToggle = phone.page.locator(".panel-toggle");
+  const phoneSummary = phone.page.locator('[data-slot="status-summary"]');
   assert.equal(await panelToggle.getAttribute("aria-expanded"), "false");
+  assert.equal(await phone.page.locator(".game aside").count(), 0);
+  await phoneSummary.waitFor({ state: "visible" });
   await panelToggle.click();
   const sheet = phone.page.locator('[role="dialog"]');
   await sheet.waitFor({ state: "visible" });
   assert.equal(await panelToggle.getAttribute("aria-expanded"), "true");
+  assert.equal(await phoneSummary.count(), 0);
   assert.ok((await sheet.locator("progress.covel-progress").count()) >= 1);
   await phone.page.keyboard.press("Escape");
   await sheet.waitFor({ state: "hidden" });
   assert.equal(await panelToggle.getAttribute("aria-expanded"), "false");
+  await phoneSummary.waitFor({ state: "visible" });
   await phone.page.locator(".reply-versions").getByRole("button", { name: "\u5e76\u6392\u5bf9\u6bd4" }).click();
   assert.equal(await phone.page.locator(".version-compare .version-card").count(), 2);
   await assertNoOverflow(phone.page, "phone zh-CN compare & sheet");

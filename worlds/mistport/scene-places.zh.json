@@ -19,7 +19,7 @@
   {
     "id": "clocktower",
     "name": "上城潮汐钟塔",
-    "aliases": ["钟塔", "公会塔", "上城", "议事厅", "议会厅"],
+    "aliases": ["钟塔", "上城", "议事厅", "议会厅"],
     "about": "矗立在海雾悬崖上的石砌钟塔，黄铜潮汐钟盘记录着每一次退潮与警钟。",
     "image": { "image": "tide-clocktower.webp" },
     "foreground": { "image": "fg-harbor-mist.webp" },
@@ -27,8 +27,8 @@
   },
   {
     "id": "guild-archive",
-    "name": "验潮师公会封档库",
-    "aliases": ["封档库", "验潮公会密档库", "密档库", "档案室", "公会档案库"],
+    "name": "验潮师公会塔与封档库",
+    "aliases": ["公会塔", "验潮师公会塔", "验潮师公会封档库", "封档库", "验潮公会密档库", "密档库", "档案室", "公会档案库"],
     "about": "公会塔底潮湿的石拱封档库，橡木书架间塞满海图、黄铜潮仪与锁闭铁栅。",
     "image": { "image": "guild-archive.webp" },
     "foreground": { "image": "fg-harbor-mist.webp" },

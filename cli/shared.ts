@@ -1,5 +1,11 @@
 import type { Json } from "#kernel";
 import type { Proposal } from "#contracts/propose";
+import type {
+  CacheMode, DirectProviderType, ProviderType, ProviderCapability, PluginProviderProtocol as ProviderPluginProtocol,
+  ModelParams as ModelParamsView, ModelPrice as ModelPriceView, ModelSpec as ModelSpecView,
+} from "./model-shared.ts";
+export type { CacheMode, DirectProviderType, ProviderType, ProviderCapability, ProviderPluginProtocol, ModelParamsView, ModelPriceView, ModelSpecView };
+export type { ReasoningEffort, PriceTier as PriceTierView } from "./model-shared.ts";
 
 export type NarrationPhase = "generating_story" | "settling";
 
@@ -43,11 +49,6 @@ export type WorldEditorState = {
   settings: Record<string, Record<string, Json>>;
   schemas: Record<string, SchemaNode>;
 };
-
-export type DirectProviderType = "openai-compatible" | "openai" | "anthropic" | "google" | "vercel";
-export type ProviderType = DirectProviderType | "plugin";
-export type ProviderCapability = "text" | "decision" | "image" | "speech" | "transcribe";
-export type ProviderPluginProtocol = "openai-responses" | "openai-chat" | "anthropic" | "google";
 
 export type PermissionStatus = "trusted" | "untrusted" | "changed";
 export type PluginSlot = "main" | "combat";
@@ -117,16 +118,11 @@ export type ProviderUsageView = {
   windows: ProviderUsageWindowView[];
 };
 
-export type ProviderPluginView = {
+export type ProviderPluginView = Omit<HostPluginProviderView, "id"> & {
   pluginId: string;
   sourceId: string;
   providerId: string;
   title: string;
-  label: string;
-  protocol: ProviderPluginProtocol;
-  baseUrl: string;
-  capabilities: ProviderCapability[];
-  defaultModels: string[];
   authMethods: ProviderAuthMethodView[];
   accounts: ProviderAccountView[];
   ready: boolean;
@@ -143,50 +139,7 @@ export type ModelProviderView = {
   account?: string;
 };
 
-export type ReasoningEffort = "provider-default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-
-export type ModelParamsView = {
-  reasoningEffort?: ReasoningEffort;
-  maxOutputTokens?: number;
-  temperature?: number;
-  topP?: number;
-  topK?: number;
-  presencePenalty?: number;
-  frequencyPenalty?: number;
-  seed?: number;
-  stopSequences?: string[];
-};
-
-export type CacheMode = "auto" | "implicit" | "anthropic" | "none";
-
-export type PriceTierView = {
-  aboveTokens: number;
-  input: number;
-  output: number;
-  cached?: number;
-  cacheWrite?: number;
-};
-
-export type ModelPriceView = {
-  input: number;
-  output: number;
-  cached?: number;
-  cacheWrite?: number;
-  tiers?: PriceTierView[];
-};
-
-export type ModelSpecView = {
-  contextTokens?: number;
-  maxOutputTokens?: number;
-  compactCapTokens?: number;
-  cacheMode?: CacheMode;
-};
-
-export type ModelCatalogHintView = {
-  contextTokens?: number;
-  maxOutputTokens?: number;
-  compactCapTokens?: number;
-  cacheMode?: CacheMode;
+export type ModelCatalogHintView = ModelSpecView & {
   autoCompactAtChars?: number;
   price?: ModelPriceView;
   specSource?: "manual" | "catalog";

@@ -51,7 +51,7 @@ Environment defaults (CLI flags always take precedence): `COVEL_HOME`, `COVEL_GA
 Covel keeps its three-concept architecture (`plugin` · `contract` · `step`) intact—the CLI never maintains a hardcoded command map per plugin. Instead, **every official plugin and every trusted external QuickJS plugin** works through two complementary paths:
 
 1. **Declarative views (`view@1` → `text`, `card`, `choices`, `form`, `sound`)** — *what plugins invite the player to do now*:
-   - `choices` carry `{ label, description, call, input, repeat }` and optional `layout` (`grid`, `hand`, or `spatial` map nodes/edges). Pick by number in the REPL, via `covel pick <n>`, or by calling `{ call, input }` directly in `--stdio`.
+   - `choices` carry `{ label, description, call, input, repeat }` and optional `layout` (`grid`, `hand`, or `spatial` map nodes/edges). Pick by number in the REPL, via `covel pick <n>`, or by calling `{ call, input }` directly in `--stdio`. Choice numbers are only valid for the **current** view—retrying `covel pick 1` with the same `--request` ID after the view changes re-resolves `1` against the new choices and can return `conflict`. Retryable clients should store and resend the original `call` and `input` via `covel call` or `--stdio` `op: "call"` with the same request ID.
    - `form` blocks carry typed `number`/`select`/`text` fields, optional `budget`/`costs`, `nest`, and target `call`. Submit in the REPL with `/form <n> [auto | key=val ...]` or directly via `covel call`.
    - `card` rows render percentages for `share`, summarize `media` references without launching external apps, and `sound`/`scene` blocks remain visible in structured views (`covel view --json`) and terminal summaries.
 2. **Universal contract discovery & invocation (`game.methods()` → `inspect` / `call`)** — *everything plugins permit the player to do*:
@@ -206,6 +206,7 @@ Every committed step stores `{ v: 1, seq, parent, time, call, result, changes, s
 - `seq` always increases; `parent` points to the step this one continues from.
 - Repeated `request` IDs return the original result without re-running (even after restarts).
 - `goto`, `undo`, alternate replies, and branches create new steps pointing to older parents—nothing is ever deleted except an entire game when requested.
+- **Exported save JSON excludes titles & asset binaries**: `covel games save` and `GET /games/:id/save` write only `{ covel: 1, steps }`. Display titles and stored `assets@1` binaries (uploaded or generated portraits, images, and audio) are not embedded; restoring a save JSON into another data directory starts with an empty title and leaves `asset-…` references unresolved unless the original asset files are still present.
 - **Fork as New Save** (`POST /games/:id/fork` with `{ step?, mode?: "line" | "all" }`, `covel games fork <id> [--step <n>]`, or REPL `/fork [step]`) creates an independent save recording `forkedFrom: { game, step }` in step 0's origin and cloning referenced `assets@1` blobs so deleting or editing either save never affects the other.
 
 ## HTTP & SSE surface (for custom clients)

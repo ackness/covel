@@ -20,40 +20,10 @@ import {
   translate,
   view,
   type Plugin,
-  type Step,
 } from "#kernel";
+import { createMemoryStorage, storageMemory } from "../plugins/storage-memory/index.ts";
 
 const idle = { takeOver: async () => null };
-
-/** Goes through JSON like a real store, so nothing is shared by reference. */
-function memoryStorage(games = new Map<string, string[]>()) {
-  const titles = new Map<string, string>();
-  return definePlugin({ id: "test.storage", scope: "host" }).provide(storage, {
-    async append({ game, expected, step }) {
-      const lines = games.get(game) ?? [];
-      if (lines.length !== expected) throw fail("conflict", "wrong length");
-      games.set(game, [...lines, JSON.stringify(step)]);
-      return null;
-    },
-    async restore({ game, steps }) {
-      if (games.has(game)) throw fail("conflict", "already exists");
-      games.set(game, steps.map((s) => JSON.stringify(s)));
-      return null;
-    },
-    list: async () => [...games.keys()].map((game) => ({
-      game, origin: JSON.parse(games.get(game)![0]!).call.input, time: "2026-01-01T00:00:00.000Z",
-      ...(titles.has(game) ? { title: titles.get(game) } : {}),
-    })),
-    read: async ({ game }) => (games.get(game) ?? []).map((line) => JSON.parse(line) as Step),
-    async rename({ game, title }) {
-      if (!games.has(game)) throw fail("not_found", `No game ${game}`);
-      const t = title.trim();
-      if (t) titles.set(game, t); else titles.delete(game);
-      return null;
-    },
-    async remove({ game }) { games.delete(game); titles.delete(game); return null; },
-  });
-}
 
 const counter = defineContract("counter@1", {
   methods: {
@@ -81,7 +51,7 @@ const door = defineContract("door@1", {
 });
 
 async function newGame(plugins: Plugin[], mainPlugin: Plugin = plugins[0]!, id = "g") {
-  const kernel = createKernel({ plugins: [memoryStorage(), ...plugins] });
+  const kernel = createKernel({ plugins: [storageMemory(), ...plugins] });
   const game = await kernel.create({ id, plugins: plugins.map((p) => p.id), main: mainPlugin.id });
   await game.resume();
   return { game, kernel };
@@ -181,7 +151,7 @@ test("access control: player boundaries, read-only views, ended contexts, host c
   assert.equal(await value(s.game), 0);
 
   // Game plugins cannot use host contracts or forge copies of kernel/storage contracts.
-  assert.throws(() => createKernel({ plugins: [memoryStorage(), definePlugin({ id: "test.nosy", uses: { storage } })] }), /may not use storage@1/);
+  assert.throws(() => createKernel({ plugins: [storageMemory(), definePlugin({ id: "test.nosy", uses: { storage } })] }), /may not use storage@1/);
   const open = { input: z.any(), output: z.any(), effect: "write" } as const;
   const copies = { storage: defineContract("storage@1", { methods: { read: open } }), kernel: defineContract("kernel@1", { methods: { goto: open } }) };
   const attempts: string[] = [];
@@ -206,8 +176,8 @@ test("access control: player boundaries, read-only views, ended contexts, host c
 });
 
 test("branching, immutability, stale seen, per-game serialization, and cross-game concurrency", async () => {
-  const games = new Map<string, string[]>();
-  const options = { plugins: [memoryStorage(games), echo, counterPlugin] };
+  const games = createMemoryStorage();
+  const options = { plugins: [games.plugin, echo, counterPlugin] };
   const game = await createKernel(options).create({ id: "g", plugins: [echo.id, counterPlugin.id], main: echo.id });
   await game.resume();
   const input = { by: 1 };
@@ -221,7 +191,7 @@ test("branching, immutability, stale seen, per-game serialization, and cross-gam
   await game.call("kernel@1/goto", { step: at });
   await game.call("counter@1/add", { by: 100 });
   assert.equal(await value(game), 101);
-  assert.equal(games.get("g")!.length, 6, "nothing removed, reading is not a step");
+  assert.equal(games.stats().steps, 6, "nothing removed, reading is not a step");
   assert.equal(await value(await createKernel(options).open("g")), 101);
 
   // Stale seen expires new requests while allowing idempotent retries.
@@ -253,14 +223,14 @@ test("branching, immutability, stale seen, per-game serialization, and cross-gam
 });
 
 test("kernel@1/change grows lists, toggles plugins, respects baton, and preserves undo/reopen invariants", async () => {
-  const stored = new Map<string, string[]>();
+  const stored = createMemoryStorage();
   const book = defineContract("book@1", { methods: { names: { input: z.null(), output: z.array(z.string()), effect: "read", callers: ["plugin", "player"] } } });
   const bookPlugin = definePlugin({
     id: "test.book",
     settings: z.strictObject({ entries: z.array(z.strictObject({ id: z.string(), name: z.string() })).default([{ id: "z", name: "Zoe" }]).meta({ grows: true }), start: z.array(z.string()).default([]) }),
   }).provide(book, { names: async (_, ctx) => ctx.settings.entries.map(({ name }) => name) });
   const list = definePlugin({ id: "test.list", settings: z.strictObject({ needed: z.array(z.string()).meta({ grows: true }) }) });
-  const start = (plugins: Plugin[]) => createKernel({ plugins: [memoryStorage(stored), ...plugins] });
+  const start = (plugins: Plugin[]) => createKernel({ plugins: [stored.plugin, ...plugins] });
   const game = await start([echo, counterPlugin, bookPlugin, list]).create({ id: "g", plugins: ["test.echo", "test.counter"], main: "test.echo" });
   await game.resume();
   const read = async (name: string) => ((await game.call(name, null)) as { value: unknown }).value;
@@ -392,12 +362,15 @@ test("stop, forgotten child calls, follow-up retry, infinite handoff guard, and 
 
   // Failed follow-up notifies and can be resumed; infinite handoffs abort.
   let broken = true;
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   const attempts: boolean[] = [];
   const taker = definePlugin({ id: "test.taker", uses: { kernel: kernelContract } }).provide(main, {
     respond: (_, ctx) => ctx.use.kernel.handoff({ data: "again" }),
     async takeOver({ data }, ctx) {
       if (data === "again") {
         attempts.push(Boolean(ctx.step.retry));
+        entered.resolve();
+        await finish.promise;
         if (broken) throw fail("unavailable", "try later", { retryable: true });
       }
       return null;
@@ -406,9 +379,19 @@ test("stop, forgotten child calls, follow-up retry, infinite handoff guard, and 
   const { game: retry } = await newGame([taker, counterPlugin]);
   const failures: string[] = [];
   retry.subscribe((e) => e.type === "failed" && failures.push(e.error.message));
-  const response = retry.call("main@1/respond", { text: "go" });
+  const send = () => retry.call("main@1/respond", { text: "go" }, "go");
+  const response = send();
   const joined = retry.resume(); // A reader joins before the player's handoff commits.
+  await entered.promise;
+  const duplicate = send();
+  let acknowledged = false;
+  void duplicate.then(() => { acknowledged = true; });
+  await Promise.resolve();
+  assert.equal(acknowledged, false);
+  finish.resolve();
   assert.equal((await response).ok, true);
+  assert.deepEqual(await duplicate, await response);
+  assert.deepEqual(await send(), await response);
   assert.equal(await joined, undefined, "the reader must not retry a later failed handoff");
   assert.deepEqual(attempts, [false]);
   assert.deepEqual(failures, ["try later"]);
@@ -423,7 +406,7 @@ test("stop, forgotten child calls, follow-up retry, infinite handoff guard, and 
   const loop = definePlugin({ id: "test.loop", uses: { kernel: kernelContract } }).provide(main, {
     respond: async () => null, takeOver: (_, ctx) => ctx.use.kernel.handoff({ data: null }),
   });
-  const loopGame = await createKernel({ plugins: [memoryStorage(), loop] }).create({ id: "g", plugins: [loop.id], main: loop.id });
+  const loopGame = await createKernel({ plugins: [storageMemory(), loop] }).create({ id: "g", plugins: [loop.id], main: loop.id });
   const loopRes = await loopGame.resume();
   assert.match(loopRes && !loopRes.ok ? loopRes.error.message : "", /keep handing over/);
 });
@@ -482,8 +465,7 @@ test("actors isolate stored results, cancellations and failed attempts sharing a
 
 test("request deduplication, flaky storage recovery, every(), missing plugin, no-op writes, and model null-input tool", async () => {
   // Repeated request runs once across restarts and rejects conflicting input.
-  const games = new Map<string, string[]>();
-  const options = { plugins: [memoryStorage(games), echo, counterPlugin] };
+  const options = { plugins: [storageMemory(), echo, counterPlugin] };
   const game = await createKernel(options).create({ id: "g", plugins: [echo.id, counterPlugin.id], main: echo.id });
   assert.deepEqual(await Promise.all([game.call("counter@1/add", { by: 1 }, "r1"), game.call("counter@1/add", { by: 1 }, "r1")]), [{ ok: true, value: 1 }, { ok: true, value: 1 }]);
   const reopened = await createKernel(options).open("g");
@@ -494,25 +476,29 @@ test("request deduplication, flaky storage recovery, every(), missing plugin, no
   assert.equal(await value(reopened), 1);
 
   // Store that commits then drops answer recovers cleanly without double-running.
-  const flakyGames = new Map<string, string[]>();
-  const inner = memoryStorage(flakyGames).provides.get(storage.name)!.methods;
+  const flakyGames = createMemoryStorage();
+  const inner = flakyGames.plugin.provides.get(storage.name)!.methods;
   let trouble: "none" | "lost" | "down" = "none";
   const flaky = definePlugin({ id: "test.flaky", scope: "host" }).provide(storage, {
+    head: (input, ctx) => inner.head!(input, ctx) as Promise<z.output<typeof storage.methods.head.output>>,
     append: async (input, ctx) => { await inner.append!(input, ctx); if (trouble !== "none") throw fail("unavailable", "no answer", { retryable: true }); return null; },
-    read: async (input, ctx) => { if (trouble === "down") throw fail("unavailable", "no answer", { retryable: true }); return (await inner.read!(input, ctx)) as Step[]; },
+    read: async (input, ctx) => { if (trouble === "down") throw fail("unavailable", "no answer", { retryable: true }); return (await inner.read!(input, ctx)) as z.output<typeof storage.methods.read.output>; },
     list: async () => [], rename: async () => null, remove: async () => null,
   });
   const fg = await createKernel({ plugins: [flaky, echo, counterPlugin] }).create({ id: "g", plugins: [echo.id, counterPlugin.id], main: echo.id });
   await fg.resume();
+  const recoveryEvents: string[] = [];
+  fg.subscribe((event) => recoveryEvents.push(event.type));
   trouble = "lost";
   assert.deepEqual(await fg.call("counter@1/add", { by: 1 }, "r1"), { ok: true, value: 1 });
+  assert.deepEqual(recoveryEvents, ["reloaded"]);
   trouble = "down";
   assert.equal((await fg.call("counter@1/add", { by: 1 }, "r2")).ok, false);
   assert.equal((await fg.call("counter@1/add", { by: 1 }, "r3")).ok, false);
   trouble = "none";
   assert.deepEqual(await fg.call("counter@1/add", { by: 1 }, "r2"), { ok: true, value: 2 });
   assert.equal(await value(fg), 2);
-  assert.equal(flakyGames.get("g")!.length, fg.steps().length);
+  assert.equal(flakyGames.stats().steps, fg.steps().length);
 
   // every() calls all providers or none.
   const listener = (id: string) => definePlugin({ id, state: { n: z.int().default(0) } }).provide(counter, { ...(counterPlugin.provides.get(counter.name)!.methods as any) });
@@ -530,10 +516,10 @@ test("request deduplication, flaky storage recovery, every(), missing plugin, no
   assert.deepEqual(await said([listener("test.a"), listener("test.b")]), { type: "text", text: "1,2" });
 
   // Missing plugin prevents open.
-  const needGames = new Map<string, string[]>();
+  const needGames = createMemoryStorage();
   const needy = definePlugin({ id: "test.needy", uses: { counter } }).provide(main, { respond: async () => null, ...idle });
-  await createKernel({ plugins: [memoryStorage(needGames), needy, counterPlugin] }).create({ id: "g", plugins: [needy.id, counterPlugin.id], main: needy.id });
-  await assert.rejects(createKernel({ plugins: [memoryStorage(needGames), needy] }).open("g"), /test.counter is not installed/);
+  await createKernel({ plugins: [needGames.plugin, needy, counterPlugin] }).create({ id: "g", plugins: [needy.id, counterPlugin.id], main: needy.id });
+  await assert.rejects(createKernel({ plugins: [needGames.plugin, needy] }).open("g"), /test.counter is not installed/);
 
   // Result-only write leaves no step/undo; model calls null-input tool with {}.
   let tries = 0;
@@ -589,7 +575,7 @@ test("i18n translation, BCP-47 fallback, shortId uniqueness, missing text/bad la
       return null;
     },
   });
-  const game = await createKernel({ plugins: [memoryStorage(), plugin], texts }).create({ id: "g", plugins: [plugin.id], main: plugin.id, language: "ru" });
+  const game = await createKernel({ plugins: [storageMemory(), plugin], texts }).create({ id: "g", plugins: [plugin.id], main: plugin.id, language: "ru" });
   await game.resume();
   const { shows, changes } = game.steps().at(-1)!;
   const read = (lang?: string) => shows.map((s) => { const b = game.render(s, lang); return b.type === "text" ? b.text : ""; });
@@ -618,7 +604,7 @@ test("i18n translation, BCP-47 fallback, shortId uniqueness, missing text/bad la
   const typo = definePlugin({ id: "test.typo" }).provide(main, { ...idle, async respond(_, ctx) { await ctx.show({ type: "text", text: { key: "typo" } }); return null; } });
   const rTypo = await (await newGame([typo])).game.call("main@1/respond", { text: "hi" });
   assert.match(rTypo.ok ? "" : rTypo.error.message, /has no text "typo"/);
-  await assert.rejects(createKernel({ plugins: [memoryStorage(), echo] }).create({ id: "g", plugins: [echo.id], main: echo.id, language: "not a tag" }), /language tag/);
+  await assert.rejects(createKernel({ plugins: [storageMemory(), echo] }).create({ id: "g", plugins: [echo.id], main: echo.id, language: "not a tag" }), /language tag/);
 
   // Debug plugin sees nested calls even when it throws.
   const calls: [number, number | null, string, boolean][] = [];
@@ -629,7 +615,7 @@ test("i18n translation, BCP-47 fallback, shortId uniqueness, missing text/bad la
   const caller = definePlugin({ id: "test.caller", uses: { counter } }).provide(main, {
     respond: async () => null, async takeOver(_, ctx) { await ctx.use.counter.addThenFail(null).catch(() => {}); return null; },
   });
-  const dg = await createKernel({ plugins: [memoryStorage(), recorder, caller, counterPlugin] }).create({ id: "g", plugins: [caller.id, counterPlugin.id], main: caller.id });
+  const dg = await createKernel({ plugins: [storageMemory(), recorder, caller, counterPlugin] }).create({ id: "g", plugins: [caller.id, counterPlugin.id], main: caller.id });
   assert.equal((await dg.resume())?.ok, true);
   assert.deepEqual(calls, [[1, 0, "counter@1/addThenFail", false], [0, null, "main@1/takeOver", true]]);
   assert.equal(errors.mock.callCount(), 2);
@@ -645,8 +631,8 @@ test("settings validation, player settings change/undo/branch/restore, and outer
   });
   const opt = definePlugin({ id: "test.opt", settings: z.object({ n: z.int().default(7) }) }).provide(door, { go: async (_, ctx) => ctx.settings.n });
   const plain = definePlugin({ id: "test.plain" }).provide(main, { ...idle, async respond(_, ctx) { seen.push(ctx.settings); return null; } });
-  const games = new Map<string, string[]>();
-  const k = createKernel({ plugins: [memoryStorage(games), cfg, opt, plain] });
+  const games = createMemoryStorage();
+  const k = createKernel({ plugins: [games.plugin, cfg, opt, plain] });
 
   const badConfigs: [Omit<Parameters<typeof k.create>[0], "id">, RegExp][] = [
     [{ plugins: [cfg.id], main: cfg.id, settings: { [cfg.id]: { title: "T", tags: [1] as never } } }, /test\.cfg.*tags\.0/],
@@ -658,7 +644,7 @@ test("settings validation, player settings change/undo/branch/restore, and outer
   for (const [opts, pattern] of badConfigs) {
     await assert.rejects(k.create({ id: "bad", ...opts }), { code: "invalid_input", message: pattern });
   }
-  assert.equal(games.size, 0);
+  assert.equal(games.stats().games, 0);
 
   parses = 0;
   const g = await k.create({ id: "ok", plugins: [cfg.id, opt.id], main: cfg.id, settings: { [cfg.id]: { title: "Fog" } } });
@@ -676,7 +662,7 @@ test("settings validation, player settings change/undo/branch/restore, and outer
   assert.deepEqual(seen, [{}]);
 
   // Player settings + outer-false metadata overrides + undo/branch/reopen/restore.
-  const stored = new Map<string, string[]>();
+  const stored = createMemoryStorage();
   const inspect = defineContract("inspect@1", {
     methods: {
       read: { input: z.null(), output: z.json(), effect: "read", callers: ["player"] },
@@ -700,10 +686,10 @@ test("settings validation, player settings change/undo/branch/restore, and outer
     read: async (_, ctx) => ctx.settings,
     lists: async (_, ctx) => (await ctx.use.kernel.additions(null)).map((i) => i.list),
   });
-  const makeK = () => createKernel({ plugins: [memoryStorage(stored), echo, tuned, plain] });
+  const makeK = () => createKernel({ plugins: [stored.plugin, echo, tuned, plain] });
   const k2 = makeK();
   await assert.rejects(k2.create({ id: "bad", plugins: [echo.id, tuned.id], main: echo.id, with: [{ set: { [tuned.id]: { fixed: "no" } } }] }), { code: "not_allowed" });
-  assert.equal(stored.size, 0);
+  assert.equal(stored.stats().games, 0);
 
   const gp = await k2.create({ id: "g", plugins: [echo.id, tuned.id], main: echo.id, with: [{ set: { [tuned.id]: { tone: "tense" } } }] });
   await gp.resume();
@@ -765,7 +751,7 @@ test("save, restore, delete, and missing-plugin/tampered-save rejections", async
 
   await assert.rejects(kernel.restore("bad", []), { code: "invalid_input" });
   await assert.rejects(kernel.restore("bad", steps.slice(1)), { code: "invalid_input" });
-  const elsewhere = createKernel({ plugins: [memoryStorage(), echo] });
+  const elsewhere = createKernel({ plugins: [storageMemory(), echo] });
   await assert.rejects(elsewhere.restore("g", steps), { code: "not_found" });
   assert.deepEqual(await elsewhere.list(), []);
 
@@ -778,7 +764,7 @@ test("save, restore, delete, and missing-plugin/tampered-save rejections", async
 });
 
 test("scene views, sound blocks, and sound-only focus vs real focus choices", async () => {
-  const stored = new Map<string, string[]>();
+  const stored = createMemoryStorage();
   const stage = definePlugin({
     id: "test.stage",
     state: { place: z.string().default("dock"), cast: z.array(z.string()).default(["ada"]), track: z.string().default("w/rain.ogg"), choosing: z.boolean().default(false) },
@@ -811,7 +797,7 @@ test("scene views, sound blocks, and sound-only focus vs real focus choices", as
       },
     });
   const texts = { [stage.id]: { en: { dock: "Harbour", tavern: "Tavern", tower: "Tower" }, zh: { dock: "\u7801\u5934", tavern: "\u9152\u9986" } } };
-  const makeK = () => createKernel({ plugins: [memoryStorage(stored), stage], texts });
+  const makeK = () => createKernel({ plugins: [stored.plugin, stage], texts });
   const kernel = makeK();
   const game = await kernel.create({ id: "g", plugins: [stage.id], main: stage.id });
   await game.resume();
@@ -961,7 +947,7 @@ test("form blocks and card.media enforce validation, view-only/non-kernel, safe 
         { place: "ideas" as const, block: { type: "choices" as const, options: [{ label: "Idea", call: "main@1/respond", input: { text: "x" } }] } },
       ],
     });
-  const k = createKernel({ plugins: [memoryStorage(), blocksPlugin], texts });
+  const k = createKernel({ plugins: [storageMemory(), blocksPlugin], texts });
   const g = await k.create({ id: "b1", plugins: [blocksPlugin.id], main: blocksPlugin.id, language: "en" });
   const views = await g.views();
   assert.equal(views.some((v) => v.place === "ideas"), false);
@@ -1136,7 +1122,8 @@ test("ctx.caller, ctx.step, appendOnly len/slice, and keyed map put/del/entry/co
         return [];
       },
     });
-  const k = createKernel({ plugins: [memoryStorage(), p] });
+  const options = { plugins: [storageMemory(), p] };
+  const k = createKernel(options);
   const g = await k.create({ id: "k1", plugins: [p.id], main: p.id });
   await g.resume();
   assert.deepEqual((await g.call("probe@1/who", null)), { ok: true, value: { caller: "player", seq: 1, depth: 1 } });
@@ -1178,6 +1165,32 @@ test("ctx.caller, ctx.step, appendOnly len/slice, and keyed map put/del/entry/co
     ok: true,
     value: { len: 6, slice: ["kernel@1:1", "player:one@2:2"], all: { hp: 10, m: 7, p: 3, x: 1, y: 2 }, entry: 7 },
   });
+
+  // A prior plugin version stored whole containers. The first delta must leave that step intact.
+  for (const [id, input, all] of [
+    ["put", { entry: "mp", val: 4 }, { hp: 10, mp: 4 }],
+    ["del", { del: "hp" }, {}],
+    ["invalid", { del: "hp" }, {}],
+  ] as const) {
+    const saved = (await k.save("k1")).slice(0, 2);
+    saved[1]!.changes.push(
+      { plugin: p.id, key: "log", op: "set", value: ["old"] },
+      { plugin: p.id, key: "bag", op: "set", value: id === "invalid" ? [] : { hp: 10 } },
+    );
+    const upgraded = await k.restore(id, saved);
+    const result = await upgraded.call("probe@1/act", { tag: "new", ...input });
+    const reopened = await createKernel(options).open(id);
+    assert.deepEqual(reopened.allSteps().slice(0, 2), saved);
+    if (id === "invalid") {
+      assert.equal(!result.ok && result.error.code, "invalid_input");
+      assert.deepEqual(await k.save(id), saved);
+    } else {
+      assert.ok(result.ok);
+      assert.deepEqual(await reopened.call("probe@1/query", {}), {
+        ok: true, value: { len: 2, slice: ["old", "player:new@2:2"], all },
+      });
+    }
+  }
 
   // Non-blocking snapshot reads complete while a write step is paused in flight, detect concurrent commits, and emit typed events.
   const hold = Promise.withResolvers<void>();
@@ -1226,7 +1239,7 @@ test("ctx.caller, ctx.step, appendOnly len/slice, and keyed map put/del/entry/co
       },
       badEmit: async (_, ctx) => (await ctx.emit("oops", null), null),
     });
-  const kl = createKernel({ plugins: [memoryStorage(), livePlugin] });
+  const kl = createKernel({ plugins: [storageMemory(), livePlugin] });
   const gl = await kl.create({ id: "l1", plugins: [livePlugin.id], main: livePlugin.id });
   await gl.resume();
   const emitted: unknown[] = [];

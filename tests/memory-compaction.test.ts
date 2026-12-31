@@ -593,19 +593,21 @@ test("chunked compaction shrinks prompts, preserves full talk and prefixes, stri
   // Keep the full prompt during the cooldown, drop rumor & reset perspective before successful compact.
   h.setCompactMode("fail");
   await h.turn("Step 5", longProse(5));
-  await h.turn("Fail compact", longProse(6));
   assert.ok(h.asked.some((r) => r.purpose === "compact"));
+  await h.turn("Cooldown compact", longProse(6));
+  assert.equal(h.asked.some((r) => r.purpose === "compact"), false);
+  h.setCompactMode("ok");
   const pre = await h.turn("Drop rumor", longProse(7), { name: "journal@1/note", input: { id: rumorId, text: null } });
   assert.equal(h.asked[0]!.purpose, "narrate");
   assert.doesNotMatch(pre.narrateMessages[1]!.text, /\[summary\]/);
-  const preSeq = h.game.steps().at(-1)!.seq;
-  assert.ok((await h.game.call("kernel@1/change", { set: { "official.narrator": { perspective: "default" } } })).ok);
-
-  h.setCompactMode("ok");
-  const after = await h.turn("Signal watchman", longProse(8));
   const compactReq = h.asked.find((r) => r.purpose === "compact")!;
   assert.ok(compactReq);
   assert.doesNotMatch(compactReq.messages.map((m) => m.text).join("\n"), /\[facts\]|Secret Debt|42/);
+  const preSeq = h.game.steps().at(-1)!.seq;
+  assert.ok((await h.game.call("kernel@1/change", { set: { "official.narrator": { perspective: "default" } } })).ok);
+
+  const after = await h.turn("Signal watchman", longProse(8));
+  assert.equal(h.asked[0]!.purpose, "narrate");
   assert.ok(promptChars(after.narrateMessages) < promptChars(pre.narrateMessages));
   assert.match(after.narrateMessages[1]!.text, /\[summary\]/);
   for (let i = 1; i < after.narrateMessages.length; i++) assert.equal(after.narrateMessages[i]!.role, i % 2 === 1 ? "user" : "assistant");
@@ -1087,10 +1089,11 @@ test("compactAt defaults to null (auto), honors model@1/contextBudget or explici
   assert.match(hc.asked[2]!.last, /Ada guarded the pier\./);
 });
 
-test("settling-phase parallel pre-compaction overlaps review, adopts in 0 pre-narration calls, discards oversized candidates, rolls back on undo, and degrades silently", async () => {
-  type SearchOut = { episodes: { from: number; until: number; text: string }[] };
+test("settling-phase parallel pre-compaction overlaps review, adopts in 0 pre-narration calls, revalidates threshold, shares retry backoff, discards oversized candidates, rolls back on undo, and degrades silently", async () => {
+  type SearchOut = { totalTurns: number; episodes: { from: number; until: number; text: string }[] };
   let parallelSupported = true;
   let compactMode: "ok" | "oversized" | "fail" = "ok";
+  let storyLimit = Infinity;
   let gateOverlap = false;
   let reviewEntered = Promise.withResolvers<void>();
   let compactEntered = Promise.withResolvers<void>();
@@ -1128,6 +1131,7 @@ test("settling-phase parallel pre-compaction overlaps review, adopts in 0 pre-na
             usage: { input: 0, cached: 0, output: 0 },
           };
         }
+        if (promptChars(messages) > storyLimit) throw fail("unavailable", "context length exceeded");
         narratePrompts.push(structuredClone(messages));
         events.push("narrate:end");
         return { model: "test", text: "r".repeat(260), toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
@@ -1167,13 +1171,44 @@ test("settling-phase parallel pre-compaction overlaps review, adopts in 0 pre-na
   assert.ok(searchAt5.ok && (searchAt5.value as SearchOut).episodes.length === 0);
 
   // 2. Undo case: kernel@1/undo after Turn 5 rolls back pendingSummary atomically.
-  const undoCopy = await makeKernel().restore("spec-undo", await k.save("spec-g"));
+  const savedAt5 = await k.save("spec-g");
+  const undoCopy = await makeKernel().restore("spec-undo", savedAt5);
   assert.ok((await undoCopy.call("kernel@1/undo", null)).ok);
   assert.ok((await undoCopy.call("kernel@1/change", { set: { "official.narrator": { compactAt: 50_000 } } })).ok);
   narratePrompts.length = 0;
   assert.ok((await undoCopy.call("main@1/respond", { text: "Branch after undo" })).ok);
   assert.doesNotMatch(narratePrompts.at(-1)![1]!.text, /\[summary\]/);
   assert.equal(undoCopy.steps().at(-1)!.changes.some((c) => c.key === "summary"), false);
+
+  // 2b. Raised threshold cancels pendingSummary without losing history or breaking prefix; forced recovery still works.
+  const raisedCopy = await makeKernel().restore("spec-raised", savedAt5);
+  assert.ok((await raisedCopy.call("kernel@1/change", { set: { "official.narrator": { compactAt: 100_000 } } })).ok);
+  events.length = 0;
+  narratePrompts.length = 0;
+  assert.ok((await raisedCopy.call("main@1/respond", { text: "Turn 6 raised" })).ok);
+  assert.equal(events.includes("compact:start"), false);
+  assert.doesNotMatch(narratePrompts[0]![1]!.text, /\[summary\]/);
+  const raisedChanges = raisedCopy.steps().at(-1)!.changes;
+  assert.equal(raisedChanges.some((c) => c.key === "summary"), false);
+  assert.equal(raisedChanges.find((c) => c.key === "pendingSummary")?.value, null);
+  const raisedSearch = await raisedCopy.call("history@1/search", { query: "", limit: 10, cursor: 0 });
+  assert.ok(raisedSearch.ok && (raisedSearch.value as SearchOut).episodes.length === 0 && (raisedSearch.value as SearchOut).totalTurns === 7);
+  const raisedTurn6Msgs = narratePrompts[0]!;
+  narratePrompts.length = 0;
+  assert.ok((await raisedCopy.call("main@1/respond", { text: "Turn 7 raised" })).ok);
+  assert.deepEqual(narratePrompts[0]!.slice(0, raisedTurn6Msgs.length), raisedTurn6Msgs);
+
+  const forcedRaised = await makeKernel().restore("spec-raised-force", savedAt5);
+  assert.ok((await forcedRaised.call("kernel@1/change", { set: { "official.narrator": { compactAt: 100_000 } } })).ok);
+  storyLimit = promptChars(raisedTurn6Msgs) - 1;
+  events.length = 0;
+  narratePrompts.length = 0;
+  assert.ok((await forcedRaised.call("main@1/respond", { text: "Turn 6 forced" })).ok);
+  storyLimit = Infinity;
+  assert.deepEqual(events.filter((e) => e.endsWith(":start") && e !== "review:start"), ["narrate:start", "compact:start", "narrate:start"]);
+  assert.match(narratePrompts[0]![1]!.text, /\[summary\]/);
+  assert.equal(forcedRaised.steps().at(-1)!.changes.filter((c) => c.key === "summary").length, 1);
+  assert.equal(forcedRaised.steps().at(-1)!.changes.find((c) => c.key === "pendingSummary")?.value, null);
 
   // 3. Turn 6 adopts pendingSummary with 0 pre-narration compact calls, appends summary, clears pendingSummary, and preserves prefix on Turn 7.
   events.length = 0;
@@ -1207,18 +1242,19 @@ test("settling-phase parallel pre-compaction overlaps review, adopts in 0 pre-na
   await gDiscard.resume();
   for (let i = 1; i <= 5; i++) assert.ok((await gDiscard.call("main@1/respond", { text: `D${i}` })).ok);
   assert.ok(gDiscard.steps().at(-1)!.changes.some((c) => c.key === "pendingSummary" && c.value !== null));
-  // Raise compactAt for post-Turn-6 settling so we isolate Turn 6's pre-narration discard cleanly.
-  assert.ok((await gDiscard.call("kernel@1/change", { set: { "official.narrator": { compactAt: 50_000 } } })).ok);
+  // Disable post-Turn-6 parallel settling while keeping compactAt=1000 so Turn 6 exercises oversized candidate rejection.
+  parallelSupported = false;
   events.length = 0;
   narratePrompts.length = 0;
   assert.ok((await gDiscard.call("main@1/respond", { text: "D6" })).ok);
+  parallelSupported = true;
   assert.equal(events.includes("compact:start"), false);
   assert.doesNotMatch(narratePrompts[0]![1]!.text, /\[summary\]/);
   const discardChanges = gDiscard.steps().at(-1)!.changes;
   assert.equal(discardChanges.some((c) => c.key === "summary"), false);
   assert.equal(discardChanges.find((c) => c.key === "pendingSummary")?.value, null);
 
-  // 5. Silent failure case + supportsParallelText=false serial fallback.
+  // 5. Silent failure shares retry backoff across speculative and regular compaction, preserves forced recovery, and degrades serially.
   const kFail = makeKernel();
   const gFail = await kFail.create({
     id: "spec-fail",
@@ -1228,18 +1264,70 @@ test("settling-phase parallel pre-compaction overlaps review, adopts in 0 pre-na
   });
   compactMode = "fail";
   await gFail.resume();
-  for (let i = 1; i <= 5; i++) assert.ok((await gFail.call("main@1/respond", { text: `F${i}` })).ok);
-  const failStep = gFail.steps().at(-1)!;
-  const shownTexts = failStep.shows.map((s) => gFail.render(s, "en")).map((b) => (b.type === "text" ? b.text : ""));
-  assert.equal(shownTexts.some((t) => /did not finish/i.test(t)), false, "speculative pre-compaction error must never emit hook_failed");
-  assert.equal(failStep.changes.some((c) => c.key === "pendingSummary"), false);
+  const compactTurns: number[] = [];
+  let savedAfterFail5: Awaited<ReturnType<typeof kFail.save>> | undefined;
+  let turn5Msgs: Message[] | undefined;
+  for (let i = 1; i <= 10; i++) {
+    events.length = 0;
+    narratePrompts.length = 0;
+    assert.ok((await gFail.call("main@1/respond", { text: `F${i}` })).ok);
+    const step = gFail.steps().at(-1)!;
+    if (events.includes("compact:start")) compactTurns.push(i);
+    const shownTexts = step.shows.map((s) => gFail.render(s, "en")).map((b) => (b.type === "text" ? b.text : ""));
+    assert.equal(shownTexts.some((t) => /did not finish/i.test(t)), false, "speculative pre-compaction error must never emit hook_failed");
+    assert.equal(step.changes.some((c) => c.key === "pendingSummary"), false);
+    assert.equal(step.changes.some((c) => c.key === "summary"), false);
+    if (i === 5) {
+      assert.ok(step.changes.some((c) => c.key === "compactRetry" && c.op === "put"));
+      turn5Msgs = narratePrompts[0]!;
+      savedAfterFail5 = await kFail.save("spec-fail");
+    } else if (i > 5) {
+      assert.deepEqual(narratePrompts[0]!.slice(0, turn5Msgs!.length), turn5Msgs);
+    }
+  }
+  assert.deepEqual(compactTurns, [5, 7, 10]);
+  const failSearch = await gFail.call("history@1/search", { query: "", limit: 10, cursor: 0 });
+  assert.ok(failSearch.ok && (failSearch.value as SearchOut).totalTurns === 11 && (failSearch.value as SearchOut).episodes.length === 0);
 
+  // Recovery respects shared backoff on Turn 6, succeeds on Turn 7 settling (clearing compactRetry), and adopts on Turn 8.
   compactMode = "ok";
+  const gRecover = await makeKernel().restore("spec-recover", savedAfterFail5!);
   events.length = 0;
   narratePrompts.length = 0;
-  assert.ok((await gFail.call("main@1/respond", { text: "F6" })).ok);
-  assert.equal(events[0], "compact:start", "falls back to synchronous compaction on Turn N+1");
+  assert.ok((await gRecover.call("main@1/respond", { text: "F6" })).ok);
+  assert.equal(events.includes("compact:start"), false, "Turn 6 must share Turn 5 settling backoff");
+  const recoverTurn6Msgs = narratePrompts[0]!;
+  events.length = 0;
+  assert.ok((await gRecover.call("main@1/respond", { text: "F7" })).ok);
+  assert.equal(events[0], "narrate:start");
+  assert.ok(events.includes("compact:start"), "Turn 7 settling retries once backoff expires");
+  const turn7RecoverChanges = gRecover.steps().at(-1)!.changes;
+  assert.ok(turn7RecoverChanges.some((c) => c.key === "compactRetry" && c.op === "del"));
+  assert.ok(turn7RecoverChanges.some((c) => c.key === "pendingSummary" && c.value !== null));
+  // Earlier versions kept the retry record alongside a successful speculative summary.
+  const priorSave = structuredClone([...gRecover.allSteps()]);
+  const last = priorSave.at(-1)!;
+  last.changes = last.changes.filter((c) => c.key !== "compactRetry");
+  const upgraded = await makeKernel().restore("spec-upgraded", priorSave);
+  assert.ok((await upgraded.call("main@1/respond", { text: "F8" })).ok);
+  assert.ok(upgraded.steps().at(-1)!.changes.some((c) => c.key === "compactRetry" && c.op === "del"));
+  events.length = 0;
+  narratePrompts.length = 0;
+  assert.ok((await gRecover.call("main@1/respond", { text: "F8" })).ok);
+  assert.equal(events[0], "narrate:start");
+  assert.equal(events.includes("compact:start"), false);
   assert.match(narratePrompts[0]![1]!.text, /\[summary\]\nEarlier story episode:\nSpeculative harbor summary\./);
+
+  // Forced recovery still bypasses shared backoff when Turn 6 exceeds model context limit.
+  const gForceBackoff = await makeKernel().restore("spec-force-backoff", savedAfterFail5!);
+  storyLimit = promptChars(recoverTurn6Msgs) - 1;
+  events.length = 0;
+  narratePrompts.length = 0;
+  assert.ok((await gForceBackoff.call("main@1/respond", { text: "F6 forced" })).ok);
+  storyLimit = Infinity;
+  assert.deepEqual(events.filter((e) => e.endsWith(":start") && e !== "review:start"), ["narrate:start", "compact:start", "narrate:start"]);
+  assert.match(narratePrompts[0]![1]!.text, /\[summary\]\nEarlier story episode:\nSpeculative harbor summary\./);
+  assert.ok(gForceBackoff.steps().at(-1)!.changes.some((c) => c.key === "compactRetry" && c.op === "del"));
 
   parallelSupported = false;
   const kSerial = makeKernel();

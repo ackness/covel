@@ -6,21 +6,21 @@ Covel 共内置 **36 个官方插件**：26 个游戏插件（可在 `world.json
 
 | 插件 ID | 提供契约 | 关键配置 | 详尽指南 |
 | --- | --- | --- | --- |
-| `official.narrator` | `main@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`perspective`、`length`、`dialogue`、`note` | [玩法与叙述者](../start/gameplay.md) |
-| `official.narrator-dialogue` | `main@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`perspective`、`length`、`note` | [玩法与叙述者](../start/gameplay.md) |
-| `official.narrator-cast` | `main@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`cast[]`、`maxSpeakers`、`strategy` | [玩法与叙述者](../start/gameplay.md) |
-| `official.narrator-gm` | `main@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`party` | [玩法与叙述者](../start/gameplay.md) |
-| `official.narrator-spectator` | `main@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt` | [玩法与叙述者](../start/gameplay.md) |
+| `official.narrator` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`perspective`、`length`、`dialogue`、`note` | [玩法与叙述者](../start/gameplay.md) |
+| `official.narrator-dialogue` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`perspective`、`length`、`note` | [玩法与叙述者](../start/gameplay.md) |
+| `official.narrator-cast` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`cast[]`、`maxSpeakers`、`strategy` | [玩法与叙述者](../start/gameplay.md) |
+| `official.narrator-gm` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt`、`party` | [玩法与叙述者](../start/gameplay.md) |
+| `official.narrator-spectator` | `main@1`、`narration@1`、`opening@1`、`activity@1`、`history@1`、`view@1` | `world`、`openings[]`、`compactAt` | [玩法与叙述者](../start/gameplay.md) |
 | `official.adjudicate` | `adjudicate@1` | *（无）* | [玩法](../start/gameplay.md) |
 | `official.bookkeeper` | `review@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
-| `official.guide` | `review@1`、`view@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
+| `official.guide` | `after@1`、`view@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
 | `official.author` | `propose@1` | *（无）* | [代理与角色](../mechanics/agents-and-actors.md) |
 | `official.character` | `main@1`、`character@1`、`activity@1`、`values@1`、`persona@1`、`modifiers@1`、`facts@1`、`view@1` | `questions[]`、`profile`、`attributes[]`、`pointBuy` | [检定与战斗](../mechanics/checks-and-combat.md) |
 | `official.persona` | `persona@1`、`facts@1`、`view@1` | `name`、`text`（无 `character` 时自动启用） | [检定与战斗](../mechanics/checks-and-combat.md) |
 | `official.sheet` | `sheet@1`、`values@1`、`health@1`、`modifiers@1`、`facts@1`、`view@1` | `values[]`、`rules[]`、`manualCorrection` | [数值、剧情与时间](../mechanics/state-and-plot.md) |
 | `official.plot` | `plot@1`、`changes@1`、`review@1`、`after@1`、`facts@1`、`view@1` | `points[]`、`planner` | [数值、剧情与时间](../mechanics/state-and-plot.md) |
 | `official.time` | `time@1`、`values@1`、`after@1`、`facts@1`、`view@1` | `clock` | [数值、剧情与时间](../mechanics/state-and-plot.md) |
-| `official.items` | `items@1`、`modifiers@1`、`facts@1`、`view@1` | `start[]`、`currency`、`shop[]`、`shopPlaces[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
+| `official.items` | `items@1`、`modifiers@1`、`facts@1`、`after@1`、`view@1` | `start[]`、`currency`、`shop[]`、`shopPlaces[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
 | `official.lore` | `lore@1`、`facts@1`、`view@1` | `entries[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
 | `official.journal` | `journal@1`、`facts@1`、`view@1` | `blocks[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
 | `official.relations` | `relations@1`、`facts@1`、`view@1` | `entities[]`、`relations[]` | [物品、图鉴与关系](../mechanics/world-systems.md) |
@@ -68,7 +68,7 @@ Covel 共内置 **36 个官方插件**：26 个游戏插件（可在 `world.json
 | `official.lore` | 已发现图鉴（`name`、`category`、`tags`、`rarity`、`about`、`image`） | `name`、`text`、受限 `voice`/`rules`（在场优先，跳过 `hidden`，不含 `secrets[]`） | `learn` 工具与已知条目 |
 | `official.sheet` | 非隐藏数值、等级、世界规则、通知 | 全部数值（含隐藏）、等级、世界规则 | ID、名称、规则、隐藏标记、等级、当前值 |
 | `official.plot` | 已达主线阶段、可见任务/期限、已解锁隐藏选项 | 达成后的 `tell`、当前阶段、进行中任务 | 任务名（关闭 `agent` 时含符合条件的 `when`） |
-| `official.time` | 日期、星期、时段、`/time` | 当前时间 | 时段、节奏、规则、时间、`time@1/skip` |
+| `official.time` | 日期、星期、时段、`/time` | 当前时间和时钟规则 | 时段、节奏、规则、时间、`time@1/skip` |
 | `official.scene` | 背景、前景、在场立绘（舞台端） | 地点、氛围、在场角色与表情 | ID、别名、表情、场景、`move`/`cast`/`setMedia` |
 | `official.music` | 音频与顶栏曲目切换（开启声音后） | *（无）* | 曲目列表/标签、模式、`play`/`auto`/`silence` |
 | `official.relations` | 可见实体与 SVG 关系图/列表 | 最新消息中的可见关系 | 可见实体/关系、`set`/`remove` |
@@ -84,10 +84,15 @@ Covel 共内置 **36 个官方插件**：26 个游戏插件（可在 `world.json
 
 | 分层 | 契约（`contracts/*.ts` 与内核内置） |
 | --- | --- |
-| **内核内置** | `kernel@1`（`goto`、`undo`、`change`、`additions`、`handoff`、`tools`、`useTool`）、`main@1`（`respond`、`takeOver`）、`view@1`（`show`）、`debug@1`（`record`）、`storage@1`（`append`、`read`、`list`、`rename`、`remove`、`restore`） |
-| **回合与状态** | `adjudicate@1`、`after@1`、`review@1`、`facts@1`、`values@1`、`changes@1`、`activity@1`、`opening@1`、`history@1`、`propose@1` |
+| **内核内置** | `kernel@1`（`goto`、`undo`、`change`、`additions`、`handoff`、`tools`、`useTool`）、`main@1`（`respond`、`takeOver`）、`view@1`（`show`）、`debug@1`（`record`）、`storage@1`（`append`、`head`、`read`、`list`、`rename`、`remove`、`restore`） |
+| **回合与状态** | `adjudicate@1`、`after@1`、`review@1`、`facts@1`、`values@1`、`changes@1`、`activity@1`、`narration@1`、`opening@1`、`history@1`、`propose@1` |
 | **玩法与世界** | `character@1`（含 `persona@1`）、`sheet@1`、`health@1`、`plot@1`、`time@1`、`items@1`、`lore@1`、`journal@1`、`relations@1`、`check@1`、`modifiers@1`、`combat@1`（含 `encounter@1`） |
 | **舞台与媒体** | `scene@1`、`music@1`、`assets@1`、`speech@1`、`transcribe@1`、`image@1` |
 | **代理与工具** | `agent@1`、`watch@1`（含 `signals@1`）、`model@1`、`decision@1`、`studio@1`、`world-author@1` |
 
 `contracts/` 下的共享辅助模块（`narrator.ts`、`compaction.ts`）为上述契约提供公共实现，不新增独立契约名。
+
+### 实现存储和剧情插件
+
+- `storage@1/head({ game })` 从同一快照读取存档标识和步骤总数，返回 `{ generation, length }`。存档不存在时返回 `null`。`read` 返回 `{ generation, steps }`，无存档时返回 `{ generation: null, steps: [] }`。新建存档或执行原子恢复 `restore` 时，保存内核传入的 `generation`。之后每次 `append` 都要在同一次写入中核对标识和预期步数。缺少标识的旧档只与 `null` 匹配。导出步骤时不要包含该标识。
+- 可选方法 `plot@1/facts(null)` 返回 `{ facts, arrivals }`。`facts` 用事实 ID 对应正文。若本步骤内换场触发了某条事实，在 `arrivals` 中用同一 ID 标明目的地。即使角色到达后才通过裁决或数值变化满足其余条件，也要标明目的地。不同角色可能分别见证的任务目标应各用独立的 ID。

@@ -26,7 +26,7 @@ Covel 把极简的三概念内核（`plugin` · `contract` · `step`）与开箱
 | **前缀缓存友好架构** | 系统设定、世界书与工具在开局固定，动态事实仅以 `[facts]` 增量追加到最新回合，直到触发章节压缩才更新前缀。开启开发者模式后，在**设置 → 开发者**打开或刷新即可查看汇总与单次模型调用的缓存命中占比和费用（取决于模型商返回的 usage）。 |
 | **双模视图与安全主题** | 启用了场景卡片的世界可在局内切换**舞台模式（VN）**与**阅读模式（RPG）**。主题包仅含 **纯 CSS 与 JSON（零脚本）**，配四层安全模式（`?safe=1`、2 秒内连按 5 次 `Escape`、外部主题 15 秒试用确认、300ms 可见性哨兵）。 |
 | **极简插件与 Agent 友好** | 世界清单与插件设置均由 Zod / JSON Schema 校验。可在应用内通过**创作工坊（Pack Studio）**对话生成，也可把 `docs/zh/authors.md`、`docs/zh/plugins.md` 及仓库内置的 `create-world` / `create-plugin` 技能交给 Coding Agent，用 `covel pack check <目录>` 离线验证。 |
-| **原生多语言架构** | 界面内置**简体中文、英文、日语、俄语**（ICU MessageFormat），故事语言与阅读界面语言相互独立；新增界面语言只需补充数据文件。 |
+| **原生多语言架构** | 界面内置**简体中文、英文、日语、俄语**（ICU MessageFormat），故事语言与阅读界面语言相互独立；内置世界内容提供英中双语（其他语言回退到英文），新增语言只需补充数据文件。 |
 
 ## 两种游玩视图
 
@@ -44,8 +44,8 @@ Covel 内核只有三个概念：**插件（plugin）**、**契约（contract）
 ```ts
 import { z } from "zod";
 import { definePlugin, every, view } from "#kernel";
+import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
-import { review } from "#contracts/review";
 import { values } from "#contracts/values";
 
 export default definePlugin({
@@ -56,8 +56,8 @@ export default definePlugin({
   .provide(values, {
     values: async (_, ctx) => ({ day: await ctx.state.get("day") }),
   })
-  .provide(review, {
-    async review({ news }, ctx) {
+  .provide(after, {
+    async after({ news }, ctx) {
       if (!news.startsWith("[player]")) return null;
       const before = await ctx.state.get("day");
       const now = before + 1;

@@ -14,7 +14,7 @@ cp -R templates/plugin ~/.covel/packs/watch
 | --- | --- |
 | [`world.json`](../../templates/plugin/world.json) | 同时启用 `ann.clock`、`official.narrator` 与 `official.plot`（`day >= 2` 完成目标）。 |
 | [`plugin.json`](../../templates/plugin/plugin.json) | 声明 `id`（`ann.clock`）、调用的契约 `uses`（`["changes@1"]`）、多语言 `title` 与 `summary`。社区目录另支持可选 `version`、`covel`、`license`、`tags`。 |
-| [`index.ts`](../../templates/plugin/index.ts) | 在插件状态中维护 `day`，实现 `values@1`、`review@1` 与 `view@1`，并通知 `changes@1` 监听者。 |
+| [`index.ts`](../../templates/plugin/index.ts) | 在插件状态中维护 `day`，实现 `values@1`、`after@1` 与 `view@1`，并通知 `changes@1` 监听者。 |
 | `texts/en/texts.json`、`texts/zh/texts.json` | ICU MessageFormat 多语言文案，保持相同的占位符（`{day}`）。 |
 
 ## 核心写法
@@ -24,8 +24,8 @@ cp -R templates/plugin ~/.covel/packs/watch
 ```ts
 import { z } from "zod";
 import { definePlugin, every, view } from "#kernel";
+import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
-import { review } from "#contracts/review";
 import { values } from "#contracts/values";
 
 export default definePlugin({
@@ -36,8 +36,8 @@ export default definePlugin({
   .provide(values, {
     values: async (_, ctx) => ({ day: await ctx.state.get("day") }),
   })
-  .provide(review, {
-    async review({ news }, ctx) {
+  .provide(after, {
+    async after({ news }, ctx) {
       if (!news.startsWith("[player]")) return null;
       const before = await ctx.state.get("day");
       const now = before + 1;

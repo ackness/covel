@@ -12,7 +12,7 @@
       {
         "id": "helped-commuter",
         "name": "Stayed behind to help an injured commuter",
-        "about": "You missed the earlier train and carry a spare foil blanket from the first-aid box",
+        "about": "You missed the earlier train and grabbed a spare foil blanket from the first-aid box",
         "tell": "You missed the 23:20 train helping a commuter with a sprained ankle and grabbed a foil blanket from the booth before catching the last departure.",
         "items": [{ "name": "Foil blanket", "about": "Thin emergency blanket from the Wharf Street booth" }]
       },

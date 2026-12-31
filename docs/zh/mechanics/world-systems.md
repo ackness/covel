@@ -104,7 +104,7 @@
 
 - **玩家安全与秘密隔离**：`text`、`voice` 与 `rules[]` 绝不出现在 `view@1`、`lore@1/search` 或 `facts@1/check` 中；角色私有 `secrets[]` 甚至不进入 `facts@1/tell`，仅 `official.narrator-cast`、`official.actors` 等插件通过 `lore@1/profiles` 读取。
 - **触发顺序**：非隐藏条目可通过 `always: true`、关键词匹配（`name`/`keys[]`，若设 `secondaryKeys[]` 则须同时命中至少一个，遵守 `caseSensitive`），或在 `person` 角色现身于 `scene@1/current` 时自动触发。在场 `person` 条目始终排在离场条目之前，再按 `priority` 降序排列。
-- **隐藏与发现（`lore@1/learn`）**：标为 `hidden: true` 的条目在记录员或插件调用 `lore@1/learn` 解锁前**绝不**自动触发。动态新发现支持填入玩家安全的 `about` 简介，重复提及同一名称或别名会追加事实而不会产生重复条目。
+- **隐藏与发现（`lore@1/learn`）**：标为 `hidden: true` 的条目在记录员或插件调用 `lore@1/learn` 解锁前**绝不**自动触发。动态新发现支持填入玩家安全的 `about` 简介，重复提及同一名称或别名会追加事实而不会产生重复条目。记录员可以用已有姓名为预设人物补充事实，不能为其新增别名。有争议的称呼应写进日记，并注明是谁的说法。
 - **检索（`lore@1/search`）**：只读按分类与关键词查询，不写入步骤历史。
 
 ## 核心记忆与分区（`official.journal`）

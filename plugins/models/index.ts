@@ -21,7 +21,7 @@ type TextOutput = z.output<typeof model.methods.text.output>;
 type DecisionOutput = z.output<typeof decision.methods.decide.output>;
 
 const IDLE_TIMEOUT = 90_000, MAX_STREAM_TIMEOUT = 30 * 60_000, TIMEOUT = 180_000, TEST_TIMEOUT = 60_000, MAX_REASONING_CHARS = 16_384;
-const SUGGEST_TIMEOUT = 8_000;
+const SUGGEST_IDLE_TIMEOUT = 12_000, SUGGEST_MAX_TIMEOUT = 60_000;
 const CONCISE_PURPOSES = new Set(["judge", "suggest", "compact"]);
 
 const obj = (v: unknown): Record<string, unknown> | undefined =>
@@ -117,11 +117,11 @@ function contextRejected(error: unknown): boolean {
 function createIdleAbort(idleMs: number, maxMs: number, external: AbortSignal[]) {
   const ac = new AbortController();
   const fire = () => ac.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
-  const idle = setTimeout(fire, idleMs).unref();
+  let idle = setTimeout(fire, idleMs).unref();
   const max = setTimeout(fire, maxMs).unref();
   return {
     signal: AbortSignal.any([ac.signal, ...external]),
-    touch: () => idle.refresh(),
+    touch: () => { clearTimeout(idle); idle = setTimeout(fire, idleMs).unref(); },
     clear: () => { clearTimeout(idle); clearTimeout(max); },
   };
 }
@@ -248,8 +248,9 @@ export function models(
         const { purpose, messages, tools, toolChoice, preview } = input;
         const { name, type, cacheMode, apiKey, scrub: targetScrub, scrubTerms: targetNeedles, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch, resolvePluginProvider);
         const { reasoningEffort, ...callParams } = params, names = new Map(tools.map((t) => [encode(t.name), t.name]));
-        const maxMs = Math.min(input.timeoutMs ?? Infinity, purpose === "suggest" ? SUGGEST_TIMEOUT : MAX_STREAM_TIMEOUT);
-        const idleAbort = createIdleAbort(options.timeout ?? IDLE_TIMEOUT, maxMs, [ctx.signal, ...(sourceSignal ? [sourceSignal] : [])]);
+        const idleMs = Math.min(options.timeout ?? IDLE_TIMEOUT, input.timeoutMs ?? Infinity, purpose === "suggest" ? SUGGEST_IDLE_TIMEOUT : Infinity);
+        const maxMs = Math.min(input.maxTimeoutMs ?? Infinity, purpose === "suggest" ? SUGGEST_MAX_TIMEOUT : MAX_STREAM_TIMEOUT);
+        const idleAbort = createIdleAbort(idleMs, maxMs, [ctx.signal, ...(sourceSignal ? [sourceSignal] : [])]);
         const abortSignal = idleAbort.signal;
         const clean = cleanWith(combineScrubs(scrub, targetScrub), apiKey);
         const baseNeedles = [...new Set([...keyNeedles(apiKey), ...(scrubTerms ?? []).filter(Boolean)])];
@@ -308,8 +309,7 @@ export function models(
             reasoning += piece; if (preview) emitReasoning(piece);
           });
           for await (const part of result.stream) {
-            idleAbort.touch();
-            if (part.type === "text-delta" || part.type === "reasoning-delta" || part.type.startsWith("tool-")) output = true;
+            if (((part.type === "text-delta" || part.type === "reasoning-delta") && part.text) || part.type.startsWith("tool-")) { output = true; idleAbort.touch(); }
             if (part.type === "text-delta") await textOut?.push(part.text);
             else if (part.type === "reasoning-delta" && !reasoningFull && part.text) await thinkOut.push(part.text);
           }

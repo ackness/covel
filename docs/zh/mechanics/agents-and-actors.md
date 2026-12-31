@@ -13,7 +13,7 @@
 围绕这条流水线有三个零配置辅助插件：
 
 - **`official.bookkeeper`**：阅读每段正文，调用所有允许 `"model"` 触发的契约方法（如开战、修改数值、记录图鉴、切换场景或记笔记）。
-- **`official.guide`**：在 `review@1` 中每回合额外发起一次 `model@1` 请求，在 `view@1`（`ideas`）生成可点击的行动建议。
+- **`official.guide`** 在记账后的 `after@1` 阶段生成可点击的行动建议，显示在 `view@1` 的 `ideas` 中。建议在 `plugins[]` 中把它放在其他更新状态的插件之后。它优先读取当前场景和背包，再参考背景卡片。请求失败时会清空旧建议。
 - **`official.author`**：支撑 `/add <一句话>` 与 `propose@1/propose`，把自然语言需求转为 `kernel@1/change` 追加提案，交由玩家确认后才生效。
 
 ## 共享语义代理（`official.agent`）

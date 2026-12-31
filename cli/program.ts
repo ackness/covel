@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
-import { canonicalLanguage, createKernel, fail, isNavigationStep, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type Plugin, type ReadableBlock, type Step } from "#kernel";
+import { canonicalLanguage, createKernel, fail, isNavigationStep, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Game, type Json, type Kernel, type NewGame, type Plugin, type ReadableBlock, type Step } from "#kernel";
 import { inspectModelsConfig, readLiveModelSource } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
@@ -67,8 +67,10 @@ export function resolveTrustGames(options: { games?: string; models?: string; pa
   return ":memory:";
 }
 
-export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string; safe?: boolean }, demo: (packs: Packs) => Plugin = () => modelDemo()) {
+export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string; safe?: boolean; demo?: boolean }, demo: (packs: Packs) => Plugin = () => modelDemo()) {
   const target = resolveStorageTarget(options.games);
+  // Demo and read-only commands still share the model directory's trust and asset store.
+  const modelsPath = options.demo ? undefined : options.models;
   const trustGames = resolveTrustGames(options);
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
   const assets = createAssetStore(trustGames === ":memory:" ? ":memory:" : join(dirname(trustGames), "assets"));
@@ -86,8 +88,8 @@ export async function createProgram(options: { games: string; models?: string; d
     while (bgJobs.size > 0) await Promise.allSettled([...bgJobs]);
   };
   let closePromise: Promise<void> | undefined;
-  const providerPlugins = !options.safe && trustGames !== ":memory:" ? createProviderPluginManager({ gamesPath: trustGames, modelsPath: options.models }) : undefined;
-  const readModelSource = readLiveModelSource(options.models, providerPlugins);
+  const providerPlugins = !options.safe && trustGames !== ":memory:" ? createProviderPluginManager({ gamesPath: trustGames, modelsPath }) : undefined;
+  const readModelSource = readLiveModelSource(modelsPath, providerPlugins);
   const mediaPlugin = mediaModels(readModelSource, { assets, shutdownSignal: shutdown.signal, trackJob });
   const assemble = async () => {
     const packs = findPacks(options);
@@ -104,7 +106,7 @@ export async function createProgram(options: { games: string; models?: string; d
     return { kernel, packs };
   };
   const { kernel, packs } = await assemble();
-  const { config, error: modelError } = inspectModelsConfig(options.models);
+  const { config, error: modelError } = inspectModelsConfig(modelsPath);
   if (modelError) console.error(modelError);
   return {
     kernel,
@@ -118,7 +120,7 @@ export async function createProgram(options: { games: string; models?: string; d
     hasModel: config !== undefined,
     models: config?.text ?? {},
     ...(modelError ? { modelConfigError: modelError } : {}),
-    modelsPath: options.models,
+    modelsPath,
     cancelBackground,
     close: () =>
       (closePromise ??= (async () => {
@@ -257,12 +259,12 @@ const mapSceneChange = (key: string, value: unknown, fn: (id: string) => string)
   }
   return value as Json;
 };
-const mapStepAssets = (steps: Step[], fn: (id: string) => string): Step[] => steps.map((step) => {
+const mapStepAssets = (steps: readonly Step[], fn: (id: string) => string): Step[] => steps.map((step) => {
   const { name, input } = step.call, res = step.result;
   const call = name === "kernel@1/change" && isObj(input)
     ? { ...step.call, input: { ...input, ...(input.add !== undefined && { add: mapPluginSettings(input.add, fn) }), ...(input.set !== undefined && { set: mapPluginSettings(input.set, fn) }) } as Json }
     : name === "scene@1/setMedia" && isObj(input)
-      ? { ...step.call, input: mapRef(mapRef(mapRef(input, "backdrop", fn), "foreground", fn), "image", fn) as Json }
+      ? { ...step.call, input: mapRef(mapRef(mapRef(input, "backdrop", fn), "foreground", fn), "portrait", fn) as Json }
       : name === "music@1/register" && isObj(input)
         ? { ...step.call, input: mapRef(input, "asset", fn) as Json }
         : name.startsWith("assets@1/") ? { ...step.call, input: mapRef(input, "id", fn) as Json } : step.call;
@@ -287,6 +289,23 @@ const mapStepAssets = (steps: Step[], fn: (id: string) => string): Step[] => ste
     }),
   };
 });
+
+function assetRefs(steps: readonly Step[]) {
+  const refs = new Set<string>();
+  mapStepAssets(steps, (id) => {
+    refs.add(id);
+    return id;
+  });
+  return refs;
+}
+
+/** Report unresolved media without turning a successful restore into a failed import. */
+export function missingAssets(game: Game, assets?: AssetStore): number {
+  const refs = assetRefs(game.allSteps());
+  if (!refs.size || !assets) return refs.size;
+  try { return assets.missing(refs); }
+  catch { return refs.size; } // The local asset index is unavailable.
+}
 
 export type ForkGameOptions = { step?: number; mode?: "line" | "all"; assets?: AssetStore; beforeRestore?: (saved: { covel: 1; steps: Step[] }) => void };
 
@@ -338,10 +357,8 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
   let restoredId: string | undefined;
   try {
     if (opts.assets) {
-      const forkRefs = new Set<string>(), allRefs = new Set<string>(), rewrite = new Map<string, string>();
+      const forkRefs = assetRefs(forkedSteps), allRefs = assetRefs(allSteps), rewrite = new Map<string, string>();
       const STORY_TAG_RE = /^story:(\d+):(\d+)$/;
-      mapStepAssets(forkedSteps, (id) => (forkRefs.add(id), id));
-      mapStepAssets(allSteps, (id) => (allRefs.add(id), id));
       const readyItems = opts.assets.list({ gameId, status: "ready" }).items;
       const mapStoryTag = (tag: string): string | undefined => {
         const m = STORY_TAG_RE.exec(tag);

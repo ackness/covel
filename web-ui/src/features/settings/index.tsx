@@ -144,7 +144,6 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
   const handleSettingsSynced = useCallback(() => {
     const hadLang = localStorage.getItem("language") !== null;
     const hadTheme = localStorage.getItem("theme") !== null;
-    const hadMode = localStorage.getItem("mode") !== null;
     const hadWidth = localStorage.getItem("readingWidth") !== null;
     const hadSound = localStorage.getItem("soundEnabled") !== null;
     const hadVol = localStorage.getItem("soundVolume") !== null;
@@ -159,12 +158,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
     if (!hadTheme) localStorage.removeItem("theme");
     setReadingWidth(nextWidth);
     if (!hadWidth) localStorage.removeItem("readingWidth");
-    const defaultMode = info?.themes.find((item) => item.id === nextTheme)?.modes[0] ?? "dark";
-    if (hadMode && (storedMode === "dark" || storedMode === "light")) setMode(storedMode);
-    else {
-      setMode(defaultMode);
-      localStorage.removeItem("mode");
-    }
+    setMode(storedMode === "dark" || storedMode === "light" ? storedMode : null);
     if (nextLang !== language) {
       setLanguage(nextLang);
       if (!hadLang) localStorage.removeItem("language");
@@ -182,7 +176,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
     reapplyAppearance();
     dispatchEvent(new Event("covel:reading"));
     dispatchEvent(new Event("covel:settings"));
-  }, [info?.canDebug, info?.themes, language, setLanguage, setTheme, setMode, setReadingWidth, reapplyAppearance, cancelThemeTrial]);
+  }, [info?.canDebug, language, setLanguage, setTheme, setMode, setReadingWidth, reapplyAppearance, cancelThemeTrial]);
 
   const handleTabKeyDown = (e: React.KeyboardEvent, orientation: "horizontal" | "vertical") => {
     const idx = navItems.findIndex((item) => item.id === activeTab);

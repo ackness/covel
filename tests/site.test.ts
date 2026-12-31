@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
@@ -15,7 +14,7 @@ import { cleanup } from "./cleanup.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
-test("site builds bilingual showcase homepage and /docs/ (zh) + /docs/en/ (en), rewrites links, validates anchors, and type-checks", async (t) => {
+test("site builds bilingual showcase homepage and /docs/ (zh) + /docs/en/ (en), rewrites links, validates anchors, and shows the current plugin template", async (t) => {
   const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-site-"));
   clean.dir(root);
@@ -175,8 +174,11 @@ test("site builds bilingual showcase homepage and /docs/ (zh) + /docs/en/ (en), 
   await writeFile(join(encRepo, "README.md"), "# Guide\n\nBad [link](#%E0%A4%A).\n");
   await assert.rejects(buildSite({ repoRoot: encRepo, checkOnly: true }), /missing anchor "#%E0%A4%A"/);
 
-  const tsc = spawnSync(process.execPath, [resolve(REPO_ROOT, "node_modules/typescript/bin/tsc"), "-p", resolve(REPO_ROOT, "site")], { cwd: REPO_ROOT, encoding: "utf8" });
-  assert.equal(tsc.status, 0, tsc.stderr || tsc.stdout);
+  const template = (await readFile(join(REPO_ROOT, "templates/plugin/index.ts"), "utf8")).trim();
+  for (const file of ["README.md", "README.zh-CN.md", "docs/plugins.md", "docs/zh/plugins.md"]) {
+    const source = await readFile(join(REPO_ROOT, file), "utf8");
+    assert.ok(source.includes(template), `${file} must match the plugin template`);
+  }
 });
 
 test("buildSite protects non-site/fake-marker/source directories and preview server handles 400/404/500 and woff2 cleanly", async (t) => {

@@ -152,10 +152,11 @@ export default function HomeView() {
         await rehydratePublicModel(language);
         if (!mountedRef.current) return;
       }
-      const result = await postApi<{ id: string }>("/restore", file);
+      const result = await postApi<{ id: string; missingAssets?: number }>("/restore", file);
       if (!mountedRef.current) return;
       if ("id" in result) {
-        toast({ title: t("open_save"), variant: "success" });
+        if (result.missingAssets) toast({ title: t("open_save"), description: t("missing_assets", { count: result.missingAssets }), variant: "warning" });
+        else toast({ title: t("open_save"), variant: "success" });
         await refreshStart();
         if (!mountedRef.current) return;
         navigateGame(result.id);
@@ -401,18 +402,18 @@ export default function HomeView() {
                 </Alert>
               ) : null}
               {startError ? <Alert variant="destructive" data-slot="start-error">{startError}</Alert> : null}
-              {canEditWorld && !worldHasLanguage(world.languages, language) ? (
+              {!worldHasLanguage(world.languages, language) ? (
                 <Alert
                   variant="info"
                   className="items-center"
-                  action={
+                  action={canEditWorld &&
                     <Button variant="secondary" size="xs" onClick={() => setAuthorMode("translate")}>
                       <Languages aria-hidden="true" />
                       {t("author_translate")}
                     </Button>
                   }
                 >
-                  {t("world_lang_mismatch")}
+                  {t("world_lang_mismatch", { names: world.languages?.join(", ") ?? "" })}
                 </Alert>
               ) : null}
 
@@ -499,7 +500,6 @@ export default function HomeView() {
           games={visibleGames}
           allGames={info.games}
           knownWorlds={knownWorlds}
-          publicMode={Boolean(info.publicMode)}
           busy={starting}
           restoreError={restoreError}
         />

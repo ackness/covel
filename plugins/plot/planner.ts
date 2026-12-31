@@ -1,9 +1,8 @@
 import { z } from "zod";
 import type { Client, Json } from "#kernel";
 import { parseLooseJson } from "#contracts/agent";
-import type { model } from "#contracts/model";
-
-export const conditionSchema = z.record(z.string(), z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })]));
+import { languageName, type model } from "#contracts/model";
+import { validCondition, valueConditions } from "#contracts/values";
 
 export const rewardSchema = z.union([
   z.strictObject({ item: z.string().trim().min(1).max(60), about: z.string().max(120).default(""), count: z.int().min(1).max(9999).default(1) }),
@@ -16,13 +15,13 @@ export const choiceSchema = z.strictObject({
   id: z.string().min(1),
   label: z.string().trim().min(1).max(160).describe("Hidden action shown to the player once unlocked"),
   tell: z.string().min(1).optional().describe("What the narrator brings into the next passage once chosen"),
-  if: conditionSchema.default({}).describe("Current value conditions required while this choice remains available"),
+  if: valueConditions.default({}).describe("Current value conditions required while this choice remains available"),
   needsItem: z.string().trim().min(1).optional().describe("Item id or name the player must currently carry to take this choice"),
   rewards: z.array(rewardSchema).default([]).describe("Items or value changes granted when chosen"),
 });
 
 export const deadlineSchema = z.strictObject({
-  if: conditionSchema.describe("Condition on values@1 (such as day, days, or elapsed from official.time) that expires this goal"),
+  if: valueConditions.describe("Condition on values@1 (such as day, days, or elapsed from official.time) that expires this goal"),
   label: z.string().trim().min(1).max(120).optional().describe("Short deadline shown to the player and narrator"),
   missed: z.string().trim().min(1).max(300).optional().describe("What the narrator brings in once this deadline is missed"),
 }).refine((d) => Object.keys(d.if).length > 0, "a deadline needs an if condition");
@@ -31,7 +30,7 @@ export const pointSchema = z
   .strictObject({
     id: z.string(),
     when: z.string().min(1).optional().describe("What must have happened, judged by a model; without it, happens as soon as if and after allow"),
-    if: conditionSchema.default({}).describe("Values the point waits for, by id: allowed stage names, or a number within min/max limits"),
+    if: valueConditions.default({}).describe("Values the point waits for, by id: allowed stage names, or a number within min/max limits"),
     quest: z.string().optional().describe("Quest name shown to the player; must be paired with goal"),
     goal: z.string().optional().describe("Goal shown under its quest; omit with quest to keep the point secret"),
     giver: z.string().trim().min(1).max(80).optional().describe("Person or faction who gave this quest"),
@@ -59,20 +58,10 @@ export const plannerSchema = z.strictObject({
 
 const planOutputSchema = z.object({
   points: z.array(z.object({
-    if: conditionSchema, when: z.string().min(1).optional(), tell: z.string().min(1).optional(),
+    if: valueConditions, when: z.string().min(1).optional(), tell: z.string().min(1).optional(),
     choices: z.array(choiceSchema.omit({ id: true })).max(3).default([]), rewards: z.array(rewardSchema).max(4).default([]),
   })).max(2),
 });
-
-const validCondition = (ifMap: Point["if"], vals: Map<string, number | string>) => {
-  const entries = Object.entries(ifMap);
-  return entries.length > 0 && entries.every(([key, want]) => {
-    const now = vals.get(key);
-    if (now === undefined) return false;
-    return Array.isArray(want) ? typeof now === "string" && want.length > 0
-      : typeof now === "number" && (want.min !== undefined || want.max !== undefined) && (want.min === undefined || want.max === undefined || want.min <= want.max);
-  });
-};
 
 export type WritableTarget = { kind: "number"; min: number; max: number; forward: boolean } | { kind: "stage"; stages: string[]; forward: boolean };
 
@@ -95,7 +84,7 @@ export async function planPoints(
   currentValues: Map<string, number | string>, writable: Map<string, WritableTarget>, hasItems: boolean, existing: Point[], room: number,
 ): Promise<Point[]> {
   if (currentValues.size === 0 || room <= 0) return [];
-  const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+  const language = languageName(ctx.language);
   const known = existing.slice(-20).map((p) => ({ id: p.id, ...(p.quest ? { quest: p.quest, goal: p.goal } : {}), ...(p.stage ? { stage: p.stage } : {}), ...(p.tell ? { tell: p.tell.slice(0, 120) } : {}) }));
   const messages = [
     { role: "system" as const, text: ctx.t("planner_rules", { language }) },

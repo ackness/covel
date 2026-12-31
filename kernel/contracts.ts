@@ -300,10 +300,16 @@ export const storage = defineContract("storage@1", {
   scope: "host",
   methods: {
     append: {
-      description: "Add one step. `expected` is the number of steps already stored.",
-      input: z.object({ game: z.string(), expected: z.int().min(0), step: stepSchema }),
+      description: "Atomically match the log generation and length before adding a step.",
+      input: z.object({ game: z.string(), expected: z.int().min(0), generation: z.string().nullable(), step: stepSchema }),
       output: z.null(),
       effect: "write",
+    },
+    head: {
+      description: "Current generation and step count in one snapshot, or null if absent.",
+      input: z.object({ game: z.string() }),
+      output: z.object({ generation: z.string().nullable(), length: z.int().positive() }).nullable(),
+      effect: "read",
     },
     list: {
       description: "Every stored game, its origin and when it last changed, newest first.",
@@ -314,7 +320,7 @@ export const storage = defineContract("storage@1", {
     read: {
       description: "All steps of a game, oldest first; empty when it does not exist.",
       input: z.object({ game: z.string() }),
-      output: z.array(stepSchema),
+      output: z.object({ generation: z.string().nullable(), steps: z.array(stepSchema) }),
       effect: "read",
     },
     rename: {
@@ -331,7 +337,7 @@ export const storage = defineContract("storage@1", {
     },
     restore: {
       description: "Add all steps of a new game atomically.",
-      input: z.object({ game: z.string(), steps: z.array(stepSchema).min(1) }),
+      input: z.object({ game: z.string(), generation: z.string(), steps: z.array(stepSchema).min(1) }),
       output: z.null(),
       effect: "write",
       optional: true,

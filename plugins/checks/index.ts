@@ -6,7 +6,7 @@ import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 import { modifiers, type CheckModifier } from "#contracts/modifiers";
 import { sheet } from "#contracts/sheet";
-import { readValues, values } from "#contracts/values";
+import { holds, readValues, valueConditions, values } from "#contracts/values";
 import { formatWatchLine, watch } from "#contracts/watch";
 import { DEFAULT_SYSTEM, DIFFICULTIES, parseDice, resolveCheck, rollDice, stepDifficulty, systemSchema, type CheckSystem, type Difficulty, type Edge, type Outcome } from "./rules.ts";
 
@@ -15,9 +15,6 @@ const LOG_VIEW_LIMIT = 12;
 const OUTCOMES = ["critical-success", "success", "cost", "failure", "critical-failure"] as const;
 const idStr = z.string().trim().min(1);
 const kindStr = idStr.max(40);
-const condSchema = z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })]);
-type Cond = z.infer<typeof condSchema>;
-
 const costCommon = {
   id: idStr,
   text: idStr.describe("What happens when this price is paid, shown with the roll and told to the narrator"),
@@ -34,7 +31,7 @@ type Cost = z.infer<typeof costSchema>;
 
 const harderSchema = z.strictObject({
   id: idStr,
-  if: z.record(z.string(), condSchema).refine((c) => Object.keys(c).length > 0, "if needs at least one value condition"),
+  if: valueConditions.refine((c) => Object.keys(c).length > 0, "if needs at least one value condition"),
   kinds: z.array(kindStr).default([]),
   reason: idStr,
   steps: z.int().min(1).max(3).default(1),
@@ -61,20 +58,13 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const appliesTo = (kinds: string[], kind: string) => kinds.length === 0 || (kind !== "" && kinds.some((entry) => same(entry, kind)));
 const defaultDice = (system: CheckSystem) => (system.kind === "pool" ? `${system.dice}d${system.sides}` : system.dice);
-const holds = (cond: Record<string, Cond>, current: Map<string, number | string>) =>
-  Object.entries(cond).every(([id, want]) => {
-    const now = current.get(id);
-    if (Array.isArray(want)) return typeof now === "string" && want.includes(now);
-    return typeof now === "number" && now >= (want.min ?? -Infinity) && now <= (want.max ?? Infinity);
-  });
-
 const hiddenIds = async (ctx: C): Promise<Set<string>> => new Set((await Promise.all(ctx.use.sheet.map((s) => s.hidden(null)))).flat());
 
 async function activeHarder(ctx: C, kind?: string) {
   if (ctx.settings.harder.length === 0) return [];
   const [current, hidden] = await Promise.all([readValues(ctx.use.values), hiddenIds(ctx)]);
   for (const id of hidden) current.delete(id);
-  return ctx.settings.harder.filter((rule) => (kind === undefined || appliesTo(rule.kinds, kind)) && holds(rule.if, current));
+  return ctx.settings.harder.filter((rule) => (kind === undefined || appliesTo(rule.kinds, kind)) && holds(current, rule.if));
 }
 
 function kindList(ctx: C): string[] {
@@ -89,37 +79,46 @@ function kindList(ctx: C): string[] {
 }
 
 const specificity = (cost: Cost) => (cost.kind ? 4 : 0) + (cost.difficulty ? 2 : 0) + (cost.outcome ? 1 : 0);
+type AppliedCost = { item: string; count: number } | { value: string; by: number } | { value: string; to: string };
 
-/** Tries to apply one cost; returns false if the item is gone or the clock is already full. */
-async function applyCost(cost: Cost, ctx: C): Promise<boolean> {
+/** Tries to apply one cost; returns the actual change, or undefined if nothing changed. */
+async function applyCost(cost: Cost, ctx: C): Promise<AppliedCost | undefined> {
   try {
     if ("item" in cost) {
       const bag = ctx.use.items[0];
-      const heldItem = bag ? (await bag.list(null)).find((i) => i.id === cost.item) : undefined;
-      if (!heldItem || heldItem.count < cost.count) return false;
-      await bag!.lose({ id: cost.item, count: cost.count });
-      return true;
+      if (!bag) return;
+      const held = (await bag.list(null)).find((i) => i.id === cost.item);
+      if (!held || held.count < cost.count) return;
+      await bag.lose({ id: cost.item, count: cost.count });
+      return { item: cost.item, count: cost.count };
     }
     const keeper = ctx.use.sheet[0];
-    if (!keeper || (await hiddenIds(ctx)).has(cost.value)) return false;
+    if (!keeper || (await hiddenIds(ctx)).has(cost.value)) return undefined;
     const before = (await readValues(ctx.use.values)).get(cost.value);
-    if (before === undefined) return false;
+    if (before === undefined) return undefined;
     if ("to" in cost) await keeper.move({ id: cost.value, to: cost.to });
     else await keeper.change({ id: cost.value, by: cost.by });
-    return (await readValues(ctx.use.values)).get(cost.value) !== before;
+    const after = (await readValues(ctx.use.values)).get(cost.value);
+    if (after === undefined || after === before) return undefined;
+    return typeof after === "number" && typeof before === "number"
+      ? { value: cost.value, by: after - before }
+      : { value: cost.value, to: String(after) };
   } catch (error) {
-    if (SKIP.has(toFailure(error).code)) return false;
+    if (SKIP.has(toFailure(error).code)) return undefined;
     throw error;
   }
 }
 
-async function settleCost(ctx: C, kind: string, difficulty: Difficulty, outcome: Outcome): Promise<Cost | undefined> {
+async function settleCost(ctx: C, kind: string, difficulty: Difficulty, outcome: Outcome): Promise<{ text: string; applied: AppliedCost } | undefined> {
   const isFailure = outcome === "failure" || outcome === "critical-failure";
   if ((!isFailure && outcome !== "cost") || ctx.settings.costs.length === 0) return undefined;
   const candidates = ctx.settings.costs
     .filter((c) => (!c.kind || (kind !== "" && same(c.kind, kind))) && (!c.difficulty || c.difficulty === difficulty) && (c.outcome ? c.outcome === outcome : isFailure))
     .sort((a, b) => specificity(b) - specificity(a));
-  for (const cost of candidates) if (await applyCost(cost, ctx)) return cost;
+  for (const cost of candidates) {
+    const applied = await applyCost(cost, ctx);
+    if (applied) return { text: cost.text, applied };
+  }
   return undefined;
 }
 
@@ -177,21 +176,16 @@ async function evaluateWatches(ctx: C, args: CheckArgs, system: CheckSystem, mod
   const action = verdicts.get("check_edge");
   const choice = action?.choice ?? null;
   const reason = action?.reason.trim() || clipText(rel.map(r => r.state).join("; "), 120);
-  let confirmedRating = baseRating;
-  for (const [i, mod] of candidates.entries()) {
+  const judged = candidates.map((mod, i) => {
     const item = mod.itemId ? equipped.get(mod.itemId) : undefined;
-    const use = item ? verdicts.get(`item_${i}`)?.choice : "applicable";
-    if (use === "applicable" && mod.rating !== undefined) confirmedRating = mod.rating;
-  }
+    return { mod, item, applicable: !item || verdicts.get(`item_${i}`)?.choice === "applicable" };
+  });
+  const confirmedRating = judged.findLast((e) => e.applicable && e.mod.rating !== undefined)?.mod.rating ?? baseRating;
   const applied: CheckModifier[] = [];
-  for (const [i, mod] of candidates.entries()) {
-    const item = mod.itemId ? equipped.get(mod.itemId) : undefined;
-    const use = item ? verdicts.get(`item_${i}`)?.choice : "applicable";
-    if (item && use !== "applicable" && (helps === item.id || same(helps, item.name))) helps = "";
-    const allowed = use === "applicable" ? mod : burdens(mod, confirmedRating);
-    if (use === "applicable" || allowed.bonus !== undefined || allowed.steps !== undefined || allowed.rating !== undefined) {
-      applied.push(allowed);
-    }
+  for (const { mod, item, applicable } of judged) {
+    if (item && !applicable && (helps === item.id || same(helps, item.name))) helps = "";
+    const allowed = applicable ? mod : burdens(mod, confirmedRating);
+    if (applicable || allowed.bonus !== undefined || allowed.steps !== undefined || allowed.rating !== undefined) applied.push(allowed);
   }
   return { mods: applied, helps, choice, reason };
 }
@@ -254,7 +248,7 @@ async function attempt(args: CheckArgs, ctx: C) {
       reason: "check", tried: what, outcome: result.outcome,
       ...(kind && { kind }), ...(modReasons.length > 0 && { modifiers: modReasons }),
       ...(isHarder && { harder: reasons }), ...((choice === "advantage" || choice === "disadvantage") && { activeState: reason }),
-      ...(settled && { cost: settled.text }),
+      ...(settled && { cost: settled.text, costApplied: settled.applied }),
     },
   });
   return null;

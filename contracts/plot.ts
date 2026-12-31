@@ -22,6 +22,14 @@ const questSummary = z.object({
   goals: z.array(z.object({ goal: z.string(), status: questStatus, deadline: z.string().optional() })),
 });
 
+export function matchesQuest(q: z.output<typeof questSummary>, f: z.output<typeof questQuery>): boolean {
+  if (f.status !== "all" && q.status !== f.status) return false;
+  if (f.giver && q.giver?.toLowerCase() !== f.giver.toLowerCase()) return false;
+  if (!f.query) return true;
+  const needle = f.query.toLowerCase();
+  return [q.quest, q.about, q.giver, q.reward, ...q.deadlines, ...q.goals.map((g) => g.goal)].some((part) => part?.toLowerCase().includes(needle));
+}
+
 export const plot = defineContract("plot@1", {
   methods: {
     happened: {
@@ -75,9 +83,9 @@ export const plot = defineContract("plot@1", {
       callers: ["plugin"],
     },
     facts: {
-      description: "Read current settled plot facts without side effects, for per-actor witness tracking.",
+      description: "Read settled facts and the destination of facts triggered by arrival in this step.",
       input: z.null(),
-      output: z.record(z.string(), z.string()),
+      output: z.object({ facts: z.record(z.string(), z.string()), arrivals: z.record(z.string(), z.string()) }),
       effect: "read",
       callers: ["plugin"],
       optional: true,

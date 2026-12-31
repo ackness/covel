@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { dirname, extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, isNavigationCall, isNavigationStep, pick, resolveParents, toFailure, translate, type Failure, type Game, type Json, type Kernel, type Shown, type Step } from "#kernel";
-import { applyGameplaySelection, describeGameplayPacks, pluginSetConflict, shouldAutoEnablePersona } from "../cli/gameplay.ts";
+import { applyGameplaySelection, describeGameplayPacks, shouldAutoEnablePersona } from "../cli/gameplay.ts";
 import { readBodyBuffer, safeDecode } from "../cli/host-io.ts";
 import {
   DEFAULT_TRUSTED_SOURCES, addTrustedSource, commitPreparedPack, downloadCatalogPack, downloadGitHubPack, fetchCatalog,
@@ -14,7 +14,7 @@ import {
 import { MAX_TRANSCRIBE_BYTES } from "#contracts/transcribe";
 import { describeModels, discoverModels, discoverModelsSchema, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema, transcribeAudioAsset } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, localizeThemeSettings, missing, missingPluginSources, packFile, required, validateThemeSettings, verifyPluginSource, type Packs, type ThemeSettingValue } from "../cli/packs.ts";
-import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
+import { extensionOf, forkGame, freshId, loadExtension, loadWorld, missingAssets, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import {
   providerAccountActionSchema,
   providerAuthCompleteSchema,
@@ -27,7 +27,7 @@ import { MAX_BOOK_BYTES, parseBook } from "../cli/book-import.ts";
 import { createStudioManager, createStudioReqSchema, type StudioManager } from "../cli/studio.ts";
 import { isEditablePluginPack, isEditableThemePack } from "../cli/studio-packs.ts";
 import { bookSourceSchema } from "../plugins/world-author/index.ts";
-import { activePlayerSettings, storedSettings } from "../cli/session.ts";
+import { activePlayerSettings, checkGameChange } from "../cli/session.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, pluginIdSchema, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import {
@@ -340,16 +340,25 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
       runCommitWithReload(fn).then((r) => { reloadFailed = Boolean(r.reloadFailed); reloadError = r.reloadError; return r.committed; });
     return { wrap, tail: () => (reloadFailed ? { reloadFailed: true as const, reloadError } : {}) };
   };
-  const openGame = async (name: string): Promise<{ game: Game; gen: number; packs: Packs }> => {
+  const endReaders = (game: Game) => {
+    for (const [reader, open] of readers) if (open.game === game) reader.end(streamEvent({ type: "removed" }));
+  };
+  const openGame = async (name: string, reading = false): Promise<{ game: Game; gen: number; packs: Packs }> => {
     const state = await settledState();
+    const previous = openGames.get(name);
     try {
       const game = await state.kernel.open(name);
       if (state.gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
+      if (previous && previous !== game) {
+        endReaders(previous);
+        if (!reading) throw fail("expired", "This game was replaced. Open it again.");
+      }
       openGames.set(name, game);
       return { game, gen: state.gen, packs: state.packs };
     } catch (error) {
       const failure = toFailure(error);
       if (failure.code === "not_found" && failure.message.startsWith("Plugin ")) throw fail("missing_pack", failure.message);
+      if (previous && failure.code === "not_found") endReaders(previous);
       throw error;
     }
   };
@@ -810,7 +819,8 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           try {
             return sendJson(response, await session.runMutation(async () => {
               visitors.guardRestore(session!, saved);
-              return { id: (await restore(session!.kernel, packs, saved)).id };
+              const game = await restore(session!.kernel, packs, saved);
+              return { id: game.id, missingAssets: missingAssets(game) };
             }));
           } catch (error) { session.rollbackNew(response); throw error; }
         }
@@ -818,7 +828,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
         const game = await restore(state.kernel, state.packs, saved);
         if (state.gen !== kernelGen) { await state.kernel.remove(game.id).catch(() => {}); throw fail("conflict", "Plugin permissions changed; try again"); }
         openGames.set(game.id, game);
-        return sendJson(response, { id: game.id });
+        return sendJson(response, { id: game.id, missingAssets: missingAssets(game, assets) });
       }
       if (request.method === "POST" && area === "games") {
         if (id === undefined) {
@@ -899,7 +909,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             response.on("close", () => session!.readers.delete(response));
             return follow(game, language, response, packs);
           }
-          const { game, gen, packs: snapPacks } = await openGame(name);
+          const { game, gen, packs: snapPacks } = await openGame(name, true);
           if (response.destroyed) return;
           if (closing || !server.listening) throw fail("unavailable", "Server is shutting down", { retryable: true });
           if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
@@ -921,28 +931,7 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
             payload = { extension, ...(await loadExtension(pack.folder, initial(game, "language"), world)) };
             targetSeen = seen ?? head.seq;
           }
-          if (method === "kernel@1/change" && payload && typeof payload === "object" && !Array.isArray(payload)) {
-            const nextOn = new Set(game.plugins().filter((p) => p.on).map((p) => p.id));
-            if (Array.isArray(payload.off)) for (const id of payload.off) if (typeof id === "string") nextOn.delete(id);
-            if (Array.isArray(payload.on) && payload.on.length) {
-              // Concurrent enables must still target the set we checked when their turn arrives.
-              targetSeen ??= game.steps().at(-1)!.seq;
-              for (const id of payload.on) if (typeof id === "string") nextOn.add(id);
-            }
-            const conflict = pluginSetConflict(nextOn, snapPacks);
-            if (conflict) throw fail("invalid_input", conflict);
-            if (nextOn.has("official.sheet") && (nextOn.has("official.scene") || nextOn.has("official.time"))) {
-              const curVals = storedSettings(game)["official.sheet"]?.values;
-              const addVals = (payload.add as Record<string, Record<string, unknown>> | undefined)?.["official.sheet"]?.values;
-              const reserved = new Set<string>([
-                ...(nextOn.has("official.scene") ? ["place", "mood"] : []),
-                ...(nextOn.has("official.time") ? ["day", "part", "days", "elapsed", "weekday", "month", "year"] : []),
-              ]);
-              const clash = [...(Array.isArray(curVals) ? curVals : []), ...(Array.isArray(addVals) ? addVals : [])]
-                .find((v) => v && typeof v === "object" && typeof (v as { id?: unknown }).id === "string" && reserved.has((v as { id: string }).id));
-              if (clash) throw fail("conflict", `Several plugins provide value ${(clash as { id: string }).id}`);
-            }
-          }
+          targetSeen = checkGameChange(game, snapPacks, method, payload, requestId, targetSeen);
           if (!visitors) { await trustQueue; if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again"); }
           return sendJson(response, await callPlayer(game, method, payload, requestId, targetSeen));
         }

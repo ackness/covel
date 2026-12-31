@@ -26,7 +26,7 @@ Covel combines a tiny three-concept kernel (`plugin` · `contract` · `step`) wi
 | **Prefix-stable prompt caching** | System prompts, world lore, and tools stay fixed at game start while changing state appends as `[facts]` deltas on the newest turn until episode compaction runs. With Developer Mode enabled, **Settings → Developer** inspects cumulative and per-call cached tokens and cost whenever your provider reports usage. |
 | **Read & Stage views + safe themes** | Worlds with scene views switch between **Stage (visual novel)** and **Read (interactive fiction & RPG)** mid-session. Theme Packs are **pure CSS + JSON (zero scripts)** with a 4-layer Safe Mode (`?safe=1`, 5× `Escape` within 2s, 15s external trial, 300ms visibility sentinel). |
 | **Simple plugins & agent-friendly authoring** | Every world manifest and plugin setting is Zod / JSON Schema-validated. Author packs conversationally in **Pack Studio** or hand `docs/authors.md`, `docs/plugins.md`, and bundled coding-agent skills (`create-world`, `create-plugin`) to an AI agent, then verify offline with `covel pack check <folder>`. |
-| **Native multilingual design** | Built-in **English, Simplified Chinese, Japanese, and Russian** UIs (ICU MessageFormat). Story language and reader UI language are independent; adding a new language requires only data files. |
+| **Native multilingual design** | Built-in **English, Simplified Chinese, Japanese, and Russian** UIs (ICU MessageFormat). Story language and reader UI language are independent; bundled world content ships in English and Chinese (other locales fall back to English), and adding a language requires only data files. |
 
 ## Two ways to play
 
@@ -44,8 +44,8 @@ Covel has only three core concepts—**plugin**, **contract**, and **step**. A c
 ```ts
 import { z } from "zod";
 import { definePlugin, every, view } from "#kernel";
+import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
-import { review } from "#contracts/review";
 import { values } from "#contracts/values";
 
 export default definePlugin({
@@ -56,8 +56,8 @@ export default definePlugin({
   .provide(values, {
     values: async (_, ctx) => ({ day: await ctx.state.get("day") }),
   })
-  .provide(review, {
-    async review({ news }, ctx) {
+  .provide(after, {
+    async after({ news }, ctx) {
       if (!news.startsWith("[player]")) return null;
       const before = await ctx.state.get("day");
       const now = before + 1;

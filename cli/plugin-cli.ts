@@ -19,6 +19,7 @@ import {
 import { runPack } from "./pack.ts";
 import { describe, findPacks, GH_PART_RE } from "./packs.ts";
 import { programOptions, resolveTrustGames } from "./program.ts";
+import { cliEnvDefaults } from "./session.ts";
 import { printJson, writeSanitized } from "./terminal.ts";
 import { inspectPermissions, revokePermission } from "./trust.ts";
 
@@ -200,7 +201,7 @@ export async function cmdPlugin(argv: string[], homeHint?: string): Promise<void
       catalog: { type: "string" },
       entry: { type: "string" },
       zip: { type: "string" },
-      language: { type: "string", default: process.env.COVEL_LANGUAGE?.trim() || Intl.DateTimeFormat().resolvedOptions().locale },
+      language: { type: "string", default: cliEnvDefaults().language },
     },
     allowPositionals: true,
   });
@@ -279,7 +280,7 @@ export async function cmdPlugin(argv: string[], homeHint?: string): Promise<void
 
   if (action === "trust") {
     if (!target) throw fail("invalid_input", "Usage: covel plugin trust <plugin-id>");
-    await runPack(["trust", target, "--packs", values.packs, "--games", values.games, "--language", values.language]);
+    await runPack(["trust", target, "--packs", values.packs, "--games", values.games, "--models", values.models, "--language", values.language]);
     return;
   }
 

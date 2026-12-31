@@ -39,10 +39,10 @@ export const lore = defineContract("lore@1", {
         "Record a clearly named, distinct place, person, item or legend worth referencing later that the player has just learned about, unlock a listed almanac entry when revealed, or append newly confirmed player-known facts to an existing entry. Check existing names and aliases first; skip ordinary one-off items, repeated mentions, or familiar people with no new facts. Never include secrets the player has not learned yet.",
       input: z.object({
         id: z.string().trim().min(1).max(60).optional().describe("Existing entry id from the list when unlocking or updating a known entry"),
-        name: z.string().trim().min(1).max(60).describe("Exact canonical name from the passage, excluding adjacent verbs, adverbs, or modifiers"),
+        name: z.string().trim().min(1).max(60).describe("Use the exact listed name for an existing id. For a discovery, take the name from the passage without titles or modifiers"),
         category: loreCategorySchema.describe("Kind of entry: person, place, item or legend"),
         about: z.string().trim().max(240).default("").describe("Brief player-safe summary of what was just learned; omit only when unlocking a listed entry that already has a summary"),
-        keys: z.array(z.string().trim().min(1).max(40)).max(6).default([]).describe("Other names or aliases used for this entry"),
+        keys: z.array(z.string().trim().min(1).max(40)).max(6).default([]).describe("Omit for listed people, including nicknames and honorifics. For new discoveries, include only confirmed aliases."),
       }),
       output: z.object({
         id: z.string(),

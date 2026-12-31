@@ -23,8 +23,8 @@ function direct(plugin: StoragePlugin) {
   const impl = plugin.provides.get(storage.name)?.methods;
   assert.ok(impl, `${plugin.id} must provide ${storage.name}`);
   return {
-    append: (input: { game: string; expected: number; step: Step }) => impl.append!(input, {}),
-    read: (input: { game: string }) => impl.read!(input, {}) as Promise<Step[]>,
+    append: (input: { game: string; expected: number; step: Step }) => impl.append!({ ...input, generation: "test" }, {}),
+    read: async (input: { game: string }) => (await impl.read!(input, {}) as { steps: Step[] }).steps,
     list: () => impl.list!(null, {}) as Promise<{ game: string; time: string; origin: Json; title?: string }[]>,
     rename: (input: { game: string; title: string }) => impl.rename!(input, {}),
     remove: (input: { game: string }) => impl.remove!(input, {}),
@@ -106,10 +106,11 @@ export function runStorageSuite(label: string, setup: () => Promise<StorageFixtu
 
     const k1 = createKernel({ plugins: [s1, modelDemo(), ...gamePlugins], texts: officialTexts });
     const k2 = createKernel({ plugins: [s2, modelDemo(), ...gamePlugins], texts: officialTexts });
-    const g1 = await k1.create({
+    const start = {
       id: "voyage", language: "en", main: "official.narrator", plugins: ["official.narrator"],
       settings: { "official.narrator": { world: "A fog-wrapped pier." } }, origin: { world: "mist-harbour", extensions: [] },
-    });
+    };
+    const g1 = await k1.create(start);
     for (const text of ["Walk to the pier", "Knock on the gate"]) assert.equal((await g1.call("main@1/respond", { text })).ok, true);
     assert.equal((await g1.call("kernel@1/undo", null)).ok, true);
     assert.equal((await g1.call("main@1/respond", { text: "Call out from the dock" })).ok, true);
@@ -126,5 +127,59 @@ export function runStorageSuite(label: string, setup: () => Promise<StorageFixtu
     assert.deepEqual((await k1.list()).map((g) => g.game), ["voyage-copy"]);
     assert.deepEqual((await k1.open("voyage-copy")).steps(), restored.steps());
     assert.equal((await k1.save("voyage-copy")).length, saved.length + 1);
+
+    // Reusing the exact same log must not revive either the local handle or a different process's handle.
+    const replacement = await k2.restore("voyage", saved);
+    for (const stale of [reopened, g1]) {
+      const result = await stale.call("main@1/respond", { text: "Too late" });
+      assert.equal(!result.ok && result.error.code, "not_found");
+      await assert.rejects(stale.views(), { code: "not_found" });
+      assert.equal((await stale.resume())?.ok, false);
+    }
+    assert.deepEqual(await k1.save("voyage"), saved);
+    const fresh = await k1.open("voyage");
+    assert.notEqual(fresh, g1);
+    const events: string[] = [];
+    fresh.subscribe((event) => events.push(event.type));
+    assert.ok((await replacement.call("main@1/respond", { text: "A new direction" })).ok);
+    const conflict = await fresh.call("main@1/respond", { text: "Other direction" });
+    assert.equal(!conflict.ok && conflict.error.code, "conflict");
+    assert.ok(events.includes("reloaded"));
+    assert.deepEqual(fresh.steps(), replacement.steps());
+    await k2.remove("voyage");
+    assert.equal((await fresh.call("main@1/respond", { text: "Deleted" })).ok, false);
+    await k1.restore("voyage", saved);
+
+    // Reopen without first forcing a rejected write. A live log keeps its listeners.
+    const current = await k2.open("voyage");
+    const local = await k1.open("voyage");
+    assert.ok((await current.call("main@1/respond", { text: "From another client" })).ok);
+    assert.equal(await k1.open("voyage"), local);
+    assert.deepEqual(local.steps(), current.steps());
+    await k2.remove("voyage");
+    await assert.rejects(k1.open("voyage"), { code: "not_found" });
+    for (const recreate of [() => k1.create(start), () => k1.restore("voyage", saved)]) {
+      await k2.restore("voyage", saved);
+      const old = await k1.open("voyage");
+      await k2.remove("voyage");
+      const next = await recreate();
+      assert.notEqual(next, old);
+      await k2.remove("voyage");
+    }
+
+    // A pre-generation database accepts appends, but replacing the same log fences the old handle.
+    const methods = s2.provides.get(storage.name)!.methods;
+    for (const step of saved) await methods.append!({ game: "voyage", generation: null, expected: step.seq, step }, {});
+    const legacy = await k1.open("voyage");
+    assert.ok((await legacy.call("main@1/respond", { text: "Keep going" })).ok);
+    const upgraded = await k1.save("voyage");
+    await k2.remove("voyage");
+    await k2.restore("voyage", upgraded);
+    assert.equal((await legacy.call("main@1/respond", { text: "Stale legacy" })).ok, false);
+    const before = await k1.open("voyage");
+    await k2.remove("voyage");
+    await k2.restore("voyage", upgraded);
+    assert.notEqual(await k1.open("voyage"), before);
+    assert.deepEqual(await k1.save("voyage"), upgraded);
   });
 }

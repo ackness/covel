@@ -5,6 +5,7 @@ import { createKernel, definePlugin, fail, main, type Json } from "#kernel";
 import { agent } from "#contracts/agent";
 import { changes } from "#contracts/changes";
 import { model } from "#contracts/model";
+import { review } from "#contracts/review";
 import { sheet } from "#contracts/sheet";
 import { values } from "#contracts/values";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -90,6 +91,59 @@ test("plot overlaps at most two verdict batches and rechecks cancellations in po
   assert.deepEqual(sizes, [1, 8, 1]);
   const statuses = added[0]!.changes.findLast((c) => c.plugin === "official.plot" && c.key === "points");
   assert.deepEqual(statuses?.value, { public: "done", "hidden-0": "missed", "hidden-8": "done" });
+});
+
+test("an open goal can be earned before a same-turn deadline or cancellation, never after it", async () => {
+  for (const deadline of [false, true]) for (const confirmed of [false, true]) {
+    const flood = { tide: ["flood"] };
+    const h = await createPluginHarness({
+      "official.sheet": { values: sampleValues },
+      "official.plot": { points: [
+        { id: "copy", quest: "Archive", goal: "Keep copy", when: "Copy sealed", if: { tide: ["low"] },
+          ...(deadline && { deadline: { if: flood, label: "Before flood" } }), rewards: [{ value: "trust", by: 1 }] },
+        { id: "flood", if: flood, cancels: deadline ? [] : ["copy"] },
+        { id: "safe", if: flood, after: ["copy"] },
+        { id: "locked", quest: "Archive", goal: "Other", when: "Other", if: { tide: ["rising"] }, deadline: { if: flood } },
+      ] },
+    }, {
+      plugins: [...PLOT_PLUGINS, "official.agent"], spy: true,
+      onModel({ tools }) {
+        if (tools[0]?.name === "submit_verdicts")
+          return Promise.resolve({ text: JSON.stringify({ verdicts: [{ id: "q0", choice: confirmed ? "done" : "pending" }] }) });
+      },
+    });
+    const turn = await h.turn("I seal it", confirmed ? "You seal it, then the flood arrives." : "The flood washes the paper away.",
+      { name: "sheet@1/move", input: { id: "tide", to: "flood" } });
+    const queries = h.asked.filter((a) => a.tools[0] === "submit_verdicts");
+    assert.equal(queries.length, 1);
+    assert.match(queries[0]!.last, /Keep copy/);
+    assert.doesNotMatch(queries[0]!.last, /Other/);
+    const final = turn.added[0]!.changes.findLast((c) => c.key === "points")!.value;
+    const failure = deadline ? "expired" : "missed";
+    assert.deepEqual(final, { flood: "done", locked: "expired", copy: confirmed ? "done" : failure, ...(confirmed && { safe: "done" }) });
+    await h.turn("Claim again", "I had a copy.");
+    assert.equal((await h.read()).trust, confirmed ? 3 : 2);
+    assert.ok(!h.asked.some((a) => a.last.includes("Keep copy") && a.tools[0] === "submit_verdicts"));
+  }
+  // A fast review@1 plugin ahead of official.plot must not cancel an open goal before plot.review registers the passage.
+  const fastMove = definePlugin({ id: "test.fast-flood", uses: { sheet } }).provide(review, {
+    async review(p, ctx) { if (p.news.startsWith("[player]")) await ctx.use.sheet.move({ id: "tide", to: "flood" }); return null; },
+  });
+  const raced = await createPluginHarness({
+    "official.sheet": { values: sampleValues },
+    "official.plot": { points: [
+      { id: "copy", quest: "Archive", goal: "Keep copy", when: "Copy sealed", if: { tide: ["low"] } },
+      { id: "flood", if: { tide: ["flood"] }, cancels: ["copy"] },
+    ] },
+  }, {
+    plugins: ["official.narrator", "official.sheet", "test.fast-flood", "official.plot", "official.agent"],
+    extraPlugins: [fastMove],
+    onModel({ tools }) {
+      if (tools[0]?.name === "submit_verdicts") return Promise.resolve({ text: JSON.stringify({ verdicts: [{ id: "q0", choice: "done" }] }) });
+    },
+  });
+  const racedTurn = await raced.turn("I seal it", "You seal it just before the flood arrives.");
+  assert.deepEqual(racedTurn.added[0]!.changes.findLast((c) => c.key === "points")!.value, { copy: "done", flood: "done" });
 });
 
 test("hidden events stay secret until unlocked, expose localized hidden choices, grant rewards, and survive undo/branch/restore", async () => {

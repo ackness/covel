@@ -38,7 +38,7 @@
     ],
     "start": 0,
     "forward": true,
-    "rule": "Only once the player is down on the Drawdown Steps or in the Undertow; the bells of the opening do not count. When the passage then shows a new sign of the tide (water below step ninety, ruins fully exposed, flood bell ringing, sudden flood surging in, tide back to normal), move to that stage, even past one in between."
+    "rule": "Only once the player is down on the Drawdown Steps or in the Undertow; clock chimes and guesses do not count. Seeing the exposed Echo Gallery means the water is at least past step ninety. When the passage shows a new sign of the tide (water below step ninety, ruins fully exposed, flood bell ringing, sudden flood surging in, tide back to normal), move to that stage, even past one in between."
   },
   {
     "id": "council-attitude",

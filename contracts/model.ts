@@ -31,8 +31,10 @@ export const model = defineContract("model@1", {
       input: z.object({
         /** What the text is for; the provider picks the model. */
         purpose: z.string(),
-        /** Shorten the total request deadline, including retries. */
+        /** Shorten the first-token / stream-idle timeout, including retries before output. */
         timeoutMs: z.int().positive().optional(),
+        /** Shorten the overall request deadline. */
+        maxTimeoutMs: z.int().positive().optional(),
         messages: z.array(messageSchema),
         tools: z.array(z.object({ name: z.string(), description: z.string(), input: json })).default([]),
         /** Optional tool choice constraint ("auto", "required", "none", or a specific tool name). */

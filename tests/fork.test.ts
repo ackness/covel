@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createKernel, definePlugin, main, type Game, type Json, type Step } from "#kernel";
 import { model } from "#contracts/model";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
-import { forkGame, loadWorld, originSchema, restore, save } from "../cli/program.ts";
+import { forkGame, loadWorld, missingAssets, originSchema, restore, save } from "../cli/program.ts";
 import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
@@ -264,11 +265,15 @@ test("forkGame isolates assets, rolls back on failure, and rewrites contract/sce
   await callOk(rtGame, "scene@1/setMedia", { place: "pier", backdrop: bgA.id, foreground: fgA.id });
   await callOk(rtGame, "scene@1/setMedia", { person: "su", portrait: suA.id });
   await callOk(rtGame, "music@1/register", { id: "rt-theme", asset: bgmA.id, loop: true, play: true });
+  assert.equal(missingAssets(rtGame, assets), 0);
+  assert.equal(missingAssets(rtGame, createAssetStore(":memory:")), 4);
   const rtFork = await forkGame(rtKernel, packs, rtGame.id, { assets });
   await rtKernel.remove(rtGame.id);
   for (const id of [bgA.id, fgA.id, suA.id, bgmA.id]) assets.delete(id);
   const openedRt = await rtKernel.open(rtFork.id);
   const scState = (await callOk(openedRt, "scene@1/current", null)) as { backdrop?: string; foreground?: string; present: { image?: string }[] };
+  const portrait = openedRt.steps().findLast(({ call }) => call.name === "scene@1/setMedia")!.call.input;
+  assert.deepEqual(portrait, { person: "su", portrait: scState.present[0]?.image });
   const muState = (await callOk(openedRt, "music@1/current", null)) as { asset?: string };
   for (const [oldId, nextId, wantTag] of [[bgA.id, scState.backdrop, "bg"], [fgA.id, scState.foreground, "fg"], [suA.id, scState.present[0]?.image, "sprite"], [bgmA.id, muState.asset, "ambient"]] as const) {
     assert.ok(nextId && nextId !== oldId, `fork must remap ${oldId}`);
@@ -494,4 +499,9 @@ test("forkGame rewrites story illustration tags on line forks, drops discarded b
   assert.equal(singleForkAssets.length, 1);
   assert.equal(singleForkAssets[0]!.label, "Single art");
   assert.deepEqual(singleForkAssets[0]!.tags, [`story:${singleFork.game.steps().at(-1)!.seq}:0`]);
+
+  // An index copied without the media files must not suppress the import warning.
+  assert.equal(missingAssets(game, assets), 0);
+  unlinkSync(join(dir, "assets", `${artBOld.id}.png`));
+  assert.equal(missingAssets(game, assets), 1);
 });

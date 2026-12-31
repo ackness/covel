@@ -37,33 +37,33 @@
   {
     "id": "q-cottage",
     "quest": "Find the Lampkeeper",
-    "goal": "Inspect the Lampkeeper's Cottage and her final logbook",
+    "goal": "Inspect the Lampkeeper's Cottage and her final logbook (clue remains open)",
     "giver": "Reeve Aldous Penn",
     "reward": "30 silver coins and Greyreed's gratitude",
-    "about": "Ysolde carried her oil lamp through the bronze doors three nights ago and never returned.",
+    "about": "Ysolde carried her oil lamp through the bronze doors three nights ago and never returned. Checking her cottage logbook remains an open clue even if the rescue window closes.",
     "when": "The party searched the Lampkeeper's Cottage and found Ysolde's interrupted logbook."
   },
   {
     "id": "q-enter-barrow",
     "quest": "Find the Lampkeeper",
     "goal": "Step through the open bronze tomb doors",
-    "if": { "delve_depth": ["Bronze Doors", "Hall of Lamps", "Inner Chambers", "Choir Gallery", "Throne Room"] }
+    "if": { "delve_depth": ["Hall of Lamps", "Inner Chambers", "Choir Gallery", "Throne Room"] }
   },
   {
     "id": "q-find-ysolde",
     "quest": "Find the Lampkeeper",
-    "goal": "Find Lampkeeper Ysolde beneath the barrow",
+    "goal": "Reach Lampkeeper Ysolde alive beneath the barrow",
     "if": { "keeper_status": ["Found", "Brought Home"] },
     "deadline": {
       "if": { "barrow_alarm": { "min": 6 } },
-      "label": "Before the Barrow King wakes completely",
-      "missed": "When the Barrow King opens his eyes, the watch-tune breaks off; Ysolde's lamp is drawn into the throne room's cold green light."
+      "label": "Rescue cutoff: before the Barrow King wakes completely",
+      "missed": "When the Barrow King opens his eyes, the watch-tune breaks off; Ysolde's lamp is drawn into the throne room's cold green light. The rescue window has closed, though remaining barrow clues can still be investigated."
     }
   },
   {
     "id": "q-bring-ysolde",
     "quest": "Find the Lampkeeper",
-    "goal": "Bring Ysolde back to Greyreed alive",
+    "goal": "Bring rescued Ysolde back to Greyreed alive",
     "if": { "keeper_status": ["Brought Home"] },
     "after": ["q-find-ysolde"],
     "rewards": [{ "value": "silver", "by": 30 }, { "value": "renown", "by": 3 }]
@@ -117,8 +117,8 @@
   },
   {
     "id": "ev-drowned-reliquary",
-    "if": { "delve_depth": ["Inner Chambers"] },
-    "when": "The party explored the Flooded Chamber where black water parts over a rusted iron shield and sealed bronze oil case.",
+    "if": { "place": ["flooded-chamber"] },
+    "when": "In the Flooded Chamber, both the rusted iron shield and the wax-sealed Order bronze oil case itself are separately revealed and confirmed (an unopened wooden box or outer container does not count).",
     "tell": "The black water parts to show a rusted shield from Brannoc's band twenty years ago pinning a wax-sealed Order bronze oil case, tethered by an iron chain toward a deeper sluice.",
     "choices": [
       {

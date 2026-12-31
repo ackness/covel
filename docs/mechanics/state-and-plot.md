@@ -116,6 +116,7 @@ Condition rules:
 - `quest` + `goal`: always appear together (omit both for secret points). Add optional `about`, `giver`, `reward`, and `deadline`.
 - `stage`: reached stages appear in the **Main line (done/all)** card without revealing unreached stages. A stage point may omit both `when` and `if` to fire at start or right after `after`.
 - `deadline`: `{ if, label?, missed? }`. Once `deadline.if` holds while the quest is still open, it flips to `missed` and passes `deadline.missed` to the narrator. Without `official.time`, time-based deadlines stay open.
+- When a change during review would expire or automatically cancel a previously eligible goal with `when`, the plot plugin first asks the agent whether the story clearly shows completion before the cutoff. Uncertain timing cannot earn the reward. A later turn cannot revive a closed goal.
 - `plot@1/search`: read-only query filtering visible quests by `status` (`all` / `open` / `done` / `missed`), `giver`, and keyword `query`. Hidden or locked points are never returned.
 
 > To prevent spoilers, put a secret reveal strictly inside `tell`, omit `quest`/`goal`, use an innocuous `id`, and describe only observable evidence in `when`. Do not mention the secret even negatively ("do not reveal X") in lore, world prompts, or titles.

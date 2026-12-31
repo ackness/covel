@@ -368,13 +368,15 @@ export default definePlugin({ id: ID, uses, state, settings })
       const playerInit = d(ctx, 20) + modOf(attrs, ctx.settings.armorAttr);
       const foes = rawFoes.map((entry, idx) => {
         const preset = ctx.settings.foes.find((f) => same(f.id, entry.name) || same(f.name, entry.name));
-        const hp = entry.hp ?? preset?.hp ?? fallbackHp;
+        // A model identifies a preset. Only a plugin can override its authored stats.
+        const stats = preset && ctx.caller === "model" ? preset : entry;
+        const hp = stats.hp ?? preset?.hp ?? fallbackHp;
         return {
           id: `foe-${idx + 1}`, name: preset?.name ?? entry.name, hp, maxHp: hp,
-          ac: entry.ac ?? preset?.ac ?? 12, attack: entry.attack ?? preset?.attack ?? fallbackAttack,
-          damage: entry.damage ?? preset?.damage ?? "1d6", morale: entry.morale ?? preset?.morale,
+          ac: stats.ac ?? preset?.ac ?? 12, attack: stats.attack ?? preset?.attack ?? fallbackAttack,
+          damage: stats.damage ?? preset?.damage ?? "1d6", morale: stats.morale ?? preset?.morale,
           initiative: d(ctx, 20) + (entry.initiative ?? preset?.initiative ?? 0),
-          parley: entry.parley ?? preset?.parley ?? true, onHit: entry.onHit ?? preset?.onHit, status: "up" as const,
+          parley: stats.parley ?? preset?.parley ?? true, onHit: stats.onHit ?? preset?.onHit, status: "up" as const,
         };
       }).sort((a, b) => b.initiative - a.initiative);
       if (ctx.settings.poison !== "standard" && !ctx.use.watches[0] && foes.some(f => f.onHit?.condition === "poisoned"))
@@ -422,7 +424,7 @@ export default definePlugin({ id: ID, uses, state, settings })
     },
     async check(_, ctx) {
       const list = ctx.settings.foes;
-      return list.length === 0 ? "" : { rules: [ctx.t("foes_list"), ...list.map((f) => `- ${f.id}: ${f.name} (HP ${f.hp}, AC ${f.ac})${f.about ? ` - ${f.about}` : ""}`)].join("\n"), current: "" };
+      return list.length === 0 ? "" : { rules: [ctx.t("foes_list"), ...list.map((f) => `- ${f.id}: ${f.name} (HP ${f.hp}, AC ${f.ac}) [attack=${f.attack}, damage=${f.damage}]${f.about ? ` - ${f.about}` : ""}`)].join("\n"), current: "" };
     },
   })
   .provide(main, {
@@ -447,19 +449,21 @@ export default definePlugin({ id: ID, uses, state, settings })
       const { fight, kept } = await liveFight(ctx);
       if (fight) {
         const stats = await playerStats(ctx);
+        const groups = Map.groupBy(fight.foes, (f) => f.name);
+        const label = (f: z.infer<typeof activeFoeSchema>) => groups.get(f.name)!.length > 1 ? `${f.name} (${f.id.slice(4)})` : f.name;
         const standing = fight.foes.filter((f) => f.status === "up");
         const { weapons, unarmed } = arsenal(stats, fight.tactics);
         const showWeapons = stats.weapons.length > 1 && (fight.tactics || !ctx.use.agents.length || !(await relevantCombatWatches(ctx, fight)).length);
         const choices = showWeapons && weapons.length ? weapons : weapons.length || unarmed ? [undefined] : [];
         const attacks = standing.filter(f => allowed(foeEdgeOf(fight.tactics, f.id))).flatMap(f => choices.map(w => ({
-          label: { key: `attack${standing.length > 1 ? "_target" : ""}${w ? "_weapon" : ""}`, values: { enemy: f.name, weapon: w?.name ?? "" } },
+          label: { key: `attack${standing.length > 1 ? "_target" : ""}${w ? "_weapon" : ""}`, values: { enemy: label(f), weapon: w?.name ?? "" } },
           call: "combat@1/attack", input: { target: f.id, ...(w && { weapon: w.id }) },
         })));
         const rows = [
           { name: { key: "you" }, value: `${fight.hp}/${fight.maxHp} (AC ${stats.ac})`, share: fight.maxHp > 0 ? fight.hp / fight.maxHp : 0 },
           ...(fight.conditions.length > 0 ? [{ name: { key: "conditions" }, value: fmtConds(ctx, fight.conditions.map((c) => c.name)) }] : []),
           ...(fight.tactics?.note ? [{ name: { key: "tactics_row" }, value: fight.tactics.note }] : []),
-          ...fight.foes.map((f) => ({ name: f.name, value: f.status === "up" ? `${f.hp}/${f.maxHp} (AC ${f.ac})` : { key: `status_${f.status}` }, share: f.maxHp > 0 ? f.hp / f.maxHp : 0 })),
+          ...fight.foes.map((f) => ({ name: label(f), value: f.status === "up" ? `${f.hp}/${f.maxHp} (AC ${f.ac})` : { key: `status_${f.status}` }, share: f.maxHp > 0 ? f.hp / f.maxHp : 0 })),
         ];
         const options = [
           ...attacks,

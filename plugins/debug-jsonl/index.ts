@@ -209,6 +209,3 @@ export function createDebugStore(options: { path?: string; tracePath?: string; r
 /** Host plugin wiring `debug@1/record` into a `DebugStore`. */
 export const debugPlugin = (store: DebugStore) =>
   definePlugin({ id: "official.debug-jsonl", scope: "host" }).provide(debug, { async record(call) { store.record(call); return null; } });
-
-/** Writes every call to a raw JSONL trace file, one per line. */
-export const debugJsonl = (path: string) => debugPlugin(createDebugStore({ tracePath: path }));

@@ -16,6 +16,7 @@ export const adjudicate = defineContract("adjudicate@1", {
 export type Ruling = z.output<typeof adjudicate.methods.check.output>;
 export const adjudicationUses = { adjudicators: every(adjudicate), sheets: every(sheet) };
 
+export const isWorldRule = (id: string) => id === "time/rule" || id.startsWith("sheet/rule/");
 const publicIds = new Set(["items", "items/shop", "scene/current", "time", "persona", "character/attributes", "combat.conditions"]);
 const publicPrefix = /^(?:sheet|watch|relations|memory|dice\/harder)\//;
 
@@ -31,7 +32,7 @@ export async function checkAction(
     const rules: string[] = [], current: string[] = [];
     for (const group of groups) for (const [id, text] of group) {
       if (!text.trim() || hidden.has(id)) continue;
-      if (id.startsWith("sheet/rule/")) rules.push(text);
+      if (isWorldRule(id)) rules.push(text);
       else if (publicIds.has(id) || publicPrefix.test(id)) current.push(text);
     }
     if (!rules.length && !current.length) return null;

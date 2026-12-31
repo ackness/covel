@@ -1,5 +1,6 @@
 import pg from "pg";
-import { CovelError, definePlugin, fail, storage, type Json, type Plugin, type Step } from "#kernel";
+import { CovelError, definePlugin, fail, storage, type Json, type Plugin } from "#kernel";
+import { decodeLog, encodeStep } from "#contracts/storage";
 
 export type PgQueryResult = { rows: Record<string, unknown>[]; rowCount: number | null };
 export type PgClient = {
@@ -70,8 +71,12 @@ const LOCK_GAME = "SELECT pg_advisory_xact_lock(hashtext($1))";
 const APPEND_STEP = `
   INSERT INTO steps (game, seq, time, step)
   SELECT $1, $2, $3, $4::jsonb
-  WHERE $2::integer = (SELECT coalesce(max(seq) + 1, 0) FROM steps WHERE game = $1)`;
+  WHERE $2::integer = (SELECT coalesce(max(seq) + 1, 0) FROM steps WHERE game = $1)
+    AND ($2 = 0 OR $5::text IS NOT DISTINCT FROM (SELECT step ->> 'generation' FROM steps WHERE game = $1 AND seq = 0))`;
 const READ_STEPS = "SELECT step FROM steps WHERE game = $1 ORDER BY seq";
+const READ_HEAD = `
+  SELECT step ->> 'generation' AS generation, (SELECT max(seq) + 1 FROM steps WHERE game = $1) AS length
+  FROM steps WHERE game = $1 AND seq = 0`;
 const GAME_EXISTS = "SELECT 1 FROM steps WHERE game = $1 LIMIT 1";
 const SET_TITLE = "INSERT INTO titles (game, title) VALUES ($1, $2) ON CONFLICT (game) DO UPDATE SET title = excluded.title";
 const CLEAR_TITLE = "DELETE FROM titles WHERE game = $1";
@@ -187,31 +192,38 @@ export function storagePostgres(url: string, options: StoragePostgresOptions = {
   }
 
   const plugin = definePlugin({ id: "official.storage-postgres", scope: "host" }).provide(storage, {
-    async append({ game, expected, step }) {
+    async append({ game, generation, expected, step }) {
       await ensureReady();
       return withTx(async (client) => {
         await client.query(LOCK_GAME, [game]);
-        const { rowCount } = await client.query(APPEND_STEP, [game, expected, step.time, JSON.stringify(step)]);
+        const { rowCount } = await client.query(APPEND_STEP, [game, expected, step.time, encodeStep(step, generation), generation]);
         if (rowCount !== 1) throw fail("conflict", `Another program has added to game ${game}`);
         return null;
       }, game);
     },
-    async restore({ game, steps }) {
+    async restore({ game, generation, steps }) {
       await ensureReady();
       return withTx(async (client) => {
         await client.query(LOCK_GAME, [game]);
         for (const step of steps) {
-          const { rowCount } = await client.query(APPEND_STEP, [game, step.seq, step.time, JSON.stringify(step)]);
+          const { rowCount } = await client.query(APPEND_STEP, [game, step.seq, step.time, encodeStep(step, generation), generation]);
           if (rowCount !== 1) throw fail("conflict", `Another program has added to game ${game}`);
         }
         return null;
       }, game);
     },
+    async head({ game }) {
+      await ensureReady();
+      try {
+        const { rows } = await pool.query(READ_HEAD, [game]);
+        return rows[0] as { generation: string | null; length: number } | undefined ?? null;
+      } catch (error) { translateError(error, game); }
+    },
     async read({ game }) {
       await ensureReady();
       try {
         const { rows } = await pool.query(READ_STEPS, [game]);
-        return rows.map((row) => (typeof row.step === "string" ? (JSON.parse(row.step) as Step) : (row.step as Step)));
+        return decodeLog(rows);
       } catch (error) {
         translateError(error, game);
       }

@@ -18,7 +18,7 @@ import { model, type Message } from "#contracts/model";
 import { narration } from "#contracts/narration";
 import { plot } from "#contracts/plot";
 import { signals } from "#contracts/watch";
-import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
+import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { castFromScene, matchDialogueLine, parseDialogue } from "../web/shared/dialogue.ts";
 import { cleanup, closeHttp } from "./cleanup.ts";
@@ -483,10 +483,11 @@ test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/share
 
   // Shared diffFacts: sends revocation once, resends after undo, and queries facts@1 once per turn in narrator-cast.
   let activeFact: string | undefined = "Lantern glows pale blue.";
+  const shared: Record<string, string> = {};
   let tellCount = 0;
   const userPrompts: string[] = [];
   const probeFacts = definePlugin({ id: "test.probe-facts" }).provide(facts, {
-    async tell(): Promise<Record<string, string>> { tellCount += 1; return activeFact ? { "test.probe/lantern": activeFact } : {}; },
+    async tell(): Promise<Record<string, string>> { tellCount += 1; return activeFact ? { "test.probe/lantern": activeFact, ...shared } : shared; },
     async check() { return ""; },
   });
   const capModel = definePlugin({ id: "test.cap", scope: "host" }).provide(model, {
@@ -525,11 +526,13 @@ test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/share
   assert.equal(userPrompts.slice(-2).filter((p) => p.includes("No longer true:")).length, 2);
   assert.ok((await cg.call("scene@1/move", { place: "dock", present: ["a"] })).ok);
   activeFact = "Blue lantern signals danger.";
+  shared["time/rule"] = "Dusk at six.";
   assert.ok((await cg.call("main@1/respond", { text: "Look." })).ok);
   assert.match(userPrompts.at(-1)!, /Blue lantern/);
   assert.ok((await cg.call("scene@1/move", { place: "dock", present: ["b"] })).ok);
   assert.ok((await cg.call("main@1/respond", { text: "Ben, look." })).ok);
   assert.doesNotMatch(userPrompts.at(-1)!, /Blue lantern/);
+  assert.match(userPrompts.at(-1)!, /Dusk at six/);
   assert.ok((await cg.call("main@1/respond", { text: activeFact })).ok);
   assert.match(userPrompts.at(-1)!, /\[facts\]\nBlue lantern/);
   assert.equal(tellCount, 5);
@@ -648,7 +651,7 @@ test("CLI /auto enforces 1..20 limit, stops on active focus/character baton, and
   );
   assert.equal(run.status, 0, run.stderr);
   assert.equal((run.stdout.match(/That input does not fit/g) ?? []).length, 2);
-  assert.equal((run.stdout.match(/\[spectator\] Continue the story\./g) ?? []).length, 3);
+  assert.equal((run.stdout.match(/Heard: Continue the story\./g) ?? []).length, 3);
 
   // 2. /auto stops on active focus choice (mist-harbour character creation).
   const stopped = spawnSync(
@@ -927,7 +930,7 @@ test("review@1 partial failures clear Guide stale ideas silently while surfacing
       return [];
     },
   });
-  const k = createKernel({ plugins: [storageMemory(), debugJsonl(tracePath), mockModel, flakyView, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const k = createKernel({ plugins: [storageMemory(), debugPlugin(createDebugStore({ tracePath })), mockModel, flakyView, ...official.plugins], texts: official.texts, random: () => 0.5 });
   const g = await k.create({
     id: "review-partial", main: "official.narrator",
     plugins: ["official.narrator", "official.guide", "official.bookkeeper", "official.sheet", "test.flaky-view"],
@@ -1036,7 +1039,7 @@ test("repeat: true continue option matches manual vs CLI /auto input across UI l
   );
   assert.equal(zhRun.status, 0, zhRun.stderr);
   // Both manual continue and /auto must send the exact English continue_prompt from the plugin, never Chinese UI text.
-  assert.equal((zhRun.stdout.match(/\[spectator\] Continue the story\./g) ?? []).length, 2);
+  assert.equal((zhRun.stdout.match(/Heard: Continue the story\./g) ?? []).length, 2);
   assert.doesNotMatch(zhRun.stdout, /\u7ee7\u7eed\u63a8\u8fdb\u6545\u4e8b/);
 });
 
@@ -1224,45 +1227,83 @@ test("official.narrator-cast prevents hidden lore/sheet/items/plot leaks on retu
   assert.ok(benM4 && !benM4.text.includes("Secret Murder"), `Ben must not leak Secret Murder after witnesses emptied: ${benM4?.text}`);
   assert.ok(avaM4 && avaM4.text.includes("Secret Murder"), `Ava must see Secret Murder: ${avaM4?.text}`);
 
-  // Direct cross-scene jump without intermediate turn (both single-actor and solo present: []) + genuine pre-M4 mutation upgrade + legacy optional-method plugins.
-  for (const startPresent of [["ava"], []] as string[][]) {
+  // Direct cross-scene jump without intermediate turn (separate move, same-turn happened/move in either order, and after@1 agent verification, for both single-actor and solo present: []).
+  for (const startPresent of [["ava"], []] as string[][]) for (const mode of ["separate", "happened-then-move", "move-then-happened", "agent-after"] as const) {
     let dirTurn = 0;
     const dirPrompts: { speaker: string; full: string }[] = [];
+    const moveCall = { name: "scene@1/move", input: { place: "vault", present: ["ben"] } };
+    const revealCall = { name: "plot@1/happened", input: { id: "pier_secret" } };
+    const alarmCall = { name: "sheet@1/change", input: { id: "alarm", by: 1 } };
+    const byMode = {
+      separate: [revealCall, alarmCall],
+      "happened-then-move": [revealCall, moveCall, alarmCall],
+      "move-then-happened": [moveCall, revealCall, alarmCall],
+      "agent-after": [moveCall, alarmCall],
+    };
     const dirModel = definePlugin({ id: "test.cast-direct", scope: "host" }).provide(model, {
-      async text({ purpose, messages }) {
+      async text({ purpose, messages, tools }) {
         const sys = messages[0]?.text ?? "";
         if (purpose === "narrate" || purpose === "actor") {
           const speaker = sys.includes("Ava") ? "ava" : sys.includes("Ben") ? "ben" : "narrator";
           dirPrompts.push({ speaker, full: messages.map((m) => m.text).join("\n") });
           return { model: "test", text: `${speaker === "ben" ? "Ben" : "Ava"}: "Okay."`, toolCalls: [], usage };
         }
-        if (purpose === "judge" && ++dirTurn === 1) {
-          return { model: "test", text: "", usage, toolCalls: [{ name: "plot@1/happened", input: { id: "pier_secret" } }] };
+        if (purpose === "judge" && tools?.some((t) => t.name === "submit_verdicts")) {
+          const qm = /\[questions\]\n([\s\S]+)$/.exec(messages.at(-1)!.text);
+          const qs = qm ? (JSON.parse(qm[1]!) as { id: string }[]) : [];
+          return { model: "test", text: "", usage, toolCalls: [{ name: "submit_verdicts", input: { verdicts: qs.map((q) => ({ id: q.id, choice: "done", reason: "Found clue at pier" })) } }] };
         }
+        if (purpose === "judge" && ++dirTurn === 1) return { model: "test", text: "", usage, toolCalls: byMode[mode] };
         return { model: "test", text: "none", toolCalls: [], usage };
       },
     });
     const dk = createKernel({ plugins: [storageMemory(), dirModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
     const dg = await dk.create({
-      id: `direct-${startPresent.length}`, main: "official.narrator-cast",
-      plugins: ["official.narrator-cast", "official.bookkeeper", "official.scene", "official.plot"],
+      id: `direct-${startPresent.length}-${mode}`, main: "official.narrator-cast",
+      plugins: ["official.plot", "official.narrator-cast", ...(mode === "agent-after" ? ["official.agent"] : []), "official.bookkeeper", "official.scene", "official.sheet"],
       settings: {
         "official.narrator-cast": {
           world: "Dock.", openings: [{ id: "o1", text: "Dock." }],
           cast: [{ id: "ava", name: "Ava", voice: "Quiet." }, { id: "ben", name: "Ben", voice: "Blunt." }],
         },
         "official.scene": { places: [{ id: "pier", name: "Pier" }, { id: "vault", name: "Vault" }], cast: [{ id: "ava", name: "Ava" }, { id: "ben", name: "Ben" }], start: { place: "pier", present: startPresent } },
-        "official.plot": { points: [{ id: "pier_secret", when: "Pier clue", tell: "PIER_MURDER_PLOT" }, { id: "vault_gold", if: { place: ["vault"] }, tell: "VAULT_SECRET_GOLD" }] },
+        "official.sheet": { values: [{ id: "alarm", name: "Alarm", start: 0, min: 0, max: 10, rule: "Raise on arrival." }] },
+        "official.plot": {
+          points: [
+            { id: "pier_secret", when: "Pier clue", tell: "PIER_MURDER_PLOT" },
+            { id: "pier_task", quest: "Pier", goal: "PIER_PRIVATE_TASK", after: ["pier_secret"], if: { alarm: { min: 9 } } },
+            { id: "pier_auto", after: ["pier_secret"], if: { place: ["pier"] }, tell: "PIER_AUTO_CLUE" },
+            { id: "vault_gold", if: { place: ["vault"] }, tell: "VAULT_SECRET_GOLD" },
+            { id: "vault_stage", after: ["vault_gold"], stage: "VAULT_STAGE" },
+            { id: "chained", after: ["pier_secret"], if: { place: ["vault"] }, tell: "VAULT_CHAINED" },
+            { id: "alarm", if: { place: ["vault"], alarm: { min: 1 } }, tell: "VAULT_ALARM" },
+            { id: "enter", quest: "Vault", goal: "Enter", if: { place: ["vault"] } },
+            { id: "safe", quest: "Vault", goal: "CRACK_SAFE", after: ["enter"], if: { alarm: { min: 9 } } },
+          ],
+        },
       },
     });
     await dg.resume();
     assert.ok((await dg.call("main@1/respond", { text: "Inspect the pier." })).ok);
-    // Jump directly to vault with NO intermediate pier turn.
-    assert.ok((await dg.call("scene@1/move", { place: "vault", present: ["ben"] })).ok);
+    if (mode === "separate") assert.ok((await dg.call(moveCall.name, moveCall.input)).ok);
     dirPrompts.length = 0;
     assert.ok((await dg.call("main@1/respond", { text: "Ben, check the vault." })).ok);
     const benDirect = dirPrompts.find((p) => p.speaker === "ben")!;
-    assert.ok(benDirect && benDirect.full.includes("VAULT_SECRET_GOLD") && !benDirect.full.includes("PIER_MURDER_PLOT"));
+    assert.ok(benDirect, `${mode}/${startPresent.length}: Ben speaks in vault`);
+    const arrivals = ["VAULT_SECRET_GOLD", "VAULT_STAGE", "VAULT_CHAINED", "VAULT_ALARM", "CRACK_SAFE"];
+    assert.deepEqual(arrivals.filter((fact) => !benDirect.full.includes(fact)), [], `${mode}: missing arrival facts`);
+    assert.equal(benDirect.full.includes("PIER_MURDER_PLOT"), false, `${mode}: Ben must not leak pier witness fact`);
+    assert.equal(benDirect.full.includes("PIER_PRIVATE_TASK"), false, `${mode}: Ben must not learn the pier task`);
+    assert.equal(benDirect.full.includes("PIER_AUTO_CLUE"), false, `${mode}: Ben must not leak pier-only auto fact`);
+    if (startPresent.includes("ava")) {
+      assert.ok((await dg.call("scene@1/move", { place: "pier", present: ["ava"] })).ok);
+      dirPrompts.length = 0;
+      assert.ok((await dg.call("main@1/respond", { text: "Ava, back at the pier." })).ok);
+      const avaBack = dirPrompts.find((p) => p.speaker === "ava")!;
+      assert.ok(avaBack && avaBack.full.includes("PIER_MURDER_PLOT"), `${mode}: Ava retains pier witness fact`);
+      assert.ok(avaBack.full.includes("PIER_PRIVATE_TASK"), `${mode}: Ava retains the pier task`);
+      assert.deepEqual(arrivals.filter((fact) => avaBack.full.includes(fact)), [], `${mode}: Ava must not learn vault facts`);
+    }
   }
 
   // Genuine pre-M4 upgrade: Ben saw 0/10 & nothing in allTold on Turn 1; Ava alone mutates to 7/10 & Bloody Dagger on Turn 2; strip witnesses/witnessed -> Ben must not leak 7/10 or Bloody Dagger.

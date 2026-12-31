@@ -48,6 +48,20 @@ test("combat-dnd handles multi-enemy initiative, AC/gear/crit/defend, and bare d
   assert.ok((await h.game.call("combat@1/attack", { target: "foe-1" })).ok);
   assert.match(JSON.stringify(h.game.steps().at(-1)!.call.input), /"outcome":"won"/);
 
+  // Preset stats survive model guesses. Reversed initiative keeps the target labels aligned.
+  const twins = await dndHarness({ "official.combat-dnd": { foes: [{ id: "rat", name: "Rat", hp: 4, attack: 5, damage: "1d4" }] } });
+  await twins.startFight({ enemy: "rat", hp: 9, attack: 2, enemies: [{ name: "rat" }, { name: "Rat", attack: 1, damage: "1d10" }] },
+    face(20, 10), face(20, 5), face(20, 15));
+  const [roster, targets] = (await twins.viewsOf(twins.game, "en", "focus")).map((v) => v.block);
+  assert.ok(roster?.type === "card" && targets?.type === "choices");
+  assert.deepEqual(roster.rows?.slice(1).map((r) => r.name), ["Rat (2)", "Rat (1)"]);
+  assert.deepEqual(targets.options.slice(0, 2).map((o) => [o.label, o.input]), [
+    ["Attack Rat (2)", { target: "foe-2" }], ["Attack Rat (1)", { target: "foe-1" }],
+  ]);
+  twins.queue.push(face(20, 15), face(20, 18), face(4, 3));
+  assert.ok((await twins.game.call("combat@1/defend", null)).ok);
+  assert.match(twins.lastLines()[0]!, /15 \+ 5 = 20.*for 3/);
+
   // AC = 10 + 2 (agility) + 4 (mail) = 16; nat 1 miss, defend disadvantage, nat 20 crit 2d8+2; bare fallback with negative bonus.
   const gear = await dndHarness({
     "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },

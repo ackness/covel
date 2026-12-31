@@ -6,6 +6,7 @@ import { facts } from "#contracts/facts";
 import { time } from "#contracts/time";
 import { values } from "#contracts/values";
 
+const countsTurn = (news: string) => news.startsWith("[player]") || news.startsWith("[gm]");
 const DEFAULT_PARTS = ["part_0", "part_1", "part_2", "part_3"] as const;
 
 const monthSchema = z.strictObject({
@@ -25,7 +26,7 @@ const clockSchema = z
     months: z.array(monthSchema).min(1).optional().describe("Months in order, each with a name and day count"),
     weekdays: z.array(z.string().trim().min(1)).min(1).optional().describe("Weekday names in order"),
     turnsPerPart: z.int().min(1).max(20).default(1).describe("Player turns before the clock automatically advances one part"),
-    rule: z.string().trim().min(1).optional().describe("Timetable or pacing note for the bookkeeper"),
+    rule: z.string().trim().min(1).optional().describe("Timetable or pacing note for the narrator and bookkeeper"),
   })
   .refine(({ parts }) => !parts || new Set(parts.map((p) => p.toLowerCase())).size === parts.length, "parts must have distinct names")
   .refine(({ parts, start }) => start < (parts?.length ?? DEFAULT_PARTS.length), "start must be a position in parts")
@@ -153,9 +154,14 @@ export default definePlugin({ id: "official.time", uses, state, settings })
     },
   })
   .provide(facts, {
-    async tell(_, ctx) {
+    async tell({ news }, ctx) {
       if (await ctx.state.get("moved")) await ctx.state.set("moved", false);
-      return { time: ctx.t("fact", { time: describeTime(ctx, await ctx.state.get("elapsed")) }) };
+      const { rule, turnsPerPart } = ctx.settings.clock;
+      const time = describeTime(ctx, await ctx.state.get("elapsed"));
+      const reading = turnsPerPart > 1 && countsTurn(news)
+        ? ctx.t("paced_fact", { time, remaining: Math.max(1, turnsPerPart - await ctx.state.get("ticks")) })
+        : ctx.t("fact", { time });
+      return { ...(rule && { "time/rule": rule }), time: reading };
     },
     async check(_, ctx) {
       const { rule, turnsPerPart } = ctx.settings.clock;
@@ -174,7 +180,7 @@ export default definePlugin({ id: "official.time", uses, state, settings })
         await ctx.state.set("moved", false);
         return null;
       }
-      if (news.startsWith("[player]") || news.startsWith("[gm]")) {
+      if (countsTurn(news)) {
         const pace = ctx.settings.clock.turnsPerPart;
         const ticks = (await ctx.state.get("ticks")) + 1;
         if (ticks >= pace) {

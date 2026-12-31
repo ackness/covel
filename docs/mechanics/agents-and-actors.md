@@ -13,7 +13,7 @@ Every narrative turn runs in three predictable phases:
 Three small helper plugins sit around this loop:
 
 - **`official.bookkeeper`** (no settings): reads each passage and calls every model-callable contract method (`callers` includes `"model"`), such as starting combat, adjusting sheet values, learning lore, moving the scene, or taking notes.
-- **`official.guide`** (no settings): runs one extra `model@1` request per passage via `review@1` to show clickable next-action suggestions in `view@1` (`ideas`).
+- **`official.guide`** runs in `after@1` after bookkeeping. Put it after the other state writers in `plugins[]`. It prioritizes the current scene and inventory over background cards, then requests clickable suggestions for `view@1` (`ideas`). If the request fails, old suggestions disappear.
 - **`official.author`** (no settings): backs `/add <sentence>` and `propose@1/propose`. Converts a plain-language request into an addition proposal (`kernel@1/change`) for player confirmation before anything changes.
 
 ## Shared semantic agent (`official.agent`)

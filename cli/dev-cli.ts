@@ -8,7 +8,7 @@ import { listInstalledPacks, readTrustedSources } from "./install.ts";
 import { describeModels, inspectModelsConfig } from "./models.ts";
 import { findPacks } from "./packs.ts";
 import { programOptions, resolveStorageTarget, resolveTrustGames } from "./program.ts";
-import { readCliVersion } from "./session.ts";
+import { cliCommonOptions, readCliVersion } from "./session.ts";
 import { listDisplayPacks, printJson, writeSanitized } from "./terminal.ts";
 import { inspectPermissions } from "./trust.ts";
 
@@ -125,19 +125,7 @@ export async function syncAgentSkills(
 }
 
 export async function cmdConfig(argv: string[], homeHint?: string): Promise<void> {
-  const { values } = parseArgs({
-    args: argv,
-    options: {
-      ...programOptions,
-      help: { type: "boolean", short: "h" },
-      json: { type: "boolean" },
-      demo: { type: "boolean", default: false },
-      game: { type: "string", ...(process.env.COVEL_GAME?.trim() ? { default: process.env.COVEL_GAME.trim() } : {}) },
-      language: { type: "string", default: process.env.COVEL_LANGUAGE?.trim() || Intl.DateTimeFormat().resolvedOptions().locale },
-      display: { type: "string", ...(process.env.COVEL_DISPLAY?.trim() ? { default: process.env.COVEL_DISPLAY.trim() } : {}) },
-      safe: { type: "boolean", default: process.env.COVEL_SAFE === "1" || process.env.COVEL_SAFE === "true" },
-    },
-  });
+  const { values } = parseArgs({ args: argv, options: cliCommonOptions() });
   if (values.help) {
     console.log(`Usage: covel config [options]
   Inspect active paths, data directory, models status, trusted sources, packs, and Agent Skills version.
@@ -151,7 +139,7 @@ export async function cmdConfig(argv: string[], homeHint?: string): Promise<void
   const home = resolveHomeDir(homeHint, stateGames);
   const packs = findPacks({ packs: values.packs });
   const inspectedModels = inspectModelsConfig(values.models);
-  const modelsView = describeModels(values.models);
+  const modelsView = inspectedModels.config ? describeModels(values.models) : { providers: [], text: {} };
   const sources = readTrustedSources(stateGames === ":memory:" ? undefined : stateGames);
   const installed = stateGames !== ":memory:" ? listInstalledPacks(values.packs, stateGames) : [];
   const externalPlugins = inspectPermissions(packs, stateGames === ":memory:" ? undefined : stateGames, values.language);
@@ -204,6 +192,7 @@ export async function cmdConfig(argv: string[], homeHint?: string): Promise<void
     skills: { dir: skillsRoot, entries: skills },
   };
 
+  if (inspectedModels.error) process.exitCode = 1;
   if (values.json) {
     printJson(report);
     return;
