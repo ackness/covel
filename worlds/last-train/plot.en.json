@@ -35,6 +35,7 @@
     "reward": "A plan forty passengers can actually follow",
     "about": "Control says help is coming from Wharf Street; Kit says the flooded gates in the photo are there.",
     "when": "Control gave a clear answer over the cab radio about where rescue is coming from or why it is delayed.",
+    "rewards": [{ "value": "messages_state", "to": "Control reached" }],
     "deadline": {
       "if": { "elapsed": { "min": 10 } },
       "label": "Before water reaches the battery boxes (02:36)",
@@ -53,8 +54,8 @@
     "id": "q-tell-car",
     "quest": "Two Messages",
     "goal": "Tell the car plainly what is verified and what is not",
-    "if": { "messages_state": ["Truth told"] },
-    "rewards": [{ "value": "dara", "by": 10 }]
+    "when": "The player chose to tell the whole car both what is known and what remains uncertain, and the story confirms the passengers heard it. Opening narration, private talk, bystanders speaking and intentions alone do not count.",
+    "rewards": [{ "value": "messages_state", "to": "Truth told" }, { "value": "dara", "by": 10 }]
   },
   {
     "id": "q-reach-theo",

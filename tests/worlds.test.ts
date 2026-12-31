@@ -278,9 +278,15 @@ test("Mistport keeps the gallery open at the warning and washes away only unfini
 
 test("Last Train verifies the photo independently of radio contact and public reports", async () => {
   const { start } = await loadWorld(join(worldsFolder, "last-train"), "en");
-  for (const prior of [null, "Control reached", "Truth told"]) {
+  for (const [first, prior] of [[null, null], ["q-reach-control", "Control reached"], ["q-tell-car", "Truth told"]] as const) {
     const h = await createPluginHarness(start.settings, { spy: true });
-    if (prior) await h.turn("Report", prior, { name: "sheet@1/move", input: { id: "messages_state", to: prior } });
+    if (first === "q-tell-car") {
+      await h.turn("Wait", "A bystander speaks.", { name: "sheet@1/move", input: { id: "messages_state", to: prior } });
+      assert.equal((await h.read()).dara, 8);
+      assert.ok((await h.game.call("kernel@1/undo", null)).ok);
+    }
+    if (first) await h.turn("Report", prior, { name: "plot@1/happened", input: { id: first } });
+    assert.equal((await h.read()).dara, first === "q-tell-car" ? 18 : 8);
     const proof = await h.turn("Check the original", "Both the time and station are confirmed.",
       { name: "plot@1/happened", input: { id: "q-check-photo" } });
     assert.doesNotMatch(proof.narrator, /livestream chat/);

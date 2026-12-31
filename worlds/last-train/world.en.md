@@ -32,6 +32,8 @@ This is an ordinary group of strangers having the worst night of their year, not
 
 ## Opening Scene
 
+End the opening while the passengers wait for an answer. The character profile describes intentions. Leave inspecting the photo, using the radio and addressing the car to the player.
+
 Emergency yellow washes over two damp carriages stopped at the bottom of the tunnel dip. Outside the rear doors, dark water already laps at the bottom step. You are an off-duty platform attendant from Wharf Street wearing your reflective staff jacket; you hold a staff key, a pocket torch, two sticks of track chalk, and a phone at twelve percent.
 
 In the cab ahead, Dara Quinn keeps one hand on the crackling radio—Control's 23:51 order to hold position still ringing in everyone's ears. Halfway down the aisle, Kit Alvarez tilts his phone screen toward you, showing a photo of black water around the ticket gates. *"Wharf Street, 23:56. Nobody's getting through here."* Half the car is waiting to hear what you say first.

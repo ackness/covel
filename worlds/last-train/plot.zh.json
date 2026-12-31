@@ -35,6 +35,7 @@
     "reward": "一个四十名乘客真能照着走的打算",
     "about": "调度说救援正从码头街赶来。基特说照片里被淹的闸机就在那一站。",
     "when": "通过驾驶室电台从调度处得到了关于救援方向或延误原因的明确答复。",
+    "rewards": [{ "value": "messages_state", "to": "电台接通" }],
     "deadline": {
       "if": { "elapsed": { "min": 10 } },
       "label": "在水漫到电池箱之前（02:36）",
@@ -53,8 +54,8 @@
     "id": "q-tell-car",
     "quest": "两条消息",
     "goal": "把查明与未查明的实情摊开告诉车厢里的众人",
-    "if": { "messages_state": ["实情摊开"] },
-    "rewards": [{ "value": "dara", "by": 10 }]
+    "when": "玩家主动向全车乘客说明已查证的情况和仍无法确认的部分，叙事确认乘客听到了。开场叙述、私下交谈、旁人发言或仅有打算均不算。",
+    "rewards": [{ "value": "messages_state", "to": "实情摊开" }, { "value": "dara", "by": 10 }]
   },
   {
     "id": "q-reach-theo",
