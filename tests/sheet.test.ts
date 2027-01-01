@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { z } from "zod";
 import { createKernel, defineContract, definePlugin, fail, type Json } from "#kernel";
 import { changes } from "#contracts/changes";
+import { review } from "#contracts/review";
 import { sheet } from "#contracts/sheet";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
@@ -194,6 +195,46 @@ test("reentrant plot rewards preserve changes@1 write order, >100 rows chunk cle
   assert.match(loopRes.error.message, /circle/);
   assert.ok(pings <= 35);
   assert.equal(gLoop.steps().length, stepsBefore);
+
+  // 5. Parallel review@1 drafts sharing one AbortSignal drain independently without losing events or persisting pending ids.
+  const parEvents: { id: string; before: number | string; now: number | string }[] = [];
+  let releaseA!: () => void;
+  const holdA = new Promise<void>((resolve) => { releaseA = resolve; });
+  let enteredA!: () => void;
+  const readyA = new Promise<void>((resolve) => { enteredA = resolve; });
+  const slowSpy = definePlugin({ id: "test.par-spy" }).provide(changes, {
+    async changed(ev) {
+      if (ev.id === "a") { enteredA(); await holdA; }
+      parEvents.push(ev);
+      return null;
+    },
+  });
+  const revA = definePlugin({ id: "test.rev-a", uses: { sheet } }).provide(review, {
+    async review({ news }, ctx) {
+      if (!news.startsWith("[player]")) return null;
+      await ctx.use.sheet.change({ id: "a", by: 1 });
+      throw fail("internal", "revA failed");
+    },
+  });
+  const revB = definePlugin({ id: "test.rev-b", uses: { sheet } }).provide(review, {
+    async review({ news }, ctx) {
+      if (!news.startsWith("[player]")) return null;
+      await readyA;
+      await ctx.use.sheet.change({ id: "b", by: 1 });
+      releaseA();
+      return null;
+    },
+  });
+  const par = await createPluginHarness(
+    { "official.sheet": { values: [{ id: "a", name: "A", start: 0, min: 0, max: 10, rule: "A." }, { id: "b", name: "B", start: 0, min: 0, max: 10, rule: "B." }] } },
+    { plugins: ["official.narrator", "official.sheet", "test.rev-a", "test.rev-b", "test.par-spy"], extraPlugins: [revA, revB, slowSpy], spy: true },
+  );
+  parEvents.length = 0;
+  await par.turn("Act", "Something happens.");
+  assert.deepEqual(await par.read(), { a: 0, b: 1 });
+  assert.ok(parEvents.some((e) => e.id === "b" && e.before === 0 && e.now === 1), "sibling draft drains its own notification");
+  const lastPending = par.game.steps().at(-1)!.changes.findLast((c) => c.plugin === "official.sheet" && c.key === "pending");
+  assert.deepEqual(lastPending?.value, [], "no orphaned pending ids persisted");
 });
 
 test("sheet@1/set validation, world rules/values panels, and main-line stages work across undo/branch/restore/disable", async () => {

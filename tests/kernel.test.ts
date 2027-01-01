@@ -593,6 +593,7 @@ test("i18n translation, BCP-47 fallback, shortId uniqueness, missing text/bad la
   assert.equal(found("zh-Hans-CN-u-ca-chinese"), "zh-CN");
   assert.equal(found("sr-Latn-RS"), "sr");
   assert.equal(translate({ ...langs, "zh-Hant": { x: "zh-Hant" } }, "zh-Hant-CN", "x"), "zh-Hant");
+  assert.equal(translate({ ...langs, "zh-Hant": { x: "zh-Hant" } }, "zh-Hant-CN", "x"), "zh-Hant");
   assert.equal(found("qaa"), "en");
   assert.throws(() => found("zh_CN"), /language tag/);
 

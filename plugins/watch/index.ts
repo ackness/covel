@@ -87,6 +87,7 @@ async function records(ctx: C, settle = false, reviewing?: ReadonlyMap<string, W
     for (const [offset, item] of initial.slice(count).entries()) {
       const id = initialId(count + offset, item.id);
       if (Object.hasOwn(map, id)) continue;
+      if (item.expiresAt && "elapsed" in item.expiresAt && !ctx.use.time[0]) throw fail("invalid_input", "Clock-based deadline requires time@1");
       const record = { ...item, id, since: settle ? ctx.step.seq : 0, ...(now?.formatted ? { sinceTime: clipText(now.formatted, 120) } : {}) };
       map[id] = record;
       if (settle) {
@@ -124,7 +125,12 @@ async function end(ctx: C, record: WatchRecord, kind: WatchOutcome, reason?: str
 
 async function deadlineCheck(ctx: C) {
   const [turn, clock] = await Promise.all([ctx.state.get("turns"), ctx.use.time[0]?.now(null)]);
-  return ({ expiresAt }: WatchRecord) => expiresAt && ("turn" in expiresAt ? turn >= expiresAt.turn : clock && clock.elapsed >= expiresAt.elapsed);
+  return ({ expiresAt }: WatchRecord) => {
+    if (!expiresAt) return false;
+    if ("turn" in expiresAt) return turn >= expiresAt.turn;
+    if (!clock) throw fail("invalid_input", "Clock-based deadline requires time@1");
+    return clock.elapsed >= expiresAt.elapsed;
+  };
 }
 
 async function readActive(ctx: C, settle = false, reviewing?: ReadonlyMap<string, WatchRecord>, startup = false) {
@@ -332,7 +338,6 @@ export default definePlugin({ id: "official.watch", uses, state, settings })
         ...(impact && { impact }), ...(endWhen && { endWhen }), ...(expiresAt && { expiresAt }),
         ...(absentFrom?.length && { absentFrom }), since: existing?.since ?? ctx.step.seq, ...(sinceTime && { sinceTime }),
       };
-      if (expiresAt && "elapsed" in expiresAt && !ctx.use.time[0]) throw fail("invalid_input", "Clock-based deadline requires time@1");
       if (expiresAt && (await deadlineCheck(ctx))(record)) throw fail("invalid_input", "Deadline must be in the future");
       if (managed) record.managed = true;
       if (existing && canonicalJson(existing) === canonicalJson(record)) {

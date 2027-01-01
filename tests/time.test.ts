@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { definePlugin, every, type Json } from "#kernel";
+import { defineContract, definePlugin, every, fail, type Json } from "#kernel";
 import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
+import { time } from "#contracts/time";
 import { values } from "#contracts/values";
 import { createPluginHarness } from "./plugin-harness.ts";
 
@@ -165,4 +166,32 @@ test("time keeps narrator prefix stable, supports time@1/skip, undo/branch/resto
   assert.deepEqual(await paced.read(), { day: 18, part: "Morning", days: 2, elapsed: 6, year: 2026, month: "\u5341\u4e00\u6708" });
   await paced.turn("Wait", "Still morning.", { name: "time@1/skip", input: { parts: 2, days: 1 } }, { name: "time@1/skip", input: { parts: 1, to: "Night" } });
   assert.equal((await paced.read()).elapsed, 6, "ambiguous skips are refused and ordinary pacing resumes");
+
+  // Reentrant clock notifications stay ordered (0->1 before 1->2) and rolled-back child skips never notify.
+  const seenA: string[] = [], seenB: string[] = [];
+  const subFail = defineContract("time-fail@1", { methods: { run: { input: z.null(), output: z.null(), effect: "write" } } });
+  const failSkip = definePlugin({ id: "test.time-fail", uses: { time } }).provide(subFail, {
+    async run(_, ctx) { await ctx.use.time.skip({ parts: 1 }); throw fail("conflict", "rollback skip"); },
+  });
+  const l1 = definePlugin({ id: "test.time-l1", uses: { time, bad: subFail } }).provide(changes, {
+    async changed(ev, ctx) {
+      if (ev.id === "elapsed") seenA.push(`${ev.before}->${ev.now}`);
+      if (ev.id === "elapsed" && ev.before === 0 && ev.now === 1) {
+        try { await ctx.use.bad.run(null); } catch {}
+        await ctx.use.time.skip({ parts: 1 });
+      }
+      return null;
+    },
+  });
+  const l2 = definePlugin({ id: "test.time-l2" }).provide(changes, {
+    async changed(ev) { if (ev.id === "elapsed") seenB.push(`${ev.before}->${ev.now}`); return null; },
+  });
+  const ord = await createPluginHarness(
+    { "official.time": { clock: { parts: ["Morning", "Afternoon", "Evening", "Night"], start: 0 } } },
+    { plugins: ["official.narrator", "official.time", "test.time-fail", "test.time-l1", "test.time-l2"], extraPlugins: [failSkip, l1, l2], spy: true },
+  );
+  await ord.turn("Pass time");
+  assert.deepEqual(seenA, ["0->1", "1->2"]);
+  assert.deepEqual(seenB, ["0->1", "1->2"]);
+  assert.equal((await ord.read()).elapsed, 2);
 });

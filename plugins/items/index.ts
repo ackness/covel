@@ -395,8 +395,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
         if (coin) next = next.map((o) => (o === coin ? { ...o, count: o.count + total } : o));
         else {
           const tpl = ctx.settings.start.find((o, idx) => startIdAt(o, idx) === coinId);
-          const idOut = !next.some((o) => o.id === coinId) ? coinId : ctx.id("item", (cid) => next.some((o) => o.id === cid));
-          next = [...next, normalize({ id: idOut, name: currency.name ?? tpl?.name ?? currency.item, about: tpl?.about ?? "", count: total })];
+          next = [...next, normalize({ id: coinId, name: currency.name ?? tpl?.name ?? currency.item, about: tpl?.about ?? "", count: total })];
         }
         await ctx.state.set("held", next);
       }

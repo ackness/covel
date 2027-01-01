@@ -261,6 +261,16 @@ test("hidden events stay secret until unlocked, expose localized hidden choices,
   assert.match(JSON.stringify(await multi.viewsOf(multi.game, "en", "ideas")), /Take map/);
   assert.ok((await multi.game.call("plot@1/choose", { id: "take-b" })).ok);
   assert.deepEqual(await multi.viewsOf(multi.game, "en", "ideas"), []);
+
+  // 101+ open choices chunk cleanly across choices blocks without hiding callable options.
+  const manyChoices = Array.from({ length: 101 }, (_, i) => ({ id: `ch-${i + 1}`, label: `Choice ${i + 1}` }));
+  const wide = await createPluginHarness({
+    "official.plot": { points: [{ id: "wide", stage: "Crossroads", exclusiveChoices: false, choices: manyChoices }] },
+  });
+  const ideaBlocks = (await wide.viewsOf(wide.game, "en", "ideas")).map((v) => v.block).filter((b) => b.type === "choices");
+  assert.deepEqual(ideaBlocks.map((b) => b.options.length), [100, 1]);
+  assert.deepEqual(ideaBlocks[1]!.options[0]!.input, { id: "ch-101" });
+  assert.ok((await wide.game.call("plot@1/choose", { id: "ch-101" })).ok);
 });
 
 test("planner stays off by default, schedules if-gated events concurrently with bookkeeper, preserves prefix, and handles faults", async () => {

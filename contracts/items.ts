@@ -41,6 +41,12 @@ export const itemEffectSchema = publicItemEffectSchema.extend({
 });
 export type ItemEffects = z.infer<typeof itemEffectSchema>;
 
+export const itemGrantSchema = z.strictObject({
+  name: z.string().trim().min(1).max(60),
+  about: z.string().max(120).default(""),
+  count: z.int().min(1).max(9999).default(1),
+});
+
 export const itemViewSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -67,9 +73,9 @@ export const items = defineContract("items@1", {
       description:
         "In this passage something has just come into the player's own hands to keep: given, found and taken, or made. Money counts too, and so does a thing of their own that shows up for the first time. Do not call this for purchases handled by items@1/buy or sale proceeds handled by items@1/sell. Not what is only seen, offered, shown or lent for a moment, not what others hold, and not what the list of belongings already has, unless there is now more of it.",
       input: z.object({
-        name: z.string().trim().min(1).max(60).describe("Its short name in the language of the passage; for more of something in the list, exactly the name there"),
-        about: z.string().max(120).default("").describe("What it is or is good for, a few words the player already knows; may be empty"),
-        count: z.int().min(1).max(9999).default(1).describe("How many were added"),
+        name: itemGrantSchema.shape.name.describe("Its short name in the language of the passage; for more of something in the list, exactly the name there"),
+        about: itemGrantSchema.shape.about.describe("What it is or is good for, a few words the player already knows; may be empty"),
+        count: itemGrantSchema.shape.count.describe("How many were added"),
         slot: z.string().trim().min(1).max(40).optional().describe("Equipment slot if it can be worn or wielded, such as weapon or armor"),
         usable: z.boolean().optional().describe("True if it is a consumable that can be used up"),
       }),

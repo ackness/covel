@@ -134,9 +134,16 @@ export function storageSqlite(path: string) {
       return null;
     },
     async remove({ game }) {
-      remove.run(game);
-      clearTitle.run(game);
-      return null;
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        remove.run(game);
+        clearTitle.run(game);
+        db.exec("COMMIT");
+        return null;
+      } catch (error) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw error;
+      }
     },
     list: async () =>
       list.all().map((row) => ({

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { definePlugin, every, fail, toFailure, view, type Ctx, type Text } from "#kernel";
 import { activity, requireUnlocked } from "#contracts/activity";
-import { changes } from "#contracts/changes";
+import { changes, createChangeDispatcher, type ChangeNotice } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { scene, type PresentPerson, type SceneState } from "#contracts/scene";
 import { readValues, values } from "#contracts/values";
@@ -64,8 +64,11 @@ const state = {
   timeOfDay: z.string().nullable().default(null),
   placeMedia: z.record(z.string(), placeMediaSchema).default({}),
   castMedia: z.record(z.string(), castMediaSchema).default({}),
+  pending: z.array(z.int()).default([]),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
+
+const dispatchChanges = createChangeDispatcher("official.scene");
 
 const matchEntry = <T extends { id: string; name: string; aliases: string[] }>(list: T[], query: string) => {
   const lower = query.toLowerCase();
@@ -186,8 +189,10 @@ async function commitState(ctx: C, before: Stored, next: Stored): Promise<null> 
   if ((await ctx.state.get("initialized")) && JSON.stringify(before) === JSON.stringify(next)) return null;
   await ctx.state.set("initialized", true);
   for (const key of ["place", "present", "expressions", "mood", "timeOfDay"] as const) await ctx.state.set(key, next[key]);
+  const events: ChangeNotice[] = [];
   for (const [id, prev, curr] of [["place", before.place ?? "", next.place ?? ""], ["mood", before.mood ?? "", next.mood ?? ""]] as const)
-    if (prev !== curr) for (const listener of ctx.use.listeners) await listener.changed({ id, before: prev, now: curr });
+    if (prev !== curr) events.push({ id, before: prev, now: curr });
+  await dispatchChanges(ctx, events);
   return null;
 }
 

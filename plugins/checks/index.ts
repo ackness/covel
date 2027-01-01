@@ -92,17 +92,31 @@ async function applyCost(cost: Cost, ctx: C): Promise<AppliedCost | undefined> {
       await bag.lose({ id: cost.item, count: cost.count });
       return { item: cost.item, count: cost.count };
     }
-    const keeper = ctx.use.sheet[0];
-    if (!keeper || (await hiddenIds(ctx)).has(cost.value)) return undefined;
-    const before = (await readValues(ctx.use.values)).get(cost.value);
-    if (before === undefined) return undefined;
-    if ("to" in cost) await keeper.move({ id: cost.value, to: cost.to });
-    else await keeper.change({ id: cost.value, by: cost.by });
-    const after = (await readValues(ctx.use.values)).get(cost.value);
-    if (after === undefined || after === before) return undefined;
-    return typeof after === "number" && typeof before === "number"
-      ? { value: cost.value, by: after - before }
-      : { value: cost.value, to: String(after) };
+    if (ctx.use.sheet.length === 0) return undefined;
+    const [vals, hidden, writables] = await Promise.all([
+      readValues(ctx.use.values),
+      hiddenIds(ctx),
+      Promise.all(ctx.use.sheet.map((s) => s.writable(null))),
+    ]);
+    if (hidden.has(cost.value)) return undefined;
+    const ownerIdx = writables.findIndex((w) => Object.hasOwn(w, cost.value));
+    const info = ownerIdx >= 0 ? writables[ownerIdx]![cost.value] : undefined;
+    const before = vals.get(cost.value);
+    if (ownerIdx < 0 || !info || before === undefined) return undefined;
+    const keeper = ctx.use.sheet[ownerIdx]!;
+    // Compute the immediate delta against owning sheet bounds before firing callbacks so listener resets never trigger fallback costs.
+    if ("to" in cost) {
+      if (info.kind !== "stage" || typeof before !== "string") return undefined;
+      const fromIdx = info.stages.indexOf(before), toIdx = info.stages.indexOf(cost.to);
+      if (toIdx < 0 || cost.to === before || (info.forward && fromIdx >= 0 && toIdx < fromIdx)) return undefined;
+      await keeper.move({ id: cost.value, to: cost.to });
+      return { value: cost.value, to: cost.to };
+    }
+    if (info.kind !== "number" || typeof before !== "number") return undefined;
+    const clamped = Math.min(info.max, Math.max(info.min, before + cost.by));
+    if (clamped === before || (info.forward && clamped < before)) return undefined;
+    await keeper.change({ id: cost.value, by: cost.by });
+    return { value: cost.value, by: clamped - before };
   } catch (error) {
     if (SKIP.has(toFailure(error).code)) return undefined;
     throw error;
