@@ -125,13 +125,17 @@ export function removeEditableWorldPack(packsDir: string, slug: string, opts: { 
 }
 
 export function precheckPack(data: WorldPackData, packs: Packs): string[] {
-  const { main, plugins, theme, themeSettings } = data.manifest, miss = missing(packs, plugins);
+  const { main, plugins, theme, themeSettings, themePresets } = data.manifest, miss = missing(packs, plugins);
   const conflict = pluginSetConflict(plugins, packs);
   const themeErrs: string[] = [];
   if (theme && !packs.themes.has(theme)) themeErrs.push(`No pack ${theme}`);
   if (themeSettings) {
     const bound = packs.themes.get(theme ?? "default");
     if (bound) themeErrs.push(...validateThemeSettings(bound.settings, themeSettings as Record<string, ThemeSettingValue>).errors);
+  }
+  for (const [tid, vals] of Object.entries(themePresets ?? {})) {
+    const target = packs.themes.get(tid);
+    if (target) themeErrs.push(...validateThemeSettings(target.settings, vals as Record<string, ThemeSettingValue>).errors.map((e) => `themePresets.${tid}.${e}`));
   }
   const errs = [
     ...(!plugins.includes(main) ? [`Main plugin ${main} must be listed in plugins`] : []),

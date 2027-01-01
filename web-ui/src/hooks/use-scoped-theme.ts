@@ -79,6 +79,7 @@ export function useScopedTheme(scope: AppearanceScope, syncRev = 0, customThemes
       globalThemeSettings: overlayedScope.globalThemeSettings,
       worldTheme: activeWorld?.theme,
       worldThemeSettings: activeWorld?.themeSettings,
+      worldThemePresets: activeWorld?.themePresets,
       worldScope: overlayedScope.worldScope,
       gameScope: overlayedScope.gameScope,
       customThemes,
@@ -107,6 +108,7 @@ export function useScopedTheme(scope: AppearanceScope, syncRev = 0, customThemes
       specs: activeSettingsSpecs,
       useWorldStyle: effective.useWorldStyle,
       worldThemeSettings: activeWorld?.themeSettings,
+      worldThemePresets: activeWorld?.themePresets,
       worldId: activeWorld?.id,
       trial: trialDraft,
     });

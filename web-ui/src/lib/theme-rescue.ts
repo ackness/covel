@@ -2,13 +2,13 @@ import type { Json } from "#kernel";
 import type { SchemaNode, ThemeSettingMeta } from "../../../web/messages.ts";
 import {
   loadScopedAppearance, loadThemeSettings, resolveThemeSettings, sanitizeThemeSettingValues,
-  saveScopedAppearance, saveThemeSettings, stripColorOverrides,
+  saveScopedAppearance, saveThemeSettings, stripColorOverrides, worldThemeDefaults,
   type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
   type ThemeSettingsByTheme, type ThemeSettingsMap,
 } from "@/lib/headless.ts";
 
 /** Built-in theme IDs that apply immediately without requiring a 15s rescue trial. */
-const BUILTIN_THEMES = new Set(["default", "nocturne", "ink-mist", "lantern-chronicle", "midnight-dossier", "breeze-stage"]);
+const BUILTIN_THEMES = new Set(["default", "gallery", "ink-mist", "lantern-chronicle", "midnight-dossier", "breeze-stage"]);
 export const THEME_TRIAL_SECONDS = 15;
 export const SENTINEL_DELAY_MS = 300;
 const ESCAPE_RESCUE_COUNT = 5;
@@ -222,11 +222,12 @@ export function resolveParentThemeSettings(options: {
   specs: Record<string, ThemeSettingMeta>;
   useWorldStyle: boolean;
   worldThemeSettings?: ThemeSettingsMap;
+  worldThemePresets?: ThemeSettingsByTheme;
   worldId?: string;
   trial?: ThemeTrialDraft | null;
 }): ThemeSettingsMap {
-  const { scope, themeId, specs, useWorldStyle, worldThemeSettings, worldId, trial } = options;
-  const worldDefaults = useWorldStyle ? worldThemeSettings : undefined;
+  const { scope, themeId, specs, useWorldStyle, worldThemeSettings, worldThemePresets, worldId, trial } = options;
+  const worldDefaults = worldThemeDefaults(themeId, useWorldStyle, worldThemeSettings, worldThemePresets);
   if (scope === "global") return resolveThemeSettings(specs, { worldDefaults });
   const rawGlobal = loadThemeSettings();
   const global = (trial?.scope === "global" ? resolveTrialThemeSettings(rawGlobal, trial) : rawGlobal)[themeId];

@@ -38,10 +38,12 @@ Every standalone world requires `title`, `main`, and `plugins`. Put each plugin'
   "title": { "en": "The Pass", "zh": "山口" },
   "summary": { "en": "A snowbound mountain post with one sack of coal left." },
   "cover": "cover.webp",
+  "gallery": ["cover.webp", "pass-dusk.webp"],
   "cast": [{ "name": { "en": "Old Hal", "zh": "老哈尔" }, "image": "hal.webp" }],
   "theme": "lantern-chronicle",
   "style": "style.css",
   "themeSettings": { "chronicleRules": true, "lanternGlow": 20 },
+  "themePresets": { "gallery": { "tone": "limestone" } },
   "main": "official.narrator",
   "first": "official.character",
   "plugins": ["official.character", "official.narrator", "official.bookkeeper", "official.sheet", "official.plot"],
@@ -56,8 +58,9 @@ Every standalone world requires `title`, `main`, and `plugins`. Put each plugin'
 | `title` | Yes | Localized display title map (`{ "en": "...", "zh": "..." }`). |
 | `summary` | No | Localized short pitch shown on the world selector card. |
 | `cover` | No | Cover filename beside `world.json` (`.webp`, `.png`, or `.jpg`). |
+| `gallery` | No | Up to `24` scene filenames beside `world.json` (`.webp`, `.png`, or `.jpg`) cycled by gallery-enabled Home themes. |
 | `cast` | No | Up to `8` preview entries (`{ name, image }`) shown on the home selector card. |
-| `theme` / `style` / `themeSettings` | No | Bound Theme Pack ID, optional world CSS file loaded after the theme, and up to `32` validated theme setting overrides. See [Theme Packs](themes.md). |
+| `theme` / `style` / `themeSettings` / `themePresets` | No | Bound Theme Pack ID, optional world CSS file loaded after the theme, up to `32` setting overrides for the bound theme, and up to `16` per-theme setting presets (`{ "<theme-id>": { ... } }`) applied whenever that theme is active. See [Theme Packs](themes.md). |
 | `main` | Standalone | Starting `main@1` narrator ID (e.g. `official.narrator`). Omit only when using `extends`. |
 | `first` | No | Optional setup plugin run before `main` (typically `official.character`). |
 | `plugins` | Standalone | Ordered list of enabled plugin IDs. For semantic review, order `official.plot` → `official.time` → `official.watch` → `official.actors`. |

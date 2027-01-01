@@ -8,6 +8,13 @@
     "zh": "灰苇村的孩子都知道：天黑别上山，灯灭了要去叫大人。三天前，山巅古灯熄了。守灯人伊索德提着油灯走进青铜墓门，再没回来。磨坊主的女儿说，这几夜有人在地底唱歌，唱的正是她亡故祖父的名字。"
   },
   "cover": "cover.webp",
+  "gallery": [
+    "cover.webp",
+    "crooked-stag-tavern.webp",
+    "lampkeepers-cottage.webp",
+    "bronze-tomb-doors.webp",
+    "hall-of-lamps.webp"
+  ],
   "cast": [
     { "name": { "en": "Sister Wren", "zh": "雷恩修女" }, "image": "sister-wren.webp" },
     { "name": { "en": "Brannoc Hale", "zh": "布兰诺克" }, "image": "brannoc-hale.webp" },
@@ -17,6 +24,9 @@
   ],
   "theme": "lantern-chronicle",
   "style": "style.css",
+  "themePresets": {
+    "gallery": { "tone": "limestone" }
+  },
   "main": "official.narrator",
   "first": "official.character",
   "plugins": [

@@ -8,6 +8,16 @@
     "zh": "四月的海风吹进俯瞰青砾町港湾的遥风学园二年 B 组。距离 4 月 28 日海风文化祭还有二十天筹备期——文学部的并部审查通知刚刚送到神代澪桌上，一首尚未写完的压轴新歌、一面不断升温的流言墙，以及七年前的创刊旧稿，正等你在春风里一一推开门。"
   },
   "cover": "cover.webp",
+  "gallery": [
+    "cover.webp",
+    "classroom-2b-day.webp",
+    "literature-clubroom.webp",
+    "club-building-day.webp",
+    "library-day.webp",
+    "sakurazaka-seawall-day.webp",
+    "shopping-street-day.webp",
+    "sakurazaka-seawall-night.webp"
+  ],
   "cast": [
     { "name": { "en": "Mio Kamishiro", "zh": "神代澪" }, "image": "kamishiro-mio.webp" },
     { "name": { "en": "Rin Asakura", "zh": "朝仓凛" }, "image": "asakura-rin.webp" },
@@ -17,6 +27,9 @@
   ],
   "theme": "breeze-stage",
   "style": "style.css",
+  "themePresets": {
+    "gallery": { "tone": "coastal" }
+  },
   "main": "official.narrator-dialogue",
   "plugins": [
     "official.narrator-dialogue",

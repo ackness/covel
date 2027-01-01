@@ -339,6 +339,8 @@ function validateStagePack(stageDir: string, packsDir: string, slug: string, all
     if (hasWorld) {
       const w = readWorld(stageDir, local);
       if (w.cover) packFile(stageDir, w.cover);
+      for (const img of w.gallery ?? []) packFile(stageDir, img);
+      for (const member of w.cast ?? []) packFile(stageDir, member.image);
       if (w.style) packFile(stageDir, w.style);
       kinds.push(w.extends ? "extension" : "world");
       title = pick(w.title, "en") ?? title;

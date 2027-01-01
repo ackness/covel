@@ -7,7 +7,7 @@ import {
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
 import { moveActionDrafts } from "@/lib/action-drafts.ts";
 import {
-  DEFAULT_THEME_ID, applyThemeSettingsToElement, enforceSafeModeOnDocument, initialWorld, isSafeMode, isSafeModeUrl,
+  DEFAULT_THEME_ID, INITIAL_THEME_ID, applyThemeSettingsToElement, enforceSafeModeOnDocument, initialWorld, isSafeMode, isSafeModeUrl,
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance,
   saveAppearance, saveScopedAppearance, saveThemeSettings, setSafeMode, subscribeBrowserSaves, syncBrowserGames,
   type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
@@ -77,7 +77,7 @@ function useAppValue() {
   const [info, setInfo] = useState<Start | null>(null);
   const [offline, setOffline] = useState(false);
   const [language, setLanguageState] = useState<string>(() => localStorage.getItem("language") ?? navigator.language ?? "en");
-  const [theme, setThemeState] = useState<string>(() => localStorage.getItem("theme") ?? DEFAULT_THEME_ID);
+  const [theme, setThemeState] = useState<string>(() => localStorage.getItem("theme") ?? INITIAL_THEME_ID);
   const [mode, setModeState] = useState<Mode | null>(readStoredMode);
   const [readingWidth, setReadingWidthState] = useState<ReadingWidth>(readStoredWidth);
   const [lookingAt, setLookingAtState] = useState<string | undefined>(undefined);
@@ -252,6 +252,7 @@ function useAppValue() {
       globalThemeSettings: overlayed.globalThemeSettings,
       worldTheme: activeWorld?.theme,
       worldThemeSettings: activeWorld?.themeSettings,
+      worldThemePresets: activeWorld?.themePresets,
       worldScope: overlayed.worldScope,
       gameScope: overlayed.gameScope,
       customThemes: loadCustomThemes(),
