@@ -13,6 +13,7 @@ import { createProgram } from "../../cli/program.ts";
 import { createWeb } from "../../web/server.ts";
 import type { BrowserSaveRecord } from "../../web/shared/browser-saves.ts";
 import { createPublicVisitors, webDemo } from "../../web/visitors.ts";
+import { cleanup, closeHttp } from "../cleanup.ts";
 import { mistHarbourFolder } from "../fixtures.ts";
 
 // Node already runs spec files in parallel, each with its own Chromium process.
@@ -198,12 +199,11 @@ export async function startServer(t?: TestContext, options: ServerOptions = {}):
     const stop = async () => {
       if (cleaned) return;
       cleaned = true;
-      listening.closeAllConnections();
-      await new Promise<void>((done) => listening.close(() => done()));
+      await closeHttp(listening);
       await closeResources();
       await rm(dir, { recursive: true, force: true });
     };
-    t?.after(stop);
+    if (t) cleanup(t).add(stop);
     return { url: `http://127.0.0.1:${port}`, port, dir, gamesPath: actualGames, modelsPath: actualModels, packsDir: actualPacks, stop };
   }
 
@@ -267,7 +267,7 @@ export async function startServer(t?: TestContext, options: ServerOptions = {}):
     await stopChild(running);
     await rm(dir, { recursive: true, force: true });
   };
-  t?.after(stop);
+  if (t) cleanup(t).add(stop);
 
   return { url: `http://127.0.0.1:${port}`, port, dir, gamesPath, modelsPath, packsDir, stop };
 }
@@ -278,9 +278,10 @@ export function launchBrowser(): Promise<Browser> {
 
 /** Opens any Covel URL in a fresh BrowserContext, collecting CSP, console, page, and HTTP errors. */
 export async function openPage(t: TestContext, options: PageOptions): Promise<PageSession> {
+  const clean = cleanup(t);
   const ownBrowser = !options.browser;
   const browser = options.browser ?? (await launchBrowser());
-  if (ownBrowser) t.after(() => browser.close());
+  if (ownBrowser) clean.add(() => browser.close());
 
   const context = await browser.newContext({
     viewport: options.viewport ?? VIEWPORTS.desktop,
@@ -288,7 +289,7 @@ export async function openPage(t: TestContext, options: PageOptions): Promise<Pa
     locale: options.locale ?? "en-US",
     acceptDownloads: options.acceptDownloads ?? true,
   });
-  t.after(() => context.close());
+  clean.add(() => context.close());
 
   const page = await context.newPage();
   const errors: string[] = [];
@@ -743,7 +744,7 @@ export async function startMockAiServer(
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()); }));
+  cleanup(t).add(() => closeHttp(server));
   const { port } = server.address() as AddressInfo;
   return {
     baseUrl: `http://127.0.0.1:${port}/v1`,

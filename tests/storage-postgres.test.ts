@@ -21,88 +21,160 @@ import { runStorageSuite, sampleStep } from "./storage-suite.ts";
 
 type Row = { game: string; seq: number; time: string; step: Step & { generation?: string | null } };
 
-/** Deterministic in-memory PostgreSQL pool enforcing transactions, advisory locks, and parameterization. */
-function createMockPgPool(onQuery?: (sql: string, values: unknown[]) => void) {
-  let steps: Row[] = [], titles = new Map<string, string>(), tablesCreated = false, ended = false, lockChain = Promise.resolve();
+/** Deterministic in-memory PostgreSQL pool allowing overlapping connections and serializing per advisory lock key. */
+function createMockPgPool(onQuery?: (sql: string, values: unknown[]) => void | Promise<void>) {
+  const committedSteps = new Map<string, Row[]>(), committedTitles = new Map<string, string>();
+  const lockChains = new Map<string, Promise<void>>();
+  let tablesCreated = false, ended = false, activeClients = 0, maxConcurrentClients = 0;
   const queries: { sql: string; values: unknown[] }[] = [];
 
-  const exec = (sql: string, values: unknown[], dSteps: Row[], dTitles: Map<string, string>) => {
+  type TxOverlay = { steps: Map<string, Row[]>; titles: Map<string, string | null> };
+  const readGameSteps = (game: string, overlay?: TxOverlay) => overlay?.steps.get(game) ?? committedSteps.get(game) ?? [];
+  const allSteps = (overlay?: TxOverlay) => {
+    const out: Row[] = [];
+    const games = new Set([...committedSteps.keys(), ...(overlay ? overlay.steps.keys() : [])]);
+    for (const game of games) out.push(...readGameSteps(game, overlay));
+    return out;
+  };
+  const readTitle = (game: string, overlay?: TxOverlay) => {
+    if (overlay?.titles.has(game)) return overlay.titles.get(game) ?? null;
+    return committedTitles.get(game) ?? null;
+  };
+
+  const exec = (sql: string, values: unknown[], overlay?: TxOverlay): PgQueryResult => {
     const trimmed = sql.trim();
-    queries.push({ sql: trimmed, values });
-    onQuery?.(trimmed, values);
-    if (trimmed.startsWith("SELECT pg_advisory_xact_lock")) return { result: { rows: [{ pg_advisory_xact_lock: "" }], rowCount: 1 }, nextSteps: dSteps, nextTitles: dTitles };
-    if (trimmed.startsWith("CREATE TABLE IF NOT EXISTS")) { tablesCreated = true; return { result: { rows: [], rowCount: 0 }, nextSteps: dSteps, nextTitles: dTitles }; }
+    if (trimmed.startsWith("CREATE TABLE IF NOT EXISTS")) { tablesCreated = true; return { rows: [], rowCount: 0 }; }
     assert.ok(tablesCreated, "tables must be auto-migrated before queries");
     if (trimmed.startsWith("INSERT INTO steps")) {
       const [game, expected, time, stepJson, generation] = values as [string, number, string, string, string | null];
-      const existing = dSteps.filter((r) => r.game === game);
+      const existing = readGameSteps(game, overlay);
       const nextSeq = existing.length === 0 ? 0 : Math.max(...existing.map((r) => r.seq)) + 1;
       const stored = existing[0]?.step.generation ?? null;
-      if (expected !== nextSeq || (expected && generation !== stored)) return { result: { rows: [], rowCount: 0 }, nextSteps: dSteps, nextTitles: dTitles };
-      return { result: { rows: [], rowCount: 1 }, nextSteps: [...dSteps, { game, seq: expected, time, step: JSON.parse(stepJson) as Step }], nextTitles: dTitles };
+      if (expected !== nextSeq || (expected && generation !== stored)) return { rows: [], rowCount: 0 };
+      const next = [...existing, { game, seq: expected, time, step: JSON.parse(stepJson) as Step }];
+      if (overlay) overlay.steps.set(game, next);
+      else committedSteps.set(game, next);
+      return { rows: [], rowCount: 1 };
     }
     if (trimmed.startsWith("SELECT step ->> 'generation'")) {
-      const existing = dSteps.filter((r) => r.game === values[0]);
+      const existing = readGameSteps(values[0] as string, overlay);
       const rows = existing.length ? [{ generation: existing[0]!.step.generation ?? null, length: existing.length }] : [];
-      return { result: { rows, rowCount: rows.length }, nextSteps: dSteps, nextTitles: dTitles };
+      return { rows, rowCount: rows.length };
     }
     if (trimmed.startsWith("SELECT step FROM steps")) {
-      const rows = dSteps.filter((r) => r.game === values[0]).sort((a, b) => a.seq - b.seq).map((r) => ({ step: structuredClone(r.step) }));
-      return { result: { rows, rowCount: rows.length }, nextSteps: dSteps, nextTitles: dTitles };
+      const rows = readGameSteps(values[0] as string, overlay).toSorted((a, b) => a.seq - b.seq).map((r) => ({ step: structuredClone(r.step) }));
+      return { rows, rowCount: rows.length };
     }
     if (trimmed.startsWith("SELECT 1 FROM steps")) {
-      const found = dSteps.some((r) => r.game === values[0]);
-      return { result: { rows: found ? [{ "?column?": 1 }] : [], rowCount: found ? 1 : 0 }, nextSteps: dSteps, nextTitles: dTitles };
+      const found = readGameSteps(values[0] as string, overlay).length > 0;
+      return { rows: found ? [{ "?column?": 1 }] : [], rowCount: found ? 1 : 0 };
     }
     if (trimmed.startsWith("INSERT INTO titles")) {
-      const next = new Map(dTitles).set(values[0] as string, values[1] as string);
-      return { result: { rows: [], rowCount: 1 }, nextSteps: dSteps, nextTitles: next };
+      const [game, title] = values as [string, string];
+      if (overlay) overlay.titles.set(game, title);
+      else committedTitles.set(game, title);
+      return { rows: [], rowCount: 1 };
     }
     if (trimmed.startsWith("DELETE FROM titles")) {
-      const next = new Map(dTitles);
-      return { result: { rows: [], rowCount: next.delete(values[0] as string) ? 1 : 0 }, nextSteps: dSteps, nextTitles: next };
+      const game = values[0] as string;
+      const had = readTitle(game, overlay) !== null;
+      if (overlay) overlay.titles.set(game, null);
+      else committedTitles.delete(game);
+      return { rows: [], rowCount: had ? 1 : 0 };
     }
     if (trimmed.startsWith("DELETE FROM steps")) {
-      const next = dSteps.filter((r) => r.game !== values[0]);
-      return { result: { rows: [], rowCount: dSteps.length - next.length }, nextSteps: next, nextTitles: dTitles };
+      const game = values[0] as string;
+      const prev = readGameSteps(game, overlay).length;
+      if (overlay) overlay.steps.set(game, []);
+      else committedSteps.delete(game);
+      return { rows: [], rowCount: prev };
     }
     if (trimmed.startsWith("SELECT latest.game")) {
       const byGame = new Map<string, Row[]>();
-      for (const r of dSteps) byGame.set(r.game, [...(byGame.get(r.game) ?? []), r]);
+      for (const r of allSteps(overlay)) byGame.set(r.game, [...(byGame.get(r.game) ?? []), r]);
       const rows = [...byGame.entries()].map(([game, list]) => {
-        const sorted = [...list].sort((a, b) => a.seq - b.seq);
-        return { game, time: sorted.at(-1)!.time, title: dTitles.get(game) ?? null, origin: structuredClone(sorted[0]!.step.call.input) };
+        const sorted = list.toSorted((a, b) => a.seq - b.seq);
+        return { game, time: sorted.at(-1)!.time, title: readTitle(game, overlay), origin: structuredClone(sorted[0]!.step.call.input) };
       }).sort((a, b) => b.time.localeCompare(a.time) || a.game.localeCompare(b.game));
-      return { result: { rows, rowCount: rows.length }, nextSteps: dSteps, nextTitles: dTitles };
+      return { rows, rowCount: rows.length };
     }
     throw new Error(`Unexpected SQL in mock pool: ${trimmed}`);
   };
 
+  const acquireAdvisoryLock = async (key: string, held: Map<string, () => void>) => {
+    if (held.has(key)) return;
+    let release!: () => void;
+    const prev = lockChains.get(key) ?? Promise.resolve();
+    const next = new Promise<void>((r) => { release = r; });
+    const tail = prev.then(() => next);
+    lockChains.set(key, tail);
+    await prev;
+    held.set(key, () => {
+      release();
+      if (lockChains.get(key) === tail) lockChains.delete(key);
+    });
+  };
+
   const pool: PgPool = {
-    async query(sql, values = []) { assert.equal(ended, false); return exec(sql, values, steps, titles).result; },
+    async query(sql, values = []) {
+      assert.equal(ended, false);
+      const trimmed = sql.trim();
+      queries.push({ sql: trimmed, values });
+      await onQuery?.(trimmed, values);
+      return exec(trimmed, values);
+    },
     async connect(): Promise<PgClient> {
       assert.equal(ended, false);
-      let releaseLock!: () => void;
-      const turn = lockChain;
-      lockChain = new Promise<void>((r) => { releaseLock = r; });
-      await turn;
-      let inTx = false, txSteps = steps, txTitles = titles, released = false;
+      activeClients++;
+      if (activeClients > maxConcurrentClients) maxConcurrentClients = activeClients;
+      let overlay: TxOverlay | undefined;
+      let released = false;
+      const heldLocks = new Map<string, () => void>();
+      const unlockAll = () => {
+        for (const fn of heldLocks.values()) fn();
+        heldLocks.clear();
+      };
       return {
         async query(sql, values = []) {
           const trimmed = sql.trim();
-          if (trimmed === "BEGIN") { inTx = true; txSteps = steps; txTitles = new Map(titles); queries.push({ sql: trimmed, values }); return { rows: [], rowCount: 0 }; }
-          if (trimmed === "COMMIT") { if (inTx) { steps = txSteps; titles = txTitles; inTx = false; } queries.push({ sql: trimmed, values }); return { rows: [], rowCount: 0 }; }
-          if (trimmed === "ROLLBACK") { inTx = false; queries.push({ sql: trimmed, values }); return { rows: [], rowCount: 0 }; }
-          const out = exec(sql, values, inTx ? txSteps : steps, inTx ? txTitles : titles);
-          if (inTx) { txSteps = out.nextSteps; txTitles = out.nextTitles; } else { steps = out.nextSteps; titles = out.nextTitles; }
-          return out.result;
+          queries.push({ sql: trimmed, values });
+          await onQuery?.(trimmed, values);
+          if (trimmed === "BEGIN") { overlay = { steps: new Map(), titles: new Map() }; return { rows: [], rowCount: 0 }; }
+          if (trimmed === "COMMIT") {
+            if (overlay) {
+              for (const [game, rows] of overlay.steps) {
+                if (rows.length > 0) committedSteps.set(game, rows);
+                else committedSteps.delete(game);
+              }
+              for (const [game, title] of overlay.titles) {
+                if (title === null) committedTitles.delete(game);
+                else committedTitles.set(game, title);
+              }
+              overlay = undefined;
+            }
+            unlockAll();
+            return { rows: [], rowCount: 0 };
+          }
+          if (trimmed === "ROLLBACK") { overlay = undefined; unlockAll(); return { rows: [], rowCount: 0 }; }
+          if (trimmed.startsWith("SELECT pg_advisory_xact_lock")) {
+            const key = trimmed.includes("covel_storage_init") ? "__init__" : `game:${String(values[0] ?? "")}`;
+            await acquireAdvisoryLock(key, heldLocks);
+            return { rows: [{ pg_advisory_xact_lock: "" }], rowCount: 1 };
+          }
+          return exec(trimmed, values, overlay);
         },
-        release() { if (!released) { released = true; releaseLock(); } },
+        release() {
+          if (released) return;
+          released = true;
+          overlay = undefined;
+          unlockAll();
+          activeClients--;
+        },
       };
     },
     async end() { ended = true; },
   };
-  return { pool, queries, isEnded: () => ended };
+  return { pool, queries, isEnded: () => ended, maxConcurrentClients: () => maxConcurrentClients };
 }
 
 runStorageSuite("storage-postgres (mock pool)", async () => {
@@ -325,6 +397,31 @@ test("atomic restore across postgres/sqlite/memory/legacy, concurrent race, and 
     assert.deepEqual(tx[1]!.values, [gameId]);
     assert.match(tx[2]!.sql, op);
   }
+  // 7. Overlapping concurrent transactions: distinct games commit concurrently without clobbering; same game serializes on advisory lock.
+  const holdGameA = Promise.withResolvers<void>();
+  const enteredGameA = Promise.withResolvers<void>();
+  const overlapMock = createMockPgPool(async (sql, values) => {
+    if (sql.startsWith("INSERT INTO steps") && values[0] === "overlap-a" && values[1] === 0) {
+      enteredGameA.resolve();
+      await holdGameA.promise;
+    }
+  });
+  const overlapStore = storagePostgres("postgres://u:p@127.0.0.1:5432/db", { pool: overlapMock.pool });
+  const om = overlapStore.provides.get("storage@1")!.methods;
+  const s0 = sampleStep(0, null, "2026-01-01T00:00:00.000Z");
+  const txA = om.append!({ game: "overlap-a", expected: 0, step: s0 }, {});
+  await enteredGameA.promise;
+  // While overlap-a is mid-transaction, overlap-b commits concurrently and a rival writer on overlap-a waits on the advisory lock.
+  const txB = om.append!({ game: "overlap-b", expected: 0, step: s0 }, {});
+  await txB;
+  const txAConflict = om.append!({ game: "overlap-a", expected: 0, step: s0 }, {});
+  assert.ok(overlapMock.maxConcurrentClients() >= 2, "distinct transactions must overlap concurrently on the pool");
+  holdGameA.resolve();
+  await txA;
+  await assert.rejects(txAConflict, (e) => toFailure(e).code === "conflict");
+  assert.deepEqual(((await om.list!({}, {})) as { game: string }[]).map((g) => g.game).sort(), ["overlap-a", "overlap-b"]);
+  await overlapStore.close();
+
   await lockStore.close();
 });
 
@@ -394,6 +491,20 @@ if (liveUrl) {
     const prog2 = await createProgram({ games: iso.url, packs: join(dir, "packs"), models: join(dir, "models.json") });
     clean.add(() => prog2.close());
     assert.deepEqual((await prog2.kernel.open("live-harbour")).steps(), game.steps());
+    // Concurrent same-game vs distinct-game writes on real PostgreSQL advisory locks.
+    const liveStore = storagePostgres(iso.url);
+    clean.add(() => liveStore.close());
+    const lm = liveStore.provides.get("storage@1")!.methods;
+    const step0 = sampleStep(0, null, "2026-01-01T00:00:00.000Z");
+    const [r1, r2, rOther] = await Promise.allSettled([
+      lm.append!({ game: "live-race", expected: 0, step: step0 }, {}),
+      lm.append!({ game: "live-race", expected: 0, step: step0 }, {}),
+      lm.append!({ game: "live-other", expected: 0, step: step0 }, {}),
+    ]);
+    assert.equal([r1, r2].filter((r) => r.status === "fulfilled").length, 1);
+    const rejected = [r1, r2].find((r): r is PromiseRejectedResult => r.status === "rejected");
+    assert.equal(toFailure(rejected!.reason).code, "conflict");
+    assert.equal(rOther.status, "fulfilled");
     assert.deepEqual((await sentinelPool.query("SELECT sentinel FROM steps")).rows, [{ sentinel: "keep-me" }]);
   });
 }

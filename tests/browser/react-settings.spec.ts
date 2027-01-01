@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { Browser, Page } from "playwright";
@@ -11,6 +10,8 @@ import { consent, snapshot } from "../../cli/plugins.ts";
 import { networkKeysPathOf, networkPathOf } from "../../cli/proxy.ts";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
+import { cleanup, closeHttp } from "../cleanup.ts";
+import { tempDir } from "../http-harness.ts";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
@@ -19,6 +20,7 @@ import {
   launchBrowser,
   makeTestPng,
   openPage,
+  readIdbSaves,
   selectRadixOption,
   startMockAiServer,
   startServer,
@@ -52,7 +54,7 @@ after(async () => {
 test("desktop dark & light: React Settings dialog covers General, Appearance (6 themes + custom + default font), Reading, Sound, Models, Network, Plugins+Data rebind, Developer, and en->ru with 0 CSP violations", async (t) => {
   const mock = await startMockAiServer(t);
   const server = await startServer(t);
-  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
   await page.locator('[data-slot="desktop-rail"]').waitFor({ state: "visible" });
   const debugRequests: string[] = [];
   page.on("request", (req) => {
@@ -423,8 +425,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (6 
   await page.locator('[data-slot="desktop-rail"] button[aria-label="\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438"]').waitFor({ state: "visible" });
   await assertNoOverflow(page, "desktop ru reloaded");
 
-  assert.deepEqual(await getCsp(), [], "zero CSP violations allowed");
-  assertNoErrors();
+  await assertClean();
 });
 
 test("Models tab blocks overwrite on corrupt models.json and supports Public Visitor Own Key apply & clear", async (t) => {
@@ -442,15 +443,16 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "Developer" }).click();
   await dlg1.getByRole("tabpanel").getByText("No model calls recorded yet").waitFor({ state: "visible" });
   assert.equal(await readFile(corruptServer.modelsPath, "utf8"), "{ broken json");
-  assert.deepEqual(await s1.getCsp(), []);
-  s1.assertNoErrors();
+  await s1.assertClean();
 
   // Part B: Public mode Visitor Own Key apply + Developer hidden/403 -> real turn -> zero leak -> clear.
   const mock = await startMockAiServer(t);
+  const clean = cleanup(t);
   const visitors = await createPublicVisitors({ allowedModels: [mock.baseUrl], allowLoopback: true });
+  clean.add(() => visitors.disposeAll());
   const pubSrv = createWeb({ public: visitors }).listen(0, "127.0.0.1");
   await once(pubSrv, "listening");
-  t.after(() => new Promise<void>((done) => { pubSrv.closeAllConnections(); pubSrv.close(() => done()); }));
+  clean.add(() => closeHttp(pubSrv));
   const pubUrl = `http://localhost:${(pubSrv.address() as AddressInfo).port}`;
   assert.equal((await fetch(`${pubUrl}/debug`)).status, 403);
   const s2 = await openPage(t, { browser, url: pubUrl, viewport: VIEWPORTS.desktop });
@@ -510,6 +512,13 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   await composer.press("Enter");
   await s2.page.waitForFunction(() => document.documentElement.dataset.state === "idle" && document.body.innerText.includes("OK"));
   assert.ok(mock.requests > reqsBeforeTurn, "visitor model must handle the real turn");
+  const activeGameId = decodeURIComponent(s2.page.url().split("#/")[1]!);
+  await waitUntil(
+    async () => (await readIdbSaves(s2.page)).some((row) =>
+      row.id === activeGameId && JSON.stringify(row.save ?? "").includes("Inspect the harbor lamp.")),
+    15_000,
+    `IDB(${activeGameId})`,
+  );
 
   // No browser store may contain the visitor API key in plaintext.
   const leakedBrowser = await s2.page.evaluate(async () => {
@@ -568,13 +577,12 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   await dlg2.getByRole("button", { name: "Clear key" }).waitFor({ state: "detached" });
   await dlg2.getByRole("button", { name: "Close" }).click();
   await publicNoModelBanner.waitFor({ state: "visible" });
-  assert.deepEqual(await s2.getCsp(), []);
-  s2.assertNoErrors();
+  await s2.assertClean();
 });
 
 test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and nested Sheet -> ConfirmDialog overlay dimming", async (t) => {
   const server = await startServer(t);
-  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
   // Create two games in mistport (story gameplay so narrator is immediately editable) to test change.set, rename, and nested delete ConfirmDialog.
   const g1 = (await (await fetch(`${server.url}/games`, {
@@ -686,13 +694,12 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
   await modelsDlg.getByRole("button", { name: "Close" }).click();
   await modelsDlg.waitFor({ state: "detached" });
   assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "0");
-  assert.deepEqual(await getCsp(), []);
-  assertNoErrors();
+  await assertClean();
 });
 
 test("phone 390x844 & zh-CN: localized tabbed Settings modal and Game Settings Sheet have 0px overflow and 0 CSP violations", async (t) => {
   const server = await startServer(t);
-  const { page, getCsp, assertNoErrors } = await openPage(t, {
+  const { page, assertClean } = await openPage(t, {
     browser,
     url: server.url,
     viewport: VIEWPORTS.phone,
@@ -756,13 +763,11 @@ test("phone 390x844 & zh-CN: localized tabbed Settings modal and Game Settings S
   await sheet.getByRole("combobox", { name: "\u7bc7\u5e45\u957f\u5ea6" }).waitFor({ state: "visible" });
   await assertNoOverflow(page, "phone zh-CN game settings sheet");
 
-  assert.deepEqual(await getCsp(), []);
-  assertNoErrors();
+  await assertClean();
 });
 
 test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, nested object first edit, and keyed array Add/Delete in Chromium", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "covel-ui4-schema-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir(t, "covel-ui4-schema-");
   const packsDir = join(root, "packs");
   const packDir = join(packsDir, "schemaprobe");
   const gamesPath = join(root, "games.db");
@@ -799,7 +804,7 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
   await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.schemaprobe": consent(snapshot(packDir).digest, []) }));
 
   const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath] });
-  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
   // Open Settings -> Plugins and verify first nested edit + nullable boolean + array Add/Delete + non-player secret omission!
   await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
@@ -876,13 +881,11 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
   await dialog.getByText("Schema Probe").waitFor({ state: "visible" });
   await dialog.getByText("Trusted").waitFor({ state: "visible" });
 
-  assert.deepEqual(await getCsp(), []);
-  assertNoErrors();
+  await assertClean();
 });
 
 test("Host provider plugin UI: Permissions consent -> ProviderPluginsPanel import auth -> Models type: plugin save", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "covel-ui-host-plugin-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir(t, "covel-ui-host-plugin-");
   const packsDir = join(root, "packs");
   const packDir = join(packsDir, "mock-codex");
   const gamesPath = join(root, "games.db");
@@ -933,7 +936,7 @@ test("Host provider plugin UI: Permissions consent -> ProviderPluginsPanel impor
   `);
 
   const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath] });
-  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
   await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
@@ -975,13 +978,12 @@ test("Host provider plugin UI: Permissions consent -> ProviderPluginsPanel impor
   assert.equal(savedJson.text.default, "codex/gpt-6.3-astra");
   assert.doesNotMatch(await readFile(server.modelsPath, "utf8"), /secret-browser-tok/);
   await assertNoOverflow(page, "desktop host provider plugin settings");
-  assert.deepEqual(await getCsp(), []);
-  assertNoErrors();
+  await assertClean();
 });
 
 test("offline Settings & GameSettings overlay ErrorBoundary renders in viewport with Close button, recovers online, and ConfirmDialog Cancel restores focus inside Settings", async (t) => {
   const server = await startServer(t);
-  const { page, errors, getCsp } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+  const { page, errors, assertClean } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
   // Part 1: Offline Settings lazy chunk renders a centered viewport overlay with Close button, tracks overlays, and recovers online.
   await page.route("**/ui/settings-*.js", (route) => route.abort("failed"));
@@ -1095,7 +1097,6 @@ test("offline Settings & GameSettings overlay ErrorBoundary renders in viewport 
   await sheet.getByRole("button", { name: "Close" }).click();
   await sheet.waitFor({ state: "detached" });
 
-  assert.deepEqual(await getCsp(), [], "zero CSP violations allowed");
-  assert.deepEqual(errors, [], `unexpected browser errors after recovery:\n${errors.join("\n")}`);
+  await assertClean();
 });
 });

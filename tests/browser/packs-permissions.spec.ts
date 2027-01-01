@@ -1,35 +1,13 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
-import { crc32, deflateRawSync } from "node:zlib";
 import type { Browser } from "playwright";
+import { cleanup, closeHttp } from "../cleanup.ts";
+import { makeTestZip, tempDir } from "../http-harness.ts";
 import { BROWSER_CONCURRENCY, VIEWPORTS, assertNoOverflow, launchBrowser, openApp, openGlobalSettings, startDemoGame, startServer } from "./harness.ts";
-
-function makeTestZip(entries: { name: string; data: string; deflate?: boolean }[]): Buffer {
-  const locals: Buffer[] = [], centrals: Buffer[] = [];
-  let offset = 0;
-  for (const e of entries) {
-    const raw = Buffer.from(e.data, "utf8"), comp = e.deflate ? deflateRawSync(raw) : raw, method = e.deflate ? 8 : 0;
-    const crc = crc32(raw) >>> 0, nameBuf = Buffer.from(e.name, "utf8");
-    const lfh = Buffer.alloc(30 + nameBuf.length);
-    lfh.writeUInt32LE(0x04034b50, 0); lfh.writeUInt16LE(20, 4); lfh.writeUInt16LE(method, 8);
-    lfh.writeUInt32LE(crc, 14); lfh.writeUInt32LE(comp.length, 18); lfh.writeUInt32LE(raw.length, 22); lfh.writeUInt16LE(nameBuf.length, 26);
-    nameBuf.copy(lfh, 30); locals.push(lfh, comp);
-    const cd = Buffer.alloc(46 + nameBuf.length);
-    cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE((3 << 8) | 20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(method, 10);
-    cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(comp.length, 20); cd.writeUInt32LE(raw.length, 24); cd.writeUInt16LE(nameBuf.length, 28);
-    cd.writeUInt32LE((0o100644 << 16) >>> 0, 38); cd.writeUInt32LE(offset, 42);
-    nameBuf.copy(cd, 46); centrals.push(cd); offset += lfh.length + comp.length;
-  }
-  const cdBuf = Buffer.concat(centrals), eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(cdBuf.length, 12); eocd.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, cdBuf, eocd]);
-}
 
 const forecastSpec = "covel-ai/weather@" + "a".repeat(40) + "#examples/forecast";
 function v3Zip(tag: string) {
@@ -83,8 +61,7 @@ after(async () => {
 });
 
 test("desktop: V1 ZIP refusal, pack ZIP install, A7 permissions/digest/changed-confirm/revoke, replace ZIP, trusted sources, catalog refusal, and remove", async (t: TestContext) => {
-  const dir = await mkdtemp(join(tmpdir(), "covel-packs-perms-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir(t, "covel-packs-perms-");
   const v1Path = join(dir, "old-v1.zip");
   const v3Path1 = join(dir, "lantern.zip");
   const v3Path2 = join(dir, "lantern-v2.zip");
@@ -171,7 +148,7 @@ test("desktop: V1 ZIP refusal, pack ZIP install, A7 permissions/digest/changed-c
     );
   });
   await new Promise<void>((resolve) => v1CatSrv.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((done) => { v1CatSrv.closeAllConnections(); v1CatSrv.close(() => done()); }));
+  cleanup(t).add(() => closeHttp(v1CatSrv));
   const v1CatBase = `http://127.0.0.1:${(v1CatSrv.address() as AddressInfo).port}`;
   await dialog2.getByRole("textbox", { name: "github:owner/* or https://..." }).fill(v1CatBase);
   await dialog2.getByRole("button", { name: "Add" }).click();
@@ -206,8 +183,7 @@ test("desktop: V1 ZIP refusal, pack ZIP install, A7 permissions/digest/changed-c
 });
 
 test("phone 390px zh-CN: localized pack installer, permissions digest, trusted sources, and remove fit with 0px overflow", async (t: TestContext) => {
-  const dir = await mkdtemp(join(tmpdir(), "covel-packs-phone-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir(t, "covel-packs-phone-");
   const v3Path = join(dir, "lantern.zip");
   await writeFile(v3Path, v3Zip("v1"));
   const { page, assertClean } = await openApp(t, {

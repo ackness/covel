@@ -219,9 +219,14 @@ async function main(): Promise<void> {
   const secret = /\/(?:home|Users)\/[\w.-]+\/|[A-Z]:\\Users\\|\bsk-[\w-]{20,}|\bgh[opsu]_\w{30,}|\bgithub_pat_\w{30,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY/;
   const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 2 ** 28, stdio: ["ignore", "pipe", "ignore"] });
   for (const path of git("ls-files", "-z").split("\0")) if (path && existsSync(path) && secret.test(read(path))) problems.push(`${path} contains a private path or a key`);
-  let unpushed: string[] = [];
-  try { unpushed = git("rev-list", "origin/main..HEAD").split("\n").filter(Boolean); } catch {}
-  for (const commit of unpushed) if (secret.test(git("show", "--format=%B", commit).replace(/^-.*$/gm, ""))) problems.push(`commit ${commit.slice(0, 7)} contains a private path or a key; rewrite it before pushing`);
+  const baseRef = process.env.COVEL_CHECK_BASE_REF?.trim() || "origin/main";
+  let commits: string[] = [];
+  try { git("merge-base", baseRef, "HEAD"); commits = git("rev-list", `${baseRef}..HEAD`).split("\n").filter(Boolean); } catch {
+    const note = `cannot verify commit history privacy against ${baseRef} (missing ref or shallow checkout)`;
+    if (process.env.CI === "true" || process.env.COVEL_CHECK_BASE_REF?.trim()) problems.push(note); else console.warn(`warning: ${note}`);
+  }
+  const addedOf = (c: string) => git("show", "--format=", "--first-parent", c).split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++ ")).join("\n");
+  for (const c of commits) if (secret.test(git("show", "-s", "--format=%B", c)) || secret.test(addedOf(c))) problems.push(`commit ${c.slice(0, 7)} contains a private path or a key; rewrite it before pushing`);
 
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exitCode = 1;

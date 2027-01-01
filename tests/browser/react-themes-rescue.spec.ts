@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
 import { createProgram } from "../../cli/program.ts";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
+import { cleanup, closeHttp } from "../cleanup.ts";
+import { tempDir } from "../http-harness.ts";
 import { BROWSER_CONCURRENCY, VIEWPORTS, assertNoOverflow, launchBrowser, openPage, readIdbSaves, waitUntil } from "./harness.ts";
 
 describe("react-themes-rescue", { concurrency: BROWSER_CONCURRENCY }, () => {
@@ -23,18 +24,14 @@ after(async () => {
 });
 
 async function startCustomServer(t: TestContext, opts?: { packsDir?: string }) {
-  const dir = await mkdtemp(join(tmpdir(), "covel-rescue-"));
+  const clean = cleanup(t);
+  const dir = await tempDir(clean, "covel-rescue-");
   const modelsPath = join(dir, "models.json");
   const prog = await createProgram({ games: ":memory:", models: modelsPath, ...(opts?.packsDir ? { packs: opts.packsDir } : {}) });
+  clean.add(() => prog.close());
   const srv = createWeb({ ...prog, modelsPath, updateEnv: { COVEL_NO_UPDATE_CHECK: "1" } }).listen(0, "127.0.0.1");
   await once(srv, "listening");
-  t.after(async () => {
-    await new Promise<void>((done) => {
-      srv.closeAllConnections();
-      srv.close(() => done());
-    });
-    await rm(dir, { recursive: true, force: true });
-  });
+  clean.add(() => closeHttp(srv));
   return { url: `http://localhost:${(srv.address() as AddressInfo).port}`, dir };
 }
 
@@ -48,7 +45,7 @@ async function createStoryGame(url: string, world = "mistport"): Promise<{ id: s
 
 test("6 themes declarative SchemaForm settings, typography preservation, legacy fallback notice, and Global/World/Save scope isolation", async (t) => {
   const srv = await startCustomServer(t);
-  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
 
   // 1. Legacy removed theme ("book") falls back cleanly to "default" with a one-time notice toast.
   await page.evaluate(() => {
@@ -224,8 +221,7 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
   await page.waitForFunction(() => document.documentElement.dataset.theme === "lantern-chronicle");
 
   await assertNoOverflow(page, "scoped themes desktop");
-  assert.deepEqual(await getCsp(), []);
-  assertNoErrors();
+  await assertClean();
 
   // 4. WCAG AA (>= 4.5:1) computed-style contrast guard across all 6 built-in themes x dark/light modes + optional accent variants.
   const themeGroups: { theme: string; attrs: ([string, string] | null)[] }[] = [
@@ -409,13 +405,11 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
   });
   await page.emulateMedia({ forcedColors: "none" });
   assert.equal(forcedBorder, "1px", "nocturne floating-panel must keep forced-colors 1px border");
-  assert.deepEqual(await getCsp(), []);
-  assertNoErrors();
+  await assertClean();
 });
 
 test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external trial keep/auto-revert, and 300ms hidden-UI sentinel", async (t) => {
-  const packsDir = await mkdtemp(join(tmpdir(), "covel-rescue-packs-"));
-  t.after(() => rm(packsDir, { recursive: true, force: true }));
+  const packsDir = await tempDir(t, "covel-rescue-packs-");
 
   // Benign external theme pack (triggers Layer 3 15s trial).
   await mkdir(join(packsDir, "safe-ext"), { recursive: true });
@@ -466,7 +460,7 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   await writeFile(join(packsDir, "zz-evil-world", "style.css"), "body { opacity: 0 !important; }");
 
   const srv = await startCustomServer(t, { packsDir });
-  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
 
   // Layer 1: ?safe=1 URL physically unloads theme stylesheets, shows SafeModeBanner with 3 actions, and supports Reset + Exit.
   await page.evaluate(() => {
@@ -709,13 +703,12 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   }));
   assert.deepEqual(afterWorldStyleSentinel, { safe: "1", links: 0, bodyOpacity: "1" });
 
-  assert.deepEqual(await getCsp(), []);
-  assertNoErrors();
+  await assertClean();
 });
 
 test("Settings dirty close/tab guards, SecretInput visibility toggle, DataTab restore confirm, and GameSettingsSheet SSE + plugin toggle stability", async (t) => {
   const srv = await startCustomServer(t);
-  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
 
   // 1. Settings -> Models: SecretInput show/hide toggle + dirty tab-switch & close ConfirmDialog guards.
   await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
@@ -821,14 +814,13 @@ test("Settings dirty close/tab guards, SecretInput visibility toggle, DataTab re
   await confirmDlg.waitFor({ state: "detached" });
   await sheet.waitFor({ state: "detached" });
 
-  assert.deepEqual(await getCsp(), []);
-  assertNoErrors();
+  await assertClean();
 });
 
 test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), slow style.css mode toggle (#7), public-mode remap appearance migration (#8), scoped mode consistency (#14), and >64 scope export guard (#2/#10)", async (t) => {
   // Part A (#4, #7, #14, #2/#10): private server
   const srv = await startCustomServer(t);
-  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
 
   // #14: Scoped mode in AppearanceTab + GeneralTab mode switch stays aligned with active scope.
   await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
@@ -966,14 +958,15 @@ test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), s
   await sheet.waitFor({ state: "detached" });
   await page.waitForFunction((id) => location.hash.includes(encodeURIComponent(id)), s2.id);
 
-  assert.deepEqual(await getCsp(), []);
-  assertNoErrors();
+  await assertClean();
 
   // Part B (#8): Public-mode IDB restore remap migrates appearanceGame:<oldId> -> appearanceGame:<newId>!
+  const clean = cleanup(t);
   const visitors = await createPublicVisitors();
+  clean.add(() => visitors.disposeAll());
   const pubSrv = createWeb({ public: visitors }).listen(0, "127.0.0.1");
   await once(pubSrv, "listening");
-  t.after(() => new Promise<void>((done) => { pubSrv.closeAllConnections(); pubSrv.close(() => done()); }));
+  clean.add(() => closeHttp(pubSrv));
   const pubUrl = `http://localhost:${(pubSrv.address() as AddressInfo).port}`;
   const pub = await openPage(t, { browser, url: pubUrl, viewport: VIEWPORTS.desktop });
 
@@ -1015,8 +1008,10 @@ test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), s
   }), [oldId, newId] as const);
   assert.equal(migrated.oldKey, null, "old appearanceGame key must be removed after successful migration");
   assert.equal(JSON.parse(migrated.newKey ?? "{}").theme, "ink-mist", "new remapped game ID must inherit save-scoped ink-mist");
-  assert.deepEqual(await pub.getCsp(), []);
-  const unexpectedPubErrors = pub.errors.filter((e) => !e.includes("HTTP 404") || !e.includes(`/games/${encodeURIComponent(oldId)}/`));
-  assert.deepEqual(unexpectedPubErrors, [], `unexpected public errors:\n${unexpectedPubErrors.join("\n")}`);
+  for (let i = pub.errors.length - 1; i >= 0; i--) {
+    const e = pub.errors[i]!;
+    if (e.includes("HTTP 404") && e.includes(`/games/${encodeURIComponent(oldId)}/`)) pub.errors.splice(i, 1);
+  }
+  await pub.assertClean();
 });
 });

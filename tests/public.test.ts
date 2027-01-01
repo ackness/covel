@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { createServer as createNetServer, type AddressInfo } from "node:net";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createKernel, type Json, type Kernel, type NewGame, type Step } from "#kernel";
@@ -820,23 +820,39 @@ test("clear aborts in-flight turns/backoff/tests, split-chunk & tool-arg scrubbi
 
   // 3. Real CLI web/serve.ts --public --allow-model default writes ZERO files to cwd/HOME/XDG/--games/--models.
   const workDir = await tempDir(t, "covel-pub-cli-nodisk-");
-  const probe = createNetServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const freePort = (probe.address() as AddressInfo).port;
-  await new Promise<void>((done) => probe.close(() => done()));
   const useStdinEof = process.platform === "win32";
   const child = spawn(
     process.execPath,
-    [join(import.meta.dirname, "../web/serve.ts"), "--public", "--allow-model", "default", "--port", String(freePort), "--games", join(workDir, "games.db"), "--models", join(workDir, "models.json")],
+    [join(import.meta.dirname, "../web/serve.ts"), "--public", "--allow-model", "default", "--port", "0", "--games", join(workDir, "games.db"), "--models", join(workDir, "models.json")],
     { cwd: workDir, env: { ...process.env, HOME: workDir, XDG_CONFIG_HOME: workDir, XDG_DATA_HOME: workDir, COVEL_BUILD_COMMIT: "abc1234deadbeef", COVEL_PUBLIC_REPO: "", ...(useStdinEof ? { COVEL_EXIT_ON_STDIN_EOF: "1" } : {}) }, stdio: ["pipe", "pipe", "pipe"] },
   );
-  t.after(() => { if (child.exitCode === null) child.kill("SIGKILL"); });
-  const cliBase = `http://127.0.0.1:${freePort}`;
-  let cliStart: Start | undefined;
-  for (let i = 0; i < 60 && !cliStart; i++) {
-    try { const r = await fetch(`${cliBase}/start`); if (r.ok) cliStart = (await r.json()) as Start; } catch {}
-    if (!cliStart) await new Promise((r) => setTimeout(r, 100));
-  }
+  cleanup(t).add(async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const done = once(child, "exit");
+    child.kill("SIGKILL");
+    await done;
+  });
+  const printedUrl = await new Promise<string>((resolveUrl, rejectUrl) => {
+    let stdout = "", stderr = "";
+    const timer = setTimeout(() => rejectUrl(new Error(`Public server did not print URL\n${stderr}`)), 15_000);
+    timer.unref();
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+      const hit = stdout.match(/^(http:\/\/\S+)\r?\n/m);
+      if (!hit) return;
+      clearTimeout(timer);
+      resolveUrl(hit[1]!);
+    });
+    child.stderr.on("data", (chunk: string) => { stderr += chunk; });
+    child.once("error", (err) => { clearTimeout(timer); rejectUrl(err); });
+    child.once("exit", (code, signal) => { clearTimeout(timer); rejectUrl(new Error(`Public server exited early (code=${code}, signal=${signal}): ${stderr}`)); });
+  });
+  const cliBase = printedUrl.replace("://localhost:", "://127.0.0.1:");
+  const cliStartRes = await fetch(`${cliBase}/start`);
+  assert.equal(cliStartRes.status, 200);
+  const cliStart = (await cliStartRes.json()) as Start;
   assert.ok(cliStart?.publicMode && !cliStart.canEditModels && cliStart.publicModels?.allowed.length === 10);
   assert.equal(cliStart.publicBuild?.repository, "https://github.com/ackness/covel");
   assert.equal(cliStart.publicBuild?.commit, "abc1234deadbeef");

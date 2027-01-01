@@ -160,6 +160,61 @@ export function makeWav(samples = 8, sampleRate = 8000): Buffer {
   return buf;
 }
 
+/** Minimal ZIP writer supporting compression, Unix modes, flags, spoofed sizes, data descriptors, and EOCD count. */
+export function makeTestZip(
+  entries: {
+    name: string;
+    data?: Buffer | string;
+    deflate?: boolean;
+    unixMode?: number;
+    flags?: number;
+    cdFlags?: number;
+    spoofUncompSize?: number;
+    corruptCrc?: boolean;
+    lfhName?: string;
+    zeroLfhSizes?: boolean;
+    dataDescriptor?: boolean;
+  }[],
+  opts: { eocdCount?: number } = {},
+): Buffer {
+  const locals: Buffer[] = [], centrals: Buffer[] = [];
+  let offset = 0;
+  for (const e of entries) {
+    const raw = typeof e.data === "string" ? Buffer.from(e.data, "utf8") : (e.data ?? Buffer.alloc(0));
+    const comp = e.deflate ? deflateRawSync(raw) : raw;
+    const method = e.deflate ? 8 : 0;
+    const crc = ((crc32(raw) >>> 0) ^ (e.corruptCrc ? 1 : 0)) >>> 0;
+    const flags = e.flags ?? 0, cdFlags = e.cdFlags ?? flags;
+    const nameBuf = Buffer.from(e.name, "utf8"), lfhNameBuf = Buffer.from(e.lfhName ?? e.name, "utf8");
+    const uncomp = e.spoofUncompSize ?? raw.length;
+
+    const lfh = Buffer.alloc(30 + lfhNameBuf.length);
+    lfh.writeUInt32LE(0x04034b50, 0); lfh.writeUInt16LE(20, 4); lfh.writeUInt16LE(flags, 6); lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt32LE(e.zeroLfhSizes ? 0 : crc, 14); lfh.writeUInt32LE(e.zeroLfhSizes ? 0 : comp.length, 18); lfh.writeUInt32LE(e.zeroLfhSizes ? 0 : uncomp, 22); lfh.writeUInt16LE(lfhNameBuf.length, 26);
+    lfhNameBuf.copy(lfh, 30);
+    locals.push(lfh, comp);
+    let ddLen = 0;
+    if (e.dataDescriptor) {
+      const dd = Buffer.alloc(16);
+      dd.writeUInt32LE(0x08074b50, 0); dd.writeUInt32LE(crc, 4); dd.writeUInt32LE(comp.length, 8); dd.writeUInt32LE(uncomp, 12);
+      locals.push(dd); ddLen = 16;
+    }
+
+    const cd = Buffer.alloc(46 + nameBuf.length);
+    cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE((3 << 8) | 20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(cdFlags, 8); cd.writeUInt16LE(method, 10);
+    cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(comp.length, 20); cd.writeUInt32LE(uncomp, 24); cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(((e.unixMode ?? (e.name.endsWith("/") ? 0o040755 : 0o100644)) << 16) >>> 0, 38); cd.writeUInt32LE(offset, 42);
+    nameBuf.copy(cd, 46);
+    centrals.push(cd);
+    offset += lfh.length + comp.length + ddLen;
+  }
+  const cdBuf = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  const count = opts.eocdCount ?? entries.length;
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(count, 8); eocd.writeUInt16LE(count, 10); eocd.writeUInt32LE(cdBuf.length, 12); eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cdBuf, eocd]);
+}
+
 /** Builds a STORE ZIP buffer with optional DEFLATE entries and raw Unix attributes. */
 export function makeStoredZip(entries: { name: string; content: string | Buffer; extAttr?: number; method?: number; declaredSize?: number }[]): Buffer {
   const locals: Buffer[] = [];
