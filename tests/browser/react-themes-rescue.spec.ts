@@ -335,16 +335,43 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
     await page.locator(`[data-slot="world-card"][data-world-id="${wid}"]`).click();
     await page.waitForFunction((tone) => document.documentElement.getAttribute("data-theme-tone") === tone, expectedTone);
   }
+  // Mistport has seeded saves (g1, g2): verify compact top-right saves tray, right-side GettingReady without hero shift, and Escape close.
+  const savesLoc = page.locator('[data-slot="home-saves"]');
+  await savesLoc.waitFor({ state: "visible" });
+  const [heroBefore, savesBox] = await Promise.all([
+    page.locator('[data-slot="home-hero"]').boundingBox(),
+    savesLoc.boundingBox(),
+  ]);
+  assert.ok(savesBox && savesBox.width <= 420, `Gallery saves tray must stay compact on the right (got ${savesBox?.width}px)`);
+  assert.ok(heroBefore && savesBox && savesBox.x >= heroBefore.x + heroBefore.width - 2, "Gallery saves tray must dock on the right column");
+  const readyTrigger = page.locator('[data-slot="getting-ready"] button').first();
+  await readyTrigger.click();
+  const readyPanel = page.locator('[data-slot="getting-ready-panel"]');
+  await readyPanel.waitFor({ state: "visible" });
+  const [heroAfter, panelBox] = await Promise.all([
+    page.locator('[data-slot="home-hero"]').boundingBox(),
+    readyPanel.boundingBox(),
+  ]);
+  assert.ok(heroBefore && heroAfter && Math.abs(heroAfter.y - heroBefore.y) <= 2, `opening GettingReady must not shift Gallery hero vertically (before=${heroBefore?.y}, after=${heroAfter?.y}, panel=${JSON.stringify(panelBox)})`);
+  assert.ok(panelBox && heroAfter && panelBox.x >= heroAfter.x + heroAfter.width - 2, `GettingReady panel must dock on the right of Gallery hero (heroRight=${heroAfter ? heroAfter.x + heroAfter.width : 0}, panelX=${panelBox?.x})`);
+  await readyPanel.locator("#getting-ready-pack").focus();
+  await page.keyboard.press("Escape");
+  await readyPanel.waitFor({ state: "hidden" });
+
   await page.locator('[data-slot="world-card"][data-world-id="haruka-academy"]').click();
   const galleryCtrl = page.locator('[data-slot="home-gallery-controls"]');
   await galleryCtrl.getByText("1 / 8").waitFor({ state: "visible" });
+  assert.equal(await galleryCtrl.locator(".covel-gallery-dot").count(), 8);
+  assert.equal(await galleryCtrl.locator('.covel-gallery-dot-fill[data-running="true"]').count(), 1);
   await galleryCtrl.getByRole("button", { name: "Next artwork" }).click();
   await galleryCtrl.getByText("2 / 8").waitFor({ state: "visible" });
   assert.equal(await galleryCtrl.getByRole("button", { name: "Play slideshow" }).getAttribute("aria-pressed"), "true");
+  assert.equal(await galleryCtrl.locator('.covel-gallery-dot-fill[data-running="false"]').count(), 1);
+  await galleryCtrl.locator(".covel-gallery-dot").nth(3).click();
+  await galleryCtrl.getByText("4 / 8").waitFor({ state: "visible" });
   await galleryCtrl.getByRole("button", { name: "Previous artwork" }).click();
-  await galleryCtrl.getByText("1 / 8").waitFor({ state: "visible" });
-  await galleryCtrl.getByRole("button", { name: "Next artwork" }).click();
-  await galleryCtrl.getByText("2 / 8").waitFor({ state: "visible" });
+  await galleryCtrl.getByText("3 / 8").waitFor({ state: "visible" });
+
   await page.locator('[data-slot="world-card"][data-world-id="lantern-barrow"]').click();
   await galleryCtrl.getByText("1 / 5").waitFor({ state: "visible" });
   await assertNoOverflow(page, "gallery desktop");

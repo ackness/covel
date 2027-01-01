@@ -214,6 +214,7 @@
   "gallery_next": "Next artwork",
   "gallery_pause": "Pause slideshow",
   "gallery_play": "Play slideshow",
+  "gallery_slide": "Artwork {count}",
   "stage_skip": "Show all",
   "stage_empty": "Waiting for the story…",
   "browser_save_conflict": "Another tab saved a newer or different version of this game. Reload to stay in sync.",

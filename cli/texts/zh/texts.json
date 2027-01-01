@@ -214,6 +214,7 @@
   "gallery_next": "下一张场景",
   "gallery_pause": "暂停轮播",
   "gallery_play": "继续轮播",
+  "gallery_slide": "场景 {count}",
   "stage_skip": "跳到末尾",
   "stage_empty": "等待故事开始……",
   "browser_save_conflict": "另一个标签页保存了更新或不同的进度，请刷新以保持同步。",

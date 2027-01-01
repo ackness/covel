@@ -1,10 +1,10 @@
 import type { Json } from "#kernel";
-import { ChevronDown, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { Start, WorldInfo } from "@/api/client.ts";
 import { ExtraPluginList } from "@/components/patterns.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
-import { Button } from "@/components/ui/button.tsx";
+import { Button, IconButton } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { SelectField } from "@/components/ui/select.tsx";
@@ -140,6 +140,7 @@ export function GettingReady({
   const extraPlugins = info.plugins.filter((p) => !isPluginInSlot(p, "main") && !isPluginInSlot(p, "combat") && p.id !== defaultMain);
 
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const chosenPlugins = new Set(value.plugins);
   const chosenExtensions = new Set(value.extensions);
 
@@ -196,10 +197,18 @@ export function GettingReady({
     onChange(defaultReady(world));
   };
 
+  const handlePanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
   return (
     <Collapsible open={open} onOpenChange={setOpen} data-slot="getting-ready" className="pt-0.5">
       <CollapsibleTrigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           className="inline-flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-start text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
@@ -220,8 +229,25 @@ export function GettingReady({
         </button>
       </CollapsibleTrigger>
 
-      <CollapsibleContent>
+      <CollapsibleContent data-slot="getting-ready-panel" onKeyDown={handlePanelKeyDown}>
         <div className="@container/ready mt-3 space-y-5 rounded-md border border-border/80 bg-card p-4">
+          <div className="covel-ready-panel-header hidden items-center justify-between gap-2 border-b border-border/70 pb-3">
+            <span className="inline-flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground">
+              <SlidersHorizontal className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span className="truncate">{t("customize_gameplay")}</span>
+            </span>
+            <IconButton
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("close")}
+              onClick={() => {
+                setOpen(false);
+                triggerRef.current?.focus();
+              }}
+            >
+              <X aria-hidden="true" />
+            </IconButton>
+          </div>
           {world.extensions.length > 0 ? (
             <div className="space-y-2">
               <div className="text-xs font-medium text-muted-foreground">{t("extensions")}</div>
