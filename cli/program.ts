@@ -124,9 +124,14 @@ export async function createProgram(options: { games: string; models?: string; d
     cancelBackground,
     close: () =>
       (closePromise ??= (async () => {
-        await cancelBackground();
-        await providerPlugins?.dispose();
-        if ("close" in store) await store.close();
+        let firstError: unknown;
+        const step = async (fn: () => Promise<unknown> | unknown) => {
+          try { await fn(); } catch (err) { firstError ??= err; }
+        };
+        await step(cancelBackground);
+        await step(() => providerPlugins?.dispose());
+        if ("close" in store) await step(() => store.close());
+        if (firstError !== undefined) throw firstError;
       })()),
   };
 }
@@ -307,6 +312,30 @@ export function missingAssets(game: Game, assets?: AssetStore): number {
   catch { return refs.size; } // The local asset index is unavailable.
 }
 
+/** Rolls back a partially forked game, deleting cloned assets only if no game remains on disk. */
+export async function rollbackForkedGame(
+  kernel: Pick<Kernel, "remove">,
+  gameId: string | undefined,
+  clonedAssets: readonly string[],
+  assets?: AssetStore,
+  cause?: unknown,
+): Promise<void> {
+  if (gameId) {
+    try {
+      await kernel.remove(gameId);
+    } catch (removeError) {
+      const prefix = cause !== undefined ? `${toFailure(cause).message}; ` : "";
+      throw fail(
+        "unavailable",
+        `${prefix}could not remove forked game "${gameId}" during rollback; preserved cloned assets (${toFailure(removeError).message})`,
+      );
+    }
+  }
+  for (const assetId of clonedAssets) {
+    try { assets?.delete(assetId); } catch {}
+  }
+}
+
 export type ForkGameOptions = { step?: number; mode?: "line" | "all"; assets?: AssetStore; beforeRestore?: (saved: { covel: 1; steps: Step[] }) => void };
 
 /** Forks an existing save into a new independent save, cloning any stored assets so neither save can break the other. */
@@ -412,8 +441,7 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
     if (title) await kernel.rename(game.id, title);
     return { game, id: game.id, world: origin.world, title, forkedFrom, clonedAssets };
   } catch (error) {
-    if (restoredId) await kernel.remove(restoredId).catch(() => {});
-    for (const assetId of clonedAssets) try { opts.assets?.delete(assetId); } catch {}
+    await rollbackForkedGame(kernel, restoredId, clonedAssets, opts.assets, error);
     throw error;
   }
 }

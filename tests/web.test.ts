@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { z } from "zod";
@@ -13,6 +13,7 @@ import { isEditableWorldPack } from "../cli/world-author.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { createUpdateService } from "../web/build-info.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { indexVersions, versionsOf } from "../web/server.ts";
 import { initialWorld, parseInline, proposalCards } from "../web/shared/format.ts";
@@ -1044,4 +1045,59 @@ test("unknown browser HTML navigations return 404 SPA shell while API, asset, do
   const missingSave = await rawHttp(port, { method: "GET", path: "/games/missing/save", headers: navHeaders });
   assert.equal(missingSave.status, 404);
   assert.match(String(missingSave.headers["content-type"] ?? ""), /^application\/json\b/);
+});
+
+test("transient Studio init failure clears studioPromise and synchronous update proxy errors clear inFlight", async (t) => {
+  const clean = cleanup(t);
+  const dir = await tempDir(clean, "covel-studio-recover-");
+  const packsDir = join(dir, "packs");
+  const gamesPath = join(dir, "games.db");
+  const blockingStudioPath = join(dir, "studio");
+  await mkdir(packsDir, { recursive: true });
+  // Place a regular file where Studio creates its directory so first createStudioManager() rejects.
+  await writeFile(blockingStudioPath, "transient blocker");
+
+  const store = storageSqlite(":memory:");
+  clean.add(() => store.close());
+  const kernel = createKernel({ plugins: [store, modelDemo(), ...basePlugins], texts: baseTexts });
+  const web = await startWeb(clean, {
+    kernel,
+    hasModel: false,
+    packs: basePacks,
+    packsDir,
+    gamesPath,
+    reload: async () => ({ kernel, packs: basePacks }),
+  });
+
+  const firstStart = await fetch(`${web.base}/start?language=en`);
+  assert.equal(firstStart.status, 500);
+
+  await rm(blockingStudioPath);
+  const secondStart = await fetch(`${web.base}/start?language=en`);
+  assert.equal(secondStart.status, 200);
+  const body = (await secondStart.json()) as Start;
+  assert.equal(body.canAuthorWorlds, true);
+  assert.deepEqual(body.studioSessions, []);
+
+  // Synchronous getFetch() error (e.g. bad proxy config) must clear inFlight so subsequent update checks recover.
+  let fetchAttempt = 0;
+  const updateSvc = createUpdateService({
+    build: { version: "0.1.0", repository: "https://github.com/ackness/covel" },
+    getFetch: () => {
+      fetchAttempt += 1;
+      if (fetchAttempt === 1) throw new Error("Invalid proxy URL");
+      return (async () =>
+        new Response(
+          JSON.stringify({ tag_name: "v9.9.9", html_url: "https://github.com/ackness/covel/releases/tag/v9.9.9" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as typeof fetch;
+    },
+    env: {},
+  });
+  const firstCheck = await updateSvc.getStatus();
+  assert.equal(firstCheck.state, "error");
+  assert.equal(firstCheck.error, "Invalid proxy URL");
+  const recovered = await updateSvc.getStatus();
+  assert.equal(recovered.state, "available");
+  assert.equal(recovered.latestVersion, "9.9.9");
 });

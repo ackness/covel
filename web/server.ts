@@ -14,7 +14,7 @@ import {
 import { MAX_TRANSCRIBE_BYTES } from "#contracts/transcribe";
 import { describeModels, discoverModels, discoverModelsSchema, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema, transcribeAudioAsset } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, localizeThemeSettings, missing, missingPluginSources, packFile, required, validateThemeSettings, verifyPluginSource, type Packs, type ThemeSettingValue } from "../cli/packs.ts";
-import { extensionOf, forkGame, freshId, loadExtension, loadWorld, missingAssets, originSchema, restore, saidIn, save } from "../cli/program.ts";
+import { extensionOf, forkGame, freshId, loadExtension, loadWorld, missingAssets, originSchema, restore, rollbackForkedGame, saidIn, save } from "../cli/program.ts";
 import {
   providerAccountActionSchema,
   providerAuthCompleteSchema,
@@ -302,7 +302,12 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
   let studioPromise: Promise<StudioManager> | undefined;
   const getStudio = () => {
     requireFeature(canAuthorWorlds, "Pack Studio is not enabled here");
-    return (studioPromise ??= createStudioManager({ packsDir: packsDir!, gamesPath, modelsPath, providerPlugins, runCommit: runCommitWithReload, writeMeta: options.studioWriteMeta }));
+    if (!studioPromise) {
+      const pending = createStudioManager({ packsDir: packsDir!, gamesPath, modelsPath, providerPlugins, runCommit: runCommitWithReload, writeMeta: options.studioWriteMeta });
+      studioPromise = pending;
+      void pending.catch(() => { if (studioPromise === pending) studioPromise = undefined; });
+    }
+    return studioPromise;
   };
   const studioReaders = new Map<ServerResponse, string>();
   const saveStudioReq = z.strictObject({ expectedSeen: z.int().min(0).optional() }).default({});
@@ -870,9 +875,9 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
           }
           const state = await settledState(), forked = await forkGame(state.kernel, state.packs, name, { ...input, assets });
           if (state.gen !== kernelGen) {
-            await state.kernel.remove(forked.id).catch(() => {});
-            for (const assetId of forked.clonedAssets) try { assets?.delete(assetId); } catch {}
-            throw fail("conflict", "Plugin permissions changed; try again");
+            const conflict = fail("conflict", "Plugin permissions changed; try again");
+            await rollbackForkedGame(state.kernel, forked.id, forked.clonedAssets, assets, conflict);
+            throw conflict;
           }
           openGames.set(forked.id, forked.game);
           return sendJson(response, reply(forked), 201);

@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { crc32 } from "node:zlib";
+import { commitPreparedPack, installFromZip, prepareZipPack, withPackLock } from "../cli/install.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
+import { createStudioManager } from "../cli/studio.ts";
+import { pruneNodeModules } from "../scripts/pack-cli.ts";
 import { cleanup } from "./cleanup.ts";
 import { mistHarbourFolder } from "./fixtures.ts";
 
@@ -53,4 +58,159 @@ test("killing the program at any moment loses nothing that was confirmed", async
   assert.ok(confirmed.length >= 18);
   assert.deepEqual(confirmed.filter((request) => !stored.has(request)), []);
   assert.equal((await game.call("main@1/respond", { text: "still here" })).ok, true);
+});
+
+function tinyStoredZip(files: Record<string, string>): Buffer {
+  const locals: Buffer[] = [], centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const nb = Buffer.from(name), db = Buffer.from(text), crc = crc32(db);
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0); lfh.writeUInt16LE(20, 4); lfh.writeUInt32LE(crc >>> 0, 14);
+    lfh.writeUInt32LE(db.length, 18); lfh.writeUInt32LE(db.length, 22); lfh.writeUInt16LE(nb.length, 26);
+    locals.push(lfh, nb, db);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt32LE(crc >>> 0, 16);
+    cd.writeUInt32LE(db.length, 20); cd.writeUInt32LE(db.length, 24); cd.writeUInt16LE(nb.length, 28); cd.writeUInt32LE(offset, 42);
+    centrals.push(cd, nb);
+    offset += lfh.length + nb.length + db.length;
+  }
+  const cdBuf = Buffer.concat(centrals), eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(centrals.length / 2, 8); eocd.writeUInt16LE(centrals.length / 2, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12); eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cdBuf, eocd]);
+}
+
+test("withPackLock enforces deadline on EBUSY dead-lock retries and cleans up owned empty locks on ENOSPC", async (t) => {
+  const clean = cleanup(t);
+  const root = await mkdtemp(join(tmpdir(), "covel-lock-crash-"));
+  clean.dir(root);
+  const packsDir = join(root, "packs"), gamesPath = join(root, "games.db"), lockFile = join(root, ".covel-install.lock");
+  mkdirSync(packsDir, { recursive: true });
+
+  // Dead-PID lock that throws EBUSY on unlink must hit conflict within timeoutMs (never freeze or overshoot).
+  const dead = spawnSync(process.execPath, ["-e", ""]);
+  writeFileSync(lockFile, `${dead.pid}\n`);
+  const t0 = Date.now();
+  assert.throws(
+    () =>
+      withPackLock(packsDir, gamesPath, () => "never", {
+        timeoutMs: 80,
+        removeLock: () => { throw Object.assign(new Error("EBUSY"), { code: "EBUSY" }); },
+      }),
+    { code: "conflict" },
+  );
+  const elapsed = Date.now() - t0;
+  assert.ok(elapsed < 1000, `expected bounded deadline exit, got ${elapsed}ms`);
+
+  // Two distinct lock directories share one deadline rather than doubling it.
+  const cfgDir = join(root, "cfg");
+  mkdirSync(cfgDir, { recursive: true });
+  writeFileSync(join(cfgDir, ".covel-install.lock"), `${dead.pid}\n`);
+  const t1 = Date.now();
+  assert.throws(
+    () =>
+      withPackLock(packsDir, join(cfgDir, "games.db"), () => "never", {
+        timeoutMs: 80,
+        removeLock: () => { throw Object.assign(new Error("EBUSY"), { code: "EBUSY" }); },
+      }),
+    { code: "conflict" },
+  );
+  assert.ok(Date.now() - t1 < 1000);
+
+  // Clean up dead lock, then fail PID write with ENOSPC: owned empty lock must be unlinked so next acquire succeeds.
+  assert.equal(withPackLock(packsDir, gamesPath, () => "recovered"), "recovered");
+  assert.throws(
+    () =>
+      withPackLock(packsDir, gamesPath, () => "never", {
+        writePid: () => { throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); },
+      }),
+    { code: "unavailable" },
+  );
+  assert.equal(existsSync(lockFile), false, "owned empty lock created before ENOSPC must be removed");
+  assert.equal(withPackLock(packsDir, gamesPath, () => "ok-after-enospc"), "ok-after-enospc");
+});
+
+test("commitPreparedPack reports preserved backup path when metadata commit and backup restore both fail", async (t) => {
+  const clean = cleanup(t);
+  const root = await mkdtemp(join(tmpdir(), "covel-backup-crash-"));
+  clean.dir(root);
+  const packsDir = join(root, "packs"), gamesPath = join(root, "games.db");
+  const makeWorldZip = (title: string) =>
+    tinyStoredZip({
+      "world.json": JSON.stringify({
+        title: { en: title },
+        summary: { en: "Crash test world" },
+        main: "official.narrator",
+        plugins: ["official.narrator"],
+        settings: { "official.narrator": { world: "Harbor." } },
+      }),
+    });
+  installFromZip({ zipBytes: makeWorldZip("V1 World"), packsDir, gamesPath, slug: "baktest" });
+
+  let caught: Error | undefined;
+  try {
+    commitPreparedPack(prepareZipPack({ zipBytes: makeWorldZip("V2 World"), slug: "baktest", replace: true }), {
+      packsDir,
+      gamesPath,
+      hooks: {
+        rename: () => { throw Object.assign(new Error("EIO"), { code: "EIO" }); },
+        restoreRename: () => { throw Object.assign(new Error("EBUSY"), { code: "EBUSY" }); },
+      },
+    });
+  } catch (err) {
+    caught = err as Error;
+  }
+  assert.ok(caught && "code" in caught && caught.code === "unavailable");
+  const m = /could not restore backup; previous copy preserved at (.+)$/.exec(caught.message);
+  assert.ok(m?.[1], `expected preserved backup path in error message: ${caught.message}`);
+  const backupPath = m[1]!;
+  assert.equal(existsSync(backupPath), true);
+  assert.match(readFileSync(join(backupPath, "world.json"), "utf8"), /V1 World/);
+});
+
+test("Studio invalid world previews stay bounded to the 16-entry cache ceiling and pruneNodeModules strips build bloat", async (t) => {
+  const clean = cleanup(t);
+  const root = await mkdtemp(join(tmpdir(), "covel-studio-cache-"));
+  clean.dir(root);
+  const packsDir = join(root, "packs");
+  mkdirSync(packsDir, { recursive: true });
+  const studio = await createStudioManager({ packsDir });
+  clean.add(() => studio.close());
+
+  const { id } = await studio.createSession({ kind: "world", mode: "blank", slug: "cache-bound" });
+  const game = await studio.openSession(id);
+  for (let i = 0; i < 20; i++) {
+    const manifest = JSON.stringify({
+      title: { en: `Invalid ${i}` },
+      summary: { en: "Invalid theme test" },
+      main: "official.narrator",
+      plugins: ["official.narrator"],
+      theme: `missing-theme-${i}`,
+      settings: { "official.narrator": { world: "Harbor." } },
+    });
+    const patched = await game.call("studio@1/patchFiles", { changes: [{ path: "world.json", content: manifest }] });
+    assert.equal(patched.ok, true);
+    const preview = await game.call("studio@1/preview", null);
+    assert.equal(preview.ok, true);
+    assert.ok(preview.ok && Array.isArray((preview.value as { problems: string[] }).problems) && (preview.value as { problems: string[] }).problems.length > 0);
+  }
+  assert.equal(studio.previewCacheSize(), 16);
+
+  // Shared pruneNodeModules helper strips maps/ts/md/mp3 and .cache/docs while keeping runtime js/json.
+  const nm = join(root, "node_modules", "pkg");
+  mkdirSync(join(nm, ".cache"), { recursive: true });
+  mkdirSync(join(nm, "docs"), { recursive: true });
+  writeFileSync(join(nm, "index.js"), "export default 1;\n");
+  writeFileSync(join(nm, "index.js.map"), "{}");
+  writeFileSync(join(nm, "index.d.ts"), "export default 1;");
+  writeFileSync(join(nm, "README.md"), "# doc");
+  writeFileSync(join(nm, "clip.mp3"), "mp3");
+  writeFileSync(join(nm, ".cache", "a.bin"), "x");
+  writeFileSync(join(nm, "docs", "guide.txt"), "y");
+  await pruneNodeModules(join(root, "node_modules"));
+  assert.equal(existsSync(join(nm, "index.js")), true);
+  for (const gone of ["index.js.map", "index.d.ts", "README.md", "clip.mp3", ".cache", "docs"]) {
+    assert.equal(existsSync(join(nm, gone)), false, `${gone} should be pruned`);
+  }
 });

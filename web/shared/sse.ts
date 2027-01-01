@@ -109,8 +109,15 @@ export async function streamEventFeed<T = ScreenEvent>(
   let buffer = "";
   armStall();
   try {
-    for (;;) {
-      const { value, done } = await reader.read();
+    readLoop: for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch {
+        // Stream aborted, stalled, or disconnected.
+        break;
+      }
+      const { value, done } = chunk;
       if (done || streamSignal.aborted) break;
       if (value && value.byteLength > 0) armStall();
       buffer += decoder.decode(value, { stream: true });
@@ -118,15 +125,19 @@ export async function streamEventFeed<T = ScreenEvent>(
       buffer = parts.pop() ?? "";
       for (const frame of parts) {
         for (const line of frame.split("\n")) {
+          if (streamSignal.aborted) break readLoop;
           if (!line.startsWith("data: ")) continue;
+          let parsed: T;
           try {
-            handlers.onEvent(JSON.parse(line.slice(6)) as T);
-          } catch {}
+            parsed = JSON.parse(line.slice(6)) as T;
+          } catch {
+            continue;
+          }
+          if (streamSignal.aborted) break readLoop;
+          handlers.onEvent(parsed);
         }
       }
     }
-  } catch {
-    // Stream aborted, stalled, or disconnected.
   } finally {
     clearStall();
     streamSignal.removeEventListener("abort", onAbort);

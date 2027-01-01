@@ -619,14 +619,20 @@ export function createProviderPluginManager(options: {
     loadedBySource.clear();
     loadProblems.clear();
     // Block new refreshes first, drain and commit already-started refreshes, then fence secrets and tear down.
-    if (refreshLocks.size > 0) await Promise.allSettled([...refreshLocks.values()]);
-    for (const item of items) {
-      await item.closeLoopbacks().catch(() => {});
-      await Promise.resolve(item.mod.provider.dispose?.()).catch(() => {});
-      item.markDisposed();
-      rmSync(item.snapshotDir, { recursive: true, force: true });
+    try {
+      if (refreshLocks.size > 0) await Promise.allSettled([...refreshLocks.values()]);
+      for (const item of items) {
+        try {
+          try { await item.closeLoopbacks(); } catch {}
+          try { await item.mod.provider.dispose?.(); } catch {}
+        } finally {
+          item.markDisposed();
+          try { rmSync(item.snapshotDir, { recursive: true, force: true }); } catch {}
+        }
+      }
+    } finally {
+      refreshLocks.clear();
     }
-    refreshLocks.clear();
   }
 
   function dispose(): Promise<void> {

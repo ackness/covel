@@ -63,6 +63,11 @@ server.listen(port, rawHost, () => {
   console.log(`http://${shownHost}:${actualPort}`);
 });
 
+const safeShutdownError = (err: unknown): string => {
+  const raw = toFailure(err).message.replace(/\/\/[^/\s@]+@/g, "//***@");
+  return program?.providerPlugins ? program.providerPlugins.scrub(raw) : raw;
+};
+
 let stopping = false;
 const shutdown = () => {
   if (stopping) return;
@@ -70,11 +75,24 @@ const shutdown = () => {
   releaseHealth?.();
   const forceExit = setTimeout(() => process.exit(1), 5000);
   forceExit.unref();
-  server.close(() => {
-    void (program?.close() ?? Promise.resolve()).finally(() => {
-      clearTimeout(forceExit);
-      process.exit(0);
-    });
+  server.close((closeErr) => {
+    void Promise.resolve()
+      .then(() => program?.close())
+      .then(
+        () => {
+          clearTimeout(forceExit);
+          if (closeErr) {
+            console.error(`Shutdown failed: ${safeShutdownError(closeErr)}`);
+            process.exit(1);
+          }
+          process.exit(0);
+        },
+        (err) => {
+          clearTimeout(forceExit);
+          console.error(`Shutdown failed: ${safeShutdownError(err)}`);
+          process.exit(1);
+        },
+      );
   });
 };
 process.on("SIGTERM", shutdown);

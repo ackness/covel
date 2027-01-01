@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { STUDIO_GUIDE_PATHS } from "../../cli/studio-guides.ts";
+import { pruneNodeModules } from "../../scripts/pack-cli.ts";
 import { assertBuiltUi } from "../../web/server.ts";
 import { collectRuntimeLayers } from "../src/runtime.ts";
 
@@ -22,27 +23,6 @@ const RUNTIME_ENTRIES = [
   "worlds",
   "themes",
 ];
-
-// Mirrors desktop/electron-builder.yml's node_modules exclusions so staged and packaged deps match byte-for-byte.
-const PRUNE_NODE_MODULES_EXT = /\.(?:map|ts|tsx|mts|cts|tsbuildinfo|md|mdx|mkd|mp3)$/i;
-const PRUNE_NODE_MODULES_DIR = new Set([".cache", "docs"]);
-
-async function pruneNodeModules(dir: string): Promise<void> {
-  const entries = await readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const full = join(dir, entry.name);
-    const stat = await lstat(full);
-    if (stat.isDirectory()) {
-      if (PRUNE_NODE_MODULES_DIR.has(entry.name)) {
-        await rm(full, { recursive: true, force: true });
-      } else {
-        await pruneNodeModules(full);
-      }
-    } else if (stat.isFile() && PRUNE_NODE_MODULES_EXT.test(entry.name)) {
-      await rm(full, { force: true });
-    }
-  }
-}
 
 function resolveCommit(): string | undefined {
   const fromEnv = [process.env.COVEL_BUILD_COMMIT, process.env.GITHUB_SHA, process.env.GIT_SHA, process.env.SOURCE_COMMIT]
