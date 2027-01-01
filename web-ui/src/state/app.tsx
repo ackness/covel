@@ -7,7 +7,7 @@ import {
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
 import { moveActionDrafts } from "@/lib/action-drafts.ts";
 import {
-  DEFAULT_THEME_ID, applySettings, enforceSafeModeOnDocument, initialWorld, isSafeMode, isSafeModeUrl,
+  DEFAULT_THEME_ID, INITIAL_THEME_ID, applySettings, applyThemeSettingsToElement, enforceSafeModeOnDocument, initialWorld, isSafeMode, isSafeModeUrl,
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance,
   saveAppearance, saveScopedAppearance, saveThemeSettings, setSafeMode, subscribeBrowserSaves, syncBrowserGames,
   type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
@@ -82,7 +82,7 @@ function useAppValue() {
   const [info, setInfo] = useState<Start | null>(null);
   const [offline, setOffline] = useState(false);
   const [language, setLanguageState] = useState<string>(() => safeGet("language") ?? navigator.language ?? "en");
-  const [theme, setThemeState] = useState<string>(() => safeGet("theme") ?? DEFAULT_THEME_ID);
+  const [theme, setThemeState] = useState<string>(() => safeGet("theme") ?? INITIAL_THEME_ID);
   const [mode, setModeState] = useState<Mode | null>(readStoredMode);
   const [readingWidth, setReadingWidthState] = useState<ReadingWidth>(readStoredWidth);
   const [lookingAt, setLookingAtState] = useState<string | undefined>(undefined);
@@ -259,6 +259,7 @@ function useAppValue() {
       globalThemeSettings: overlayed.globalThemeSettings,
       worldTheme: activeWorld?.theme,
       worldThemeSettings: activeWorld?.themeSettings,
+      worldThemePresets: activeWorld?.themePresets,
       worldScope: overlayed.worldScope,
       gameScope: overlayed.gameScope,
       customThemes: overlayed.customThemes ?? safeRead(loadCustomThemes, []),
@@ -381,7 +382,7 @@ function useAppValue() {
       try {
         applySettings(draft.pendingCommit.bundle, undefined, draft.pendingCommit.keys ? new Set(draft.pendingCommit.keys) : undefined);
       } catch {}
-      setThemeState(safeGet("theme") ?? DEFAULT_THEME_ID);
+      setThemeState(safeGet("theme") ?? INITIAL_THEME_ID);
       setModeState(readStoredMode());
       dispatchEvent(new Event("covel:settings"));
     } else if (draft.scope === "global") {

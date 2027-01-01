@@ -71,7 +71,7 @@ function fakeElement(): ThemeSettingTargetElement & { attrs: Map<string, string>
 test("all 6 handcrafted themes load via findPacks with 4 langs, dual modes, settings, and zero external URLs or !important", async () => {
   const packs = findPacks();
   assert.equal(packs.errors.size, 0);
-  const expected = ["breeze-stage", "default", "ink-mist", "lantern-chronicle", "midnight-dossier", "nocturne"];
+  const expected = ["breeze-stage", "default", "gallery", "ink-mist", "lantern-chronicle", "midnight-dossier"];
   assert.deepEqual([...packs.themes.keys()].sort(), expected);
   for (const id of expected) {
     const theme = packs.themes.get(id)!;
@@ -91,6 +91,13 @@ test("all 6 handcrafted themes load via findPacks with 4 langs, dual modes, sett
   assert.equal(packs.worlds.get("lantern-barrow")?.theme, "lantern-chronicle");
   assert.equal(packs.worlds.get("last-train")?.theme, "midnight-dossier");
   assert.equal(packs.worlds.get("haruka-academy")?.theme, "breeze-stage");
+  assert.deepEqual(packs.worlds.get("haruka-academy")?.themePresets?.gallery, { tone: "coastal" });
+  assert.deepEqual(packs.worlds.get("lantern-barrow")?.themePresets?.gallery, { tone: "limestone" });
+  assert.deepEqual(packs.worlds.get("last-train")?.themePresets?.gallery, { tone: "iron" });
+  assert.deepEqual(packs.worlds.get("mistport")?.themePresets?.gallery, { tone: "slate" });
+  for (const wid of ["haruka-academy", "lantern-barrow", "last-train", "mistport"]) {
+    assert.ok((packs.worlds.get(wid)?.gallery?.length ?? 0) >= 5, wid);
+  }
 });
 
 test("color sanitization, override validation, custom theme import/export, WCAG contrast, and localStorage caps work safely", (t) => {
@@ -251,6 +258,24 @@ test("theme selection fallback, 5-layer settings, scopes, Safe Mode, step alignm
   assert.deepEqual(eff.overrides, { font: "serif", fontSize: 18, lineHeight: 1.9 });
   assert.deepEqual(eff.themeSettings, { chronicleRules: false, lanternGlow: 32, tint: "#e2ae57" });
   assert.equal(eff.useWorldStyle, true);
+
+  // Per-world themePresets apply when a non-bound theme (like gallery) is active, while Global/World/Save overrides still win.
+  const galleryThemes = [
+    ...themes,
+    { id: "gallery", modes: ["dark", "light"] as ("dark" | "light")[], settings: { tone: { type: "enum" as const, label: "Tone", options: ["monochrome", "coastal", "limestone"], default: "monochrome", attr: "data-theme-tone" } } },
+  ];
+  const presetEff = resolveEffectiveAppearance({
+    themes: galleryThemes, globalTheme: "gallery", globalMode: "dark",
+    worldTheme: "lantern-chronicle", worldThemePresets: { gallery: { tone: "limestone" } }, customThemes: [],
+  });
+  assert.equal(presetEff.resolution.active, "gallery");
+  assert.equal(presetEff.useWorldStyle, false);
+  assert.deepEqual(presetEff.themeSettings, { tone: "limestone" });
+  const presetGlobalOverride = resolveEffectiveAppearance({
+    themes: galleryThemes, globalTheme: "gallery", globalMode: "dark", globalThemeSettings: { gallery: { tone: "coastal" } },
+    worldTheme: "lantern-chronicle", worldThemePresets: { gallery: { tone: "limestone" } }, customThemes: [],
+  });
+  assert.deepEqual(presetGlobalOverride.themeSettings, { tone: "coastal" });
 
   // Safe Mode helpers & DOM stylesheet unload.
   assert.equal(isSafeModeUrl("?safe=1"), true);

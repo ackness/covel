@@ -8,6 +8,13 @@
     "zh": "十一月一个星期天的 23:47，风暴潮漫过河堤。23:56，四号线末班车在河底缓缓停住；十分钟后的 00:06，车尾地板开始进水。调度说救援正从码头街赶来，基特递来的手机上，黑水已经漫到闸机。他说那是 23:56 在码头街拍的。你早就下班了，可身上还穿着那件反光外套。半车人都在看你。"
   },
   "cover": "cover.webp",
+  "gallery": [
+    "cover.webp",
+    "stalled-carriage-interior.webp",
+    "driver-cab.webp",
+    "tunnel-walkway-cross-passage.webp",
+    "crossover-stair.webp"
+  ],
   "cast": [
     { "name": { "en": "Dara Quinn", "zh": "达拉·奎因" }, "image": "dara-quinn.webp" },
     { "name": { "en": "Theo Marsh", "zh": "西奥·马什" }, "image": "theo-marsh.webp" },
@@ -17,6 +24,9 @@
   ],
   "theme": "midnight-dossier",
   "style": "style.css",
+  "themePresets": {
+    "gallery": { "tone": "iron" }
+  },
   "main": "official.narrator",
   "first": "official.character",
   "plugins": [

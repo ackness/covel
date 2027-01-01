@@ -8,8 +8,8 @@
 
 | 主题 ID | 名称 | 绑定世界 | 声明式 `settings` |
 | --- | --- | --- | --- |
-| `default` | 工作室（Studio） | *（默认 / 回退主题）* | `accent`（`violet`/`ocean`/`emerald`/`amber`）、`density`（`comfortable`/`compact`/`spacious`）、`stageFraming`（`card`/`cinematic`/`minimal`）、`homeLayout`（`cinema`/`editorial`/`workbench`） |
-| `nocturne` | 夜幕（Nocturne） | *（可选画廊风主题）* | `palette`（`aurora`/`amethyst`/`ember`）、`glassBlur`（`0..32px`）、`sceneryBackdrop`（布尔） |
+| `default` | 工作室（Studio） | *（安全模式 / 回退主题）* | `accent`（`violet`/`ocean`/`emerald`/`amber`）、`density`（`comfortable`/`compact`/`spacious`）、`stageFraming`（`card`/`cinematic`/`minimal`）、`homeLayout`（`cinema`/`editorial`/`workbench`） |
+| `gallery` | 画廊（Gallery） | *（全局与公开体验默认主题）* | `tone`（`monochrome`/`coastal`/`limestone`/`iron`/`slate`）、`glassBlur`（`0..32px`）、`sceneryBackdrop`（布尔） |
 | `ink-mist` | 水墨云雾（Ink & Mist） | `mistport` | `proseIndent`（布尔）、`inkTone`（`teal`/`slate`/`sepia`）、`marginalia`（布尔） |
 | `lantern-chronicle` | 提灯纪事（Lantern Chronicle） | `lantern-barrow` | `chronicleRules`（布尔）、`lanternGlow`（`0..35%`）、`parchmentTone`（`ember`/`oak`/`moss`） |
 | `midnight-dossier` | 午夜档案（Midnight Dossier） | `last-train` | `signalAccent`（`amber`/`cyan`/`crimson`）、`gridTexture`（布尔）、`cornerStyle`（`sharp`/`crisp`/`soft`） |
@@ -55,13 +55,14 @@
 {
   "theme": "lantern-chronicle",
   "style": "style.css",
-  "themeSettings": { "chronicleRules": true, "lanternGlow": 22, "parchmentTone": "ember" }
+  "themeSettings": { "chronicleRules": true, "lanternGlow": 22, "parchmentTone": "ember" },
+  "themePresets": { "gallery": { "tone": "limestone" } }
 }
 ```
 
 - **覆盖优先级**（从宽到窄）：
   1. 主题与明暗模式：全局 → 当前世界 → 当前存档。切换明暗会自动更新当前生效的覆盖作用域；在**外观**中可随时重置回继承。
-  2. 声明式 `themeSettings`：`theme.json` 默认值 → `world.json` `themeSettings`（绑定主题激活时）→ 全局 → 当前世界 → 当前存档。
+  2. 声明式 `themeSettings`：`theme.json` 默认值 → `world.json` `themePresets[<当前主题>]` 与 `themeSettings`（当前主题激活时）→ 全局 → 当前世界 → 当前存档。
 - **排版保留与回退**：切换主题时会清除原主题配色覆盖，保留排版覆盖（`font`、`fontSize`、`lineHeight`、`spacing`）。主题 ID 缺失时自动回退至 `default` 并提示一次。
 - **自定义主题**：在**设置 → 外观**中以纯 JSON（`covelTheme: 1`）保存、导出和导入，严格拒绝脚本、`@import`、外部 `url()` 与 `data:` URI。
 
@@ -78,7 +79,7 @@
 | 区域 | `data-slot` 钩子（与 `web-ui/src/` 同步校验） |
 | --- | --- |
 | **外框、导航与命令面板** | `shell`, `backdrop`, `desktop-rail`, `mobile-nav`, `topbar`, `sound-toggle`, `docs-link`, `github-link`, `command-palette`, `command-palette-group`, `command-palette-item`, `command-palette-empty`, `not-found-view`, `not-found-path`, `not-found-home` |
-| **首页、世界与引导** | `home`, `home-view`, `home-backdrop`, `home-status`, `home-hero`, `home-hero-media`, `home-hero-body`, `home-cast`, `home-cast-item`, `home-worlds`, `world-selector`, `world-card`, `world-card-media`, `world-card-label`, `world-problem`, `getting-ready`, `ready-radiogroup`, `home-saves`, `saves-list`, `save-row`, `fork-lineage`, `model-guide`, `model-config-error`, `no-model-banner`, `start-error`, `restore-error`, `onboarding-trigger`, `onboarding-wizard`, `onboarding-step-lang`, `onboarding-step-model`, `onboarding-step-theme` |
+| **首页、世界与引导** | `home`, `home-view`, `home-backdrop`, `home-status`, `home-hero`, `home-hero-media`, `home-hero-body`, `home-cast`, `home-cast-item`, `home-gallery-controls`, `home-worlds`, `world-selector`, `world-card`, `world-card-media`, `world-card-label`, `world-problem`, `getting-ready`, `ready-radiogroup`, `home-saves`, `saves-list`, `save-row`, `fork-lineage`, `model-guide`, `model-config-error`, `no-model-banner`, `start-error`, `restore-error`, `onboarding-trigger`, `onboarding-wizard`, `onboarding-step-lang`, `onboarding-step-model`, `onboarding-step-theme` |
 | **对局、正文、Markdown 与媒体** | `game-layout`, `reading-column`, `reading-scene`, `scene-foreground`, `status-summary`, `story-feed`, `prose-block`, `said-block`, `reasoning-disclosure`, `turn-actions`, `alt-replies-btn`, `fork-step-btn`, `fork-save-item`, `history-trigger`, `history-dialog`, `focus-area`, `ideas-bar`, `choice-list`, `choice-btn`, `choice-grid`, `choice-hand`, `choice-map`, `choice-node`, `editing-banner`, `draft-undo-bar`, `composer-dock`, `composer`, `composer-input`, `composer-send`, `md-table`, `md-code-block`, `md-link`, `md-blocked-link`, `media-view`, `media-image`, `media-audio`, `media-video`, `media-web`, `media-lightbox`, `lightbox-trigger`, `lightbox-image`, `lightbox-zoom-in`, `lightbox-zoom-out`, `lightbox-zoom-level`, `lightbox-reset` |
 | **插件表单（`FormBlock`）** | `form-block`, `point-buy`, `point-buy-row`, `budget-badge`, `score-modifier`, `form-field`, `form-unsolvable`, `form-reset`, `form-auto-fill`, `form-clear`, `form-submit` |
 | **视觉小说舞台** | `stage`, `stage-viewport`, `stage-backdrop`, `stage-cast`, `stage-actor`, `stage-sprite`, `stage-portrait`, `stage-dialogue`, `stage-nameplate`, `stage-speaker`, `stage-topbar`, `stage-controls`, `stage-immersive-toggle` |

@@ -4,6 +4,7 @@ import type { ThemeSettingMeta } from "../messages.ts";
 export { hasDangerousCss, sanitizeColor };
 
 export const DEFAULT_THEME_ID = "default";
+export const INITIAL_THEME_ID = "gallery";
 export const FONT_PRESETS = ["default", "sans", "serif", "classic", "mono"] as const;
 export type FontPreset = (typeof FONT_PRESETS)[number];
 
@@ -538,11 +539,24 @@ export function listScopedAppearances(scope: "world" | "game", store?: StorageLi
   return out;
 }
 
+/** Resolves world-level default settings for the active theme (bound `themeSettings` over per-theme `themePresets`). */
+export function worldThemeDefaults(
+  activeId: string | undefined,
+  useWorldStyle: boolean,
+  worldThemeSettings?: ThemeSettingsMap,
+  worldThemePresets?: ThemeSettingsByTheme,
+): ThemeSettingsMap | undefined {
+  const preset = activeId ? worldThemePresets?.[activeId] : undefined;
+  if (!useWorldStyle) return preset;
+  if (preset && worldThemeSettings) return { ...preset, ...worldThemeSettings };
+  return worldThemeSettings ?? preset;
+}
+
 /** Resolves effective theme, mode, overrides, and declarative theme settings across Global/World/Game scopes. */
 export function resolveEffectiveAppearance<T extends KnownThemeInfo>(input: {
   themes: readonly T[]; globalTheme: string; globalMode: "dark" | "light" | null;
   globalOverrides?: AppearanceOverrides; globalThemeSettings?: ThemeSettingsByTheme;
-  worldTheme?: string; worldThemeSettings?: ThemeSettingsMap;
+  worldTheme?: string; worldThemeSettings?: ThemeSettingsMap; worldThemePresets?: ThemeSettingsByTheme;
   worldScope?: ScopedAppearance; gameScope?: ScopedAppearance; customThemes?: readonly CustomTheme[];
 }) {
   const selectedTheme = input.gameScope?.theme ?? input.worldScope?.theme ?? input.globalTheme;
@@ -553,7 +567,7 @@ export function resolveEffectiveAppearance<T extends KnownThemeInfo>(input: {
   const overrides: AppearanceOverrides = { ...resolution.custom?.overrides, ...input.globalOverrides, ...input.worldScope?.overrides, ...input.gameScope?.overrides };
   const useWorldStyle = !resolution.custom && resolution.active === resolution.own, activeId = resolution.active;
   const themeSettings = resolveThemeSettings(resolution.meta?.settings, {
-    worldDefaults: useWorldStyle ? input.worldThemeSettings : undefined,
+    worldDefaults: worldThemeDefaults(activeId, useWorldStyle, input.worldThemeSettings, input.worldThemePresets),
     global: activeId ? input.globalThemeSettings?.[activeId] : undefined,
     world: activeId ? input.worldScope?.themeSettings?.[activeId] : undefined,
     game: activeId ? input.gameScope?.themeSettings?.[activeId] : undefined,

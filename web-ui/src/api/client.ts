@@ -225,6 +225,7 @@ export async function applyThemeStyles(
     globalThemeSettings: overlayed.globalThemeSettings,
     worldTheme: world?.theme,
     worldThemeSettings: world?.themeSettings,
+    worldThemePresets: world?.themePresets,
     worldScope: overlayed.worldScope,
     gameScope: overlayed.gameScope,
     customThemes: overlayed.customThemes ?? safeRead(loadCustomThemes, []),

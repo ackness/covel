@@ -38,10 +38,12 @@ cp -R templates/world ~/.covel/packs/pass
   "title": { "en": "The Pass", "zh": "山口" },
   "summary": { "en": "A snowbound mountain post with one sack of coal left.", "zh": "大雪封山的高山驿站，炉边只剩最后一袋煤。" },
   "cover": "cover.webp",
+  "gallery": ["cover.webp", "pass-dusk.webp"],
   "cast": [{ "name": { "en": "Old Hal", "zh": "老哈尔" }, "image": "hal.webp" }],
   "theme": "lantern-chronicle",
   "style": "style.css",
   "themeSettings": { "chronicleRules": true, "lanternGlow": 20 },
+  "themePresets": { "gallery": { "tone": "limestone" } },
   "main": "official.narrator",
   "first": "official.character",
   "plugins": ["official.character", "official.narrator", "official.bookkeeper", "official.sheet", "official.plot"],
@@ -56,8 +58,9 @@ cp -R templates/world ~/.covel/packs/pass
 | `title` | 是 | 多语言标题对象（`{ "en": "...", "zh": "..." }`）。 |
 | `summary` | 否 | 展示在首页世界卡片上的多语言简介。 |
 | `cover` | 否 | 与 `world.json` 同级的封面文件名（`.webp`、`.png` 或 `.jpg`）。 |
+| `gallery` | 否 | 最多 `24` 张与 `world.json` 同级的场景文件名（`.webp`、`.png` 或 `.jpg`），供启用轮播的画廊首页主题展示。 |
 | `cast` | 否 | 最多 `8` 项阵容预览（`{ name, image }`），显示在首页世界卡片上。 |
-| `theme` / `style` / `themeSettings` | 否 | 绑定的主题包 ID、主题之后加载的世界专属 CSS 文件，以及最多 `32` 项经校验的主题参数覆盖。详见[主题包指南](themes.md)。 |
+| `theme` / `style` / `themeSettings` / `themePresets` | 否 | 绑定的主题包 ID、主题之后加载的世界专属 CSS 文件、绑定主题最多 `32` 项参数覆盖，以及最多 `16` 组按主题 ID 声明的参数预设（`{ "<theme-id>": { ... } }`，激活对应主题时生效）。详见[主题包指南](themes.md)。 |
 | `main` | 独立世界 | 初始负责回应玩家的 `main@1` 叙述者 ID；仅在使用 `extends` 时省略。 |
 | `first` | 否 | 在 `main` 之前运行的开局前置插件（通常是 `official.character`）。 |
 | `plugins` | 独立世界 | 按序排列的启用插件 ID。使用语义核验时推荐 `official.plot` → `official.time` → `official.watch` → `official.actors`。 |

@@ -373,11 +373,20 @@ const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath 
     return all.filter((w) => !w.extends).map((w) => {
       const boundTheme = packs.themes.get(w.theme ?? "default");
       const themeSettings = w.themeSettings && boundTheme?.settings ? validateThemeSettings(boundTheme.settings, w.themeSettings).valid : undefined;
+      const themePresets: Record<string, Record<string, string | number | boolean>> = {};
+      for (const [tid, vals] of Object.entries(w.themePresets ?? {})) {
+        const target = packs.themes.get(tid);
+        if (!target?.settings) continue;
+        const checked = validateThemeSettings(target.settings, vals);
+        if (checked.errors.length === 0 && Object.keys(checked.valid).length > 0) themePresets[tid] = checked.valid;
+      }
       return {
         ...choice(w), cover: w.cover && `${w.id}/${w.cover}`,
+        ...(w.gallery?.length ? { gallery: w.gallery.map((img) => `${w.id}/${img}`) } : {}),
         ...(w.cast?.length ? { cast: w.cast.map((m) => ({ name: pick(m.name, language) ?? m.name.en ?? "", image: `${w.id}/${m.image}` })) } : {}),
         theme: w.theme, style: w.style,
         ...(themeSettings && Object.keys(themeSettings).length > 0 ? { themeSettings } : {}),
+        ...(Object.keys(themePresets).length > 0 ? { themePresets } : {}),
         main: w.main!, plugins: w.plugins, languages: Object.keys(w.title),
         ...(canAuthorWorlds && isEditableWorldPack(w.folder, packsDir) ? { editable: true } : {}),
         extensions: all.filter((extension) => extension.extends === w.id).map(choice),

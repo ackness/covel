@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown, Compass, Copy, Languages, Palette, Pencil, Play, Puzzle, Sparkles, Trash2, Upload, Wand2 } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Compass, Copy, Languages, Palette, Pause, Pencil, Play, Puzzle, Sparkles, Trash2, Upload, Wand2 } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { playerDefaultsPayload, postApi, withLanguage } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
@@ -13,11 +13,13 @@ import { clearPublicModelFeedback, hasRawStoredPublicModel, rehydratePublicModel
 import type { AuthorMode } from "@/features/world-author/index.tsx";
 import { useApp } from "@/state/app.tsx";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
+import { useOverlayCount } from "@/state/overlays.tsx";
 import { useToast } from "@/state/toast.tsx";
 import { defaultReady, GettingReady, readyPayload, type ReadyDraft } from "./GettingReady.tsx";
 import { SavesSection } from "./SavesSection.tsx";
 import { WorldSelector } from "./WorldSelector.tsx";
 
+const SLIDE_INTERVAL_MS = 7000;
 const loadWorldAuthor = () => import("@/features/world-author/index.tsx");
 const loadWorldEditor = () => import("@/features/world-editor/index.tsx");
 
@@ -28,9 +30,10 @@ function readGuideDismissed(): boolean {
 const openOnboarding = () => { window.dispatchEvent(new Event("covel:open-onboarding")); };
 
 export default function HomeView() {
-  const { info, language, activeWorld, modelLost, setLookingAt, openSettings, clearModelLost, navigateGame, navigateStudio, refreshStart, t } = useApp();
+  const { info, language, activeWorld, activeTheme, modelLost, setLookingAt, openSettings, clearModelLost, navigateGame, navigateStudio, refreshStart, t } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
+  const openOverlays = useOverlayCount();
 
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -47,6 +50,11 @@ export default function HomeView() {
   const reloadPage = () => window.location.reload();
 
   const [readyState, setReadyState] = useState<{ forWorld: string; draft: ReadyDraft } | null>(null);
+  const [slidePos, setSlidePos] = useState<{ forWorld: string; index: number }>({ forWorld: "", index: 0 });
+  const [slideChosen, setSlideChosen] = useState<boolean | null>(null);
+  const [reducedMotion] = useState(() => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
+  const [settledSlide, setSettledSlide] = useState<string | undefined>(undefined);
+  const galleryControlsRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const startingRef = useRef(false);
   const restoringRef = useRef(false);
@@ -59,6 +67,45 @@ export default function HomeView() {
 
   const world = activeWorld ?? info?.worlds[0];
   const worldId = world?.id;
+  const slides = useMemo(() => {
+    const out: string[] = [];
+    if (world?.cover) out.push(world.cover);
+    for (const img of world?.gallery ?? []) if (!out.includes(img)) out.push(img);
+    return out;
+  }, [world?.cover, world?.gallery]);
+  const slideIndex = worldId && slidePos.forWorld === worldId && slidePos.index < slides.length ? slidePos.index : 0;
+  const currentSlide = slides[slideIndex] ?? world?.cover;
+  const slidePlaying = slideChosen ?? !reducedMotion;
+
+  useEffect(() => {
+    if (!currentSlide || slides.length < 2) return;
+    const el = galleryControlsRef.current;
+    if (!el || getComputedStyle(el).display === "none") return;
+    const nextSlide = slides[(slideIndex + 1) % slides.length];
+    if (nextSlide && nextSlide !== currentSlide) {
+      const img = new Image();
+      img.src = `/worlds/${nextSlide}`;
+    }
+  }, [currentSlide, slideIndex, slides, activeTheme]);
+
+  useEffect(() => {
+    if (!worldId || slides.length < 2 || !slidePlaying || openOverlays > 0 || starting || restoring) return;
+    const id = window.setInterval(() => {
+      const el = galleryControlsRef.current;
+      if (document.hidden || !el || getComputedStyle(el).display === "none") return;
+      setSlidePos((cur) => ({
+        forWorld: worldId,
+        index: ((cur.forWorld === worldId ? cur.index : 0) + 1) % slides.length,
+      }));
+    }, SLIDE_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [worldId, slides.length, slidePlaying, openOverlays, starting, restoring, activeTheme]);
+
+  const stepSlide = (delta: number) => {
+    if (!worldId || slides.length < 2) return;
+    setSlideChosen(false);
+    setSlidePos({ forWorld: worldId, index: (slideIndex + delta + slides.length) % slides.length });
+  };
   const currentReady = world
     ? readyState && readyState.forWorld === world.id
       ? readyState.draft
@@ -221,9 +268,19 @@ export default function HomeView() {
   return (
     <ScrollArea data-slot="home" className="anim-view-swap flex-1">
       {/* L0: Full-bleed atmospheric selected-world backdrop with multi-stop vignette */}
-      {world?.cover ? (
+      {currentSlide ? (
         <div aria-hidden="true" data-slot="home-backdrop" className="covel-home-backdrop pointer-events-none">
-          <img key={`bg-${world.cover}`} src={`/worlds/${world.cover}`} alt="" className="anim-backdrop size-full object-cover" />
+          {settledSlide && settledSlide !== currentSlide ? (
+            <img key={`prev-${settledSlide}`} src={`/worlds/${settledSlide}`} alt="" className="absolute inset-0 size-full object-cover" />
+          ) : null}
+          <img
+            key={`bg-${currentSlide}`}
+            src={`/worlds/${currentSlide}`}
+            alt=""
+            onAnimationEnd={() => setSettledSlide(currentSlide)}
+            onLoad={() => { if (reducedMotion) setSettledSlide(currentSlide); }}
+            className="anim-backdrop absolute inset-0 size-full object-cover"
+          />
           <div className="covel-home-backdrop-scrim" />
         </div>
       ) : null}
@@ -480,7 +537,48 @@ export default function HomeView() {
         ) : null}
 
         {/* L3: Clean Cinematic Poster Strip */}
-        <WorldSelector worlds={info.worlds} selectedId={worldId} onSelect={handleSelectWorld} />
+        <WorldSelector
+          worlds={info.worlds}
+          selectedId={worldId}
+          onSelect={handleSelectWorld}
+          controls={
+            slides.length > 1 ? (
+              <div ref={galleryControlsRef} data-slot="home-gallery-controls" className="covel-home-gallery-controls">
+                <button
+                  type="button"
+                  aria-label={t(slidePlaying ? "gallery_pause" : "gallery_play")}
+                  title={t(slidePlaying ? "gallery_pause" : "gallery_play")}
+                  aria-pressed={!slidePlaying}
+                  onClick={() => setSlideChosen(!slidePlaying)}
+                  className="covel-gallery-ctrl-btn"
+                >
+                  {slidePlaying ? <Pause className="size-3.5" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("gallery_prev")}
+                  title={t("gallery_prev")}
+                  onClick={() => stepSlide(-1)}
+                  className="covel-gallery-ctrl-btn"
+                >
+                  <ChevronLeft className="size-3.5" aria-hidden="true" />
+                </button>
+                <span className="covel-tabular px-1 text-xs" aria-live="off">
+                  {slideIndex + 1} / {slides.length}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t("gallery_next")}
+                  title={t("gallery_next")}
+                  onClick={() => stepSlide(1)}
+                  className="covel-gallery-ctrl-btn"
+                >
+                  <ChevronRight className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : null
+          }
+        />
 
         {canAuthor && (info.studioSessions?.length ?? 0) > 0 ? (
           <section className="mx-auto flex w-full max-w-[var(--measure)] flex-wrap items-center gap-2 px-1">

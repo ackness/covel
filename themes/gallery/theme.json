@@ -1,0 +1,68 @@
+{
+  "title": {
+    "en": "Gallery",
+    "zh": "画廊",
+    "ja": "ギャラリー",
+    "ru": "Галерея"
+  },
+  "modes": ["dark", "light"],
+  "settings": {
+    "tone": {
+      "type": "enum",
+      "label": {
+        "en": "Gallery tone",
+        "zh": "展厅色调",
+        "ja": "ギャラリー基調",
+        "ru": "Тон галереи"
+      },
+      "description": {
+        "en": "Shifts the matte wall neutral and solid accent. Worlds may provide their own default tone.",
+        "zh": "切换哑光展墙中性色与纯色强调；世界包也可自带适配色调。",
+        "ja": "マットな壁面トーンと単色アクセントを切り替えます。世界ごとの既定値にも対応します。",
+        "ru": "Меняет нейтральный фон и акцент; миры могут задавать собственный тон по умолчанию."
+      },
+      "options": ["monochrome", "coastal", "limestone", "iron", "slate"],
+      "default": "monochrome",
+      "optionLabels": {
+        "monochrome": { "en": "Gallery monochrome", "zh": "展馆黑白", "ja": "モノクローム", "ru": "Монохром галереи" },
+        "coastal": { "en": "Coastal linen", "zh": "晴海素笺", "ja": "海風リネン", "ru": "Морской лён" },
+        "limestone": { "en": "Warm limestone", "zh": "暖石黄铜", "ja": "ライムストーン", "ru": "Тёплый известняк" },
+        "iron": { "en": "Tunnel graphite", "zh": "铁灰赭红", "ja": "グラファイト", "ru": "Графит и охра" },
+        "slate": { "en": "Nordic slate", "zh": "冷岩青灰", "ja": "スレート", "ru": "Северный сланец" }
+      },
+      "attr": "data-theme-tone"
+    },
+    "glassBlur": {
+      "type": "number",
+      "label": {
+        "en": "Overlay frost",
+        "zh": "浮层磨砂强度",
+        "ja": "オーバーレイのぼかし",
+        "ru": "Матовость оверлеев"
+      },
+      "min": 0,
+      "max": 32,
+      "step": 2,
+      "unit": "px",
+      "default": 16,
+      "cssVar": "--theme-blur"
+    },
+    "sceneryBackdrop": {
+      "type": "boolean",
+      "label": {
+        "en": "Full-bleed scene backdrop",
+        "zh": "阅读模式铺满场景底图",
+        "ja": "読書モードの全面シーン背景",
+        "ru": "Фоновая сцена в чтении"
+      },
+      "description": {
+        "en": "Floats the story column over the scene artwork while reading.",
+        "zh": "阅读时以场景画幅铺底，让故事栏浮于画面之上。",
+        "ja": "読書中にシーン画を全面表示し、物語欄を重ねます。",
+        "ru": "Отображает сцену во весь экран за колонкой текста."
+      },
+      "default": true,
+      "attr": "data-theme-scenery"
+    }
+  }
+}

@@ -78,10 +78,10 @@ test("two pages follow one game in different languages, undo races cleanly, and 
   assert.deepEqual(start.themes.map((th) => [th.id, th.title]), [
     ["breeze-stage", "\u6f6e\u98a8\u30b9\u30c6\u30fc\u30b8"],
     ["default", "\u6a19\u6e96"],
+    ["gallery", "\u30ae\u30e3\u30e9\u30ea\u30fc"],
     ["ink-mist", "\u58a8\u9727"],
     ["lantern-chronicle", "\u706f\u706b\u5e74\u4ee3\u8a18"],
     ["midnight-dossier", "\u6df1\u591c\u30d5\u30a1\u30a4\u30eb"],
-    ["nocturne", "\u591c\u60f3"],
   ]);
   const mistport = start.worlds.find((w) => w.id === "mistport");
   assert.deepEqual([mistport?.theme, mistport?.style], ["ink-mist", "style.css"]);
@@ -194,7 +194,7 @@ test("auth, CSRF, host guard, static theme/font/style serving, and path traversa
     ["/themes/lantern-chronicle/theme.css", "--theme-glow"],
     ["/themes/midnight-dossier/theme.css", "data-theme-grid"],
     ["/themes/breeze-stage/theme.css", "--theme-blur"],
-    ["/themes/nocturne/theme.css", "data-theme-scenery"],
+    ["/themes/gallery/theme.css", "data-theme-scenery"],
     ["/worlds/mistport/style.css", "official.sheet"],
   ] as const) {
     const res = await fetch(local.base + path);

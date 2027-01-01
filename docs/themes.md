@@ -8,8 +8,8 @@ Six dual-mode (`dark` and `light`) Theme Packs ship with localized manifests in 
 
 | Theme ID | Title | Bound World | Declarative `settings` |
 | --- | --- | --- | --- |
-| `default` | Studio | *(default / fallback)* | `accent` (`violet`/`ocean`/`emerald`/`amber`), `density` (`comfortable`/`compact`/`spacious`), `stageFraming` (`card`/`cinematic`/`minimal`), `homeLayout` (`cinema`/`editorial`/`workbench`) |
-| `nocturne` | Nocturne | *(optional showcase)* | `palette` (`aurora`/`amethyst`/`ember`), `glassBlur` (`0..32px`), `sceneryBackdrop` (boolean) |
+| `default` | Studio | *(Safe Mode / fallback)* | `accent` (`violet`/`ocean`/`emerald`/`amber`), `density` (`comfortable`/`compact`/`spacious`), `stageFraming` (`card`/`cinematic`/`minimal`), `homeLayout` (`cinema`/`editorial`/`workbench`) |
+| `gallery` | Gallery | *(default global & public)* | `tone` (`monochrome`/`coastal`/`limestone`/`iron`/`slate`), `glassBlur` (`0..32px`), `sceneryBackdrop` (boolean) |
 | `ink-mist` | Ink & Mist | `mistport` | `proseIndent` (boolean), `inkTone` (`teal`/`slate`/`sepia`), `marginalia` (boolean) |
 | `lantern-chronicle` | Lantern Chronicle | `lantern-barrow` | `chronicleRules` (boolean), `lanternGlow` (`0..35%`), `parchmentTone` (`ember`/`oak`/`moss`) |
 | `midnight-dossier` | Midnight Dossier | `last-train` | `signalAccent` (`amber`/`cyan`/`crimson`), `gridTexture` (boolean), `cornerStyle` (`sharp`/`crisp`/`soft`) |
@@ -55,13 +55,14 @@ Bind a theme inside `world.json`:
 {
   "theme": "lantern-chronicle",
   "style": "style.css",
-  "themeSettings": { "chronicleRules": true, "lanternGlow": 22, "parchmentTone": "ember" }
+  "themeSettings": { "chronicleRules": true, "lanternGlow": 22, "parchmentTone": "ember" },
+  "themePresets": { "gallery": { "tone": "limestone" } }
 }
 ```
 
 - **Override precedence** (broadest → narrowest):
   1. Theme & mode: Global → This World → This Save. Toggling dark/light in **General** or the shell bar updates the active overriding scope; **Appearance** can reset any scope back to inherit.
-  2. Declarative `themeSettings`: `theme.json` defaults → `world.json` `themeSettings` (when that theme is active) → Global → This World → This Save.
+  2. Declarative `themeSettings`: `theme.json` defaults → `world.json` `themePresets[<active-theme>]` & `themeSettings` (when that theme is active) → Global → This World → This Save.
 - **Typography retention & fallback**: switching themes clears theme-specific color overrides while keeping typography (`font`, `fontSize`, `lineHeight`, `spacing`). Missing theme IDs fall back to `default` with a one-time notice.
 - **Custom themes**: save, export, and import pure JSON themes (`covelTheme: 1`) in **Settings → Appearance**. Scripts, `@import`, external `url()`, and `data:` URIs are rejected.
 
@@ -78,7 +79,7 @@ Every visible UI primitive and container carries a semantic `data-slot="..."` at
 | Area | `data-slot` Hooks (verified against `web-ui/src/`) |
 | --- | --- |
 | **Shell, Navigation & Palette** | `shell`, `backdrop`, `desktop-rail`, `mobile-nav`, `topbar`, `sound-toggle`, `docs-link`, `github-link`, `command-palette`, `command-palette-group`, `command-palette-item`, `command-palette-empty`, `not-found-view`, `not-found-path`, `not-found-home` |
-| **Home, Worlds & Onboarding** | `home`, `home-view`, `home-backdrop`, `home-status`, `home-hero`, `home-hero-media`, `home-hero-body`, `home-cast`, `home-cast-item`, `home-worlds`, `world-selector`, `world-card`, `world-card-media`, `world-card-label`, `world-problem`, `getting-ready`, `ready-radiogroup`, `home-saves`, `saves-list`, `save-row`, `fork-lineage`, `model-guide`, `model-config-error`, `no-model-banner`, `start-error`, `restore-error`, `onboarding-trigger`, `onboarding-wizard`, `onboarding-step-lang`, `onboarding-step-model`, `onboarding-step-theme` |
+| **Home, Worlds & Onboarding** | `home`, `home-view`, `home-backdrop`, `home-status`, `home-hero`, `home-hero-media`, `home-hero-body`, `home-cast`, `home-cast-item`, `home-gallery-controls`, `home-worlds`, `world-selector`, `world-card`, `world-card-media`, `world-card-label`, `world-problem`, `getting-ready`, `ready-radiogroup`, `home-saves`, `saves-list`, `save-row`, `fork-lineage`, `model-guide`, `model-config-error`, `no-model-banner`, `start-error`, `restore-error`, `onboarding-trigger`, `onboarding-wizard`, `onboarding-step-lang`, `onboarding-step-model`, `onboarding-step-theme` |
 | **Game, Story, Markdown & Media** | `game-layout`, `reading-column`, `reading-scene`, `scene-foreground`, `status-summary`, `story-feed`, `prose-block`, `said-block`, `reasoning-disclosure`, `turn-actions`, `alt-replies-btn`, `fork-step-btn`, `fork-save-item`, `history-trigger`, `history-dialog`, `focus-area`, `ideas-bar`, `choice-list`, `choice-btn`, `choice-grid`, `choice-hand`, `choice-map`, `choice-node`, `editing-banner`, `draft-undo-bar`, `composer-dock`, `composer`, `composer-input`, `composer-send`, `md-table`, `md-code-block`, `md-link`, `md-blocked-link`, `media-view`, `media-image`, `media-audio`, `media-video`, `media-web`, `media-lightbox`, `lightbox-trigger`, `lightbox-image`, `lightbox-zoom-in`, `lightbox-zoom-out`, `lightbox-zoom-level`, `lightbox-reset` |
 | **Plugin Forms (`FormBlock`)** | `form-block`, `point-buy`, `point-buy-row`, `budget-badge`, `score-modifier`, `form-field`, `form-unsolvable`, `form-reset`, `form-auto-fill`, `form-clear`, `form-submit` |
 | **Visual-Novel Stage** | `stage`, `stage-viewport`, `stage-backdrop`, `stage-cast`, `stage-actor`, `stage-sprite`, `stage-portrait`, `stage-dialogue`, `stage-nameplate`, `stage-speaker`, `stage-topbar`, `stage-controls`, `stage-immersive-toggle` |

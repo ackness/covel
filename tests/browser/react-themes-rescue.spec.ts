@@ -47,6 +47,10 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
   const srv = await startCustomServer(t);
   const { page, assertClean } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
 
+  // 0. Fresh session opens directly on Gallery (global & public default) with the active world's preset tone and slideshow controls.
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "gallery" && document.documentElement.getAttribute("data-theme-tone") === "coastal");
+  await page.locator('[data-slot="home-gallery-controls"]').waitFor({ state: "visible" });
+
   // 1. Legacy removed theme ("book") falls back cleanly to "default" with a one-time notice toast.
   await page.evaluate(() => {
     localStorage.setItem("theme", "book");
@@ -77,17 +81,18 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
   await page.getByRole("option", { name: "Serif", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--story-font").includes("Newsreader"));
 
-  await dialog.getByRole("button", { name: "Nocturne", exact: true }).click();
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "nocturne");
-  assert.equal(await page.locator('[data-slot="theme-trial-banner"]').count(), 0, "nocturne must apply immediately without a 15s trial");
-  await themeSection.getByRole("combobox", { name: "Night palette" }).click();
-  await page.getByRole("option", { name: "Amethyst & ice", exact: true }).click();
-  await page.waitForFunction(() => document.documentElement.getAttribute("data-theme-palette") === "amethyst");
+  await dialog.getByRole("button", { name: "Gallery", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "gallery");
+  assert.equal(await page.locator('[data-slot="theme-trial-banner"]').count(), 0, "gallery must apply immediately without a 15s trial");
+  await page.waitForFunction(() => document.documentElement.getAttribute("data-theme-tone") === "coastal");
+  await themeSection.getByRole("combobox", { name: "Gallery tone" }).click();
+  await page.getByRole("option", { name: "Warm limestone", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.getAttribute("data-theme-tone") === "limestone");
   await themeSection.getByRole("switch", { name: "Full-bleed scene backdrop" }).click();
   await page.waitForFunction(() => document.documentElement.getAttribute("data-theme-scenery") === "false");
   await dialog.getByRole("button", { name: "Reset theme settings" }).click();
   await page.waitForFunction(() =>
-    document.documentElement.getAttribute("data-theme-palette") === "aurora" &&
+    document.documentElement.getAttribute("data-theme-tone") === "coastal" &&
     document.documentElement.getAttribute("data-theme-scenery") === "true",
   );
 
@@ -226,7 +231,7 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
   // 4. WCAG AA (>= 4.5:1) computed-style contrast guard across all 6 built-in themes x dark/light modes + optional accent variants.
   const themeGroups: { theme: string; attrs: ([string, string] | null)[] }[] = [
     { theme: "default", attrs: [null, ["data-theme-accent", "ocean"], ["data-theme-accent", "emerald"], ["data-theme-accent", "amber"]] },
-    { theme: "nocturne", attrs: [null, ["data-theme-palette", "amethyst"], ["data-theme-palette", "ember"]] },
+    { theme: "gallery", attrs: [null, ["data-theme-tone", "coastal"], ["data-theme-tone", "limestone"], ["data-theme-tone", "iron"], ["data-theme-tone", "slate"]] },
     { theme: "ink-mist", attrs: [null, ["data-theme-ink", "slate"], ["data-theme-ink", "sepia"]] },
     { theme: "breeze-stage", attrs: [null] },
     { theme: "lantern-chronicle", attrs: [null, ["data-theme-tone", "oak"], ["data-theme-tone", "moss"]] },
@@ -292,7 +297,7 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
             const tag = `${theme}/${mode}${attr ? `[${attr[1]}]` : ""}`;
             for (const [k, r] of Object.entries(checks)) if (r < 4.5) bad.push(`${tag}.${k}=${r.toFixed(2)}`);
             if (borderRatio < 3.0) bad.push(`${tag}.inputBorder=${borderRatio.toFixed(2)}`);
-            if (["nocturne", "midnight-dossier", "lantern-chronicle", "breeze-stage"].includes(theme)) {
+            if (["gallery", "midnight-dossier", "lantern-chronicle", "breeze-stage"].includes(theme)) {
               const choice = document.createElement("button");
               choice.setAttribute("data-slot", "choice-btn");
               document.body.appendChild(choice);
@@ -312,19 +317,51 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
   }
   assert.deepEqual(contrastFailures, [], `WCAG AA (>=4.5:1) contrast failures: ${contrastFailures.join(", ")}`);
 
-  // 4b. Nocturne artwork legibility (bright & dark bundled covers at mobile width), post-animation backdrop opacity, and forced-colors border.
-  const measureSummaryContrast = async (worldId: string, mode: "dark" | "light") => {
-    await page.setViewportSize(VIEWPORTS.phone);
+  // 4b. Gallery Home layout, slideshow controls, per-world themePresets auto-adaptation, artwork contrast, backdrop opacity & forced-colors border.
+  await page.setViewportSize(VIEWPORTS.desktop);
+  await page.evaluate(() => {
+    localStorage.setItem("theme", "default");
+    localStorage.setItem("mode", "dark");
+    localStorage.removeItem("themeSettings");
+  });
+  await page.reload();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  assert.equal(await page.locator('[data-slot="home-gallery-controls"]').isVisible(), false, "default theme must keep gallery slideshow controls hidden");
+
+  await page.evaluate(() => { localStorage.setItem("theme", "gallery"); });
+  await page.reload();
+  await page.locator('[data-slot="home-gallery-controls"]').waitFor({ state: "visible" });
+  for (const [wid, expectedTone] of [["haruka-academy", "coastal"], ["lantern-barrow", "limestone"], ["last-train", "iron"], ["mistport", "slate"]] as const) {
+    await page.locator(`[data-slot="world-card"][data-world-id="${wid}"]`).click();
+    await page.waitForFunction((tone) => document.documentElement.getAttribute("data-theme-tone") === tone, expectedTone);
+  }
+  await page.locator('[data-slot="world-card"][data-world-id="haruka-academy"]').click();
+  const galleryCtrl = page.locator('[data-slot="home-gallery-controls"]');
+  await galleryCtrl.getByText("1 / 8").waitFor({ state: "visible" });
+  await galleryCtrl.getByRole("button", { name: "Next artwork" }).click();
+  await galleryCtrl.getByText("2 / 8").waitFor({ state: "visible" });
+  assert.equal(await galleryCtrl.getByRole("button", { name: "Play slideshow" }).getAttribute("aria-pressed"), "true");
+  await galleryCtrl.getByRole("button", { name: "Previous artwork" }).click();
+  await galleryCtrl.getByText("1 / 8").waitFor({ state: "visible" });
+  await galleryCtrl.getByRole("button", { name: "Next artwork" }).click();
+  await galleryCtrl.getByText("2 / 8").waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-card"][data-world-id="lantern-barrow"]').click();
+  await galleryCtrl.getByText("1 / 5").waitFor({ state: "visible" });
+  await assertNoOverflow(page, "gallery desktop");
+
+  const measureSummaryContrast = async (worldId: string, mode: "dark" | "light", viewport: { width: number; height: number } = VIEWPORTS.phone) => {
+    await page.setViewportSize(viewport);
     await page.evaluate((m) => {
-      localStorage.setItem("theme", "nocturne");
+      localStorage.setItem("theme", "gallery");
       localStorage.setItem("mode", m);
     }, mode);
     await page.reload();
     await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
     await page.locator(`[data-slot="world-card"][data-world-id="${worldId}"]`).click();
     await page.waitForFunction((id) => {
-      const img = document.querySelector<HTMLImageElement>('[data-slot="home-backdrop"] img');
-      return Boolean(img?.complete && img.naturalWidth > 0 && img.src.includes(`/${id}/`));
+      const imgs = [...document.querySelectorAll<HTMLImageElement>('[data-slot="home-backdrop"] img')];
+      const top = imgs.at(-1);
+      return Boolean(top?.complete && top.naturalWidth > 0 && top.src.includes(`/${id}/`));
     }, worldId);
     const meta = await page.evaluate(() => {
       const p = document.querySelector<HTMLElement>('[data-slot="home-hero-body"] p')!;
@@ -373,14 +410,18 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
     }, { pngB64, meta });
     return minRatio;
   };
-  const harukaDark = await measureSummaryContrast("haruka-academy", "dark");
-  const lastTrainLight = await measureSummaryContrast("last-train", "light");
-  assert.ok(harukaDark >= 4.5, `nocturne dark summary contrast over haruka-academy cover was ${harukaDark.toFixed(2)}`);
-  assert.ok(lastTrainLight >= 4.5, `nocturne light summary contrast over last-train cover was ${lastTrainLight.toFixed(2)}`);
+  const harukaDesktopDark = await measureSummaryContrast("haruka-academy", "dark", VIEWPORTS.desktop);
+  const lastTrainDesktopLight = await measureSummaryContrast("last-train", "light", VIEWPORTS.desktop);
+  const harukaDark = await measureSummaryContrast("haruka-academy", "dark", VIEWPORTS.phone);
+  const lastTrainLight = await measureSummaryContrast("last-train", "light", VIEWPORTS.phone);
+  assert.ok(harukaDesktopDark >= 4.5, `gallery desktop dark summary contrast over haruka-academy cover was ${harukaDesktopDark.toFixed(2)}`);
+  assert.ok(lastTrainDesktopLight >= 4.5, `gallery desktop light summary contrast over last-train cover was ${lastTrainDesktopLight.toFixed(2)}`);
+  assert.ok(harukaDark >= 4.5, `gallery mobile dark summary contrast over haruka-academy cover was ${harukaDark.toFixed(2)}`);
+  assert.ok(lastTrainLight >= 4.5, `gallery mobile light summary contrast over last-train cover was ${lastTrainLight.toFixed(2)}`);
 
   await page.setViewportSize(VIEWPORTS.desktop);
   await page.goto(`${srv.url}/#/${encodeURIComponent(g2.id)}`);
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "nocturne" && document.documentElement.dataset.state === "idle");
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "gallery" && document.documentElement.dataset.state === "idle");
   for (const [mode, expected] of [["dark", 0.78], ["light", 0.36]] as const) {
     const actual = await page.evaluate(async (m) => {
       document.documentElement.dataset.mode = m;
@@ -392,7 +433,7 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
       const img = document.querySelector<HTMLElement>('[data-slot="backdrop"] img');
       return wrap && img ? Number(getComputedStyle(wrap).opacity) * Number(getComputedStyle(img).opacity) : -1;
     }, mode);
-    assert.ok(Math.abs(actual - expected) < 0.02, `nocturne ${mode} effective backdrop opacity=${actual}, expected ${expected}`);
+    assert.ok(Math.abs(actual - expected) < 0.02, `gallery ${mode} effective backdrop opacity=${actual}, expected ${expected}`);
   }
   await page.emulateMedia({ forcedColors: "active" });
   for (const { theme } of themeGroups) {

@@ -184,10 +184,12 @@ export const pluginManifest = description.extend({
 const world = description.extend({
   extends: idName.optional(),
   cover: imageName.optional(),
+  gallery: z.array(imageName).max(24).optional(),
   cast: z.array(z.strictObject({ name: localized, image: imageName })).max(8).optional(),
   theme: themeId.optional(),
   style: fileName.regex(/\.css$/).optional(),
   themeSettings: worldThemeSettings.optional(),
+  themePresets: z.record(themeId, worldThemeSettings).refine((m) => Object.keys(m).length <= 16, "At most 16 theme presets").optional(),
   main: z.string().optional(),
   first: z.string().optional(),
   plugins: z.array(z.string()).optional(),
@@ -381,6 +383,7 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
       if (w && worlds.has(id)) throw new Error(`Duplicate world or extension ${id}`);
       if (t && themes.has(id)) throw new Error(`Duplicate theme ${id}`);
       if (w && w.cover) packFile(folder, w.cover);
+      if (w) for (const img of w.gallery ?? []) packFile(folder, img);
       if (w) for (const member of w.cast ?? []) packFile(folder, member.image);
       if (w && w.style) packFile(folder, w.style);
       if (t) packFile(folder, "theme.css");
@@ -430,15 +433,18 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
       worlds.delete(id);
       continue;
     }
+    const settingErrs: string[] = [];
     if (w.themeSettings) {
       const theme = themes.get(w.theme ?? (w.extends ? worlds.get(w.extends)?.theme : undefined) ?? "default");
-      if (theme) {
-        const checked = validateThemeSettings(theme.settings, w.themeSettings);
-        if (checked.errors.length > 0) {
-          errors.set(w.folder, checked.errors.join("\n"));
-          worlds.delete(id);
-        }
-      }
+      if (theme) settingErrs.push(...validateThemeSettings(theme.settings, w.themeSettings).errors);
+    }
+    for (const [tid, vals] of Object.entries(w.themePresets ?? {})) {
+      const target = themes.get(tid);
+      if (target) settingErrs.push(...validateThemeSettings(target.settings, vals).errors.map((e) => `themePresets.${tid}.${e}`));
+    }
+    if (settingErrs.length > 0) {
+      errors.set(w.folder, settingErrs.join("\n"));
+      worlds.delete(id);
     }
   }
   return { worlds, themes, plugins, errors };

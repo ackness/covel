@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Pencil } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { WorldInfo } from "@/api/client.ts";
 import { SearchField } from "@/components/SearchField.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
@@ -11,10 +11,12 @@ export function WorldSelector({
   worlds,
   selectedId,
   onSelect,
+  controls,
 }: {
   worlds: WorldInfo[];
   selectedId: string | undefined;
   onSelect: (worldId: string) => void;
+  controls?: ReactNode;
 }) {
   const { t } = useApp();
   const [query, setQuery] = useState("");
@@ -25,24 +27,28 @@ export function WorldSelector({
     return worlds.filter((w) => w.title.toLowerCase().includes(q) || w.summary.toLowerCase().includes(q) || w.id.toLowerCase().includes(q));
   }, [worlds, query, showSearch]);
 
-  if (worlds.length <= 1) return null;
+  if (worlds.length <= 1 && !controls) return null;
 
   return (
     <section data-slot="home-worlds" className="covel-home-worlds space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-muted-foreground">{t("worlds")}</h2>
-        {showSearch ? (
-          <SearchField
-            size="sm"
-            value={query}
-            placeholder={t("search_worlds")}
-            aria-label={t("search_worlds")}
-            clearLabel={t("clear")}
-            onValueChange={setQuery}
-            className="w-full sm:w-56"
-          />
-        ) : null}
+        {worlds.length > 1 ? <h2 className="text-sm font-semibold text-muted-foreground">{t("worlds")}</h2> : <span />}
+        <div className="flex flex-wrap items-center gap-2">
+          {controls}
+          {showSearch ? (
+            <SearchField
+              size="sm"
+              value={query}
+              placeholder={t("search_worlds")}
+              aria-label={t("search_worlds")}
+              clearLabel={t("clear")}
+              onValueChange={setQuery}
+              className="w-full sm:w-56"
+            />
+          ) : null}
+        </div>
       </div>
+      {worlds.length > 1 ? (
       <nav aria-label={t("worlds")} data-slot="world-selector" className="worlds @container/worlds">
         {visible.length === 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border/80 bg-card/50 px-3.5 py-2.5 text-xs text-muted-foreground">
@@ -128,6 +134,7 @@ export function WorldSelector({
         </div>
         )}
       </nav>
+      ) : null}
     </section>
   );
 }
