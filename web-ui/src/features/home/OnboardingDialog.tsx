@@ -87,7 +87,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
   const current = steps[idx]!;
   const isLast = idx === steps.length - 1;
   const builtin = info.themes.filter((item) => isBuiltinTheme(item.id));
-  const themeChoices = builtin.length > 0 ? builtin : info.themes.slice(0, 5);
+  const themeChoices = builtin.length > 0 ? builtin : info.themes.slice(0, 6);
   const activePreset = draft.type === "plugin" ? undefined : (PROVIDER_PRESETS.find((p) => p.id === draft.presetId) ?? findProviderPreset(draft));
   const activePlugin = draft.plugin ? readyPlugins.find((p) => p.sourceId === draft.plugin) : undefined;
   const exampleModels = draft.type === "plugin" ? (activePlugin?.defaultModels ?? []) : (activePreset?.models ?? []);

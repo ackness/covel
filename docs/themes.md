@@ -4,11 +4,12 @@ Theme Packs live in `themes/<id>/` (or `~/.covel/packs/`) and contain only JSON,
 
 ## Built-in Theme Packs
 
-Five dual-mode (`dark` and `light`) Theme Packs ship with localized manifests in `en`, `zh`, `ja`, and `ru`:
+Six dual-mode (`dark` and `light`) Theme Packs ship with localized manifests in `en`, `zh`, `ja`, and `ru`:
 
 | Theme ID | Title | Bound World | Declarative `settings` |
 | --- | --- | --- | --- |
 | `default` | Studio | *(default / fallback)* | `accent` (`violet`/`ocean`/`emerald`/`amber`), `density` (`comfortable`/`compact`/`spacious`), `stageFraming` (`card`/`cinematic`/`minimal`), `homeLayout` (`cinema`/`editorial`/`workbench`) |
+| `nocturne` | Nocturne | *(optional showcase)* | `palette` (`aurora`/`amethyst`/`ember`), `glassBlur` (`0..32px`), `sceneryBackdrop` (boolean) |
 | `ink-mist` | Ink & Mist | `mistport` | `proseIndent` (boolean), `inkTone` (`teal`/`slate`/`sepia`), `marginalia` (boolean) |
 | `lantern-chronicle` | Lantern Chronicle | `lantern-barrow` | `chronicleRules` (boolean), `lanternGlow` (`0..35%`), `parchmentTone` (`ember`/`oak`/`moss`) |
 | `midnight-dossier` | Midnight Dossier | `last-train` | `signalAccent` (`amber`/`cyan`/`crimson`), `gridTexture` (boolean), `cornerStyle` (`sharp`/`crisp`/`soft`) |

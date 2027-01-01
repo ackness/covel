@@ -634,7 +634,7 @@ test("Release notes remember dismissal, follow new versions and stay readable ac
   await page.keyboard.press("Escape");
   await dlg.waitFor({ state: "detached" });
   await assertClean();
-  for (const [i, theme] of ["default", "ink-mist", "breeze-stage", "lantern-chronicle", "midnight-dossier"].entries()) {
+  for (const [i, theme] of ["default", "nocturne", "ink-mist", "breeze-stage", "lantern-chronicle", "midnight-dossier"].entries()) {
     latestVersion = "0.4." + i;
     const mode = i % 2 ? "dark" : "light";
     await page.evaluate(({ mode, theme }) => {

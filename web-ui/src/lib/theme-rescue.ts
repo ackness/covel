@@ -8,7 +8,7 @@ import {
 } from "@/lib/headless.ts";
 
 /** Built-in theme IDs that apply immediately without requiring a 15s rescue trial. */
-const BUILTIN_THEMES = new Set(["default", "ink-mist", "lantern-chronicle", "midnight-dossier", "breeze-stage"]);
+const BUILTIN_THEMES = new Set(["default", "nocturne", "ink-mist", "lantern-chronicle", "midnight-dossier", "breeze-stage"]);
 export const THEME_TRIAL_SECONDS = 15;
 export const SENTINEL_DELAY_MS = 300;
 const ESCAPE_RESCUE_COUNT = 5;
