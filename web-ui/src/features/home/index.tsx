@@ -53,8 +53,8 @@ export default function HomeView() {
   const [slidePos, setSlidePos] = useState<{ forWorld: string; index: number }>({ forWorld: "", index: 0 });
   const [slideChosen, setSlideChosen] = useState<boolean | null>(null);
   const [reducedMotion] = useState(() => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
-  const [settledSlide, setSettledSlide] = useState<string | undefined>(undefined);
   const galleryControlsRef = useRef<HTMLDivElement | null>(null);
+  const incomingImgRef = useRef<HTMLImageElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const startingRef = useRef(false);
   const restoringRef = useRef(false);
@@ -76,36 +76,70 @@ export default function HomeView() {
   const slideIndex = worldId && slidePos.forWorld === worldId && slidePos.index < slides.length ? slidePos.index : 0;
   const currentSlide = slides[slideIndex] ?? world?.cover;
   const slidePlaying = slideChosen ?? !reducedMotion;
+  const slideAutoActive = Boolean(worldId && slides.length > 1 && slidePlaying && !reducedMotion && openOverlays === 0 && !starting && !restoring);
+
+  const [shownSlide, setShownSlide] = useState<string | undefined>(() => currentSlide);
+  const [readySlide, setReadySlide] = useState<string | null>(null);
+  const prevSlideRef = useRef<string | undefined>(currentSlide);
+  const isSlideTransitioning = Boolean(shownSlide && currentSlide && shownSlide !== currentSlide);
+
+  useEffect(() => {
+    if (!currentSlide) return;
+    if (!shownSlide) {
+      setShownSlide(currentSlide);
+      prevSlideRef.current = currentSlide;
+      return;
+    }
+    if (prevSlideRef.current && prevSlideRef.current !== currentSlide) {
+      if (readySlide === prevSlideRef.current) setShownSlide(prevSlideRef.current);
+      setReadySlide(null);
+    }
+    prevSlideRef.current = currentSlide;
+  }, [currentSlide, shownSlide, readySlide]);
+
+  useEffect(() => {
+    if (!currentSlide || !shownSlide || currentSlide === shownSlide) return;
+    if (reducedMotion) {
+      setShownSlide(currentSlide);
+      setReadySlide(null);
+      return;
+    }
+    const img = incomingImgRef.current;
+    if (img?.complete && img.naturalWidth > 0) {
+      const raf = window.requestAnimationFrame(() => setReadySlide(currentSlide));
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [currentSlide, shownSlide, reducedMotion]);
 
   useEffect(() => {
     if (!currentSlide || slides.length < 2) return;
     const el = galleryControlsRef.current;
     if (!el || getComputedStyle(el).display === "none") return;
-    const nextSlide = slides[(slideIndex + 1) % slides.length];
-    if (nextSlide && nextSlide !== currentSlide) {
-      const img = new Image();
-      img.src = `/worlds/${nextSlide}`;
+    for (const delta of [1, -1]) {
+      const neighbor = slides[(slideIndex + delta + slides.length) % slides.length];
+      if (neighbor && neighbor !== currentSlide) {
+        const img = new Image();
+        img.src = `/worlds/${neighbor}`;
+      }
     }
   }, [currentSlide, slideIndex, slides, activeTheme]);
 
   useEffect(() => {
-    if (!worldId || slides.length < 2 || !slidePlaying || openOverlays > 0 || starting || restoring) return;
-    const id = window.setInterval(() => {
+    if (!slideAutoActive || !worldId) return;
+    const id = window.setTimeout(() => {
       const el = galleryControlsRef.current;
       if (document.hidden || !el || getComputedStyle(el).display === "none") return;
-      setSlidePos((cur) => ({
-        forWorld: worldId,
-        index: ((cur.forWorld === worldId ? cur.index : 0) + 1) % slides.length,
-      }));
+      setSlidePos({ forWorld: worldId, index: (slideIndex + 1) % slides.length });
     }, SLIDE_INTERVAL_MS);
-    return () => window.clearInterval(id);
-  }, [worldId, slides.length, slidePlaying, openOverlays, starting, restoring, activeTheme]);
+    return () => window.clearTimeout(id);
+  }, [slideAutoActive, worldId, slideIndex, slides.length, activeTheme]);
 
-  const stepSlide = (delta: number) => {
+  const jumpSlide = (nextIndex: number) => {
     if (!worldId || slides.length < 2) return;
     setSlideChosen(false);
-    setSlidePos({ forWorld: worldId, index: (slideIndex + delta + slides.length) % slides.length });
+    setSlidePos({ forWorld: worldId, index: (nextIndex + slides.length) % slides.length });
   };
+  const stepSlide = (delta: number) => jumpSlide(slideIndex + delta);
   const currentReady = world
     ? readyState && readyState.forWorld === world.id
       ? readyState.draft
@@ -267,20 +301,41 @@ export default function HomeView() {
 
   return (
     <ScrollArea data-slot="home" className="anim-view-swap flex-1">
-      {/* L0: Full-bleed atmospheric selected-world backdrop with multi-stop vignette */}
+      {/* L0: Full-bleed atmospheric selected-world backdrop with load-gated 650ms crossfade */}
       {currentSlide ? (
         <div aria-hidden="true" data-slot="home-backdrop" className="covel-home-backdrop pointer-events-none">
-          {settledSlide && settledSlide !== currentSlide ? (
-            <img key={`prev-${settledSlide}`} src={`/worlds/${settledSlide}`} alt="" className="absolute inset-0 size-full object-cover" />
-          ) : null}
           <img
-            key={`bg-${currentSlide}`}
-            src={`/worlds/${currentSlide}`}
+            key={`base-${shownSlide ?? currentSlide}`}
+            src={`/worlds/${shownSlide ?? currentSlide}`}
             alt=""
-            onAnimationEnd={() => setSettledSlide(currentSlide)}
-            onLoad={() => { if (reducedMotion) setSettledSlide(currentSlide); }}
-            className="anim-backdrop absolute inset-0 size-full object-cover"
+            className="absolute inset-0 size-full object-cover"
           />
+          {isSlideTransitioning ? (
+            <img
+              ref={incomingImgRef}
+              key={`in-${currentSlide}`}
+              src={`/worlds/${currentSlide}`}
+              alt=""
+              data-state={reducedMotion ? "ready" : readySlide === currentSlide ? "entering" : "loading"}
+              onLoad={() => {
+                if (reducedMotion) {
+                  setShownSlide(currentSlide);
+                  setReadySlide(null);
+                } else {
+                  window.requestAnimationFrame(() => setReadySlide(currentSlide));
+                }
+              }}
+              onError={() => {
+                setShownSlide(currentSlide);
+                setReadySlide(null);
+              }}
+              onAnimationEnd={() => {
+                setShownSlide(currentSlide);
+                setReadySlide(null);
+              }}
+              className="covel-home-slide absolute inset-0 size-full object-cover"
+            />
+          ) : null}
           <div className="covel-home-backdrop-scrim" />
         </div>
       ) : null}
@@ -409,7 +464,7 @@ export default function HomeView() {
             ) : null}
 
             <div data-slot="home-hero-body" className="covel-home-hero-body">
-              <div className="space-y-3">
+              <div key={`hero-${world.id}`} className="covel-home-hero-enter space-y-3">
                 <h1
                   id="home-world-heading"
                   className="font-display text-4xl font-semibold tracking-tight text-foreground sm:text-5xl lg:text-[3.5rem] lg:leading-[1.12]"
@@ -421,27 +476,26 @@ export default function HomeView() {
                     {world.summary}
                   </p>
                 ) : null}
+                {world.cast && world.cast.length > 0 ? (
+                  <div data-slot="home-cast" className="flex flex-wrap items-center gap-2 pt-1">
+                    {world.cast.slice(0, 5).map((member) => (
+                      <div
+                        key={member.image}
+                        data-slot="home-cast-item"
+                        title={member.name}
+                        className="group/cast relative h-14 w-12 overflow-hidden rounded-[var(--radius-sm)] border border-border/80 bg-secondary shadow-[var(--shadow-sm)]"
+                      >
+                        <img
+                          src={`/worlds/${member.image}`}
+                          alt={member.name}
+                          loading="lazy"
+                          className="size-full object-cover object-[50%_15%] transition-transform duration-[var(--dur-base)] ease-[var(--ease-out)] group-hover/cast:scale-105"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
-
-              {world.cast && world.cast.length > 0 ? (
-                <div data-slot="home-cast" className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {world.cast.slice(0, 5).map((member) => (
-                    <div
-                      key={member.image}
-                      data-slot="home-cast-item"
-                      title={member.name}
-                      className="group/cast relative h-14 w-12 overflow-hidden rounded-[var(--radius-sm)] border border-border/80 bg-secondary shadow-[var(--shadow-sm)]"
-                    >
-                      <img
-                        src={`/worlds/${member.image}`}
-                        alt={member.name}
-                        loading="lazy"
-                        className="size-full object-cover object-[50%_15%] transition-transform duration-[var(--dur-base)] ease-[var(--ease-out)] group-hover/cast:scale-105"
-                      />
-                    </div>
-                  ))}
-                </div>
-              ) : null}
 
               {world.problem ? (
                 <Alert
@@ -525,7 +579,7 @@ export default function HomeView() {
 
               {currentReady ? (
                 <GettingReady
-                  key={worldId}
+                  key={`ready-${worldId}`}
                   world={world}
                   info={info}
                   value={currentReady}
@@ -554,6 +608,33 @@ export default function HomeView() {
                 >
                   {slidePlaying ? <Pause className="size-3.5" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
                 </button>
+                {slides.length <= 12 ? (
+                  <div className="covel-gallery-dots">
+                    {slides.map((slide, idx) => {
+                      const active = idx === slideIndex;
+                      return (
+                        <button
+                          key={slide}
+                          type="button"
+                          aria-label={t("gallery_slide", { count: idx + 1 })}
+                          aria-current={active ? "true" : undefined}
+                          onClick={() => jumpSlide(idx)}
+                          className="covel-gallery-dot"
+                        >
+                          <span className="covel-gallery-dot-track">
+                            {active ? (
+                              <span
+                                key={`${worldId}-${slideIndex}-${slideAutoActive ? "run" : "hold"}`}
+                                data-running={slideAutoActive ? "true" : "false"}
+                                className="covel-gallery-dot-fill"
+                              />
+                            ) : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 <button
                   type="button"
                   aria-label={t("gallery_prev")}

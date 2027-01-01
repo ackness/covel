@@ -214,6 +214,7 @@
   "gallery_next": "次のシーン",
   "gallery_pause": "スライドショーを一時停止",
   "gallery_play": "スライドショーを再生",
+  "gallery_slide": "シーン {count}",
   "stage_skip": "すべて表示",
   "stage_empty": "物語の始まりを待っています……",
   "browser_save_conflict": "別のタブで新しい、または異なる進行が保存されました。再読み込みして同期してください。",
