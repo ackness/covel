@@ -58,6 +58,9 @@ export type LockHooks = {
   writePid?: (fd: number, data: string) => void;
   removeLock?: (path: string) => void;
   timeoutMs?: number;
+  now?: () => number;
+  waitMs?: (ms: number) => void;
+  beforeDeadUnlink?: () => void;
 };
 
 const installedStoreSchema = z.record(z.string(), installedRecordSchema);
@@ -126,7 +129,8 @@ export function withPackLock<T>(packsDir: string, gamesPath: string | undefined,
   }
   // Lock packsParent (plus distinct cfgDir) in sorted canonical order to avoid deadlocks.
   dirs.sort((a, b) => canonicalPath(a).localeCompare(canonicalPath(b)));
-  const deadline = Date.now() + (hooks?.timeoutMs ?? 2500);
+  const clock = hooks?.now ?? Date.now;
+  const deadline = clock() + (hooks?.timeoutMs ?? 2500);
   return dirs.length === 2
     ? withInstallLock(dirs[0]!, () => withInstallLock(dirs[1]!, fn, deadline, hooks), deadline, hooks)
     : withInstallLock(dirs[0]!, fn, deadline, hooks);
@@ -143,10 +147,61 @@ function isDeadLockHolder(lockPath: string): boolean {
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
 }
 
-function withInstallLock<T>(dir: string, fn: () => T, deadline = Date.now() + 2500, hooks?: LockHooks): T {
+function fileIdentity(p: string): string | undefined {
+  try { const st = lstatSync(p, { bigint: true }); return st.isFile() ? `${st.dev}:${st.ino}` : undefined; } catch { return undefined; }
+}
+
+function removeOwnedLock(lockPath: string, expectedId: string, doRemove: (p: string) => void): void {
+  if (fileIdentity(lockPath) === expectedId) doRemove(lockPath);
+}
+
+function tryRecoverDeadLock(
+  lockPath: string,
+  expectedId: string,
+  doRemove: (p: string) => void,
+  hooks?: LockHooks,
+): boolean {
+  const recoverPath = `${lockPath}.recover`;
+  let rfd: number | undefined, recoverId: string | undefined;
+  try {
+    try {
+      rfd = openSync(recoverPath, "wx", 0o600);
+      const rst = fstatSync(rfd, { bigint: true });
+      recoverId = `${rst.dev}:${rst.ino}`;
+      writeFileSync(rfd, `${process.pid}\n`);
+      closeSync(rfd);
+      rfd = undefined;
+    } catch (error) {
+      if (rfd !== undefined) { try { closeSync(rfd); } catch {} rfd = undefined; }
+      if (recoverId !== undefined) { try { removeOwnedLock(recoverPath, recoverId, (p) => rmSync(p, { force: true })); } catch {} }
+      if ((error as NodeJS.ErrnoException).code === "EEXIST" && isDeadLockHolder(recoverPath)) {
+        try { rmSync(recoverPath, { force: true }); } catch {}
+      }
+      return false;
+    }
+    hooks?.beforeDeadUnlink?.();
+    if (fileIdentity(lockPath) !== expectedId || !isDeadLockHolder(lockPath)) return false;
+    try {
+      doRemove(lockPath);
+      return true;
+    } catch {
+      return false;
+    }
+  } finally {
+    if (rfd !== undefined) { try { closeSync(rfd); } catch {} }
+    if (recoverId !== undefined) {
+      try { removeOwnedLock(recoverPath, recoverId, (p) => rmSync(p, { force: true })); } catch {}
+    }
+  }
+}
+
+function withInstallLock<T>(dir: string, fn: () => T, deadline?: number, hooks?: LockHooks): T {
   const lockPath = join(dir, ".covel-install.lock");
+  const clock = hooks?.now ?? Date.now;
+  const effectiveDeadline = deadline ?? (clock() + (hooks?.timeoutMs ?? 2500));
   const doWritePid = hooks?.writePid ?? ((fd: number, data: string) => writeFileSync(fd, data));
   const doRemoveLock = hooks?.removeLock ?? ((p: string) => rmSync(p, { force: true }));
+  const pause = hooks?.waitMs ?? ((ms: number) => { Atomics.wait(LOCK_WAIT, 0, 0, ms); });
   let fd: number | undefined, lockId: string | undefined;
   for (;;) {
     let ownedId: string | undefined;
@@ -162,36 +217,38 @@ function withInstallLock<T>(dir: string, fn: () => T, deadline = Date.now() + 25
     } catch (error) {
       if (fd !== undefined) { try { closeSync(fd); } catch {} fd = undefined; }
       if (ownedId !== undefined) {
-        try {
-          const cur = lstatSync(lockPath, { bigint: true });
-          if (`${cur.dev}:${cur.ino}` === ownedId) rmSync(lockPath, { force: true });
-        } catch {}
+        try { removeOwnedLock(lockPath, ownedId, (p) => rmSync(p, { force: true })); } catch {}
         throw fail("unavailable", "Could not access pack lock");
       }
       const code = (error as NodeJS.ErrnoException).code;
+      const remaining = () => effectiveDeadline - clock();
       if (code === "EBUSY") {
-        if (Date.now() >= deadline) throw fail("conflict", "Another pack operation is in progress; try again");
-        Atomics.wait(LOCK_WAIT, 0, 0, Math.min(20, Math.max(1, deadline - Date.now())));
+        if (remaining() <= 0) throw fail("conflict", "Another pack operation is in progress; try again");
+        pause(Math.min(20, Math.max(1, remaining())));
         continue;
       }
       if (code !== "EEXIST") throw fail("unavailable", "Could not access pack lock");
+      if (remaining() <= 0) throw fail("conflict", "Another pack operation is in progress; try again");
       const st = statNoFollow(lockPath, "Pack lock", "unavailable");
       if (!st) {
-        if (Date.now() >= deadline) throw fail("conflict", "Another pack operation is in progress; try again");
+        if (remaining() <= 0) throw fail("conflict", "Another pack operation is in progress; try again");
         continue;
       }
       if (!st.isFile()) throw fail("not_allowed", "Pack lock must be a regular file");
-      if (isDeadLockHolder(lockPath)) {
-        let removed = false;
-        try { doRemoveLock(lockPath); removed = true; } catch {}
-        if (removed && Date.now() < deadline) continue;
+      const staleId = `${st.dev}:${st.ino}`;
+      if (isDeadLockHolder(lockPath) && tryRecoverDeadLock(lockPath, staleId, doRemoveLock, hooks)) {
+        if (remaining() <= 0) throw fail("conflict", "Another pack operation is in progress; try again");
+        continue;
       }
-      if (Date.now() >= deadline) throw fail("conflict", "Another pack operation is in progress; try again");
-      Atomics.wait(LOCK_WAIT, 0, 0, Math.min(20, Math.max(1, deadline - Date.now())));
+      const left = remaining();
+      if (left <= 0) throw fail("conflict", "Another pack operation is in progress; try again");
+      pause(Math.min(20, Math.max(1, left)));
     }
   }
   try { return fn(); }
-  finally { try { const st = lstatSync(lockPath, { bigint: true }); if (`${st.dev}:${st.ino}` === lockId) rmSync(lockPath, { force: true }); } catch {} }
+  finally {
+    try { if (lockId) removeOwnedLock(lockPath, lockId, (p) => rmSync(p, { force: true })); } catch {}
+  }
 }
 
 const commitJsonFiles = (ops: readonly FileCommitOp[], hooks?: CommitHooks) =>

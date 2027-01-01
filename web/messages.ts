@@ -153,7 +153,7 @@ export type Start = {
   publicMode?: boolean;
   publicBuild?: { repository: string; commit?: string };
   publicModels?: PublicModelsView;
-  plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: PluginSlot })[];
+  plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: PluginSlot; provides?: string[]; uses?: string[] })[];
   permissions: ExternalPluginPermission[];
   canEditPermissions: boolean;
   installedPacks: InstalledPackView[];

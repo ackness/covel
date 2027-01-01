@@ -7,7 +7,7 @@ import {
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
 import { moveActionDrafts } from "@/lib/action-drafts.ts";
 import {
-  DEFAULT_THEME_ID, enforceSafeModeOnDocument, initialWorld, isSafeMode, isSafeModeUrl,
+  DEFAULT_THEME_ID, applySettings, enforceSafeModeOnDocument, initialWorld, isSafeMode, isSafeModeUrl,
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance,
   saveAppearance, saveScopedAppearance, saveThemeSettings, setSafeMode, subscribeBrowserSaves, syncBrowserGames,
   type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
@@ -240,8 +240,10 @@ function useAppValue() {
     const overlayed = applyTrialOverlay(
       {
         globalTheme: theme,
+        globalMode: mode,
         globalOverrides: safeRead(loadAppearance, {}),
         globalThemeSettings: safeRead(loadThemeSettings, {}),
+        customThemes: safeRead(loadCustomThemes, []),
         worldId: activeWorld?.id,
         worldScope: activeWorld ? safeRead(() => loadScopedAppearance("world", activeWorld.id), undefined) : undefined,
         gameId,
@@ -252,14 +254,14 @@ function useAppValue() {
     return resolveEffectiveAppearance({
       themes: info.themes,
       globalTheme: overlayed.globalTheme,
-      globalMode: mode,
+      globalMode: overlayed.globalMode !== undefined ? overlayed.globalMode : mode,
       globalOverrides: overlayed.globalOverrides,
       globalThemeSettings: overlayed.globalThemeSettings,
       worldTheme: activeWorld?.theme,
       worldThemeSettings: activeWorld?.themeSettings,
       worldScope: overlayed.worldScope,
       gameScope: overlayed.gameScope,
-      customThemes: safeRead(loadCustomThemes, []),
+      customThemes: overlayed.customThemes ?? safeRead(loadCustomThemes, []),
     });
   }, [info, theme, mode, activeWorld, gameId, appearanceRev, trialDraft]);
 
@@ -375,11 +377,22 @@ function useAppValue() {
     const current = themeTrialRef.current;
     if (!current) return;
     const { draft } = current;
-    if (draft.scope === "global") {
+    if (draft.pendingCommit) {
+      try {
+        applySettings(draft.pendingCommit.bundle, undefined, draft.pendingCommit.keys ? new Set(draft.pendingCommit.keys) : undefined);
+      } catch {}
+      setThemeState(safeGet("theme") ?? DEFAULT_THEME_ID);
+      setModeState(readStoredMode());
+      dispatchEvent(new Event("covel:settings"));
+    } else if (draft.scope === "global") {
       try {
         saveAppearance(resolveTrialOverrides(safeRead(loadAppearance, {}), draft));
         if (draft.themeSettings || draft.resetThemeSettings?.length) {
           saveThemeSettings(resolveTrialThemeSettings(safeRead(loadThemeSettings, {}), draft));
+        }
+        if (draft.mode !== undefined) {
+          if (draft.mode === null) safeRemove("mode"); else safeSet("mode", draft.mode);
+          setModeState(draft.mode);
         }
         safeSet("theme", draft.theme);
       } catch {}
@@ -392,6 +405,8 @@ function useAppValue() {
         const nextOv = resolveTrialOverrides(cur.overrides ?? {}, draft);
         const nextTs = resolveTrialThemeSettings(cur.themeSettings, draft);
         const next: ScopedAppearance = { ...cur, theme: draft.theme };
+        if (draft.mode === "dark" || draft.mode === "light") next.mode = draft.mode;
+        else if (draft.mode === null) delete next.mode;
         if (Object.keys(nextOv).length > 0) next.overrides = nextOv;
         else delete next.overrides;
         if (Object.keys(nextTs).length > 0) next.themeSettings = nextTs;

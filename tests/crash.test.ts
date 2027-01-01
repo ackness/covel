@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -129,6 +129,53 @@ test("withPackLock enforces deadline on EBUSY dead-lock retries and cleans up ow
   );
   assert.equal(existsSync(lockFile), false, "owned empty lock created before ENOSPC must be removed");
   assert.equal(withPackLock(packsDir, gamesPath, () => "ok-after-enospc"), "ok-after-enospc");
+
+  // Dead-lock recovery must re-verify inode identity and never unlink a replacement lock created concurrently.
+  writeFileSync(lockFile, `${dead.pid}\n`);
+  let replaced = false;
+  let removedPaths = 0;
+  let fakeClock = 0;
+  assert.throws(
+    () =>
+      withPackLock(packsDir, gamesPath, () => "never", {
+        timeoutMs: 25,
+        now: () => fakeClock,
+        waitMs: (ms) => { fakeClock += ms; },
+        beforeDeadUnlink: () => {
+          if (replaced) return;
+          replaced = true;
+          rmSync(lockFile, { force: true });
+          writeFileSync(lockFile, `${process.pid}\n`);
+        },
+        removeLock: (p) => { removedPaths++; rmSync(p, { force: true }); },
+      }),
+    { code: "conflict" },
+  );
+  assert.equal(removedPaths, 0, "replacement live lock must never be unlinked");
+  assert.equal(fakeClock, 25, "deadline must stop exactly at timeoutMs without overshooting");
+  assert.equal(readFileSync(lockFile, "utf8").trim(), String(process.pid));
+  rmSync(lockFile, { force: true });
+
+  // Fake-clock deadline stops strictly at timeoutMs and never attempts a dead-lock unlink at or after deadline.
+  writeFileSync(lockFile, `${dead.pid}\n`);
+  let clock = 0;
+  const unlinkTimes: number[] = [];
+  assert.throws(
+    () =>
+      withPackLock(packsDir, gamesPath, () => "never", {
+        timeoutMs: 25,
+        now: () => clock,
+        waitMs: (ms) => { clock += ms; },
+        removeLock: () => {
+          unlinkTimes.push(clock);
+          throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+        },
+      }),
+    { code: "conflict" },
+  );
+  assert.equal(clock, 25);
+  assert.ok(unlinkTimes.length > 0 && unlinkTimes.every((t) => t < 25), `unexpected unlink at/after deadline: ${unlinkTimes}`);
+  rmSync(lockFile, { force: true });
 });
 
 test("commitPreparedPack reports preserved backup path when metadata commit and backup restore both fail", async (t) => {

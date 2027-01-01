@@ -64,10 +64,10 @@ export async function packCli(argv = process.argv.slice(2)): Promise<void> {
 
   const workDir = await mkdtemp(join(tmpdir(), "covel-cli-stage-"));
   const stageDir = join(workDir, `covel-cli-${version}`);
-  await mkdir(stageDir, { recursive: true });
 
   let failed = false;
   try {
+    await mkdir(stageDir, { recursive: true });
     for (const entry of [...CLI_ENTRIES, ...STUDIO_GUIDE_PATHS]) {
       const dest = join(stageDir, entry);
       await mkdir(dirname(dest), { recursive: true });

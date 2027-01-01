@@ -35,7 +35,10 @@ export function createChangeDispatcher(source: string) {
     if (ctx.use.listeners.length === 0 || events.length === 0) return;
     let bus = buses.get(ctx.signal);
     if (!bus) buses.set(ctx.signal, (bus = { nextId: 0, byId: new Map() }));
-    const prev = (await ctx.state.get("pending")).filter((id) => bus.byId.has(id));
+    const rawPrev = await ctx.state.get("pending");
+    // Advance past any stale persisted ids from earlier saves so new ids can never collide with them.
+    for (const id of rawPrev) if (id > bus.nextId) bus.nextId = id;
+    const prev = rawPrev.filter((id) => bus.byId.has(id));
     const isOwner = prev.length === 0;
     const added: number[] = [];
     for (const ev of events) {

@@ -91,23 +91,20 @@ export function ProposalPanel({
   };
 
   const handleStop = async () => {
-    if (!workingRef.current || stoppingRef.current) return;
+    const ac = reviewAcRef.current;
+    if (!workingRef.current || stoppingRef.current || !ac) return;
     stoppingRef.current = true;
     setStopping(true);
     setErrorMsg("");
     const res = await postApi<null>(`/games/${encodeURIComponent(gameId)}/stop`, null);
-    if (!workingRef.current) {
-      stoppingRef.current = false;
-      setStopping(false);
-      return;
-    }
+    if (reviewAcRef.current !== ac || !workingRef.current) return;
     if (res && typeof res === "object" && "ok" in res && !res.ok) {
       stoppingRef.current = false;
       setStopping(false);
       setErrorMsg(res.error.message || t(res.error.code));
       return;
     }
-    reviewAcRef.current?.abort();
+    ac.abort();
   };
 
   const handleConfirm = async () => {

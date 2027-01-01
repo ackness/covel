@@ -285,9 +285,13 @@ export function applyAppearanceToElement(target: StyleTarget, overrides: Appeara
   }
 }
 
-const localStoreOf = (store?: StorageLike): StorageLike | undefined => store ?? (typeof localStorage !== "undefined" ? localStorage : undefined);
+const localStoreOf = (store?: StorageLike): StorageLike | undefined => {
+  if (store) return store;
+  try { return typeof localStorage !== "undefined" ? localStorage : undefined; } catch { return undefined; }
+};
 const readStore = (key: string, maxChars: number, checkWhole = true, store?: StorageLike): unknown => {
-  const raw = localStoreOf(store)?.getItem(key);
+  let raw: string | null | undefined;
+  try { raw = localStoreOf(store)?.getItem(key); } catch { return undefined; }
   if (!raw || raw.length > maxChars || (checkWhole && REMOTE_RE.test(raw))) return undefined;
   try { return JSON.parse(raw); } catch { return undefined; }
 };
@@ -296,8 +300,7 @@ const writeJsonStore = (key: string, value: Record<string, unknown> | undefined,
   if (!target) return false;
   const json = value && Object.keys(value).length > 0 ? JSON.stringify(value) : undefined;
   if (json && json.length > APPEARANCE_LIMITS.maxJsonChars) return false;
-  if (json) target.setItem(key, json); else target.removeItem(key);
-  return true;
+  try { if (json) target.setItem(key, json); else target.removeItem(key); return true; } catch { return false; }
 };
 
 export function loadAppearance(): AppearanceOverrides {
@@ -330,10 +333,13 @@ export function loadCustomThemes(): CustomTheme[] {
 }
 
 export function saveCustomThemes(themes: readonly CustomTheme[]): void {
-  if (typeof localStorage === "undefined") return;
+  const target = localStoreOf();
+  if (!target) return;
   const trimmed = themes.slice(0, APPEARANCE_LIMITS.maxThemes);
-  if (trimmed.length > 0) localStorage.setItem(THEMES_KEY, JSON.stringify(trimmed));
-  else localStorage.removeItem(THEMES_KEY);
+  try {
+    if (trimmed.length > 0) target.setItem(THEMES_KEY, JSON.stringify(trimmed));
+    else target.removeItem(THEMES_KEY);
+  } catch {}
 }
 
 function findCustomTheme(themeValue: string, themes: readonly CustomTheme[] = loadCustomThemes()): CustomTheme | undefined {
@@ -555,7 +561,8 @@ export function resolveEffectiveAppearance<T extends KnownThemeInfo>(input: {
   return { resolution, selectedTheme, mode, overrides, themeSettings, useWorldStyle };
 }
 
-/* Safe Mode helpers: detect ?safe=1 or session flag and physically unload theme/world stylesheets & overrides. */
+/* Safe Mode helpers: detect ?safe=1, in-memory rescue, or session flag and physically unload theme/world stylesheets & overrides. */
+let memSafeMode = false;
 const safeStoreOf = (store?: StorageLike): StorageLike | undefined => {
   if (store) return store;
   try { return typeof sessionStorage !== "undefined" ? sessionStorage : undefined; } catch { return undefined; }
@@ -564,9 +571,13 @@ export function isSafeModeUrl(search: string = typeof location !== "undefined" ?
   const v = search ? new URLSearchParams(search).get("safe") : null;
   return v === "1" || v === "true";
 }
-export const isSafeMode = (options?: { search?: string; store?: StorageLike }): boolean =>
-  isSafeModeUrl(options?.search) || safeStoreOf(options?.store)?.getItem(SAFE_MODE_KEY) === "1";
+export const isSafeMode = (options?: { search?: string; store?: StorageLike }): boolean => {
+  if (isSafeModeUrl(options?.search)) return true;
+  if (!options?.store && memSafeMode) return true;
+  try { return safeStoreOf(options?.store)?.getItem(SAFE_MODE_KEY) === "1"; } catch { return false; }
+};
 export function setSafeMode(enabled: boolean, store?: StorageLike): void {
+  if (!store) memSafeMode = enabled;
   const target = safeStoreOf(store);
   if (!target) return;
   try { if (enabled) target.setItem(SAFE_MODE_KEY, "1"); else target.removeItem(SAFE_MODE_KEY); } catch {}

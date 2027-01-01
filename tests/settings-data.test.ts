@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { describePlugins, findPacks } from "../cli/packs.ts";
+import { loadPlugins } from "../cli/plugins.ts";
 import { readReadingPrefs, setReadingPref } from "../web/shared/reading.ts";
 import {
   BACKUP_KEY,
@@ -373,4 +375,18 @@ test("scoped appearances, >64 overflow, UTF-8/compact byte caps, and >16,384 sin
   assert.equal(resolveScenePluginId([{ id: "mod.runtime-scene" }], ["mod.runtime-scene"], [{ plugin: "mod.runtime-scene" }]), "mod.runtime-scene");
   assert.deepEqual(exclusivePeersOf("official.persona", [{ id: "official.persona" }, { id: "official.character" }]), ["official.character"]);
   assert.equal(resolveScenePluginId([{ id: "official.scene" }], ["official.scene"]), "official.scene");
+});
+
+test("describePlugins exposes contract provides/uses metadata from loaded packs for UI resolution", async () => {
+  const packs = findPacks();
+  await loadPlugins(packs);
+  const described = describePlugins(packs, "en");
+  const sceneMeta = described.find((p) => p.id === "official.scene");
+  const charMeta = described.find((p) => p.id === "official.character");
+  const personaMeta = described.find((p) => p.id === "official.persona");
+  assert.ok(sceneMeta?.provides?.includes("scene@1"), "official.scene exposes provides:[scene@1]");
+  assert.ok(charMeta?.provides?.includes("character@1"), "official.character exposes provides:[character@1]");
+  assert.ok(personaMeta?.provides?.includes("persona@1"), "official.persona exposes provides:[persona@1]");
+  assert.equal(resolveScenePluginId(described, ["official.narrator", "official.scene"]), "official.scene");
+  assert.ok(exclusivePeersOf("official.persona", described).includes("official.character"));
 });

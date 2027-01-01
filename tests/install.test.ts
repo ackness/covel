@@ -687,6 +687,16 @@ test("covel plugin spec resolution, repo+name fallback, and --home/PostgreSQL tr
   assert.equal(existsSync(join(pgHome, "trusted.json")), true);
   assert.equal(existsSync(join(pgRoot, "trusted.json")), false);
   assert.equal(inspectPermissions(findPacks({ packs: pgPacks }), join(pgHome, "games.db"), "en").find((p) => p.id === "ann.localplug")?.status, "trusted");
+
+  // Process-boundary check for alternate --models path and serialized `pack list --json` trust state.
+  const pgAltList = await runNodeStdin(["cli/pack.ts", "list", "--json", "--games", pgUrl, "--models", join(pgAlt, "models.json"), "--packs", pgPacks], "", undefined, pgEnv);
+  assert.equal(pgAltList.status, 0, pgAltList.stderr);
+  const altEntry = (JSON.parse(pgAltList.stdout) as { plugins?: { id: string; trusted: boolean }[] }).plugins?.find((p) => p.id === "ann.localplug");
+  assert.equal(altEntry?.trusted, false);
+  const pgHomeList = await runNodeStdin(["cli/pack.ts", "list", "--json", "--games", pgUrl, "--packs", pgPacks], "", undefined, pgEnv);
+  assert.equal(pgHomeList.status, 0, pgHomeList.stderr);
+  const homeEntry = (JSON.parse(pgHomeList.stdout) as { plugins?: { id: string; trusted: boolean }[] }).plugins?.find((p) => p.id === "ann.localplug");
+  assert.equal(homeEntry?.trusted, true);
 });
 
 test("covel config, skills sync, init world/plugin, pack check, error boundaries, and install.sh guards", async (t) => {

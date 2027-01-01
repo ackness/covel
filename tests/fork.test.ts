@@ -187,6 +187,40 @@ test("forkGame isolates assets, rolls back on failure, and rewrites contract/sce
   await rollbackForkedGame(kernel, leakedForkId, preservedAssets.map((a) => a.id), assets);
   assert.equal(assets.list().items.length, countBefore);
   assert.equal((await kernel.list()).some((g) => g.game === leakedForkId), false);
+
+  // Ambiguous restore failure (steps committed before connection dropped): rollback removes committed fork + cloned assets,
+  // or preserves cloned assets when cleanup removal also fails.
+  const gamesBeforeAmbiguous = new Set((await kernel.list()).map((g) => g.game));
+  const ambiguousRestoreKernel = {
+    ...kernel,
+    restore: async (id: string, steps: Step[]) => {
+      await kernel.restore(id, steps);
+      throw new Error("lost commit ack");
+    },
+  };
+  await assert.rejects(() => forkGame(ambiguousRestoreKernel, packs, orig.id, { assets }), /lost commit ack/);
+  assert.equal(assets.list().items.length, countBefore);
+  assert.deepEqual((await kernel.list()).map((g) => g.game).filter((id) => !gamesBeforeAmbiguous.has(id)), []);
+
+  const ambiguousFailRemoveKernel = {
+    ...ambiguousRestoreKernel,
+    remove: async () => { throw new Error("remove busy"); },
+  };
+  await assert.rejects(
+    () => forkGame(ambiguousFailRemoveKernel, packs, orig.id, { assets }),
+    (err: unknown) =>
+      err instanceof Error &&
+      /lost commit ack/.test(err.message) &&
+      /preserved cloned assets/.test(err.message) &&
+      /remove busy/.test(err.message),
+  );
+  const survivingAmbiguous = (await kernel.list()).map((g) => g.game).filter((id) => !gamesBeforeAmbiguous.has(id));
+  assert.equal(survivingAmbiguous.length, 1);
+  const survivingAssets = assets.list({ gameId: survivingAmbiguous[0]! }).items;
+  assert.equal(survivingAssets.length, 2);
+  for (const item of survivingAssets) assert.ok(assets.read(item.id), `asset ${item.id} preserved on ambiguous restore rollback failure`);
+  await rollbackForkedGame(kernel, survivingAmbiguous[0]!, survivingAssets.map((a) => a.id), assets);
+  assert.equal(assets.list().items.length, countBefore);
   await kernel.rename(orig.id, "");
 
   // Fork clones active + gallery only, excludes pruned; deleting fork2 preserves orig, deleting orig preserves fork1.

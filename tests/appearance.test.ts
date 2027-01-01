@@ -43,6 +43,7 @@ import {
   type ThemeSettingTargetElement,
 } from "../web/shared/appearance.ts";
 import {
+  applyTrialOverlay,
   createThemeLinkSwapper,
   planImportedThemeTrial,
   type ThemeLinkLike,
@@ -261,6 +262,22 @@ test("theme selection fallback, 5-layer settings, scopes, Safe Mode, step alignm
   assert.equal(isSafeMode({ search: "", store: session }), true);
   setSafeMode(false, session);
   assert.equal(isSafeMode({ search: "?safe=1", store: session }), true);
+  // In-memory rescue stays authoritative even when sessionStorage throws SecurityError.
+  const prevSessionDesc = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    get() { throw new Error("SecurityError: storage denied"); },
+  });
+  try {
+    setSafeMode(true);
+    assert.equal(isSafeMode({ search: "" }), true);
+    setSafeMode(false);
+    assert.equal(isSafeMode({ search: "" }), false);
+  } finally {
+    setSafeMode(false);
+    if (prevSessionDesc) Object.defineProperty(globalThis, "sessionStorage", prevSessionDesc);
+    else delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  }
   const safeEl = fakeElement();
   safeEl.dataset.theme = "lantern-chronicle";
   safeEl.dataset.mode = "light";
@@ -393,18 +410,63 @@ test("theme stylesheet swapper preserves working CSS on error and imported exter
   });
   assert.equal(customPlan.trial?.theme, "custom:dusk");
   assert.equal(customPlan.applyBundle.theme, "default");
-  assert.equal(customPlan.applyBundle.customThemes?.[0]?.id, "dusk");
+  assert.equal(customPlan.applyBundle.customThemes, undefined, "unconfirmed customThemes must be held back until Keep");
+  assert.equal(customPlan.trial?.customThemes?.[0]?.id, "dusk");
+  assert.equal(customPlan.trial?.pendingCommit?.bundle.customThemes?.[0]?.id, "dusk");
 
-  const worldPlan = planImportedThemeTrial({
+  // Replacing an existing custom theme definition with an external base holds back customThemes and previews via trial.
+  const existingCustom = { id: "dusk", name: "Dusk", base: "default", overrides: { accent: "#226688" } };
+  const replacedCustom = { id: "dusk", name: "Dusk", base: "ext-neon", overrides: { accent: "#ff0055" } };
+  const replacePlan = planImportedThemeTrial({
+    ...baseInput,
+    globalTheme: "custom:dusk",
+    storedGlobalTheme: "custom:dusk",
+    customThemes: [existingCustom],
+    bundle: { theme: "custom:dusk", customThemes: [replacedCustom] },
+  });
+  assert.equal(replacePlan.trial?.theme, "custom:dusk");
+  assert.equal(replacePlan.applyBundle.customThemes?.[0]?.base, "default");
+  assert.equal(replacePlan.trial?.customThemes?.[0]?.base, "ext-neon");
+
+  // Multi-scope bundle setting BOTH global and world external themes holds back BOTH scopes together.
+  const multiScopePlan = planImportedThemeTrial({
     ...baseInput,
     world: { id: "mistport", theme: "ink-mist", scope: { theme: "ink-mist" } },
-    bundle: { worldAppearances: { mistport: { theme: "ext-neon", overrides: { fontSize: 20 } } } },
+    allWorldAppearances: { mistport: { theme: "ink-mist" } },
+    bundle: { theme: "ext-neon", worldAppearances: { mistport: { theme: "ext-neon", mode: "light" } } },
   });
-  assert.equal(worldPlan.trial?.scope, "world");
-  assert.equal(worldPlan.trial?.scopeId, "mistport");
-  assert.equal(worldPlan.trial?.theme, "ext-neon");
-  assert.deepEqual(worldPlan.applyBundle.worldAppearances?.mistport, { theme: "ink-mist" });
+  assert.equal(multiScopePlan.trial?.scope, "world");
+  assert.equal(multiScopePlan.trial?.mode, "light");
+  assert.equal(multiScopePlan.applyBundle.theme, "default");
+  assert.deepEqual(multiScopePlan.applyBundle.worldAppearances?.mistport, { theme: "ink-mist" });
+  assert.equal(multiScopePlan.trial?.pendingCommit?.bundle.theme, "ext-neon");
+
+  // Scoped world trial carries mode so a dark world importing a light external theme previews in light mode.
+  const lightWorldPlan = planImportedThemeTrial({
+    ...baseInput,
+    themes: [...knownThemes, { id: "ext-dual", modes: ["dark", "light"] }],
+    world: { id: "mistport", theme: "ink-mist", scope: { theme: "ink-mist", mode: "dark" } },
+    bundle: { worldAppearances: { mistport: { theme: "ext-dual", mode: "light", overrides: { fontSize: 20 } } } },
+  });
+  assert.equal(lightWorldPlan.trial?.scope, "world");
+  assert.equal(lightWorldPlan.trial?.scopeId, "mistport");
+  assert.equal(lightWorldPlan.trial?.theme, "ext-dual");
+  assert.equal(lightWorldPlan.trial?.mode, "light");
+  assert.deepEqual(lightWorldPlan.applyBundle.worldAppearances?.mistport, { theme: "ink-mist", mode: "dark" });
+  const overlayedWorld = applyTrialOverlay(
+    {
+      globalTheme: "default",
+      globalMode: "dark",
+      globalOverrides: {},
+      worldId: "mistport",
+      worldScope: { theme: "ink-mist", mode: "dark" },
+    },
+    lightWorldPlan.trial,
+  );
+  assert.equal(overlayedWorld.worldScope?.mode, "light");
 
   assert.equal(planImportedThemeTrial({ ...baseInput, bundle: { theme: "ink-mist" } }).trial, null);
-  assert.equal(planImportedThemeTrial({ ...baseInput, safeMode: true, bundle: { theme: "ext-neon" } }).trial, null);
+  const safeModePlan = planImportedThemeTrial({ ...baseInput, safeMode: true, bundle: { theme: "ext-neon" } });
+  assert.equal(safeModePlan.trial, null);
+  assert.equal(safeModePlan.applyBundle.theme, "default", "Safe Mode import must never persist unconfirmed external theme");
 });

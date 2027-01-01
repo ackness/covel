@@ -67,6 +67,8 @@ export default function GameSettingsSheet() {
   savesDirtyRef.current = savesDirty;
   const latestServerMapRef = useRef<Record<string, Record<string, Json>> | undefined>(undefined);
   latestServerMapRef.current = views?.settings;
+  const latestSeenRef = useRef(0);
+  latestSeenRef.current = views?.seen ?? 0;
 
   const refFor = (id: string) => {
     let ref = formRefs.current.get(id);
@@ -274,26 +276,30 @@ export default function GameSettingsSheet() {
       setSettingsMsg({ text: t("no_changes") });
       return;
     }
+    const sentSeen = views.seen;
     setSavingSettings(true);
-    const res = await callGame("kernel@1/change", { set: setPayload }, views.seen);
+    const res = await callGame("kernel@1/change", { set: setPayload }, sentSeen);
     setSavingSettings(false);
     if (res.ok) {
       const nextDirty = new Set(dirtyPluginsRef.current);
       for (const [pluginId, sentFields] of Object.entries(setPayload)) {
         const editedInFlight = (pluginEditGenRef.current.get(pluginId) ?? 0) !== (sentGen.get(pluginId) ?? 0);
-        const nextBase = { ...(dirtyBaselinesRef.current.get(pluginId) ?? views.settings?.[pluginId] ?? {}), ...sentFields };
+        const latestAfter = latestServerMapRef.current?.[pluginId];
+        const serverAdvanced = latestSeenRef.current > sentSeen;
+        const authoritative = serverAdvanced && latestAfter
+          ? latestAfter
+          : { ...(latestAfter ?? views.settings?.[pluginId] ?? {}), ...sentFields };
         if (editedInFlight) {
           const live = formRefs.current.get(pluginId)?.current?.read();
-          if (!live?.ok || Object.entries(live.value).some(([k, v]) => JSON.stringify(v) !== JSON.stringify(nextBase[k]))) {
-            dirtyBaselinesRef.current.set(pluginId, nextBase);
+          if (!live?.ok || Object.entries(live.value).some(([k, v]) => JSON.stringify(v) !== JSON.stringify(authoritative[k]))) {
+            dirtyBaselinesRef.current.set(pluginId, authoritative);
             nextDirty.add(pluginId);
             continue;
           }
         }
         dirtyBaselinesRef.current.delete(pluginId);
         nextDirty.delete(pluginId);
-        const latestAfter = latestServerMapRef.current?.[pluginId];
-        if (latestAfter) formRefs.current.get(pluginId)?.current?.reset({ ...latestAfter, ...sentFields });
+        if (latestAfter) formRefs.current.get(pluginId)?.current?.reset(authoritative);
       }
       dirtyPluginsRef.current = nextDirty;
       setDirtyPlugins(nextDirty);

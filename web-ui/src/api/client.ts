@@ -206,8 +206,10 @@ export async function applyThemeStyles(
   const overlayed = applyTrialOverlay(
     {
       globalTheme: selectedTheme,
+      globalMode: savedMode,
       globalOverrides: safeRead(loadAppearance, {}),
       globalThemeSettings: safeRead(loadThemeSettings, {}),
+      customThemes: safeRead(loadCustomThemes, []),
       worldId: world?.id,
       worldScope: world ? safeRead(() => loadScopedAppearance("world", world.id), undefined) : undefined,
       gameId,
@@ -218,14 +220,14 @@ export async function applyThemeStyles(
   const effective = resolveEffectiveAppearance({
     themes,
     globalTheme: overlayed.globalTheme,
-    globalMode: savedMode,
+    globalMode: overlayed.globalMode !== undefined ? overlayed.globalMode : savedMode,
     globalOverrides: overlayed.globalOverrides,
     globalThemeSettings: overlayed.globalThemeSettings,
     worldTheme: world?.theme,
     worldThemeSettings: world?.themeSettings,
     worldScope: overlayed.worldScope,
     gameScope: overlayed.gameScope,
-    customThemes: safeRead(loadCustomThemes, []),
+    customThemes: overlayed.customThemes ?? safeRead(loadCustomThemes, []),
   });
   const { active, meta } = effective.resolution;
   const applyDom = () => {

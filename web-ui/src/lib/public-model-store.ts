@@ -24,8 +24,11 @@ let inFlight: Promise<"restored" | "none" | "failed"> | null = null;
 const listeners = new Set<(cleared?: boolean) => void>();
 const notifyListeners = (cleared?: boolean) => { for (const fn of listeners) fn(cleared); };
 
+let pendingClearWarning = false;
+
 const warnLegacyRemovalFailed = () => {
   clearFailed = true;
+  pendingClearWarning = true;
   broadcastPublicModel({ suppressAuto: true });
   if (typeof dispatchEvent === "function" && typeof CustomEvent === "function") {
     dispatchEvent(new CustomEvent("covel:toast", { detail: { titleKey: "public_model_clear_local_failed", variant: "warning" } }));
@@ -47,6 +50,13 @@ const purgeLegacy = (raw: string): null => {
 /** True when a prior attempt to clear browser-stored credentials failed and auto-restore is suppressed. */
 export function hasPublicModelClearFailure(): boolean {
   return clearFailed;
+}
+
+/** Consumes any pre-boot clear-failure warning once the toast listener mounts. */
+export function consumePublicModelClearWarning(): boolean {
+  if (!pendingClearWarning) return false;
+  pendingClearWarning = false;
+  return true;
 }
 
 type PublicModelInput = Omit<StoredPublicModel, "apiKey"> & { apiKey?: string };

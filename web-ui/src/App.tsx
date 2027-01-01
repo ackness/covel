@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button.tsx";
 import { OnboardingDialog } from "@/features/home/OnboardingDialog.tsx";
 import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
 import bootstrapTexts from "@/lib/bootstrap-texts.json";
+import { consumePublicModelClearWarning } from "@/lib/public-model-store.ts";
 import { AppProvider, useApp } from "@/state/app.tsx";
 import { OverlayProvider } from "@/state/overlays.tsx";
 import { ToastProvider, useToast } from "@/state/toast.tsx";
@@ -50,10 +51,14 @@ function PreloadErrorListener() {
     const onAppToast = (ev: Event) => {
       const detail = (ev as CustomEvent<{ titleKey: string; values?: Record<string, string | number>; variant?: "default" | "success" | "warning" | "destructive" }>).detail;
       if (!detail?.titleKey) return;
+      if (detail.titleKey === "public_model_clear_local_failed") consumePublicModelClearWarning();
       toast({ title: t(detail.titleKey, detail.values), variant: detail.variant ?? "default" });
     };
     window.addEventListener("covel:preload-error", onPreloadError);
     window.addEventListener("covel:toast", onAppToast);
+    if (consumePublicModelClearWarning()) {
+      toast({ title: t("public_model_clear_local_failed"), variant: "warning" });
+    }
     return () => {
       window.removeEventListener("covel:preload-error", onPreloadError);
       window.removeEventListener("covel:toast", onAppToast);

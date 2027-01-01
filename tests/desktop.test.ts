@@ -101,7 +101,7 @@ test("desktop security, semver, update check, and packaging config enforce origi
     /^mac:/m,
     /^linux:/m,
   ]) assert.match(builderCfg, pat);
-  const releaseWf = readFileSync(resolve(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
+  const releaseWf = readFileSync(resolve(REPO_ROOT, ".github/workflows/release.yml"), "utf8").replace(/\r\n/g, "\n");
   for (const pat of [
     /build-electron-mac:/,
     /build-electron-win:/,

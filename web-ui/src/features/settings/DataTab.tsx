@@ -8,9 +8,9 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import {
-  MAX_SETTINGS_CHARS, applySettings, backupSettings, formatBytes, loadAppearance, loadCustomThemes,
-  loadScopedAppearance, loadThemeSettings, parseSettingsJson, pluginSchemasOf, prepareSettingsExport,
-  readSettingsBackup, resetSettings, type SettingsBundle,
+  MAX_SETTINGS_CHARS, applySettings, backupSettings, formatBytes, listScopedAppearances, loadAppearance,
+  loadCustomThemes, loadScopedAppearance, loadThemeSettings, parseSettingsJson, pluginSchemasOf,
+  prepareSettingsExport, readSettingsBackup, resetSettings, type SettingsBundle,
 } from "@/lib/headless.ts";
 import { planImportedThemeTrial, type ThemeTrialDraft } from "@/lib/theme-rescue.ts";
 import { downloadBlob, formatDateTime } from "@/lib/utils";
@@ -153,6 +153,8 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: (trial?: Theme
       globalTheme: theme, storedGlobalTheme, globalMode: mode,
       globalOverrides: loadAppearance(), globalThemeSettings: loadThemeSettings(),
       customThemes: loadCustomThemes(),
+      allWorldAppearances: listScopedAppearances("world"),
+      allGameAppearances: listScopedAppearances("game"),
       world: activeWorld ? {
         id: activeWorld.id, theme: activeWorld.theme, themeSettings: activeWorld.themeSettings,
         scope: loadScopedAppearance("world", activeWorld.id),

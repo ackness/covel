@@ -385,9 +385,11 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (6 
   const importTrial = page.locator('[data-slot="theme-trial-banner"]');
   await importTrial.waitFor({ state: "visible" });
   assert.equal(await page.evaluate(() => localStorage.getItem("theme")), "lantern-chronicle");
-  await page.waitForFunction(() => document.documentElement.dataset.mode === "light" && localStorage.getItem("mode") === null);
+  assert.equal(await page.evaluate(() => localStorage.getItem("mode")), "dark");
+  await page.waitForFunction(() => document.documentElement.dataset.mode === "light");
   await importTrial.getByRole("button", { name: "Keep theme" }).click();
   await importTrial.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.documentElement.dataset.mode === "light" && localStorage.getItem("mode") === null);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.documentElement.dataset.mode === "light" && localStorage.getItem("mode") === null);
 

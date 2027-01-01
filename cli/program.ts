@@ -384,6 +384,7 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
   }
   const forkedFrom: ForkedFrom = { game: gameId, step }, newId = await freshId(kernel, origin.world), clonedAssets: string[] = [];
   let restoredId: string | undefined;
+  let restoreAttempted = false;
   try {
     if (opts.assets) {
       const forkRefs = assetRefs(forkedSteps), allRefs = assetRefs(allSteps), rewrite = new Map<string, string>();
@@ -436,12 +437,14 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
     forkedSteps[0]!.call.input = { ...(isObj(baseInput) ? baseInput : {}), world: origin.world, extensions: origin.extensions, forkedFrom };
     const payload = { covel: 1 as const, steps: forkedSteps };
     opts.beforeRestore?.(payload);
+    restoreAttempted = true;
     const game = await restoreGame(kernel, packs, payload, { id: newId, allowMissingWorld: true });
     restoredId = game.id;
     if (title) await kernel.rename(game.id, title);
     return { game, id: game.id, world: origin.world, title, forkedFrom, clonedAssets };
   } catch (error) {
-    await rollbackForkedGame(kernel, restoredId, clonedAssets, opts.assets, error);
+    // Reconcile the proposed fork ID if restore() may have persisted before throwing (e.g. lost COMMIT ack).
+    await rollbackForkedGame(kernel, restoredId ?? (restoreAttempted ? newId : undefined), clonedAssets, opts.assets, error);
     throw error;
   }
 }
