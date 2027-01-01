@@ -4,11 +4,12 @@
 
 ## 内置主题包
 
-内置五套明暗双色（`dark` 与 `light`）主题包，元数据均已本地化至 `en`、`zh`、`ja` 与 `ru`：
+内置六套明暗双色（`dark` 与 `light`）主题包，元数据均已本地化至 `en`、`zh`、`ja` 与 `ru`：
 
 | 主题 ID | 名称 | 绑定世界 | 声明式 `settings` |
 | --- | --- | --- | --- |
 | `default` | 工作室（Studio） | *（默认 / 回退主题）* | `accent`（`violet`/`ocean`/`emerald`/`amber`）、`density`（`comfortable`/`compact`/`spacious`）、`stageFraming`（`card`/`cinematic`/`minimal`）、`homeLayout`（`cinema`/`editorial`/`workbench`） |
+| `nocturne` | 夜幕（Nocturne） | *（可选画廊风主题）* | `palette`（`aurora`/`amethyst`/`ember`）、`glassBlur`（`0..32px`）、`sceneryBackdrop`（布尔） |
 | `ink-mist` | 水墨云雾（Ink & Mist） | `mistport` | `proseIndent`（布尔）、`inkTone`（`teal`/`slate`/`sepia`）、`marginalia`（布尔） |
 | `lantern-chronicle` | 提灯纪事（Lantern Chronicle） | `lantern-barrow` | `chronicleRules`（布尔）、`lanternGlow`（`0..35%`）、`parchmentTone`（`ember`/`oak`/`moss`） |
 | `midnight-dossier` | 午夜档案（Midnight Dossier） | `last-train` | `signalAccent`（`amber`/`cyan`/`crimson`）、`gridTexture`（布尔）、`cornerStyle`（`sharp`/`crisp`/`soft`） |

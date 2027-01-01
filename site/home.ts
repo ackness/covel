@@ -182,7 +182,7 @@ const EN_TEXT = {
         { path: "style.css", label: "Optional pure-CSS skin" },
       ],
       rightPoints: [
-        { t: "Zero-script Theme Packs", b: "5 handcrafted dual-mode themes with declarative settings, semantic data-slot hooks, and 4-layer Safe Mode." },
+        { t: "Zero-script Theme Packs", b: "6 handcrafted dual-mode themes with declarative settings, semantic data-slot hooks, and 4-layer Safe Mode." },
         { t: "Four-language ready", b: "Built-in en / zh / ja / ru interfaces with clean ICU fallbacks for worlds and plugins." },
       ],
       links: [
@@ -380,7 +380,7 @@ const TEXT: Record<Locale, typeof EN_TEXT> = {
         { path: "style.css", label: "可选纯 CSS 外观覆盖" },
       ],
       rightPoints: [
-        { t: "纯 CSS 主题包", b: "5 套手工调校的明暗双色主题，含声明式控件、语义化 data-slot 钩子与四层安全模式。" },
+        { t: "纯 CSS 主题包", b: "6 套手工调校的明暗双色主题，含声明式控件、语义化 data-slot 钩子与四层安全模式。" },
         { t: "原生四语架构", b: "内置中 / 英 / 日 / 俄界面，消息通过 ICU 键按每位读者的语言实时渲染。" },
       ],
       links: [

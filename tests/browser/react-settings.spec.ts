@@ -49,7 +49,7 @@ after(async () => {
   await browser?.close();
 });
 
-test("desktop dark & light: React Settings dialog covers General, Appearance (5 themes + custom + default font), Reading, Sound, Models, Network, Plugins+Data rebind, Developer, and en->ru with 0 CSP violations", async (t) => {
+test("desktop dark & light: React Settings dialog covers General, Appearance (6 themes + custom + default font), Reading, Sound, Models, Network, Plugins+Data rebind, Developer, and en->ru with 0 CSP violations", async (t) => {
   const mock = await startMockAiServer(t);
   const server = await startServer(t);
   const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
@@ -109,9 +109,9 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await dialog.getByRole("switch", { name: "Developer mode" }).click();
   await desktopTabs.getByRole("tab", { name: "Developer" }).waitFor({ state: "visible" });
 
-  // 2. Appearance tab: all 5 dual-mode built-in themes + custom theme + default font override + malicious import rejection.
+  // 2. Appearance tab: all 6 dual-mode built-in themes + custom theme + default font override + malicious import rejection.
   await clickTab("Appearance");
-  for (const title of ["Studio", "Ink & Mist", "Lantern Chronicle", "Midnight Dossier", "Breeze Stage"]) {
+  for (const title of ["Studio", "Nocturne", "Ink & Mist", "Lantern Chronicle", "Midnight Dossier", "Breeze Stage"]) {
     await dialog.getByRole("button", { name: title, exact: true }).waitFor({ state: "visible" });
   }
   await dialog.getByRole("button", { name: "Breeze Stage", exact: true }).click();

@@ -46,7 +46,7 @@ async function createStoryGame(url: string, world = "mistport"): Promise<{ id: s
   })).json()) as { id: string };
 }
 
-test("5 themes declarative SchemaForm settings, typography preservation, legacy fallback notice, and Global/World/Save scope isolation", async (t) => {
+test("6 themes declarative SchemaForm settings, typography preservation, legacy fallback notice, and Global/World/Save scope isolation", async (t) => {
   const srv = await startCustomServer(t);
   const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
 
@@ -59,7 +59,7 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
   await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
   await page.locator('[data-slot="toast"]').filter({ hasText: 'Theme "book" is unavailable; using default.' }).waitFor({ state: "visible" });
 
-  // 2. Open Settings -> Appearance: verify 5 built-in themes apply with no trial banner, declarative SchemaForm mutates DOM live, and typography persists across theme switch!
+  // 2. Open Settings -> Appearance: verify 6 built-in themes apply with no trial banner, declarative SchemaForm mutates DOM live, and typography persists across theme switch!
   await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.waitFor({ state: "visible" });
@@ -79,6 +79,20 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
   await dialog.getByRole("combobox", { name: "Font family" }).click();
   await page.getByRole("option", { name: "Serif", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--story-font").includes("Newsreader"));
+
+  await dialog.getByRole("button", { name: "Nocturne", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "nocturne");
+  assert.equal(await page.locator('[data-slot="theme-trial-banner"]').count(), 0, "nocturne must apply immediately without a 15s trial");
+  await themeSection.getByRole("combobox", { name: "Night palette" }).click();
+  await page.getByRole("option", { name: "Amethyst & ice", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.getAttribute("data-theme-palette") === "amethyst");
+  await themeSection.getByRole("switch", { name: "Full-bleed scene backdrop" }).click();
+  await page.waitForFunction(() => document.documentElement.getAttribute("data-theme-scenery") === "false");
+  await dialog.getByRole("button", { name: "Reset theme settings" }).click();
+  await page.waitForFunction(() =>
+    document.documentElement.getAttribute("data-theme-palette") === "aurora" &&
+    document.documentElement.getAttribute("data-theme-scenery") === "true",
+  );
 
   await dialog.getByRole("button", { name: "Lantern Chronicle", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "lantern-chronicle");
@@ -213,9 +227,10 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
   assert.deepEqual(await getCsp(), []);
   assertNoErrors();
 
-  // 4. WCAG AA (>= 4.5:1) computed-style contrast guard across all 5 built-in themes x dark/light modes + optional accent variants.
+  // 4. WCAG AA (>= 4.5:1) computed-style contrast guard across all 6 built-in themes x dark/light modes + optional accent variants.
   const themeGroups: { theme: string; attrs: ([string, string] | null)[] }[] = [
     { theme: "default", attrs: [null, ["data-theme-accent", "ocean"], ["data-theme-accent", "emerald"], ["data-theme-accent", "amber"]] },
+    { theme: "nocturne", attrs: [null, ["data-theme-palette", "amethyst"], ["data-theme-palette", "ember"]] },
     { theme: "ink-mist", attrs: [null, ["data-theme-ink", "slate"], ["data-theme-ink", "sepia"]] },
     { theme: "breeze-stage", attrs: [null] },
     { theme: "lantern-chronicle", attrs: [null, ["data-theme-tone", "oak"], ["data-theme-tone", "moss"]] },
@@ -267,7 +282,7 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
         for (const mode of ["dark", "light"] as const) {
           el.dataset.mode = mode;
           for (const attr of attrs) {
-            for (const a of ["data-theme-accent", "data-theme-ink", "data-theme-tone", "data-theme-signal"]) el.removeAttribute(a);
+            for (const a of ["data-theme-accent", "data-theme-palette", "data-theme-ink", "data-theme-tone", "data-theme-signal"]) el.removeAttribute(a);
             if (attr) el.setAttribute(attr[0], attr[1]);
             const checks = {
               good: ratio("var(--good)", "var(--dialog-bg)"),
@@ -281,6 +296,15 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
             const tag = `${theme}/${mode}${attr ? `[${attr[1]}]` : ""}`;
             for (const [k, r] of Object.entries(checks)) if (r < 4.5) bad.push(`${tag}.${k}=${r.toFixed(2)}`);
             if (borderRatio < 3.0) bad.push(`${tag}.inputBorder=${borderRatio.toFixed(2)}`);
+            if (theme === "nocturne") {
+              const choice = document.createElement("button");
+              choice.setAttribute("data-slot", "choice-btn");
+              document.body.appendChild(choice);
+              const cs = getComputedStyle(choice);
+              const cRatio = ratio(cs.borderTopColor, cs.backgroundColor);
+              choice.remove();
+              if (cRatio < 3.0) bad.push(`${tag}.choiceBorder=${cRatio.toFixed(2)}`);
+            }
           }
         }
       } finally {
@@ -291,6 +315,100 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
     contrastFailures.push(...failures);
   }
   assert.deepEqual(contrastFailures, [], `WCAG AA (>=4.5:1) contrast failures: ${contrastFailures.join(", ")}`);
+
+  // 4b. Nocturne artwork legibility (bright & dark bundled covers at mobile width), post-animation backdrop opacity, and forced-colors border.
+  const measureSummaryContrast = async (worldId: string, mode: "dark" | "light") => {
+    await page.setViewportSize(VIEWPORTS.phone);
+    await page.evaluate((m) => {
+      localStorage.setItem("theme", "nocturne");
+      localStorage.setItem("mode", m);
+    }, mode);
+    await page.reload();
+    await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+    await page.locator(`[data-slot="world-card"][data-world-id="${worldId}"]`).click();
+    await page.waitForFunction((id) => {
+      const img = document.querySelector<HTMLImageElement>('[data-slot="home-backdrop"] img');
+      return Boolean(img?.complete && img.naturalWidth > 0 && img.src.includes(`/${id}/`));
+    }, worldId);
+    const meta = await page.evaluate(() => {
+      const p = document.querySelector<HTMLElement>('[data-slot="home-hero-body"] p')!;
+      const r = p.getBoundingClientRect();
+      const rawColor = getComputedStyle(p).color;
+      const c = document.createElement("canvas");
+      c.width = 1; c.height = 1;
+      const g = c.getContext("2d")!;
+      g.fillStyle = rawColor;
+      g.fillRect(0, 0, 1, 1);
+      const fgRgba = [...g.getImageData(0, 0, 1, 1).data] as [number, number, number, number];
+      p.style.visibility = "hidden";
+      return { x: r.left, y: r.top, w: r.width, h: r.height, fgRgba };
+    });
+    const pngB64 = (await page.screenshot()).toString("base64");
+    const minRatio = await page.evaluate(async ({ pngB64, meta }) => {
+      const p = document.querySelector<HTMLElement>('[data-slot="home-hero-body"] p');
+      if (p) p.style.visibility = "";
+      const bin = Uint8Array.from(atob(pngB64), (c) => c.charCodeAt(0));
+      const bmp = await createImageBitmap(new Blob([bin], { type: "image/png" }));
+      const cv = document.createElement("canvas");
+      cv.width = bmp.width; cv.height = bmp.height;
+      const ctx = cv.getContext("2d")!;
+      ctx.drawImage(bmp, 0, 0);
+      const sx = bmp.width / window.innerWidth, sy = bmp.height / window.innerHeight;
+      const x0 = Math.max(0, Math.floor(meta.x * sx)), y0 = Math.max(0, Math.floor(meta.y * sy));
+      const w = Math.max(1, Math.min(bmp.width - x0, Math.ceil(meta.w * sx)));
+      const h = Math.max(1, Math.min(bmp.height - y0, Math.ceil(meta.h * sy)));
+      const data = ctx.getImageData(x0, y0, w, h).data;
+      const a = meta.fgRgba[3] / 255;
+      const fr0 = meta.fgRgba[0] / 255, fg0 = meta.fgRgba[1] / 255, fb0 = meta.fgRgba[2] / 255;
+      const lum = (r: number, g: number, b: number) => {
+        const f = (s: number) => (s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      let worst = Infinity;
+      for (let i = 0; i < data.length; i += 16) {
+        const br = data[i]! / 255, bg = data[i + 1]! / 255, bb = data[i + 2]! / 255;
+        const cr = fr0 * a + br * (1 - a), cg = fg0 * a + bg * (1 - a), cb = fb0 * a + bb * (1 - a);
+        const la = lum(cr, cg, cb), lb = lum(br, bg, bb);
+        const ratio = (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+        if (ratio < worst) worst = ratio;
+      }
+      bmp.close();
+      return worst;
+    }, { pngB64, meta });
+    return minRatio;
+  };
+  const harukaDark = await measureSummaryContrast("haruka-academy", "dark");
+  const lastTrainLight = await measureSummaryContrast("last-train", "light");
+  assert.ok(harukaDark >= 4.5, `nocturne dark summary contrast over haruka-academy cover was ${harukaDark.toFixed(2)}`);
+  assert.ok(lastTrainLight >= 4.5, `nocturne light summary contrast over last-train cover was ${lastTrainLight.toFixed(2)}`);
+
+  await page.setViewportSize(VIEWPORTS.desktop);
+  await page.goto(`${srv.url}/#/${encodeURIComponent(g2.id)}`);
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "nocturne" && document.documentElement.dataset.state === "idle");
+  for (const [mode, expected] of [["dark", 0.78], ["light", 0.36]] as const) {
+    const actual = await page.evaluate(async (m) => {
+      document.documentElement.dataset.mode = m;
+      await Promise.all(
+        [...document.querySelectorAll('[data-slot="backdrop"], [data-slot="backdrop"] img')]
+          .flatMap((el) => el.getAnimations().map((a) => a.finished.catch(() => {}))),
+      );
+      const wrap = document.querySelector<HTMLElement>('[data-slot="backdrop"]');
+      const img = document.querySelector<HTMLElement>('[data-slot="backdrop"] img');
+      return wrap && img ? Number(getComputedStyle(wrap).opacity) * Number(getComputedStyle(img).opacity) : -1;
+    }, mode);
+    assert.ok(Math.abs(actual - expected) < 0.02, `nocturne ${mode} effective backdrop opacity=${actual}, expected ${expected}`);
+  }
+  await page.emulateMedia({ forcedColors: "active" });
+  const forcedBorder = await page.evaluate(() => {
+    const fp = document.createElement("aside");
+    fp.setAttribute("data-slot", "floating-panel");
+    document.body.appendChild(fp);
+    const w = getComputedStyle(fp).borderTopWidth;
+    fp.remove();
+    return w;
+  });
+  await page.emulateMedia({ forcedColors: "none" });
+  assert.equal(forcedBorder, "1px", "nocturne floating-panel must keep forced-colors 1px border");
   assert.deepEqual(await getCsp(), []);
   assertNoErrors();
 });

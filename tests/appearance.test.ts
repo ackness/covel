@@ -61,10 +61,10 @@ function fakeElement(): ThemeSettingTargetElement & { attrs: Map<string, string>
   };
 }
 
-test("all 5 handcrafted themes load via findPacks with 4 langs, dual modes, settings, and zero external URLs or !important", async () => {
+test("all 6 handcrafted themes load via findPacks with 4 langs, dual modes, settings, and zero external URLs or !important", async () => {
   const packs = findPacks();
   assert.equal(packs.errors.size, 0);
-  const expected = ["breeze-stage", "default", "ink-mist", "lantern-chronicle", "midnight-dossier"];
+  const expected = ["breeze-stage", "default", "ink-mist", "lantern-chronicle", "midnight-dossier", "nocturne"];
   assert.deepEqual([...packs.themes.keys()].sort(), expected);
   for (const id of expected) {
     const theme = packs.themes.get(id)!;

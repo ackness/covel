@@ -4,9 +4,9 @@
 
 This document is the shared architecture and UI contract for `web-ui/` (sharing pure headless logic from `web/shared/`). Reuse these tokens, primitives, and patterns rather than inventing ad-hoc styles or conflicting libraries. See [docs/themes.md](../docs/themes.md) for Theme Pack authoring and the full `data-slot` catalog.
 
-## 1. Layered Surfaces, 5-Pack Theme Bridge & Hard Themeability Invariant
+## 1. Layered Surfaces, 6-Pack Theme Bridge & Hard Themeability Invariant
 
-All Tailwind v4 / shadcn tokens (`@theme inline` in `src/index.css`) bind one-way onto Covel's **5 handcrafted dual-mode (`dark`/`light`) structural Theme Packs** (`default`, `ink-mist`, `lantern-chronicle`, `midnight-dossier`, `breeze-stage`), external Theme Packs, declarative `theme.json` `settings` (`--theme-*` / `data-theme-*`), and **Global / This World / This Save** scoped overrides (`@custom-variant dark` bound to `html[data-mode="dark"]`):
+All Tailwind v4 / shadcn tokens (`@theme inline` in `src/index.css`) bind one-way onto Covel's **6 handcrafted dual-mode (`dark`/`light`) structural Theme Packs** (`default`, `nocturne`, `ink-mist`, `lantern-chronicle`, `midnight-dossier`, `breeze-stage`), external Theme Packs, declarative `theme.json` `settings` (`--theme-*` / `data-theme-*`), and **Global / This World / This Save** scoped overrides (`@custom-variant dark` bound to `html[data-mode="dark"]`):
 
 - **4 Surface Levels**: `--ground` (`bg-background`) -> `--surface` (`bg-card`) -> `--raised` (`bg-secondary`) -> `--dialog-bg` (`bg-popover`, always opaque). Note: `--muted` is foreground ink (`--color-muted-foreground`), never a background fill!
 - **Gradients & Control Contrast**: Preserve full `background` values (`--page-bg`, `--accent-bg`, `--fill`) so theme gradients render intact. Control borders use `--line-strong` (`>= 3:1` WCAG 2.2 contrast on light and dark modes); `--line` is reserved for decorative dividers. Accent foreground `--on-accent` computes WCAG 2.2 contrast uniformly across `#hex`, `rgb()`, and `hsl()`.
