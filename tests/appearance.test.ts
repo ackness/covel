@@ -347,14 +347,14 @@ test("theme stylesheet swapper preserves working CSS on error and imported exter
   const first = swapper.swap(doc, ["/themes/default/theme.css"], () => { applied++; });
   assert.equal(headNodes.length, 1);
   headNodes[0]!.onload?.();
-  assert.equal(await first, true);
+  assert.equal(await first, "loaded");
   assert.equal(applied, 1);
 
   // 2. Broken theme swap fails: removes candidate link, keeps working CSS, skips onReady.
   const broken = swapper.swap(doc, ["/themes/ext-broken/theme.css"], () => { applied++; });
   assert.equal(headNodes.length, 2);
   headNodes[1]!.onerror?.();
-  assert.equal(await broken, false);
+  assert.equal(await broken, "failed");
   assert.equal(applied, 1);
   assert.deepEqual(headNodes.map((n) => n.href), ["/themes/default/theme.css"]);
 
@@ -362,7 +362,7 @@ test("theme stylesheet swapper preserves working CSS on error and imported exter
   const retry = swapper.swap(doc, ["/themes/ext-broken/theme.css"], () => { applied++; });
   assert.equal(headNodes.length, 2);
   headNodes[1]!.onload?.();
-  assert.equal(await retry, true);
+  assert.equal(await retry, "loaded");
   assert.equal(applied, 2);
   assert.deepEqual(headNodes.map((n) => n.href), ["/themes/ext-broken/theme.css"]);
 

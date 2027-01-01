@@ -292,7 +292,7 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
             const tag = `${theme}/${mode}${attr ? `[${attr[1]}]` : ""}`;
             for (const [k, r] of Object.entries(checks)) if (r < 4.5) bad.push(`${tag}.${k}=${r.toFixed(2)}`);
             if (borderRatio < 3.0) bad.push(`${tag}.inputBorder=${borderRatio.toFixed(2)}`);
-            if (theme === "nocturne") {
+            if (["nocturne", "midnight-dossier", "lantern-chronicle", "breeze-stage"].includes(theme)) {
               const choice = document.createElement("button");
               choice.setAttribute("data-slot", "choice-btn");
               document.body.appendChild(choice);
@@ -395,16 +395,25 @@ test("6 themes declarative SchemaForm settings, typography preservation, legacy 
     assert.ok(Math.abs(actual - expected) < 0.02, `nocturne ${mode} effective backdrop opacity=${actual}, expected ${expected}`);
   }
   await page.emulateMedia({ forcedColors: "active" });
-  const forcedBorder = await page.evaluate(() => {
-    const fp = document.createElement("aside");
-    fp.setAttribute("data-slot", "floating-panel");
-    document.body.appendChild(fp);
-    const w = getComputedStyle(fp).borderTopWidth;
-    fp.remove();
-    return w;
-  });
+  for (const { theme } of themeGroups) {
+    const forcedBorder = await page.evaluate(async (id) => {
+      document.documentElement.dataset.theme = id;
+      for (const old of document.head.querySelectorAll("link[data-theme]")) old.remove();
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = `/themes/${id}/theme.css`;
+      link.dataset.theme = "";
+      await new Promise((done) => { link.onload = link.onerror = done; document.head.append(link); });
+      const fp = document.createElement("aside");
+      fp.setAttribute("data-slot", "floating-panel");
+      document.body.appendChild(fp);
+      const w = getComputedStyle(fp).borderTopWidth;
+      fp.remove();
+      return w;
+    }, theme);
+    assert.equal(forcedBorder, "1px", `${theme} floating-panel must keep forced-colors 1px border`);
+  }
   await page.emulateMedia({ forcedColors: "none" });
-  assert.equal(forcedBorder, "1px", "nocturne floating-panel must keep forced-colors 1px border");
   await assertClean();
 });
 

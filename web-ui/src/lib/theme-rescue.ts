@@ -338,28 +338,30 @@ export type ThemeSwapDocLike<L extends ThemeLinkLike = ThemeLinkLike> = {
   };
 };
 
+export type ThemeSwapResult = "loaded" | "superseded" | "failed";
+
 /**
  * Atomic `<link data-theme>` swap controller: keeps existing working CSS until every candidate link
  * fires `onload`, removes failed candidate nodes on `onerror`, and allows retrying the same theme later.
  */
 export function createThemeLinkSwapper() {
   let gen = 0;
-  let pending: { key: string; promise: Promise<boolean> } | null = null;
+  let pending: { key: string; promise: Promise<ThemeSwapResult> } | null = null;
   const committed = <L extends ThemeLinkLike>(doc: ThemeSwapDocLike<L>) =>
     [...doc.head.querySelectorAll("link[data-theme]")].filter((l) => l.dataset.theme !== "pending");
 
   return {
     reset() { gen++; pending = null; },
-    async swap<L extends ThemeLinkLike>(doc: ThemeSwapDocLike<L>, wanted: readonly string[], onReady: () => void, isAborted = () => false): Promise<boolean> {
+    async swap<L extends ThemeLinkLike>(doc: ThemeSwapDocLike<L>, wanted: readonly string[], onReady: () => void, isAborted = () => false): Promise<ThemeSwapResult> {
       const key = wanted.join("\n");
       if (pending && pending.key === key) {
-        const ok = await pending.promise;
-        if (ok && !isAborted()) onReady();
-        return ok;
+        const res = await pending.promise;
+        if (res === "loaded" && !isAborted()) onReady();
+        return res;
       }
       if (!pending && committed(doc).map((l) => l.getAttribute("href") ?? "").join("\n") === key) {
         onReady();
-        return true;
+        return "loaded";
       }
       const myGen = ++gen;
       const links = wanted.map((href) => {
@@ -376,18 +378,22 @@ export function createThemeLinkSwapper() {
           link.onerror = () => done(false);
           doc.head.append(link);
         })),
-      ).then((results) => {
+      ).then((results): ThemeSwapResult => {
         if (pending?.promise === promise) pending = null;
-        if (myGen !== gen || isAborted() || !results.every(Boolean)) {
+        if (myGen !== gen || isAborted()) {
           for (const link of links) link.remove();
-          return false;
+          return "superseded";
+        }
+        if (!results.every(Boolean)) {
+          for (const link of links) link.remove();
+          return "failed";
         }
         for (const link of links) link.dataset.theme = "";
         onReady();
         for (const existing of doc.head.querySelectorAll("link[data-theme]")) {
           if (!keep.has(existing)) existing.remove();
         }
-        return true;
+        return "loaded";
       });
       pending = { key, promise };
       return promise;

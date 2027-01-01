@@ -523,7 +523,10 @@ export class GameSession {
       }
       return false;
     }
-    if (replay) this.drafts.stop(replay);
+    if (replay) {
+      this.drafts.stop(replay);
+      active?.cancel.abort();
+    }
     return true;
   }
 

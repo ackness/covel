@@ -108,11 +108,13 @@ async function startPublicKeyFixture(t: TestContext) {
     // Let outstanding finite responses (fonts, assets, JSON) finish, then close all retiring connections before rebinding the port.
     await guard.drainFinite();
     const retiring = web;
+    const prevVisitors = visitors;
     let closedDone = false;
     const closed = new Promise<void>((res, rej) => retiring.close((err) => { closedDone = true; err ? rej(err) : res(); }));
     await Promise.race([closed, new Promise<void>((res) => setTimeout(res, 250).unref())]);
     if (!closedDone) retiring.closeAllConnections();
     await closed;
+    prevVisitors.disposeAll();
     visitors = nextVisitors;
     web = nextWeb.listen(port, "127.0.0.1");
     guard = nextGuard;

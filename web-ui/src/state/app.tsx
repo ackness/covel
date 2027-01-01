@@ -459,8 +459,14 @@ function useAppValue() {
     );
 
     const swap = applyThemeStyles(info.themes, theme, mode, activeWorld, gameId, trialDraft);
-    void swap.then((ok) => {
-      if (!ok || cancelled || !isRiskyTheme || isSafeMode()) return;
+    void swap.then((status) => {
+      if (cancelled || isSafeMode()) return;
+      if (status === "failed") {
+        if (trialDraft) setThemeTrial(null);
+        emitAppToast("unavailable", { variant: "warning" });
+        return;
+      }
+      if (status !== "loaded" || !isRiskyTheme) return;
       sentinelTimer = setTimeout(() => {
         if (cancelled || isSafeMode()) return;
         const health = checkUiVisibilityHealth(document, window);

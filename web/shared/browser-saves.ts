@@ -14,7 +14,7 @@ const DB = "covel-browser-saves", CHANNEL = "covel-saves", STORE = "saves", LOCK
 const revs = new Map<string, number>(), titles = new Map<string, string>(), live = new Set<string>(), deleted = new Set<string>(), orphans = new Set<string>(), listeners = new Set<(msg: SaveBroadcast) => void>();
 let localQueue: Promise<unknown> = Promise.resolve(), dbPromise: Promise<IDBDatabase | null> | undefined, channel: BroadcastChannel | undefined;
 function jsonEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
+  if (a === b || Object.is(a, b)) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => jsonEqual(v, b[i]));

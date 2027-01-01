@@ -14,7 +14,7 @@ import {
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, pluginSchemasOf,
   resolveEffectiveAppearance, resolveThemeSelection, sanitizePluginDefaults,
 } from "@/lib/headless.ts";
-import { applyTrialOverlay, createThemeLinkSwapper, type ThemeTrialDraft } from "@/lib/theme-rescue.ts";
+import { applyTrialOverlay, createThemeLinkSwapper, type ThemeSwapResult, type ThemeTrialDraft } from "@/lib/theme-rescue.ts";
 import type { ActionDrafts, PendingEdit } from "@/lib/action-drafts.ts";
 
 export type ViewsEvent = Extract<ScreenEvent, { type: "views" }>;
@@ -196,11 +196,11 @@ export async function applyThemeStyles(
   world: WorldInfo | undefined,
   gameId?: string | null,
   trialDraft: ThemeTrialDraft | null = null,
-): Promise<boolean> {
+): Promise<ThemeSwapResult> {
   if (isSafeMode()) {
     themeSwapper.reset();
     enforceSafeModeOnDocument(document);
-    return true;
+    return "loaded";
   }
   delete document.documentElement.dataset.safeMode;
   const overlayed = applyTrialOverlay(

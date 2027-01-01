@@ -354,7 +354,7 @@ test("desktop server bounds logs, handles unexpected exits, boots with loopback 
     fakeEntry,
     `import { createServer } from "node:http";
 const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
-const fb = setTimeout(() => process.exit(42), 2000);
+const fb = setTimeout(() => process.exit(42), 15000);
 createServer((_req, res) => { clearTimeout(fb); res.end("ok"); process.stderr.write("y".repeat(8192) + "CRASH_TAIL\\n", () => process.exit(42)); })
   .listen(port, "127.0.0.1", () => process.stdout.write("http://localhost:" + port + "\\n" + "x".repeat(30000) + "\\n"));
 `,

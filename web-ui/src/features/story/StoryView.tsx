@@ -512,7 +512,6 @@ export function StoryView({
             ))}
           </div>
         ) : null}
-        {active ? (
         <div className="covel-story-stream mx-auto flex w-full max-w-[var(--measure)] flex-col gap-5 px-4 py-6 sm:px-6">
           {hidden > 0 ? (
             <div className="flex justify-center">
@@ -775,7 +774,7 @@ export function StoryView({
                 {reasoning ? (
                   <ReasoningDisclosure text={reasoning} title={t(streaming ? "reasoning_streaming" : "reasoning_title")} streaming={streaming} />
                 ) : null}
-                {preview && prefs.streamText ? (
+                {active && preview && prefs.streamText ? (
                   isStudio ? (
                     <div className="rounded-md border border-border/75 bg-secondary/25 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
                       <Prose
@@ -807,7 +806,6 @@ export function StoryView({
             ) : null}
           </div>
         </div>
-        ) : null}
       </div>
 
       {showToEnd ? (
