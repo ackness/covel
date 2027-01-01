@@ -7,7 +7,7 @@ import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { ThemeRescueBanners } from "@/components/SafeModeBanner.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
-import { DEFAULT_THEME_ID } from "@/lib/headless.ts";
+import { INITIAL_THEME_ID } from "@/lib/headless.ts";
 import { getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "@/lib/sound.ts";
 import { cn } from "@/lib/utils";
 import { useApp, type ReadingWidth } from "@/state/app.tsx";
@@ -149,7 +149,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
     const hadVol = localStorage.getItem("soundVolume") !== null;
 
     const nextLang = localStorage.getItem("language") ?? navigator.language ?? "en";
-    const nextTheme = localStorage.getItem("theme") ?? DEFAULT_THEME_ID;
+    const nextTheme = localStorage.getItem("theme") ?? INITIAL_THEME_ID;
     const storedMode = localStorage.getItem("mode");
     const nextWidthRaw = localStorage.getItem("readingWidth");
     const nextWidth: ReadingWidth = nextWidthRaw === "narrow" || nextWidthRaw === "wide" ? nextWidthRaw : "normal";

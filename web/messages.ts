@@ -132,7 +132,7 @@ export type Start = {
   /** The languages this page is translated into; stories can be told in any other as well. */
   languages: string[];
   themes: { id: string; title: string; modes: ("dark" | "light")[]; editable?: boolean; settings?: Record<string, ThemeSettingMeta> }[];
-  worlds: (Choice & { cover?: string; cast?: { name: string; image: string }[]; theme?: string; style?: string; themeSettings?: Record<string, string | number | boolean>; main?: string; plugins?: string[]; editable?: boolean; languages?: string[]; extensions: Choice[] })[];
+  worlds: (Choice & { cover?: string; gallery?: string[]; cast?: { name: string; image: string }[]; theme?: string; style?: string; themeSettings?: Record<string, string | number | boolean>; themePresets?: Record<string, Record<string, string | number | boolean>>; main?: string; plugins?: string[]; editable?: boolean; languages?: string[]; extensions: Choice[] })[];
   gameplayPacks: GameplayPackView[];
   /** Newest first. */
   games: GameSummary[];

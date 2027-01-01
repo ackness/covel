@@ -264,10 +264,14 @@ test("theme.json declarative settings, gameplay packs, and 100% Russian i18n cov
   await mk("lantern-pack", {
     "theme.json": JSON.stringify({ title: { en: "Lantern", zh: "\u706f\u7b3c" }, modes: ["dark", "light"], settings: validManifest.settings }),
     "theme.css": ":root { --theme-glow: #ffaa00; }",
-    "world.json": JSON.stringify({ title: { en: "Lantern Cove", zh: "\u706f\u6e7e" }, main: "official.narrator", plugins: ["official.narrator"], theme: "lantern-pack", themeSettings: { vignette: false, columnWidth: 72, ornament: "minimal", glowColor: "#369" }, settings: { "official.narrator": { world: "Cove." } } }),
+    "cover.webp": "x",
+    "slide-a.webp": "x",
+    "world.json": JSON.stringify({ title: { en: "Lantern Cove", zh: "\u706f\u6e7e" }, cover: "cover.webp", gallery: ["cover.webp", "slide-a.webp"], main: "official.narrator", plugins: ["official.narrator"], theme: "lantern-pack", themeSettings: { vignette: false, columnWidth: 72, ornament: "minimal", glowColor: "#369" }, themePresets: { gallery: { tone: "limestone" }, "uninstalled-ext": { x: 1 } }, settings: { "official.narrator": { world: "Cove." } } }),
   });
   await mk("bad-range", { "world.json": JSON.stringify({ title: { en: "R" }, main: "official.narrator", plugins: ["official.narrator"], theme: "lantern-pack", themeSettings: { columnWidth: 999 } }) });
   await mk("bad-css", { "world.json": JSON.stringify({ title: { en: "C" }, main: "official.narrator", plugins: ["official.narrator"], theme: "lantern-pack", themeSettings: { glowColor: "url(https://evil.example/a.png)" } }) });
+  await mk("bad-gallery", { "world.json": JSON.stringify({ title: { en: "G" }, main: "official.narrator", plugins: ["official.narrator"], gallery: ["missing.webp"] }) });
+  await mk("bad-preset", { "world.json": JSON.stringify({ title: { en: "P" }, main: "official.narrator", plugins: ["official.narrator"], themePresets: { gallery: { tone: "neon-slop" } } }) });
   await mk("plain-theme", { "theme.json": JSON.stringify({ title: { en: "Plain" } }), "theme.css": ":root {}" });
   await mk("Extra_Theme", { "theme.json": JSON.stringify({ title: { en: "E" } }), "theme.css": ":root {}" });
   await mk("follow", { "theme.json": JSON.stringify({ title: { en: "F" } }), "theme.css": ":root {}" });
@@ -279,6 +283,8 @@ test("theme.json declarative settings, gameplay packs, and 100% Russian i18n cov
   assert.match(packs.errors.get(join(root, "follow")) ?? "", /Reserved theme id/);
   assert.match(packs.errors.get(join(root, "bad-range")) ?? "", /between 52 and 84/);
   assert.ok(packs.errors.has(join(root, "bad-css")));
+  assert.ok(packs.errors.has(join(root, "bad-gallery")));
+  assert.match(packs.errors.get(join(root, "bad-preset")) ?? "", /themePresets\.gallery/);
 
   // 2. Gameplay packs localization, applyGameplaySelection slot/exclusion/override rules, undo/save/restore, and CLI --gameplay.
   const gpList = loadGameplayPacks(packs);
@@ -356,6 +362,8 @@ test("theme.json declarative settings, gameplay packs, and 100% Russian i18n cov
   const mistportLangs = zhStart.worlds.find((w) => w.id === "mistport")?.languages ?? [];
   assert.equal(mistportLangs.includes("en") && mistportLangs.includes("zh"), true);
   assert.deepEqual(zhStart.worlds.find((w) => w.id === "lantern-pack")?.themeSettings, { vignette: false, columnWidth: 72, ornament: "minimal", glowColor: "#336699" });
+  assert.deepEqual(zhStart.worlds.find((w) => w.id === "lantern-pack")?.gallery, ["lantern-pack/cover.webp", "lantern-pack/slide-a.webp"]);
+  assert.deepEqual(zhStart.worlds.find((w) => w.id === "lantern-pack")?.themePresets, { gallery: { tone: "limestone" } });
   assert.equal(zhStart.themes.find((th) => th.id === "lantern-pack")?.settings?.glowColor?.default, "#ffaa00");
   assert.equal("settings" in zhStart.themes.find((th) => th.id === "plain-theme")!, false);
   assert.deepEqual(Object.keys(zhStart.themes.find((th) => th.id === "default")?.settings ?? {}), ["accent", "density", "stageFraming", "homeLayout"]);

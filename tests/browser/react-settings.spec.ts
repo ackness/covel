@@ -111,7 +111,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (6 
 
   // 2. Appearance tab: all 6 dual-mode built-in themes + custom theme + default font override + malicious import rejection.
   await clickTab("Appearance");
-  for (const title of ["Studio", "Nocturne", "Ink & Mist", "Lantern Chronicle", "Midnight Dossier", "Breeze Stage"]) {
+  for (const title of ["Studio", "Gallery", "Ink & Mist", "Lantern Chronicle", "Midnight Dossier", "Breeze Stage"]) {
     await dialog.getByRole("button", { name: title, exact: true }).waitFor({ state: "visible" });
   }
   await dialog.getByRole("button", { name: "Breeze Stage", exact: true }).click();

@@ -394,6 +394,34 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.875rem;
   }
+  .covel-home-gallery-controls {
+    display: none;
+    align-items: center;
+    gap: 0.125rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    padding: 0.15rem 0.25rem;
+    color: var(--text);
+  }
+  .covel-gallery-ctrl-btn {
+    display: inline-flex;
+    height: 1.75rem;
+    width: 1.75rem;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    border-radius: calc(var(--radius-sm) - 2px);
+    color: inherit;
+    transition: background-color var(--dur-fast) var(--ease-out);
+  }
+  .covel-gallery-ctrl-btn:hover {
+    background: var(--hover-bg);
+  }
+  .covel-gallery-ctrl-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
   @media (min-width: 48rem) {
     .covel-world-grid {
       grid-template-columns: repeat(4, minmax(0, 1fr));
