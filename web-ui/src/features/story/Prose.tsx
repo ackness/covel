@@ -1,5 +1,5 @@
 import type { Json, ReadableBlock } from "#kernel";
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AssetImage } from "@/components/AssetImage.tsx";
@@ -55,9 +55,9 @@ const MD_COMPONENTS: Components = {
   img: ({ alt }) => (alt ? <span className="text-xs text-muted-foreground">{alt}</span> : null),
 };
 
-function SafeMarkdown({ text }: { text: string }) {
+const SafeMarkdown = memo(function SafeMarkdown({ text }: { text: string }) {
   return <Markdown remarkPlugins={REMARK_PLUGINS} urlTransform={safeMarkdownUrl} components={MD_COMPONENTS}>{text}</Markdown>;
-}
+});
 
 /** Counts visual character units (CJK/fullwidth = 2) so descriptive Chinese or English card values stack cleanly. */
 function visualLength(text: string): number {
@@ -134,6 +134,7 @@ export function Prose({
   failedLabel: string;
   className?: string;
 }) {
+  const chunks = useMemo(() => (cast.length === 0 ? [] : splitCastMarkdown(text, cast, streaming)), [text, cast, streaming]);
   const caret = streaming ? <span className="covel-caret" aria-hidden="true" /> : null;
 
   if (cast.length === 0) {
@@ -145,7 +146,6 @@ export function Prose({
     );
   }
 
-  const chunks = splitCastMarkdown(text, cast, streaming);
   return (
     <div data-slot="prose-block" className={cn("prose covel-prose space-y-3", className)}>
       {chunks.map((chunk, i) => {

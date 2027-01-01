@@ -59,6 +59,7 @@
     let activeIdx = 0;
     let paused = reduced();
     let hovered = false;
+    let focused = false;
     let timer;
 
     const applyMode = (idx) => {
@@ -71,7 +72,11 @@
         t.setAttribute("aria-selected", String(i === activeIdx));
         t.tabIndex = i === activeIdx ? 0 : -1;
       });
-      for (const el of [...modeWords, ...modeDescs, ...modeScenes]) el.dataset.active = String(el.dataset.visual === visual);
+      for (const el of [...modeWords, ...modeDescs, ...modeScenes]) {
+        const active = el.dataset.visual === visual;
+        el.dataset.active = String(active);
+        el.setAttribute("aria-hidden", String(!active));
+      }
       for (const chip of rackChips) chip.dataset.lit = String(lit.has(chip.dataset.plugin));
       if (frameIndex) frameIndex.textContent = `${String(activeIdx + 1).padStart(2, "0")} / ${String(modeTabs.length).padStart(2, "0")}`;
       if (frameTitle && tab.dataset.title) frameTitle.textContent = tab.dataset.title;
@@ -81,7 +86,7 @@
     const stopTimer = () => { if (timer) { window.clearInterval(timer); timer = undefined; } };
     const startTimer = () => {
       stopTimer();
-      if (paused || hovered || reduced()) return;
+      if (paused || hovered || focused || reduced()) return;
       timer = window.setInterval(() => applyMode(activeIdx + 1), 6500);
     };
     const syncPauseBtn = () => {
@@ -92,10 +97,19 @@
     };
 
     wireTabs(modeTabs, (i) => { paused = true; stopTimer(); syncPauseBtn(); applyMode(i); });
-    const showcaseWrap = document.querySelector(".showcase-frame");
-    if (showcaseWrap) {
-      showcaseWrap.addEventListener("mouseenter", () => { hovered = true; stopTimer(); });
-      showcaseWrap.addEventListener("mouseleave", () => { hovered = false; startTimer(); });
+    const showcaseFrame = document.querySelector(".showcase-frame");
+    if (showcaseFrame) {
+      showcaseFrame.addEventListener("mouseenter", () => { hovered = true; stopTimer(); });
+      showcaseFrame.addEventListener("mouseleave", () => { hovered = false; startTimer(); });
+    }
+    const showcaseFocusRoot = document.querySelector(".showcase-wrap") || showcaseFrame;
+    if (showcaseFocusRoot) {
+      showcaseFocusRoot.addEventListener("focusin", () => { focused = true; stopTimer(); });
+      showcaseFocusRoot.addEventListener("focusout", (ev) => {
+        if (ev && ev.relatedTarget && typeof showcaseFocusRoot.contains === "function" && showcaseFocusRoot.contains(ev.relatedTarget)) return;
+        focused = false;
+        startTimer();
+      });
     }
     if (pauseBtn) pauseBtn.addEventListener("click", () => { paused = !paused; syncPauseBtn(); startTimer(); });
     applyMode(0);

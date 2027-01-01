@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { DEFAULT_THEME_ID } from "@/lib/headless.ts";
 import { getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "@/lib/sound.ts";
+import type { ThemeTrialDraft } from "@/lib/theme-rescue.ts";
 import { cn } from "@/lib/utils";
 import { useApp, type ReadingWidth } from "@/state/app.tsx";
 import { AppearanceTab } from "./AppearanceTab.tsx";
@@ -40,7 +41,7 @@ type TabId =
 type NavItem = { id: TabId; labelKey: string; icon: LucideIcon };
 
 function readDevMode(canDebug: boolean | undefined): boolean {
-  return Boolean(canDebug) && localStorage.getItem("developerMode") === "1";
+  try { return Boolean(canDebug) && localStorage.getItem("developerMode") === "1"; } catch { return false; }
 }
 
 /**
@@ -51,7 +52,7 @@ function readDevMode(canDebug: boolean | undefined): boolean {
 export default function SettingsDialog({ initialTab = "general" }: { initialTab?: string }) {
   const {
     info, language, settingsOpen, setLanguage, setTheme, setMode,
-    setReadingWidth, reapplyAppearance, cancelThemeTrial, closeSettings, t,
+    setReadingWidth, reapplyAppearance, startThemeTrial, cancelThemeTrial, closeSettings, t,
   } = useApp();
   const { confirm } = useConfirm();
 
@@ -141,42 +142,45 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
     }
   }, [settingsOpen, initialTab]);
 
-  const handleSettingsSynced = useCallback(() => {
-    const hadLang = localStorage.getItem("language") !== null;
-    const hadTheme = localStorage.getItem("theme") !== null;
-    const hadWidth = localStorage.getItem("readingWidth") !== null;
-    const hadSound = localStorage.getItem("soundEnabled") !== null;
-    const hadVol = localStorage.getItem("soundVolume") !== null;
+  const handleSettingsSynced = useCallback((trialDraft?: ThemeTrialDraft | null) => {
+    const get = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+    const del = (k: string) => { try { localStorage.removeItem(k); } catch {} };
+    const hadLang = get("language") !== null;
+    const hadTheme = get("theme") !== null;
+    const hadWidth = get("readingWidth") !== null;
+    const hadSound = get("soundEnabled") !== null;
+    const hadVol = get("soundVolume") !== null;
 
-    const nextLang = localStorage.getItem("language") ?? navigator.language ?? "en";
-    const nextTheme = localStorage.getItem("theme") ?? DEFAULT_THEME_ID;
-    const storedMode = localStorage.getItem("mode");
-    const nextWidthRaw = localStorage.getItem("readingWidth");
+    const nextLang = get("language") ?? navigator.language ?? "en";
+    const nextTheme = get("theme") ?? DEFAULT_THEME_ID;
+    const storedMode = get("mode");
+    const nextWidthRaw = get("readingWidth");
     const nextWidth: ReadingWidth = nextWidthRaw === "narrow" || nextWidthRaw === "wide" ? nextWidthRaw : "normal";
 
     setTheme(nextTheme);
-    if (!hadTheme) localStorage.removeItem("theme");
+    if (!hadTheme) del("theme");
     setReadingWidth(nextWidth);
-    if (!hadWidth) localStorage.removeItem("readingWidth");
+    if (!hadWidth) del("readingWidth");
     setMode(storedMode === "dark" || storedMode === "light" ? storedMode : null);
     if (nextLang !== language) {
       setLanguage(nextLang);
-      if (!hadLang) localStorage.removeItem("language");
+      if (!hadLang) del("language");
     }
 
     setSoundEnabled(isSoundEnabled());
     setSoundVolume(getSoundVolume());
-    if (!hadSound) localStorage.removeItem("soundEnabled");
-    if (!hadVol) localStorage.removeItem("soundVolume");
+    if (!hadSound) del("soundEnabled");
+    if (!hadVol) del("soundVolume");
 
-    cancelThemeTrial();
+    if (trialDraft) startThemeTrial(trialDraft);
+    else cancelThemeTrial();
     setDeveloperMode(readDevMode(info?.canDebug));
     setSyncRev((n) => n + 1);
     setCustomThemesRev((n) => n + 1);
     reapplyAppearance();
     dispatchEvent(new Event("covel:reading"));
     dispatchEvent(new Event("covel:settings"));
-  }, [info?.canDebug, language, setLanguage, setTheme, setMode, setReadingWidth, reapplyAppearance, cancelThemeTrial]);
+  }, [info?.canDebug, language, setLanguage, setTheme, setMode, setReadingWidth, reapplyAppearance, startThemeTrial, cancelThemeTrial]);
 
   const handleTabKeyDown = (e: React.KeyboardEvent, orientation: "horizontal" | "vertical") => {
     const idx = navItems.findIndex((item) => item.id === activeTab);

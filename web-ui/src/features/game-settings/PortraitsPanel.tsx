@@ -13,14 +13,14 @@ import { useToast } from "@/state/toast.tsx";
 
 export function PortraitsPanel({
   gameId,
-  hasScene,
+  scenePluginId,
   seen,
   onCall,
 }: {
   gameId: string;
-  hasScene: boolean;
+  scenePluginId?: string;
   seen: number;
-  onCall: (name: string, input: Json, at?: number) => Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }>;
+  onCall: (name: string, input: Json, at?: number, signal?: AbortSignal) => Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }>;
 }) {
   const { info, t } = useApp();
   const { confirm } = useConfirm();
@@ -72,14 +72,14 @@ export function PortraitsPanel({
   };
 
   const handleAddToCast = async (item: AssetMeta) => {
-    if (addingRef.current) return;
+    if (!scenePluginId || addingRef.current) return;
     addingRef.current = true;
     setAddingId(item.id);
     setErrorMsg("");
     const label = item.label || item.id;
     const res = await onCall(
       "kernel@1/change",
-      { add: { "official.scene": { cast: [{ id: item.id, name: label, image: item.id }] } } },
+      { add: { [scenePluginId]: { cast: [{ id: item.id, name: label, image: item.id }] } } },
       seen,
     );
     addingRef.current = false;
@@ -155,7 +155,7 @@ export function PortraitsPanel({
                   <span className="truncate text-sm font-medium text-foreground">{label}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {hasScene ? (
+                  {scenePluginId ? (
                     <Button
                       variant="secondary"
                       size="xs"

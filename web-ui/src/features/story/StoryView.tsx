@@ -512,6 +512,7 @@ export function StoryView({
             ))}
           </div>
         ) : null}
+        {active ? (
         <div className="covel-story-stream mx-auto flex w-full max-w-[var(--measure)] flex-col gap-5 px-4 py-6 sm:px-6">
           {hidden > 0 ? (
             <div className="flex justify-center">
@@ -806,6 +807,7 @@ export function StoryView({
             ) : null}
           </div>
         </div>
+        ) : null}
       </div>
 
       {showToEnd ? (

@@ -1,11 +1,11 @@
 import type { Json } from "#kernel";
 import type { SchemaNode, ThemeSettingMeta } from "../../../web/messages.ts";
 import {
-  loadScopedAppearance, loadThemeSettings, resolveThemeSettings, sanitizeThemeSettingValues,
-  saveScopedAppearance, saveThemeSettings, stripColorOverrides,
-  type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
-  type ThemeSettingsByTheme, type ThemeSettingsMap,
-} from "@/lib/headless.ts";
+  CUSTOM_PREFIX, DEFAULT_THEME_ID, loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance,
+  resolveThemeSettings, sanitizeThemeSettingValues, saveScopedAppearance, saveThemeSettings, stripColorOverrides,
+  type AppearanceOverrides, type AppearanceScope, type CustomTheme, type KnownThemeInfo, type ScopedAppearance,
+  type SettingsBundle, type ThemeSettingsByTheme, type ThemeSettingsMap,
+} from "./headless.ts";
 
 /** Built-in theme IDs that apply immediately without requiring a 15s rescue trial. */
 const BUILTIN_THEMES = new Set(["default", "nocturne", "ink-mist", "lantern-chronicle", "midnight-dossier", "breeze-stage"]);
@@ -318,4 +318,188 @@ export function clearScopedThemeSettings(scope: AppearanceScope, scopeId: string
   if (Object.keys(map).length > 0) next.themeSettings = map;
   else delete next.themeSettings;
   saveScopedAppearance(scope, scopeId, Object.keys(next).length > 0 ? next : undefined);
+}
+
+export type ThemeLinkLike = {
+  rel: string;
+  href: string;
+  dataset: Record<string, string | undefined>;
+  onload: ((...args: never[]) => unknown) | null;
+  onerror: ((...args: never[]) => unknown) | null;
+  getAttribute(name: string): string | null;
+  remove(): void;
+};
+
+export type ThemeSwapDocLike<L extends ThemeLinkLike = ThemeLinkLike> = {
+  createElement(tag: "link"): L;
+  head: {
+    append(...nodes: L[]): void;
+    querySelectorAll(selector: string): Iterable<L>;
+  };
+};
+
+/**
+ * Atomic `<link data-theme>` swap controller: keeps existing working CSS until every candidate link
+ * fires `onload`, removes failed candidate nodes on `onerror`, and allows retrying the same theme later.
+ */
+export function createThemeLinkSwapper() {
+  let gen = 0;
+  let pending: { key: string; promise: Promise<boolean> } | null = null;
+  const committed = <L extends ThemeLinkLike>(doc: ThemeSwapDocLike<L>) =>
+    [...doc.head.querySelectorAll("link[data-theme]")].filter((l) => l.dataset.theme !== "pending");
+
+  return {
+    reset() { gen++; pending = null; },
+    async swap<L extends ThemeLinkLike>(doc: ThemeSwapDocLike<L>, wanted: readonly string[], onReady: () => void, isAborted = () => false): Promise<boolean> {
+      const key = wanted.join("\n");
+      if (pending && pending.key === key) {
+        const ok = await pending.promise;
+        if (ok && !isAborted()) onReady();
+        return ok;
+      }
+      if (!pending && committed(doc).map((l) => l.getAttribute("href") ?? "").join("\n") === key) {
+        onReady();
+        return true;
+      }
+      const myGen = ++gen;
+      const links = wanted.map((href) => {
+        const link = doc.createElement("link");
+        link.rel = "stylesheet";
+        link.href = href;
+        link.dataset.theme = "pending";
+        return link;
+      });
+      const keep = new Set<L>(links);
+      const promise = Promise.all(
+        links.map((link) => new Promise<boolean>((done) => {
+          link.onload = () => done(true);
+          link.onerror = () => done(false);
+          doc.head.append(link);
+        })),
+      ).then((results) => {
+        if (pending?.promise === promise) pending = null;
+        if (myGen !== gen || isAborted() || !results.every(Boolean)) {
+          for (const link of links) link.remove();
+          return false;
+        }
+        for (const link of links) link.dataset.theme = "";
+        onReady();
+        for (const existing of doc.head.querySelectorAll("link[data-theme]")) {
+          if (!keep.has(existing)) existing.remove();
+        }
+        return true;
+      });
+      pending = { key, promise };
+      return promise;
+    },
+  };
+}
+
+/**
+ * Stages an imported or restored settings bundle through Layer-3 15s trial whenever it would change
+ * the effective active theme to an external or custom theme, preserving the prior committed theme until confirmed.
+ */
+export function planImportedThemeTrial(input: {
+  bundle: SettingsBundle;
+  selectedKeys?: ReadonlySet<keyof SettingsBundle>;
+  themes: readonly KnownThemeInfo[];
+  globalTheme: string;
+  storedGlobalTheme: string | null;
+  globalMode: "dark" | "light" | null;
+  globalOverrides: AppearanceOverrides;
+  globalThemeSettings: ThemeSettingsByTheme;
+  customThemes: readonly CustomTheme[];
+  world?: { id: string; theme?: string; themeSettings?: ThemeSettingsMap; scope?: ScopedAppearance };
+  game?: { id: string; scope?: ScopedAppearance };
+  safeMode?: boolean;
+}): { applyBundle: SettingsBundle; applyKeys?: Set<keyof SettingsBundle>; trial: ThemeTrialDraft | null } {
+  const { bundle, selectedKeys, world, game } = input;
+  const pick = (k: keyof SettingsBundle) => !selectedKeys || selectedKeys.has(k);
+  const nextCustomThemes = pick("customThemes") ? (bundle.customThemes ?? []) : input.customThemes;
+  const customSet = new Set(nextCustomThemes.map((c) => `${CUSTOM_PREFIX}${c.id}`));
+  const keepRef = (ref?: string) => Boolean(ref) && (!ref!.startsWith(CUSTOM_PREFIX) || customSet.has(ref!));
+  const cleanScoped = (val?: ScopedAppearance): ScopedAppearance | undefined => {
+    if (!val || !val.theme || keepRef(val.theme)) return val;
+    const { theme: _drop, ...rest } = val;
+    return Object.keys(rest).length > 0 ? rest : undefined;
+  };
+
+  const nextGlobalTheme = pick("theme")
+    ? (keepRef(bundle.theme) ? bundle.theme! : DEFAULT_THEME_ID)
+    : (keepRef(input.globalTheme) ? input.globalTheme : DEFAULT_THEME_ID);
+  const nextWorldScope = world ? cleanScoped(pick("worldAppearances") ? bundle.worldAppearances?.[world.id] : world.scope) : undefined;
+  const nextGameScope = game ? cleanScoped(pick("gameAppearances") ? bundle.gameAppearances?.[game.id] : game.scope) : undefined;
+
+  const shared = { themes: input.themes, worldTheme: world?.theme, worldThemeSettings: world?.themeSettings };
+  const prevEff = resolveEffectiveAppearance({
+    ...shared, globalTheme: input.globalTheme, globalMode: input.globalMode,
+    globalOverrides: input.globalOverrides, globalThemeSettings: input.globalThemeSettings,
+    worldScope: world?.scope, gameScope: game?.scope, customThemes: input.customThemes,
+  });
+  const nextEff = resolveEffectiveAppearance({
+    ...shared, globalTheme: nextGlobalTheme, globalMode: pick("mode") ? (bundle.mode ?? null) : input.globalMode,
+    globalOverrides: pick("appearance") ? (bundle.appearance ?? {}) : input.globalOverrides,
+    globalThemeSettings: pick("themeSettings") ? (bundle.themeSettings ?? {}) : input.globalThemeSettings,
+    worldScope: nextWorldScope, gameScope: nextGameScope, customThemes: nextCustomThemes,
+  });
+
+  const scope: AppearanceScope = game && nextGameScope?.theme ? "game" : world && nextWorldScope?.theme ? "world" : "global";
+  const scopeId = scope === "game" ? game?.id : scope === "world" ? world?.id : undefined;
+  const themeRef = scope === "game" ? nextGameScope!.theme! : scope === "world" ? nextWorldScope!.theme! : nextGlobalTheme;
+  const isExternal = Boolean(themeRef.startsWith(CUSTOM_PREFIX) || (nextEff.resolution.active && !isBuiltinTheme(nextEff.resolution.active)));
+  const changed =
+    nextEff.selectedTheme !== prevEff.selectedTheme ||
+    nextEff.resolution.active !== prevEff.resolution.active ||
+    nextEff.resolution.custom?.id !== prevEff.resolution.custom?.id ||
+    JSON.stringify(nextEff.resolution.custom?.overrides ?? null) !== JSON.stringify(prevEff.resolution.custom?.overrides ?? null);
+
+  if (input.safeMode || !isExternal || !changed) {
+    return { applyBundle: bundle, applyKeys: selectedKeys ? new Set(selectedKeys) : undefined, trial: null };
+  }
+
+  const applyBundle: SettingsBundle = { ...bundle };
+  const applyKeys = selectedKeys ? new Set(selectedKeys) : undefined;
+  const prevRef = scope === "game" ? game?.scope?.theme : scope === "world" ? world?.scope?.theme : input.globalTheme;
+  if (prevRef?.startsWith(CUSTOM_PREFIX) && pick("customThemes") && !customSet.has(prevRef)) {
+    const prevCustom = input.customThemes.find((c) => `${CUSTOM_PREFIX}${c.id}` === prevRef);
+    if (prevCustom) applyBundle.customThemes = [...(applyBundle.customThemes ?? []), prevCustom];
+  }
+
+  if (scope === "global") {
+    if (applyKeys) {
+      applyKeys.delete("theme"); applyKeys.delete("appearance"); applyKeys.delete("themeSettings");
+    } else {
+      if (input.storedGlobalTheme !== null) applyBundle.theme = input.storedGlobalTheme; else delete applyBundle.theme;
+      if (Object.keys(input.globalOverrides).length > 0) applyBundle.appearance = input.globalOverrides; else delete applyBundle.appearance;
+      if (Object.keys(input.globalThemeSettings).length > 0) applyBundle.themeSettings = input.globalThemeSettings; else delete applyBundle.themeSettings;
+    }
+    const resetIds = Object.keys(input.globalThemeSettings);
+    return {
+      applyBundle, applyKeys,
+      trial: {
+        scope: "global", theme: themeRef,
+        ...(pick("appearance") ? { clearAllOverrides: true, overrides: bundle.appearance ?? {} } : {}),
+        ...(pick("themeSettings") ? { themeSettings: bundle.themeSettings ?? {}, ...(resetIds.length > 0 ? { resetThemeSettings: resetIds } : {}) } : {}),
+      },
+    };
+  }
+
+  const field = scope === "world" ? "worldAppearances" : "gameAppearances";
+  const prevEntry = scope === "world" ? world?.scope : game?.scope;
+  const nextEntry = scope === "world" ? nextWorldScope : nextGameScope;
+  if (pick(field) && scopeId) {
+    const nextMap = { ...(bundle[field] ?? {}) };
+    if (prevEntry) nextMap[scopeId] = prevEntry; else delete nextMap[scopeId];
+    applyBundle[field] = nextMap;
+  }
+  const resetIds = Object.keys(prevEntry?.themeSettings ?? {});
+  return {
+    applyBundle, applyKeys,
+    trial: {
+      scope, scopeId, theme: themeRef, clearAllOverrides: true,
+      ...(nextEntry?.overrides ? { overrides: nextEntry.overrides } : {}),
+      ...(nextEntry?.themeSettings ? { themeSettings: nextEntry.themeSettings } : {}),
+      ...(resetIds.length > 0 ? { resetThemeSettings: resetIds } : {}),
+    },
+  };
 }

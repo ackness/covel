@@ -370,4 +370,84 @@ test("site/home.js resolves all 5 real release artifacts (excluding portable fro
     assert.equal(errRes.statusText, cfg.errorStatus);
     assertReleaseLinks(errRes.slots, slotKeys);
   }
+
+  // 3. Rotating hero headings/descriptions sync aria-hidden and pause auto-rotation while focus is inside .showcase-wrap.
+  assert.match(homeHtml, /class="mode-word" data-visual="stage" data-active="true" aria-hidden="false"/);
+  assert.match(homeHtml, /class="mode-word" data-visual="tabletop" data-active="false" aria-hidden="true"/);
+  assert.match(homeHtml, /class="hero-desc" data-visual="stage" data-active="true" aria-hidden="false"/);
+  assert.match(homeHtml, /class="hero-desc" data-visual="tabletop" data-active="false" aria-hidden="true"/);
+
+  type EvEl = FakeEl & {
+    tabIndex: number;
+    listeners: Map<string, ((ev?: unknown) => void)[]>;
+    addEventListener(type: string, fn: (ev?: unknown) => void): void;
+    emit(type: string, ev?: unknown): void;
+    focus(): void;
+    contains(other: unknown): boolean;
+  };
+  const makeEvEl = (tag: string, dataset: Record<string, string> = {}): EvEl => {
+    const base = makeEl(tag);
+    base.dataset = { ...dataset };
+    const listeners = new Map<string, ((ev?: unknown) => void)[]>();
+    return Object.assign(base, {
+      tabIndex: 0, listeners,
+      addEventListener(type: string, fn: (ev?: unknown) => void) { listeners.set(type, [...(listeners.get(type) ?? []), fn]); },
+      emit(type: string, ev?: unknown) { for (const fn of listeners.get(type) ?? []) fn(ev); },
+      focus() {},
+      contains(other: unknown) { return base.children.includes(other as FakeEl); },
+    });
+  };
+  const heroEl = makeEvEl("section");
+  const showcaseWrap = makeEvEl("div");
+  const showcaseFrame = makeEvEl("figure");
+  const modes = ["stage", "tabletop", "story", "survival"];
+  const tabs = modes.map((v) => makeEvEl("button", { modeTab: v, plugins: "", title: v, pack: v }));
+  const words = modes.map((v) => makeEvEl("span", { visual: v }));
+  const descs = modes.map((v) => makeEvEl("p", { visual: v }));
+  const scenes = modes.map((v) => makeEvEl("article", { visual: v }));
+  showcaseWrap.children = [...tabs, showcaseFrame];
+  let activeIntervals = 0;
+  let nextTimerId = 1;
+  const activeTimers = new Set<number>();
+  runInNewContext(homeJs, {
+    document: {
+      documentElement: { dataset: { page: "home" } },
+      getElementById: (id: string) => (id === "top" ? heroEl : null),
+      querySelector: (sel: string) => (sel === ".showcase-wrap" ? showcaseWrap : sel === ".showcase-frame" ? showcaseFrame : null),
+      querySelectorAll: (sel: string) => {
+        if (sel === "[data-mode-tab]") return tabs;
+        if (sel === ".mode-word[data-visual]") return words;
+        if (sel === ".hero-desc[data-visual]") return descs;
+        if (sel === ".preview-scene[data-visual]") return scenes;
+        return [];
+      },
+      createElement: makeEl,
+    },
+    window: {
+      matchMedia: () => ({ matches: false }),
+      addEventListener: () => {},
+      setInterval: () => { const id = nextTimerId++; activeTimers.add(id); activeIntervals = activeTimers.size; return id; },
+      clearInterval: (id: number) => { activeTimers.delete(id); activeIntervals = activeTimers.size; },
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+    },
+    AbortController, URL,
+  });
+
+  assert.equal(activeIntervals, 1, "autoplay starts when motion is allowed");
+  assert.deepEqual(words.map((w) => w.getAttribute("aria-hidden")), ["false", "true", "true", "true"]);
+  assert.deepEqual(descs.map((d) => d.getAttribute("aria-hidden")), ["false", "true", "true", "true"]);
+
+  showcaseWrap.emit("focusin");
+  assert.equal(activeIntervals, 0, "focusin pauses auto-rotation");
+  showcaseWrap.emit("focusout", { relatedTarget: tabs[1] });
+  assert.equal(activeIntervals, 0, "moving focus within showcase keeps auto-rotation paused");
+  showcaseWrap.emit("focusout", { relatedTarget: makeEvEl("a") });
+  assert.equal(activeIntervals, 1, "focusout outside showcase resumes auto-rotation");
+
+  tabs[1]!.emit("click");
+  assert.equal(activeIntervals, 0, "selecting a tab pauses autoplay");
+  assert.deepEqual(words.map((w) => w.getAttribute("aria-hidden")), ["true", "false", "true", "true"]);
+  assert.deepEqual(descs.map((d) => d.getAttribute("aria-hidden")), ["true", "false", "true", "true"]);
+  assert.deepEqual(scenes.map((s) => s.getAttribute("aria-hidden")), ["true", "false", "true", "true"]);
 });

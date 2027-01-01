@@ -21,7 +21,7 @@ export function ProposalPanel({
 }: {
   gameId: string;
   seen: number;
-  onCall: (name: string, input: Json, at?: number) => Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }>;
+  onCall: (name: string, input: Json, at?: number, signal?: AbortSignal) => Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }>;
   onDone: () => void;
   onSetupModels?: () => Promise<void> | void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -36,7 +36,11 @@ export function ProposalPanel({
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [confirming, setConfirming] = useState(false);
   const workingRef = useRef(false);
+  const stoppingRef = useRef(false);
   const confirmingRef = useRef(false);
+  const reviewAcRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => { reviewAcRef.current?.abort(); }, []);
 
   useEffect(() => {
     onDirtyChange?.(Boolean(wish.trim() || proposal));
@@ -60,12 +64,17 @@ export function ProposalPanel({
   const handleReview = async () => {
     if (!wish.trim() || workingRef.current) return;
     workingRef.current = true;
+    stoppingRef.current = false;
+    const ac = new AbortController();
+    reviewAcRef.current = ac;
     setWorking(true);
     setStopping(false);
     setErrorMsg("");
     setProposal(null);
-    const res = await onCall("propose@1/propose", { text: wish.trim() }, seen);
+    const res = await onCall("propose@1/propose", { text: wish.trim() }, seen, ac.signal);
+    if (reviewAcRef.current === ac) reviewAcRef.current = null;
     workingRef.current = false;
+    stoppingRef.current = false;
     setWorking(false);
     setStopping(false);
     if (!res.ok) {
@@ -82,9 +91,23 @@ export function ProposalPanel({
   };
 
   const handleStop = async () => {
-    if (stopping) return;
+    if (!workingRef.current || stoppingRef.current) return;
+    stoppingRef.current = true;
     setStopping(true);
-    await postApi<null>(`/games/${encodeURIComponent(gameId)}/stop`, null);
+    setErrorMsg("");
+    const res = await postApi<null>(`/games/${encodeURIComponent(gameId)}/stop`, null);
+    if (!workingRef.current) {
+      stoppingRef.current = false;
+      setStopping(false);
+      return;
+    }
+    if (res && typeof res === "object" && "ok" in res && !res.ok) {
+      stoppingRef.current = false;
+      setStopping(false);
+      setErrorMsg(res.error.message || t(res.error.code));
+      return;
+    }
+    reviewAcRef.current?.abort();
   };
 
   const handleConfirm = async () => {

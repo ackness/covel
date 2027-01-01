@@ -7,7 +7,7 @@ import {
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
 import { moveActionDrafts } from "@/lib/action-drafts.ts";
 import {
-  DEFAULT_THEME_ID, applyThemeSettingsToElement, enforceSafeModeOnDocument, initialWorld, isSafeMode, isSafeModeUrl,
+  DEFAULT_THEME_ID, enforceSafeModeOnDocument, initialWorld, isSafeMode, isSafeModeUrl,
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance,
   saveAppearance, saveScopedAppearance, saveThemeSettings, setSafeMode, subscribeBrowserSaves, syncBrowserGames,
   type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
@@ -34,17 +34,22 @@ export type ActiveGameBridge = {
   muted: boolean;
   views: ViewsEvent | null;
   error: string;
-  call: (name: string, input: Json, at?: number) => Promise<GameCallResult>;
+  call: (name: string, input: Json, at?: number, signal?: AbortSignal) => Promise<GameCallResult>;
 };
 export type ThemeTrialState = { remaining: number; draft: ThemeTrialDraft };
 
+const safeGet = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
+const safeSet = (key: string, value: string): void => { try { localStorage.setItem(key, value); } catch {} };
+const safeRemove = (key: string): void => { try { localStorage.removeItem(key); } catch {} };
+const safeRead = <T,>(fn: () => T, fallback: T): T => { try { return fn(); } catch { return fallback; } };
+
 function readStoredMode(): Mode | null {
-  const v = localStorage.getItem("mode");
+  const v = safeGet("mode");
   return v === "dark" || v === "light" ? v : null;
 }
 
 function readStoredWidth(): ReadingWidth {
-  const v = localStorage.getItem("readingWidth");
+  const v = safeGet("readingWidth");
   return v === "narrow" || v === "wide" ? v : "normal";
 }
 
@@ -76,8 +81,8 @@ function useAppValue() {
   const lastFallbackRef = useRef<string | undefined>(undefined);
   const [info, setInfo] = useState<Start | null>(null);
   const [offline, setOffline] = useState(false);
-  const [language, setLanguageState] = useState<string>(() => localStorage.getItem("language") ?? navigator.language ?? "en");
-  const [theme, setThemeState] = useState<string>(() => localStorage.getItem("theme") ?? DEFAULT_THEME_ID);
+  const [language, setLanguageState] = useState<string>(() => safeGet("language") ?? navigator.language ?? "en");
+  const [theme, setThemeState] = useState<string>(() => safeGet("theme") ?? DEFAULT_THEME_ID);
   const [mode, setModeState] = useState<Mode | null>(readStoredMode);
   const [readingWidth, setReadingWidthState] = useState<ReadingWidth>(readStoredWidth);
   const [lookingAt, setLookingAtState] = useState<string | undefined>(undefined);
@@ -112,7 +117,7 @@ function useAppValue() {
     if (seq !== loadSeq.current) return null;
     if (!res.ok) {
       if (res.status === 400 && lang !== "en") {
-        localStorage.setItem("language", "en");
+        safeSet("language", "en");
         setLanguageState("en");
         return loadStart("en");
       }
@@ -235,12 +240,12 @@ function useAppValue() {
     const overlayed = applyTrialOverlay(
       {
         globalTheme: theme,
-        globalOverrides: loadAppearance(),
-        globalThemeSettings: loadThemeSettings(),
+        globalOverrides: safeRead(loadAppearance, {}),
+        globalThemeSettings: safeRead(loadThemeSettings, {}),
         worldId: activeWorld?.id,
-        worldScope: activeWorld ? loadScopedAppearance("world", activeWorld.id) : undefined,
+        worldScope: activeWorld ? safeRead(() => loadScopedAppearance("world", activeWorld.id), undefined) : undefined,
         gameId,
-        gameScope: gameId ? loadScopedAppearance("game", gameId) : undefined,
+        gameScope: gameId ? safeRead(() => loadScopedAppearance("game", gameId), undefined) : undefined,
       },
       trialDraft,
     );
@@ -254,7 +259,7 @@ function useAppValue() {
       worldThemeSettings: activeWorld?.themeSettings,
       worldScope: overlayed.worldScope,
       gameScope: overlayed.gameScope,
-      customThemes: loadCustomThemes(),
+      customThemes: safeRead(loadCustomThemes, []),
     });
   }, [info, theme, mode, activeWorld, gameId, appearanceRev, trialDraft]);
 
@@ -265,13 +270,13 @@ function useAppValue() {
   const gameSettingsOpen = gameSettingsRequested && encodedGameId !== null;
 
   const setTheme = useCallback((next: string) => {
-    localStorage.setItem("theme", next);
+    safeSet("theme", next);
     setThemeState(next);
   }, []);
 
   const setMode = useCallback((next: Mode | null) => {
-    if (next === null) localStorage.removeItem("mode");
-    else localStorage.setItem("mode", next);
+    if (next === null) safeRemove("mode");
+    else safeSet("mode", next);
     setModeState(next);
   }, []);
 
@@ -281,28 +286,23 @@ function useAppValue() {
 
   const enterSafeMode = useCallback((opts?: { revertToDefault?: boolean; toastKey?: string }) => {
     setThemeTrial(null);
-    if (opts?.revertToDefault) {
-      if (gameId) {
-        const cur = loadScopedAppearance("game", gameId);
-        if (cur?.theme) {
-          const { theme: _drop, ...rest } = cur;
-          saveScopedAppearance("game", gameId, Object.keys(rest).length > 0 ? rest : undefined);
-        }
-      }
-      if (activeWorld) {
-        const cur = loadScopedAppearance("world", activeWorld.id);
-        if (cur?.theme) {
-          const { theme: _drop, ...rest } = cur;
-          saveScopedAppearance("world", activeWorld.id, Object.keys(rest).length > 0 ? rest : undefined);
-        }
-      }
-      localStorage.setItem("theme", DEFAULT_THEME_ID);
-      setThemeState(DEFAULT_THEME_ID);
-    }
-    setSafeMode(true);
     enforceSafeModeOnDocument(document);
+    setSafeMode(true);
     setSafeModeState(true);
+    if (opts?.revertToDefault) setThemeState(DEFAULT_THEME_ID);
     setAppearanceRev((n) => n + 1);
+    if (opts?.revertToDefault) {
+      try {
+        for (const [scope, id] of [["game", gameId], ["world", activeWorld?.id]] as const) {
+          if (!id) continue;
+          const cur = loadScopedAppearance(scope, id);
+          if (!cur?.theme) continue;
+          const { theme: _drop, ...rest } = cur;
+          saveScopedAppearance(scope, id, Object.keys(rest).length > 0 ? rest : undefined);
+        }
+        safeSet("theme", DEFAULT_THEME_ID);
+      } catch {}
+    }
     if (opts?.toastKey) emitAppToast(opts.toastKey, { variant: "warning" });
   }, [gameId, activeWorld]);
 
@@ -315,16 +315,18 @@ function useAppValue() {
 
   const resetAppearanceSafe = useCallback(() => {
     setThemeTrial(null);
-    localStorage.setItem("theme", DEFAULT_THEME_ID);
     setThemeState(DEFAULT_THEME_ID);
-    saveAppearance({});
-    saveThemeSettings({});
-    if (activeWorld) saveScopedAppearance("world", activeWorld.id, undefined);
-    if (gameId) saveScopedAppearance("game", gameId, undefined);
     exitSafeModeUrl();
     setSafeMode(false);
     setSafeModeState(false);
     setAppearanceRev((n) => n + 1);
+    try {
+      safeSet("theme", DEFAULT_THEME_ID);
+      saveAppearance({});
+      saveThemeSettings({});
+      if (activeWorld) saveScopedAppearance("world", activeWorld.id, undefined);
+      if (gameId) saveScopedAppearance("game", gameId, undefined);
+    } catch {}
     emitAppToast("reset_theme", { variant: "success" });
   }, [activeWorld, gameId]);
 
@@ -374,22 +376,28 @@ function useAppValue() {
     if (!current) return;
     const { draft } = current;
     if (draft.scope === "global") {
-      saveAppearance(resolveTrialOverrides(loadAppearance(), draft));
-      if (draft.themeSettings || draft.resetThemeSettings?.length) {
-        saveThemeSettings(resolveTrialThemeSettings(loadThemeSettings(), draft));
-      }
-      localStorage.setItem("theme", draft.theme);
+      try {
+        saveAppearance(resolveTrialOverrides(safeRead(loadAppearance, {}), draft));
+        if (draft.themeSettings || draft.resetThemeSettings?.length) {
+          saveThemeSettings(resolveTrialThemeSettings(safeRead(loadThemeSettings, {}), draft));
+        }
+        safeSet("theme", draft.theme);
+      } catch {}
       setThemeState(draft.theme);
     } else if (draft.scopeId) {
-      const cur = loadScopedAppearance(draft.scope, draft.scopeId) ?? {};
-      const nextOv = resolveTrialOverrides(cur.overrides ?? {}, draft);
-      const nextTs = resolveTrialThemeSettings(cur.themeSettings, draft);
-      const next: ScopedAppearance = { ...cur, theme: draft.theme };
-      if (Object.keys(nextOv).length > 0) next.overrides = nextOv;
-      else delete next.overrides;
-      if (Object.keys(nextTs).length > 0) next.themeSettings = nextTs;
-      else delete next.themeSettings;
-      saveScopedAppearance(draft.scope, draft.scopeId, next);
+      const scope = draft.scope;
+      const scopeId = draft.scopeId;
+      try {
+        const cur = safeRead(() => loadScopedAppearance(scope, scopeId), undefined) ?? {};
+        const nextOv = resolveTrialOverrides(cur.overrides ?? {}, draft);
+        const nextTs = resolveTrialThemeSettings(cur.themeSettings, draft);
+        const next: ScopedAppearance = { ...cur, theme: draft.theme };
+        if (Object.keys(nextOv).length > 0) next.overrides = nextOv;
+        else delete next.overrides;
+        if (Object.keys(nextTs).length > 0) next.themeSettings = nextTs;
+        else delete next.themeSettings;
+        saveScopedAppearance(scope, scopeId, next);
+      } catch {}
     }
     setThemeTrial(null);
     setAppearanceRev((n) => n + 1);
@@ -451,15 +459,8 @@ function useAppValue() {
     );
 
     const swap = applyThemeStyles(info.themes, theme, mode, activeWorld, gameId, trialDraft);
-    if (!safeMode && !isSafeMode() && trialDraft?.scope === "global" && effectiveAppearance) {
-      applyThemeSettingsToElement(
-        document.documentElement,
-        effectiveAppearance.resolution.meta?.settings,
-        effectiveAppearance.themeSettings,
-      );
-    }
-    void swap.then(() => {
-      if (cancelled || !isRiskyTheme || isSafeMode()) return;
+    void swap.then((ok) => {
+      if (!ok || cancelled || !isRiskyTheme || isSafeMode()) return;
       sentinelTimer = setTimeout(() => {
         if (cancelled || isSafeMode()) return;
         const health = checkUiVisibilityHealth(document, window);
@@ -494,24 +495,24 @@ function useAppValue() {
   }, [info]);
 
   const setLanguage = useCallback((next: string) => {
-    localStorage.setItem("language", next);
+    safeSet("language", next);
     setLanguageState(next);
   }, []);
 
   const setEffectiveMode = useCallback((nextMode: Mode) => {
     if (!dualMode) return;
     if (gameId) {
-      const gameScoped = loadScopedAppearance("game", gameId);
+      const gameScoped = safeRead(() => loadScopedAppearance("game", gameId), undefined);
       if (gameScoped?.mode) {
-        saveScopedAppearance("game", gameId, { ...gameScoped, mode: nextMode });
+        try { saveScopedAppearance("game", gameId, { ...gameScoped, mode: nextMode }); } catch {}
         setAppearanceRev((n) => n + 1);
         return;
       }
     }
     if (activeWorld) {
-      const worldScoped = loadScopedAppearance("world", activeWorld.id);
+      const worldScoped = safeRead(() => loadScopedAppearance("world", activeWorld.id), undefined);
       if (worldScoped?.mode) {
-        saveScopedAppearance("world", activeWorld.id, { ...worldScoped, mode: nextMode });
+        try { saveScopedAppearance("world", activeWorld.id, { ...worldScoped, mode: nextMode }); } catch {}
         setAppearanceRev((n) => n + 1);
         return;
       }
@@ -524,7 +525,7 @@ function useAppValue() {
   }, [activeMode, setEffectiveMode]);
 
   const setReadingWidth = useCallback((next: ReadingWidth) => {
-    localStorage.setItem("readingWidth", next);
+    safeSet("readingWidth", next);
     setReadingWidthState(next);
   }, []);
 

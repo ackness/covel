@@ -50,4 +50,4 @@ html[data-theme-home-layout="workbench"] [data-slot="world-card"] { border-radiu
 html[data-theme-home-layout="workbench"] [data-slot="save-row"] { border-radius: var(--radius-sm); padding-block: 0.55rem; }
 
 body:has(.game) [data-slot="backdrop"] { display: none; }
-[data-slot="floating-panel"] { box-shadow: var(--shadow-lg); border: 0; }
+[data-slot="floating-panel"] { box-shadow: var(--shadow-lg); }

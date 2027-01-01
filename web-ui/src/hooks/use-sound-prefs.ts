@@ -3,12 +3,15 @@ import { getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume, subscr
 
 type SoundSnapshot = { enabled: boolean; volume: number };
 
+const readSound = (): SoundSnapshot => {
+  try { return { enabled: isSoundEnabled(), volume: getSoundVolume() }; } catch { return { enabled: false, volume: 0.6 }; }
+};
+
 let cachedKey = "";
-let cachedSnapshot: SoundSnapshot = { enabled: isSoundEnabled(), volume: getSoundVolume() };
+let cachedSnapshot: SoundSnapshot = readSound();
 
 function getSnapshot(): SoundSnapshot {
-  const enabled = isSoundEnabled();
-  const volume = getSoundVolume();
+  const { enabled, volume } = readSound();
   const key = `${enabled ? 1 : 0}:${volume}`;
   if (key !== cachedKey) {
     cachedKey = key;

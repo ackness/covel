@@ -9,6 +9,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Label } from "@/components/ui/label.tsx";
 import { SelectField } from "@/components/ui/select.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
+import { exclusivePeersOf, isPluginInSlot } from "@/lib/plugin-meta.ts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 
@@ -134,9 +135,9 @@ export function GettingReady({
   const defaultMain = world.main ?? "official.narrator";
   const defaultPlugins = world.plugins ?? [defaultMain];
 
-  const mainPlugins = info.plugins.filter((p) => p.slot === "main" || p.id === defaultMain);
-  const combatPlugins = info.plugins.filter((p) => p.slot === "combat");
-  const extraPlugins = info.plugins.filter((p) => !p.slot && p.id !== defaultMain);
+  const mainPlugins = info.plugins.filter((p) => isPluginInSlot(p, "main") || p.id === defaultMain);
+  const combatPlugins = info.plugins.filter((p) => isPluginInSlot(p, "combat"));
+  const extraPlugins = info.plugins.filter((p) => !isPluginInSlot(p, "main") && !isPluginInSlot(p, "combat") && p.id !== defaultMain);
 
   const [open, setOpen] = useState(false);
   const chosenPlugins = new Set(value.plugins);
@@ -178,8 +179,7 @@ export function GettingReady({
     const next = new Set(chosenPlugins);
     if (checked) {
       next.add(pluginId);
-      if (pluginId === "official.persona") next.delete("official.character");
-      else if (pluginId === "official.character") next.delete("official.persona");
+      for (const peer of exclusivePeersOf(pluginId, info.plugins)) next.delete(peer);
     } else next.delete(pluginId);
     const plugins = [...next];
     onChange({ pack: resolvePackId(world, info.gameplayPacks, value.main, plugins), main: value.main, plugins, extensions: value.extensions });

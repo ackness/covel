@@ -42,6 +42,12 @@ import {
   type StorageLike,
   type ThemeSettingTargetElement,
 } from "../web/shared/appearance.ts";
+import {
+  createThemeLinkSwapper,
+  planImportedThemeTrial,
+  type ThemeLinkLike,
+  type ThemeSwapDocLike,
+} from "../web-ui/src/lib/theme-rescue.ts";
 import { memStore } from "./plugin-harness.ts";
 
 function fakeElement(): ThemeSettingTargetElement & { attrs: Map<string, string>; vars: Map<string, string>; dataset: Record<string, string | undefined> } {
@@ -73,6 +79,12 @@ test("all 6 handcrafted themes load via findPacks with 4 langs, dual modes, sett
     assert.ok(theme.settings && Object.keys(theme.settings).length >= 2);
     const css = await readFile(join(theme.folder, "theme.css"), "utf8");
     assert.doesNotMatch(css, /url\s*\(|@import|https?:\/\/|!important/i);
+    if (id === "default" || id === "breeze-stage") {
+      assert.doesNotMatch(css, /\[data-slot="floating-panel"\][^}]*border\s*:\s*0/i);
+    }
+    if (id === "midnight-dossier") {
+      assert.match(css, /\[data-slot="choice-btn"\][^}]*border\s*:\s*1px solid var\(--line-strong\)/);
+    }
   }
   assert.equal(packs.worlds.get("mistport")?.theme, "ink-mist");
   assert.equal(packs.worlds.get("lantern-barrow")?.theme, "lantern-chronicle");
@@ -310,4 +322,89 @@ test("theme selection fallback, 5-layer settings, scopes, Safe Mode, step alignm
   assert.equal(migrateScopedAppearance("game", "src-2", "dst-fail", flakyStore), false);
   assert.deepEqual(loadScopedAppearance("game", "src-2", migStore), { theme: "breeze-stage" });
   for (const dst of ["prototype", "../escape", "src-2"]) assert.equal(migrateScopedAppearance("game", "src-2", dst, migStore), false);
+});
+
+test("theme stylesheet swapper preserves working CSS on error and imported external themes stage through Layer-3 trial", async () => {
+  const headNodes: ThemeLinkLike[] = [];
+  const doc: ThemeSwapDocLike = {
+    createElement() {
+      const node: ThemeLinkLike = {
+        rel: "", href: "", dataset: {}, onload: null, onerror: null,
+        getAttribute: (name) => (name === "href" ? node.href : null),
+        remove: () => { const i = headNodes.indexOf(node); if (i >= 0) headNodes.splice(i, 1); },
+      };
+      return node;
+    },
+    head: {
+      append: (n) => void headNodes.push(n),
+      querySelectorAll: () => [...headNodes],
+    },
+  };
+  const swapper = createThemeLinkSwapper();
+  let applied = 0;
+
+  // 1. Initial load succeeds.
+  const first = swapper.swap(doc, ["/themes/default/theme.css"], () => { applied++; });
+  assert.equal(headNodes.length, 1);
+  headNodes[0]!.onload?.();
+  assert.equal(await first, true);
+  assert.equal(applied, 1);
+
+  // 2. Broken theme swap fails: removes candidate link, keeps working CSS, skips onReady.
+  const broken = swapper.swap(doc, ["/themes/ext-broken/theme.css"], () => { applied++; });
+  assert.equal(headNodes.length, 2);
+  headNodes[1]!.onerror?.();
+  assert.equal(await broken, false);
+  assert.equal(applied, 1);
+  assert.deepEqual(headNodes.map((n) => n.href), ["/themes/default/theme.css"]);
+
+  // 3. Retrying the same theme later creates a fresh <link> and replaces old CSS only on onload.
+  const retry = swapper.swap(doc, ["/themes/ext-broken/theme.css"], () => { applied++; });
+  assert.equal(headNodes.length, 2);
+  headNodes[1]!.onload?.();
+  assert.equal(await retry, true);
+  assert.equal(applied, 2);
+  assert.deepEqual(headNodes.map((n) => n.href), ["/themes/ext-broken/theme.css"]);
+
+  // 4. Imported/restored external or custom theme changes route through Layer-3 trial while preserving prior theme.
+  const knownThemes: KnownThemeInfo[] = [
+    { id: "default", modes: ["dark", "light"] },
+    { id: "ink-mist", modes: ["dark", "light"] },
+    { id: "ext-neon", modes: ["dark"] },
+  ];
+  const baseInput = {
+    themes: knownThemes,
+    globalTheme: "default",
+    storedGlobalTheme: "default",
+    globalMode: "dark" as const,
+    globalOverrides: { fontSize: 16 },
+    globalThemeSettings: {},
+    customThemes: [],
+  };
+  const extPlan = planImportedThemeTrial({ ...baseInput, bundle: { theme: "ext-neon", appearance: { accent: "#ff0055" } } });
+  assert.equal(extPlan.trial?.scope, "global");
+  assert.equal(extPlan.trial?.theme, "ext-neon");
+  assert.equal(extPlan.applyBundle.theme, "default");
+  assert.deepEqual(extPlan.applyBundle.appearance, { fontSize: 16 });
+
+  const customPlan = planImportedThemeTrial({
+    ...baseInput,
+    bundle: { theme: "custom:dusk", customThemes: [{ id: "dusk", name: "Dusk", base: "default", overrides: { accent: "#e8b054" } }] },
+  });
+  assert.equal(customPlan.trial?.theme, "custom:dusk");
+  assert.equal(customPlan.applyBundle.theme, "default");
+  assert.equal(customPlan.applyBundle.customThemes?.[0]?.id, "dusk");
+
+  const worldPlan = planImportedThemeTrial({
+    ...baseInput,
+    world: { id: "mistport", theme: "ink-mist", scope: { theme: "ink-mist" } },
+    bundle: { worldAppearances: { mistport: { theme: "ext-neon", overrides: { fontSize: 20 } } } },
+  });
+  assert.equal(worldPlan.trial?.scope, "world");
+  assert.equal(worldPlan.trial?.scopeId, "mistport");
+  assert.equal(worldPlan.trial?.theme, "ext-neon");
+  assert.deepEqual(worldPlan.applyBundle.worldAppearances?.mistport, { theme: "ink-mist" });
+
+  assert.equal(planImportedThemeTrial({ ...baseInput, bundle: { theme: "ink-mist" } }).trial, null);
+  assert.equal(planImportedThemeTrial({ ...baseInput, safeMode: true, bundle: { theme: "ext-neon" } }).trial, null);
 });

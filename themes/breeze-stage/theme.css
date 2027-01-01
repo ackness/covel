@@ -52,7 +52,7 @@ html[data-theme="breeze-stage"] .game { background: linear-gradient(180deg, colo
 .game:not(.in-stage) [data-slot="composer-dock"] { background: transparent; }
 .game [data-slot="side-panel"] { background: color-mix(in srgb, var(--header-bg) 76%, transparent); backdrop-filter: var(--blur); }
 [data-slot="side-card"] { border-radius: var(--radius-lg); box-shadow: var(--card-shadow); }
-[data-slot="floating-panel"] { backdrop-filter: var(--blur); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); border: 0; }
+[data-slot="floating-panel"] { backdrop-filter: var(--blur); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
 @media (min-width: 64rem) {
   .game:not(.in-stage) .game-reading-stage { padding: var(--gutter); justify-content: center; }
   .game:not(.in-stage) [data-slot="reading-column"] { flex: 0 1 calc(var(--measure) + 4.5rem); max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-lg); }

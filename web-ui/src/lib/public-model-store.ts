@@ -24,6 +24,31 @@ let inFlight: Promise<"restored" | "none" | "failed"> | null = null;
 const listeners = new Set<(cleared?: boolean) => void>();
 const notifyListeners = (cleared?: boolean) => { for (const fn of listeners) fn(cleared); };
 
+const warnLegacyRemovalFailed = () => {
+  clearFailed = true;
+  broadcastPublicModel({ suppressAuto: true });
+  if (typeof dispatchEvent === "function" && typeof CustomEvent === "function") {
+    dispatchEvent(new CustomEvent("covel:toast", { detail: { titleKey: "public_model_clear_local_failed", variant: "warning" } }));
+  }
+  notifyListeners(false);
+};
+
+const purgeLegacy = (raw: string): null => {
+  try {
+    if (localStorage.getItem(STORAGE_KEY) !== raw) return null;
+  } catch {
+    warnLegacyRemovalFailed();
+    return null;
+  }
+  if (!clearStoredPublicModel() && hasRawStoredPublicModel()) warnLegacyRemovalFailed();
+  return null;
+};
+
+/** True when a prior attempt to clear browser-stored credentials failed and auto-restore is suppressed. */
+export function hasPublicModelClearFailure(): boolean {
+  return clearFailed;
+}
+
 type PublicModelInput = Omit<StoredPublicModel, "apiKey"> & { apiKey?: string };
 const normalizeBody = (input: PublicModelInput) => ({
   type: input.type, url: input.url.trim(), model: input.model.trim(),
@@ -79,16 +104,20 @@ export function readStoredPublicModel(): StoredPublicModel | null {
 export async function loadStoredPublicModel(): Promise<StoredPublicModel | null> {
   ensureSync();
   if (clearFailed) return null;
+  let legacyRaw: string | null = null;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     if (cached?.raw === raw) return cached.entry;
     const legacy = raw.startsWith("{");
+    if (legacy) legacyRaw = raw;
     if (!legacy && !raw.startsWith("v1:")) return null;
     const p = JSON.parse(legacy ? raw : await openModel(raw)) as StoredPublicModel;
-    if (!p || !VALID_TYPES.has(p.type) || typeof p.url !== "string" || !p.url.trim() || typeof p.model !== "string" || !p.model.trim()) return null;
-    if (typeof p.apiKey !== "string" || (!p.apiKey.trim() && !localModelBase(p.url))) return null;
-    if (p.params !== undefined && (!p.params || typeof p.params !== "object" || Array.isArray(p.params))) return null;
+    if (!p || !VALID_TYPES.has(p.type) || typeof p.url !== "string" || !p.url.trim() || typeof p.model !== "string" || !p.model.trim()) {
+      return legacy ? purgeLegacy(raw) : null;
+    }
+    if (typeof p.apiKey !== "string" || (!p.apiKey.trim() && !localModelBase(p.url))) return legacy ? purgeLegacy(raw) : null;
+    if (p.params !== undefined && (!p.params || typeof p.params !== "object" || Array.isArray(p.params))) return legacy ? purgeLegacy(raw) : null;
     const entry = { ...normalizeBody(p), apiKey: p.apiKey.trim() };
     const sealed = legacy ? await sealModel(JSON.stringify(entry)) : raw;
     // A clear or a newer save in another tab must win over a slow decrypt or migration.
@@ -96,7 +125,9 @@ export async function loadStoredPublicModel(): Promise<StoredPublicModel | null>
     if (legacy) localStorage.setItem(STORAGE_KEY, sealed);
     cached = { raw: sealed, entry };
     return entry;
-  } catch { return null; }
+  } catch {
+    return legacyRaw !== null ? purgeLegacy(legacyRaw) : null;
+  }
 }
 
 async function writeStoredPublicModel(entry: StoredPublicModel, generation: number) {
