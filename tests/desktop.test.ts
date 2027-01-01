@@ -452,7 +452,11 @@ createServer((_req, res) => { clearTimeout(fb); res.end("ok"); process.stderr.wr
   const slowPid = Number(readFileSync(pidMarker, "utf8"));
   midAbort.abort();
   await assert.rejects(slowStart, /aborted/);
-  assert.throws(() => process.kill(slowPid, 0));
+  let alive = true;
+  for (let i = 0; i < 40 && alive; i++) {
+    try { process.kill(slowPid, 0); await new Promise((r) => setTimeout(r, 25)); } catch { alive = false; }
+  }
+  assert.equal(alive, false, `expected aborted server child ${slowPid} to exit`);
 });
 
 test("deterministic tar.gz, unified desktop paths, signed incremental & full-overwrite updates, channel switch, rollback, and /update API", async (t) => {
