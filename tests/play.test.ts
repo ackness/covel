@@ -441,58 +441,23 @@ test("CLI /roll, /r, /time, budgeted focus form auto & /auto pause, and solveFor
   assert.ok(performance.now() - t0 < 200);
 });
 
-test("terminal sanitizer, declarative display packs, key=value args, and 3-client NDJSON v1 spatial-map PoC", async (t) => {
-  // 1. Terminal sanitizer neutralizes split OSC/CSI/BiDi/C0 controls across streaming chunks.
-  assert.equal(sanitizeTerminalText("Hi \x1b[31mred\x1b[0m \x1b]52;c;ZXZpbA==\x07\u202eok\r\nnext\x00"), "Hi red ok\nnext");
-  const stream = createStreamSanitizer();
-  const s1 = stream.push("Safe \x1b]52;c;");
-  const s2 = stream.push("ZXZpbA==\x07 tail \x1b[3");
-  const s3 = stream.push("1mX\x1b[0m");
-  assert.equal(s1 + s2 + s3 + stream.flush(), "Safe  tail X");
-
-  // 2. Declarative display pack matches plugin/place/type/layout cleanly and never alters choice numbering.
-  const pack = parseDisplayPack({
-    id: "demo.compact-map",
-    title: "Compact Map",
-    rules: [
-      {
-        match: { plugin: "demo.travel", place: "focus", type: "choices", layout: "spatial" },
-        display: { density: "compact", mapStyle: "graph", currentMarker: "@", numberStyle: "bracket" },
-      },
-      {
-        match: { type: "card" },
-        display: { border: "box", showShareBar: true },
-      },
-    ],
-  });
-  const spatialBlock = {
-    type: "choices" as const,
-    options: [{ label: "Go to Tower", description: "Steep climb", call: "travel@1/go", input: { to: "tower" } }],
-    layout: {
-      kind: "spatial" as const,
-      nodes: [
-        { x: 10, y: 50, label: "Dock", current: true },
-        { x: 80, y: 20, label: "Tower", option: 0 },
-      ],
-      edges: [[0, 1] as [number, number]],
+const compactMapPack = parseDisplayPack({
+  id: "demo.compact-map",
+  title: "Compact Map",
+  rules: [
+    {
+      match: { plugin: "demo.travel", place: "focus", type: "choices", layout: "spatial" },
+      display: { density: "compact", mapStyle: "graph", currentMarker: "@", numberStyle: "bracket" },
     },
-  };
-  const style = resolveBlockStyle({ plugin: "demo.travel", place: "focus", block: spatialBlock }, pack);
-  const renderedMap = formatBlockForTerminal(spatialBlock, 0, { style });
-  assert.equal(renderedMap.choiceCount, 1);
-  assert.match(renderedMap.lines.join("\n"), /@ Dock -> Tower/);
-  assert.match(renderedMap.lines.join("\n"), /\[1\] Go to Tower/);
-  assert.doesNotMatch(renderedMap.lines.join("\n"), /Steep climb/);
-  const renderedCard = formatBlockForTerminal(
-    { type: "card", title: "Fuel", rows: [{ name: "Oil", value: "3/4", share: 0.75 }] },
-    0,
-    { style: resolveBlockStyle({ plugin: "demo.travel", place: "status", block: { type: "card", title: "Fuel", rows: [] } }, pack) },
-  );
-  assert.match(renderedCard.lines.join("\n"), /\[######--\] 75%/);
-  assert.match(renderedCard.lines[0]!, /^\+-+\+$/);
+    {
+      match: { type: "card" },
+      display: { border: "box", showShareBar: true },
+    },
+  ],
+});
 
-  // 3. End-to-end 3-client PoC: external QuickJS spatial-map plugin + display.json + standalone NDJSON v1 client.
-  const root = await tempDir(t, "covel-3client-poc-");
+async function makeTravelPacks(t: TestContext, prefix: string) {
+  const root = await tempDir(t, prefix);
   const packsDir = join(root, "packs");
   const pluginDir = join(packsDir, "travel");
   const gamesDb = join(root, "games.db");
@@ -551,34 +516,50 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
         },
       });
   `);
-  await writeFile(join(pluginDir, "display.json"), JSON.stringify(pack));
+  await writeFile(join(pluginDir, "display.json"), JSON.stringify(compactMapPack));
   await writeFile(join(root, "trusted.json"), JSON.stringify({ "demo.travel": consent(snapshot(pluginDir).digest, []) }));
-
   const runCovel = (args: string[], input = "") =>
     runNodeStdin(["cli/covel.ts", "--packs", packsDir, "--games", gamesDb, "--language", "en", "--demo", ...args], input);
+  return { root, packsDir, gamesDb, runCovel };
+}
 
-  // Client 1: built-in one-shot CLI with --display vs --safe fallback.
-  const created = await runCovel(["new", "--world", "travel", "--game", "g1", "--json"]);
-  assert.equal(created.status, 0, created.stderr);
-  const styledView = await runCovel(["view", "--game", "g1", "--display", "demo.compact-map"]);
-  assert.equal(styledView.status, 0, styledView.stderr);
-  assert.match(styledView.stdout, /@ Dock -> Tower/);
-  assert.match(styledView.stdout, /\[1\] Walk to Tower/);
-  const safeView = await runCovel(["view", "--game", "g1", "--display", "demo.compact-map", "--safe"]);
-  assert.equal(safeView.status, 0, safeView.stderr);
-  assert.match(safeView.stdout, /1\. Walk to Tower/);
-  assert.doesNotMatch(safeView.stdout, /@ Dock/);
-  // Invalid display pack safely falls back without failing gameplay.
-  const badDisplay = await runCovel(["view", "--game", "g1", "--display", "nonexistent-pack"]);
-  assert.equal(badDisplay.status, 0, badDisplay.stderr);
-  assert.match(badDisplay.stderr, /display fallback/);
-  assert.match(badDisplay.stdout, /1\. Walk to Tower/);
+test("terminal sanitizer, declarative display packs, key=value parsing, and view formatting", () => {
+  // 1. Terminal sanitizer neutralizes split OSC/CSI/BiDi/C0 controls across streaming chunks.
+  assert.equal(sanitizeTerminalText("Hi \x1b[31mred\x1b[0m \x1b]52;c;ZXZpbA==\x07\u202eok\r\nnext\x00"), "Hi red ok\nnext");
+  const stream = createStreamSanitizer();
+  const s1 = stream.push("Safe \x1b]52;c;");
+  const s2 = stream.push("ZXZpbA==\x07 tail \x1b[3");
+  const s3 = stream.push("1mX\x1b[0m");
+  assert.equal(s1 + s2 + s3 + stream.flush(), "Safe  tail X");
 
-  // Schema-driven key=value call syntax works on external QuickJS plugin contract!
-  const kvCall = await runCovel(["call", "travel@1/go", "to=tower", "steps=2", "--game", "g1", "--json"]);
-  assert.equal(kvCall.status, 0, kvCall.stderr);
-  assert.deepEqual(JSON.parse(kvCall.stdout).value, { at: "tower", steps: 2 });
-  // Direct unit checks: linear budget base annotation, dot-nested key=value + prototype guard, and focus-locked panel choices.
+  // 2. Declarative display pack matches plugin/place/type/layout cleanly and never alters choice numbering.
+  const spatialBlock = {
+    type: "choices" as const,
+    options: [{ label: "Go to Tower", description: "Steep climb", call: "travel@1/go", input: { to: "tower" } }],
+    layout: {
+      kind: "spatial" as const,
+      nodes: [
+        { x: 10, y: 50, label: "Dock", current: true },
+        { x: 80, y: 20, label: "Tower", option: 0 },
+      ],
+      edges: [[0, 1] as [number, number]],
+    },
+  };
+  const style = resolveBlockStyle({ plugin: "demo.travel", place: "focus", block: spatialBlock }, compactMapPack);
+  const renderedMap = formatBlockForTerminal(spatialBlock, 0, { style });
+  assert.equal(renderedMap.choiceCount, 1);
+  assert.match(renderedMap.lines.join("\n"), /@ Dock -> Tower/);
+  assert.match(renderedMap.lines.join("\n"), /\[1\] Go to Tower/);
+  assert.doesNotMatch(renderedMap.lines.join("\n"), /Steep climb/);
+  const renderedCard = formatBlockForTerminal(
+    { type: "card", title: "Fuel", rows: [{ name: "Oil", value: "3/4", share: 0.75 }] },
+    0,
+    { style: resolveBlockStyle({ plugin: "demo.travel", place: "status", block: { type: "card", title: "Fuel", rows: [] } }, compactMapPack) },
+  );
+  assert.match(renderedCard.lines.join("\n"), /\[######--\] 75%/);
+  assert.match(renderedCard.lines[0]!, /^\+-+\+$/);
+
+  // 3. Linear budget base annotation, localized form formatting, dot-nested key=value + prototype guard, focus-locked choices, partial view numbering.
   const linearBaseForm = formatBlockForTerminal({
     type: "form", title: "Attributes", submit: "Finish", call: "character@1/allocate", nest: "scores", input: {}, inline: false,
     budget: { total: 5, exact: true },
@@ -609,19 +590,7 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
     type: "card", title: "Origin", rows: [{ name: "Undertow local", value: "" }, { name: "Note", value: "Ready" }],
   });
   assert.equal(emptyValCard.lines.join("\n"), "[Origin] Undertow local | Note: Ready");
-  await mkdir(join(packsDir, "preset"), { recursive: true });
-  await writeFile(join(packsDir, "preset/world.json"), JSON.stringify({
-    title: { en: "Preset World" }, main: "official.narrator", first: "official.character", plugins: ["official.character", "official.narrator"],
-    settings: { "official.character": { profile: { presets: [{ label: "Quick Rowan", fields: { name: "Rowan" } }] } } },
-  }));
-  const newWithViews = await runCovel(["new", "--world", "preset", "--with-views", "--game", "gpreset"]);
-  assert.equal(newWithViews.status, 0, newWithViews.stderr);
-  assert.match(newWithViews.stdout, /1\. Quick Rowan/);
-  const pickedStart = await runCovel(["pick", "1", "--game", "gpreset"]);
-  assert.equal(pickedStart.status, 0, pickedStart.stderr);
-  const profileIdx = pickedStart.stdout.indexOf("Name: Rowan");
-  const openingIdx = pickedStart.stdout.indexOf("(demo)");
-  assert.ok(profileIdx >= 0 && openingIdx > profileIdx, pickedStart.stdout);
+
   const fakeAllocateGame = {
     methods: () => [{
       name: "character@1/allocate",
@@ -643,6 +612,66 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
     [],
   );
 
+  let captured = "";
+  const origWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((chunk: string | Uint8Array) => { captured += String(chunk); return true; }) as typeof process.stdout.write;
+  try {
+    printTerminalViews(
+      [
+        { plugin: "a", place: "ideas", block: { type: "choices", options: [{ label: "Idea 1", call: "main@1/respond", input: { text: "1" } }, { label: "Idea 2", call: "main@1/respond", input: { text: "2" } }] } },
+        { plugin: "b", place: "panel", block: { type: "choices", options: [{ label: "Panel Btn", call: "items@1/equip", input: {} }] } },
+      ],
+      { filter: (v) => v.place === "panel" },
+    );
+  } finally {
+    process.stdout.write = origWrite;
+  }
+  assert.match(captured, /3\. Panel Btn/);
+  assert.doesNotMatch(captured, /1\. Panel Btn/);
+});
+
+test("3-client PoC: one-shot CLI display/kv/preset, NDJSON v1 stdio protocol, and interactive REPL", async (t) => {
+  const { root, packsDir, gamesDb, runCovel } = await makeTravelPacks(t, "covel-3client-poc-");
+  await mkdir(join(packsDir, "preset"), { recursive: true });
+  await writeFile(join(packsDir, "preset/world.json"), JSON.stringify({
+    title: { en: "Preset World" }, main: "official.narrator", first: "official.character", plugins: ["official.character", "official.narrator"],
+    settings: { "official.character": { profile: { presets: [{ label: "Quick Rowan", fields: { name: "Rowan" } }] } } },
+  }));
+
+  // Client 1: built-in one-shot CLI with --display vs --safe fallback + preset pick flow.
+  const [created, newWithViews] = await Promise.all([
+    runCovel(["new", "--world", "travel", "--game", "g1", "--json"]),
+    runCovel(["new", "--world", "preset", "--with-views", "--game", "gpreset"]),
+  ]);
+  assert.equal(created.status, 0, created.stderr);
+  assert.equal(newWithViews.status, 0, newWithViews.stderr);
+  assert.match(newWithViews.stdout, /1\. Quick Rowan/);
+
+  const [styledView, safeView, badDisplay, pickedStart] = await Promise.all([
+    runCovel(["view", "--game", "g1", "--display", "demo.compact-map"]),
+    runCovel(["view", "--game", "g1", "--display", "demo.compact-map", "--safe"]),
+    runCovel(["view", "--game", "g1", "--display", "nonexistent-pack"]),
+    runCovel(["pick", "1", "--game", "gpreset"]),
+  ]);
+  assert.equal(styledView.status, 0, styledView.stderr);
+  assert.match(styledView.stdout, /@ Dock -> Tower/);
+  assert.match(styledView.stdout, /\[1\] Walk to Tower/);
+  assert.equal(safeView.status, 0, safeView.stderr);
+  assert.match(safeView.stdout, /1\. Walk to Tower/);
+  assert.doesNotMatch(safeView.stdout, /@ Dock/);
+  assert.equal(badDisplay.status, 0, badDisplay.stderr);
+  assert.match(badDisplay.stderr, /display fallback/);
+  assert.match(badDisplay.stdout, /1\. Walk to Tower/);
+  assert.equal(pickedStart.status, 0, pickedStart.stderr);
+  const profileIdx = pickedStart.stdout.indexOf("Name: Rowan");
+  const openingIdx = pickedStart.stdout.indexOf("(demo)");
+  assert.ok(profileIdx >= 0 && openingIdx > profileIdx, pickedStart.stdout);
+
+  // Schema-driven key=value call syntax works on external QuickJS plugin contract!
+  const kvCall = await runCovel(["call", "travel@1/go", "to=tower", "steps=2", "--game", "g1", "--json"]);
+  assert.equal(kvCall.status, 0, kvCall.stderr);
+  assert.deepEqual(JSON.parse(kvCall.stdout).value, { at: "tower", steps: 2 });
+
   // Client 2: standalone NDJSON v1 client using `screen`, `steps` (tail=0), `call` + `withViews`, stale `seen`, and `stop`.
   const stdio = await runCovel(
     ["play", "--game", "g1", "--stdio"],
@@ -660,15 +689,11 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
   const zeroStepsRes = events.find((e) => e.id === "z0" && e.type === "result")!;
   assert.equal(zeroStepsRes.ok, true);
   assert.deepEqual(zeroStepsRes.steps, []);
-  const cliZeroSteps = await runCovel(["steps", "--game", "g1", "--tail", "0", "--json"]);
-  assert.equal(cliZeroSteps.status, 0, cliZeroSteps.stderr);
-  assert.deepEqual(JSON.parse(cliZeroSteps.stdout).steps, []);
   const screenRes = events.find((e) => e.id === "s1" && e.type === "result")!;
   assert.equal(screenRes.v, 1);
   assert.equal(screenRes.ok, true);
   assert.deepEqual(screenRes.world, { id: "travel", title: "Travel World" });
   assert.ok(Array.isArray(screenRes.methods) && (screenRes.methods as { name: string }[]).some((m) => m.name === "travel@1/go"));
-  // Player-visible screen steps never leak raw step.call settings.
   for (const st of screenRes.steps as Record<string, unknown>[]) assert.equal("call" in st, false);
   const callRes = events.find((e) => e.id === "c1" && e.type === "result")!;
   assert.equal(callRes.ok, true);
@@ -696,71 +721,55 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
   assert.match(repl.stdout, /Arrived at tower\./);
   assert.match(repl.stdout, /\[1\] Return to Dock/);
 
-  // Localized Chinese /help in REPL + screen --section filter + local world title outside --packs.
-  const zhRepl = await runNodeStdin(
-    ["cli/covel.ts", "--packs", packsDir, "--games", gamesDb, "--language", "zh", "--demo", "play", "--game", "g1"],
-    "/help\n/quit\n",
-  );
+  // Parallel read-only checks + non-mutating stdio regressions (invalid viewer & multi-stop cancel) against g1.
+  const modelsFile = join(root, "models.json");
+  await writeFile(modelsFile, JSON.stringify({ providers: { p: { url: "https://example.com/v1" } }, text: { default: "p/m1" } }));
+  const [cliZeroSteps, zhRepl, screenSection, beforeInvalidRes, badViewerStdio, multiStop, screenWithModel] = await Promise.all([
+    runCovel(["steps", "--game", "g1", "--tail", "0", "--json"]),
+    runNodeStdin(["cli/covel.ts", "--packs", packsDir, "--games", gamesDb, "--language", "zh", "--demo", "play", "--game", "g1"], "/help\n/quit\n"),
+    runCovel(["screen", "--game", "g1", "--tail", "1", "--section", "focus"]),
+    runCovel(["steps", "--game", "g1", "--json"]),
+    runCovel(["play", "--game", "g1", "--stdio"], `${JSON.stringify({ id: "bv", op: "call", name: "travel@1/go", input: { to: "dock" }, withViews: true, viewer: "../bad" })}\n`),
+    runCovel(
+      ["play", "--game", "g1", "--stdio"],
+      [
+        JSON.stringify({ id: "r0", op: "resume" }),
+        JSON.stringify({ id: "ca", op: "call", name: "travel@1/go", input: { to: "dock" }, request: "req-a" }),
+        JSON.stringify({ id: "cb", op: "call", name: "travel@1/go", input: { to: "dock" }, request: "req-b" }),
+        JSON.stringify({ id: "sa", op: "stop", request: "req-a" }),
+        JSON.stringify({ id: "sb", op: "stop", request: "req-b" }),
+      ].join("\n") + "\n",
+    ),
+    runNodeStdin(["cli/covel.ts", "--packs", packsDir, "--games", gamesDb, "--models", modelsFile, "screen", "--game", "g1", "--json"]),
+  ]);
+  assert.equal(cliZeroSteps.status, 0, cliZeroSteps.stderr);
+  assert.deepEqual(JSON.parse(cliZeroSteps.stdout).steps, []);
   assert.equal(zhRepl.status, 0, zhRepl.stderr);
   assert.match(zhRepl.stdout, /\u6e38\u620f\u5185\u659c\u6760\u547d\u4ee4/);
-
-  const screenSection = await runCovel(["screen", "--game", "g1", "--tail", "1", "--section", "focus"]);
   assert.equal(screenSection.status, 0, screenSection.stderr);
   assert.match(screenSection.stdout, /Travel World \(g1/);
   assert.match(screenSection.stdout, /\[focus:demo\.travel\]/);
   assert.doesNotMatch(screenSection.stdout, /Arrived at tower\./);
-
-  // Regressions: invalid viewer fails BEFORE committing, queued multi-stop cancels BOTH a & b, partial view keeps global numbering & focus lock,
-  // screen reflects models.json hasModel, COVEL_GAMES Postgres URL resolves as postgres, and global flags (-h, pack --json, unknown flag -> invalid_input).
-  const beforeInvalid = JSON.parse((await runCovel(["steps", "--game", "g1", "--json"])).stdout) as { seen: number };
-  const badViewerStdio = await runCovel(
-    ["play", "--game", "g1", "--stdio"],
-    `${JSON.stringify({ id: "bv", op: "call", name: "travel@1/go", input: { to: "dock" }, withViews: true, viewer: "../bad" })}\n`,
-  );
+  const beforeInvalid = JSON.parse(beforeInvalidRes.stdout) as { seen: number };
   assert.equal(badViewerStdio.status, 0, badViewerStdio.stderr);
   const badViewerEvt = JSON.parse(badViewerStdio.stdout.trim()) as { ok: boolean; error: { code: string }; seen: number };
   assert.equal(badViewerEvt.ok, false);
   assert.equal(badViewerEvt.error.code, "invalid_input");
   assert.equal(badViewerEvt.seen, beforeInvalid.seen);
-
-  const multiStop = await runCovel(
-    ["play", "--game", "g1", "--stdio"],
-    [
-      JSON.stringify({ id: "r0", op: "resume" }),
-      JSON.stringify({ id: "ca", op: "call", name: "travel@1/go", input: { to: "dock" }, request: "req-a" }),
-      JSON.stringify({ id: "cb", op: "call", name: "travel@1/go", input: { to: "dock" }, request: "req-b" }),
-      JSON.stringify({ id: "sa", op: "stop", request: "req-a" }),
-      JSON.stringify({ id: "sb", op: "stop", request: "req-b" }),
-    ].join("\n") + "\n",
-  );
   assert.equal(multiStop.status, 0, multiStop.stderr);
   const msEvents = multiStop.stdout.trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
   assert.equal((msEvents.find((e) => e.id === "ca" && e.type === "result")!.error as { code: string }).code, "cancelled");
   assert.equal((msEvents.find((e) => e.id === "cb" && e.type === "result")!.error as { code: string }).code, "cancelled");
   assert.equal(msEvents.some((e) => e.type === "step"), false);
-
-  let captured = "";
-  const origWrite = process.stdout.write.bind(process.stdout);
-  process.stdout.write = ((chunk: string | Uint8Array) => { captured += String(chunk); return true; }) as typeof process.stdout.write;
-  try {
-    printTerminalViews(
-      [
-        { plugin: "a", place: "ideas", block: { type: "choices", options: [{ label: "Idea 1", call: "main@1/respond", input: { text: "1" } }, { label: "Idea 2", call: "main@1/respond", input: { text: "2" } }] } },
-        { plugin: "b", place: "panel", block: { type: "choices", options: [{ label: "Panel Btn", call: "items@1/equip", input: {} }] } },
-      ],
-      { filter: (v) => v.place === "panel" },
-    );
-  } finally {
-    process.stdout.write = origWrite;
-  }
-  assert.match(captured, /3\. Panel Btn/);
-  assert.doesNotMatch(captured, /1\. Panel Btn/);
-
-  const modelsFile = join(root, "models.json");
-  await writeFile(modelsFile, JSON.stringify({ providers: { p: { url: "https://example.com/v1" } }, text: { default: "p/m1" } }));
-  const screenWithModel = await runNodeStdin(["cli/covel.ts", "--packs", packsDir, "--games", gamesDb, "--models", modelsFile, "screen", "--game", "g1", "--json"]);
   assert.equal(screenWithModel.status, 0, screenWithModel.stderr);
   assert.equal(JSON.parse(screenWithModel.stdout).hasModel, true);
+});
+
+test("CLI flags, error formatting, invalid models config, COVEL_GAME --new isolation, and request idempotency", async (t) => {
+  const { root, packsDir, gamesDb, runCovel } = await makeTravelPacks(t, "covel-cli-flags-");
+  const modelsFile = join(root, "models.json");
+  await writeFile(modelsFile, "{broken json");
+  const env = { ...process.env, COVEL_GAME: "", COVEL_HOME: root, COVEL_MODELS: "", COVEL_GAMES: "", COVEL_PACKS: "" };
 
   const pgProbe = spawnSync(
     process.execPath,
@@ -770,27 +779,36 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
   assert.equal(pgProbe.status, 0, pgProbe.stderr);
   assert.deepEqual(JSON.parse(pgProbe.stdout), { kind: "postgres", url: "postgresql://example.invalid/test" });
 
-  assert.equal((await runCovel(["play", "-h"])).status, 0);
-  const packListJson = await runCovel(["pack", "list", "--json"]);
+  // Run independent flag, help, unknown-command, and invalid-models-config CLI checks in parallel.
+  const [playHelp, packListJson, badFlag, pickHelp, missingGame, unknownCmd, modelsPlain, modelsJson, configPlain, configJson, createdG1] = await Promise.all([
+    runCovel(["play", "-h"]),
+    runCovel(["pack", "list", "--json"]),
+    runCovel(["pack", "list", "--bogus-flag", "--json"]),
+    runCovel(["pick", "--help"]),
+    runNodeStdin(["cli/covel.ts", "view"], "", undefined, env),
+    runNodeStdin(["cli/covel.ts", "no-such-cmd"], "", undefined, env),
+    runNodeStdin(["cli/covel.ts", "models", "check"], "", undefined, env),
+    runNodeStdin(["cli/covel.ts", "models", "check", "--json"], "", undefined, env),
+    runNodeStdin(["cli/covel.ts", "config"], "", undefined, env),
+    runNodeStdin(["cli/covel.ts", "config", "--json"], "", undefined, env),
+    runCovel(["new", "--world", "travel", "--game", "g1", "--json"]),
+  ]);
+  assert.equal(playHelp.status, 0);
   assert.equal(packListJson.status, 0, packListJson.stderr);
   assert.equal(JSON.parse(packListJson.stdout).ok, true);
-  const badFlag = await runCovel(["pack", "list", "--bogus-flag", "--json"]);
   assert.equal(badFlag.status, 1);
   assert.equal(JSON.parse(badFlag.stdout).error.code, "invalid_input");
+  assert.match(pickHelp.stdout, /current view[\s\S]*covel call/i);
+  assert.equal(createdG1.status, 0, createdG1.stderr);
 
-  const env = { ...process.env, COVEL_GAME: "", COVEL_HOME: root, COVEL_MODELS: "", COVEL_GAMES: "", COVEL_PACKS: "" };
-  for (const [command, message] of [["view", /Missing --game/], ["no-such-cmd", /Unknown command/]] as const) {
-    const result = await runNodeStdin(["cli/covel.ts", command], "", undefined, env);
+  for (const [result, message] of [[missingGame, /Missing --game/], [unknownCmd, /Unknown command/]] as const) {
     assert.equal(result.status, 1);
     assert.match(result.stderr, message);
     assert.doesNotMatch(result.stderr, /\[object Object\]/);
   }
-  await writeFile(modelsFile, "{broken json");
-  for (const command of [["models", "check"], ["config"]]) {
-    const plain = await runNodeStdin(["cli/covel.ts", ...command], "", undefined, env);
+  for (const [plain, json] of [[modelsPlain, modelsJson], [configPlain, configJson]] as const) {
     assert.equal(plain.status, 1);
     assert.match(plain.stdout + plain.stderr, /Models config file is invalid/);
-    const json = await runNodeStdin(["cli/covel.ts", ...command, "--json"], "", undefined, env);
     assert.equal(json.status, 1);
     const data = JSON.parse(json.stdout);
     const models = data.models ?? data;
@@ -799,25 +817,28 @@ test("terminal sanitizer, declarative display packs, key=value args, and 3-clien
   }
 
   // Both entry points distinguish an explicit new save ID from the environment's current game.
-  env.COVEL_GAME = "g1";
-  for (const [entry, args, expected] of [
+  const gameEnv = { ...env, COVEL_GAME: "g1" };
+  const newCases = [
     ["covel", ["play", "--stdio", "--new"], null],
     ["play", ["--stdio", "--new", "--game", "named-stdio"], "named-stdio"],
     ["play", ["--stdio"], "g1"],
     ["covel", ["new", "--json"], null],
-  ] as const) {
-    const result = await runNodeStdin(
+  ] as const;
+  const newResults = await Promise.all(newCases.map(([entry, args]) =>
+    runNodeStdin(
       [`cli/${entry}.ts`, "--demo", "--games", gamesDb, "--packs", packsDir, "--world", "travel", ...args],
-      '{"id":"s1","op":"screen","v":1}\n', undefined, env,
-    );
+      '{"id":"s1","op":"screen","v":1}\n', undefined, gameEnv,
+    ),
+  ));
+  for (const [idx, result] of newResults.entries()) {
     assert.equal(result.status, 0, result.stderr);
     const output = JSON.parse(result.stdout);
+    const expected = newCases[idx]![2];
     assert.ok(output.ok && output.game);
     if (expected) assert.equal(output.game, expected);
     else assert.notEqual(output.game, "g1");
   }
-  const pickHelp = await runCovel(["pick", "--help"]);
-  assert.match(pickHelp.stdout, /current view[\s\S]*covel call/i);
+
   const retry = () => runCovel(["call", "travel@1/go", "to=dock", "--game", "named-stdio", "--request", "retry-go-1", "--json"]);
   const firstCall = await retry(), retryCall = await retry();
   assert.equal(firstCall.status, 0, firstCall.stderr);

@@ -562,6 +562,26 @@ test("watch newOccurrence, multi-cure rollback, healing after extension, and dea
   assert.ok(!noClock.ok && noClock.error.code === "invalid_input");
   const byTurn = await h5.game.call("agent-probe@1/publish", { id: "by-turn", target: "player", state: "Timed", expiresAt: { turn: 2 } });
   assert.ok(byTurn.ok && (byTurn.value as WatchRecord).expiresAt && "turn" in (byTurn.value as WatchRecord).expiresAt!);
+
+  // Initial seeded elapsed watch and settlement without a clock fail cleanly with invalid_input.
+  const badInit = await createPluginHarness(
+    { "official.watch": { autoReview: false, initial: [{ id: "bad-clock", target: "player", state: "Seeded", expiresAt: { elapsed: 2 } }] } },
+    { plugins: ["official.narrator", "official.watch"], resume: false },
+  );
+  const badResume = await badInit.game.resume();
+  assert.ok(badResume && !badResume.ok && badResume.error.code === "invalid_input");
+  const badList = await badInit.game.call("watch@1/list", {});
+  assert.ok(!badList.ok && badList.error.code === "invalid_input");
+
+  const lostClock = await createPluginHarness(
+    { "official.watch": { autoReview: false, initial: [{ id: "timed", target: "player", state: "Timed", expiresAt: { elapsed: 3 } }] } },
+    { plugins: ["official.narrator", "official.time", "official.watch"], extraPlugins: [probePlugin()] },
+  );
+  assert.ok((await lostClock.game.call("kernel@1/change", { off: ["official.time"] })).ok);
+  const settleMissing = await lostClock.game.call("agent-probe@1/resolve", { id: "timed", outcome: "cleared" });
+  assert.ok(!settleMissing.ok && settleMissing.error.code === "invalid_input");
+  const listMissing = await lostClock.game.call("watch@1/list", {});
+  assert.ok(!listMissing.ok && listMissing.error.code === "invalid_input");
 });
 
 test("combat-dnd caches 1-shot batched tactics at takeOver, blocks bound weapon, invalidates on signal, and stores cross-combat poison in watch@1", async () => {

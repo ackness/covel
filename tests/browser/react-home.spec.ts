@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { Browser } from "playwright";
 import { createProgram, loadWorld } from "../../cli/program.ts";
 import { mistHarbourFolder } from "../fixtures.ts";
+import { tempDir } from "../http-harness.ts";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
@@ -30,8 +30,7 @@ after(async () => {
 });
 
 test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world save, V1 notice, light mode & 0 CSP violations", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "covel-react-home-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir(t, "covel-react-home-");
   const gamesDb = join(dir, "games.db");
   const prog = await createProgram({ games: gamesDb, models: join(dir, "none.json") });
   const { start } = await loadWorld(mistHarbourFolder, "en");

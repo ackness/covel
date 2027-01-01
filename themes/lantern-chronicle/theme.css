@@ -22,7 +22,7 @@ html[data-mode="light"] {
   --rail-bg: rgb(239 231 215 / 0.94); --header-bg: rgb(245 239 227 / 0.9); --input-bg: #fdfaf3; --hover-bg: rgb(166 87 31 / 0.1);
   --text: #241c14; --muted: #655748; --accent: #944b18; --accent-2: #3d694c; --em-color: #7d3c14; --on-accent: #fdfaf5;
   --said-bg: #efe3cf; --said-line: #d4bc98; --track: rgb(36 28 20 / 0.13);
-  --fill: linear-gradient(90deg, #8c4b1e, var(--accent)); --line: rgb(138 108 72 / 0.22); --line-strong: rgb(124 89 51 / 0.72);
+  --fill: linear-gradient(90deg, #8c4b1e, var(--accent)); --line: rgb(138 108 72 / 0.22); --line-strong: rgb(112 78 42 / 0.78);
   --card-shadow: 0 0 0 1px rgb(36 28 20 / 0.09), 0 2px 6px -1px rgb(36 28 20 / 0.07);
   --stage-box-bg: rgb(252 248 240 / 0.94); --stage-hud-bg: rgb(252 248 240 / 0.9);
 }
@@ -61,7 +61,7 @@ html[data-mode="light"][data-theme="lantern-chronicle"] .game {
 [data-slot="focus-area"] [data-slot="side-card"], [data-slot="form-block"] { border-top: 2px solid var(--accent); }
 [data-slot="score-modifier"], [data-slot="budget-badge"] { font-family: var(--mono); border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); }
 [data-slot="choice-btn"], [data-slot="ideas-bar"] .choices button {
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   background: color-mix(in srgb, var(--raised) 86%, transparent);
   transition: border-color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }

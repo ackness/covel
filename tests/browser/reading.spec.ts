@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
+import { tempDir } from "../http-harness.ts";
 import {
   VIEWPORTS,
   assertNoOverflow,
@@ -77,8 +77,7 @@ test("Reading preferences (streamText, updatesOpen, visibleMessages, reset), spe
   });
 
   // Single test world with BOTH turn update review card AND stage scene card.
-  const root = await mkdtemp(join(tmpdir(), "covel-reading-browser-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir(t, "covel-reading-browser-");
   const packsDir = join(root, "packs");
   const probeDir = join(packsDir, "readprobe");
   const modelsPath = join(root, "models.json");

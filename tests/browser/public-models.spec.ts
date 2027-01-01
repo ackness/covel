@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import type { ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, test, type TestContext } from "node:test";
 import type { Browser, Page } from "playwright";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
+import { cleanup, closeHttp } from "../cleanup.ts";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
@@ -61,10 +63,40 @@ async function startPublicKeyFixture(t: TestContext) {
   });
   let clock = 1_000_000;
   let buildCommit = "c1e2867d9abcdef1234567890abcdef123456789";
+  const attachRestartGuard = (srv: ReturnType<typeof createWeb>) => {
+    const inFlight = new Set<ServerResponse>();
+    const waiters = new Set<() => void>();
+    srv.on("request", (req, res) => {
+      // Force Connection: close so Chromium never reuses a keep-alive socket attached to a retiring server after same-port restart.
+      res.setHeader("connection", "close");
+      if (req.url?.includes("/events")) return;
+      inFlight.add(res);
+      const done = () => {
+        if (!inFlight.delete(res) || inFlight.size > 0) return;
+        for (const fn of waiters) fn();
+        waiters.clear();
+      };
+      res.once("finish", done);
+      res.once("close", done);
+    });
+    const drainFinite = async () => {
+      if (inFlight.size === 0) return;
+      await Promise.race([
+        new Promise<void>((res) => waiters.add(res)),
+        new Promise<void>((res) => setTimeout(res, 2000).unref()),
+      ]);
+    };
+    return { drainFinite };
+  };
   let visitors = await createPublicVisitors({ allowedModels: [mock.baseUrl], allowLoopback: true, idleTtlMs: 30 * 60_000, now: () => clock, random: () => 0.5, publicBuild: { commit: buildCommit } });
-  let web = createWeb({ public: visitors }).listen(0, "127.0.0.1");
+  let web = createWeb({ public: visitors });
+  let guard = attachRestartGuard(web);
+  web.listen(0, "127.0.0.1");
   await once(web, "listening");
-  t.after(() => new Promise<void>((done) => { web.closeAllConnections(); web.close(() => done()); }));
+  cleanup(t).add(async () => {
+    await closeHttp(web);
+    visitors.disposeAll();
+  });
   const port = (web.address() as AddressInfo).port;
   const server: DemoServer = { url: `http://127.0.0.1:${port}`, port, dir: "", gamesPath: "", modelsPath: "", packsDir: "", stop: async () => {} };
   const advanceAndSweep = (ms: number) => { clock += ms; return visitors.sweep(); };
@@ -72,17 +104,35 @@ async function startPublicKeyFixture(t: TestContext) {
     buildCommit = nextCommit;
     const nextVisitors = await createPublicVisitors({ allowedModels: nextAllowed, allowLoopback: true, idleTtlMs: 30 * 60_000, now: () => clock, random: () => 0.5, publicBuild: { commit: buildCommit } });
     const nextWeb = createWeb({ public: nextVisitors });
-    // Rebind as soon as the listener closes, while the old server drains its streams.
-    const closed = new Promise<void>((res, rej) => web.close((err) => (err ? rej(err) : res())));
+    const nextGuard = attachRestartGuard(nextWeb);
+    // Let outstanding finite responses (fonts, assets, JSON) finish, then close all retiring connections before rebinding the port.
+    await guard.drainFinite();
+    const retiring = web;
+    const prevVisitors = visitors;
+    let closedDone = false;
+    const closed = new Promise<void>((res, rej) => retiring.close((err) => { closedDone = true; err ? rej(err) : res(); }));
+    await Promise.race([closed, new Promise<void>((res) => setTimeout(res, 250).unref())]);
+    if (!closedDone) retiring.closeAllConnections();
+    await closed;
+    prevVisitors.disposeAll();
     visitors = nextVisitors;
     web = nextWeb.listen(port, "127.0.0.1");
-    await Promise.all([closed, once(web, "listening")]);
+    guard = nextGuard;
+    await once(web, "listening");
   };
   return { server, mockUrl: mock.baseUrl, auths: mock.auths, stats: () => visitors.stats(), advanceAndSweep, restart, dropConnections: () => web.closeAllConnections() };
 }
 
 async function restartLive(restart: () => Promise<void>, ...pages: Page[]) {
   const games = pages.map((page) => ({ page, id: page.url().split("#/")[1]! }));
+  await Promise.all(pages.map(async (page) => {
+    await page.evaluate(async () => {
+      await document.fonts?.ready;
+    }).catch(() => {});
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll("img")].filter((img) => img.offsetParent !== null).every((img) => img.complete),
+    ).catch(() => {});
+  }));
   await restart();
   await Promise.all(games.map(({ page, id }) => waitForRestore(page, id)));
 }

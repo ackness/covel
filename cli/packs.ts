@@ -343,7 +343,14 @@ export function describePlugins(packs: Packs, language: string) {
     const keys = Object.keys(texts.en ?? {}).filter((key) => key.startsWith("settings."));
     const labels = Object.fromEntries(keys.map((key) => [key, translate(texts, language, key)!]));
     const playerSettings = playerSettingsSchema(p.settings);
-    return { ...describe(p, language), labels, slot: pluginSlot(p), ...(playerSettings ? { playerSettings } : {}) };
+    return {
+      ...describe(p, language),
+      labels,
+      slot: pluginSlot(p),
+      ...(p.provides?.length ? { provides: p.provides } : {}),
+      ...(p.uses.length ? { uses: p.uses } : {}),
+      ...(playerSettings ? { playerSettings } : {}),
+    };
   });
 }
 

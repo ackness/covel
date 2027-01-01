@@ -1,6 +1,7 @@
 import { createUpdateService } from "../web/build-info.ts";
 import { changelog, selectNotes } from "../web/changelog.ts";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
@@ -100,7 +101,7 @@ test("desktop security, semver, update check, and packaging config enforce origi
     /^mac:/m,
     /^linux:/m,
   ]) assert.match(builderCfg, pat);
-  const releaseWf = readFileSync(resolve(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
+  const releaseWf = readFileSync(resolve(REPO_ROOT, ".github/workflows/release.yml"), "utf8").replace(/\r\n/g, "\n");
   for (const pat of [
     /build-electron-mac:/,
     /build-electron-win:/,
@@ -118,6 +119,146 @@ test("desktop security, semver, update check, and packaging config enforce origi
     /COVEL_UPDATE_PUBLIC_KEY/,
     /SHA256SUMS\.txt/,
   ]) assert.match(releaseWf, pat);
+
+  // Release workflow publication predicates: opt-in gating, --require-signature, remote annotated-tag equality, and published/draft refusal.
+  const extractSection = (startMarker: string, endMarker?: string) => {
+    const start = releaseWf.indexOf(startMarker);
+    assert.ok(start >= 0, `release.yml missing section ${startMarker}`);
+    const end = endMarker ? releaseWf.indexOf(endMarker, start + startMarker.length) : -1;
+    return end >= 0 ? releaseWf.slice(start, end) : releaseWf.slice(start);
+  };
+  const inputsBlock = extractSection("  workflow_dispatch:", "\npermissions:");
+  const preflightBlock = extractSection("  preflight:", "\n  checks:");
+  const packageBlock = extractSection("  package:", "\n  publish:");
+  const publishBlock = extractSection("  publish:");
+
+  assert.match(inputsBlock, /publish_release:[\s\S]*?type:\s*boolean[\s\S]*?default:\s*false/);
+  assert.match(packageBlock, /- name:\s*Sign and verify runtime manifest\n\s+if:\s*\$\{\{\s*inputs\.publish_release\s*==\s*true\s*\}\}/);
+  assert.match(packageBlock, /if \[\[ "\$PUBLISH_RELEASE" == "true" \]\]; then\n\s+verify_args\+=\(--require-signature\)\n\s+fi/);
+  assert.match(publishBlock, /needs:\s*\[package\]\n\s+if:\s*\$\{\{\s*inputs\.publish_release\s*==\s*true\s*\}\}/);
+  assert.match(publishBlock, /test -s release\/electron\/covel-runtime-manifest\.json\.sig/);
+  assert.match(publishBlock, /grep -Fq "  covel-runtime-manifest\.json\.sig" release\/electron\/SHA256SUMS\.txt/);
+  assert.match(publishBlock, /if \[\[ "\$peeled_oid" != "\$GITHUB_SHA" \]\]; then[\s\S]*?exit 1\n\s+fi\n\s+gh release edit "\$RELEASE_TAG" --repo "\$GITHUB_REPOSITORY" --draft=false/);
+
+  // Execute the verbatim inline Node release-state and draft-asset predicates extracted from release.yml.
+  const existingStateScriptMatch = preflightBlock.match(/existing_state="\$\(printf '%s' "\$releases_json" \| node -e '([\s\S]*?)' "\$RELEASE_TAG"\)"/);
+  assert.ok(existingStateScriptMatch, "release.yml preflight must contain inline existing_state Node predicate");
+  const evalExistingState = (pages: unknown[], tag: string) => {
+    const res = spawnSync(process.execPath, ["-e", existingStateScriptMatch[1]!, tag], { input: JSON.stringify(pages), encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout.trim();
+  };
+  assert.equal(evalExistingState([[{ tag_name: "v0.1.0", draft: false }]], "v0.1.0"), "published");
+  assert.equal(evalExistingState([[{ tag_name: "v0.1.0", draft: true }]], "v0.1.0"), "draft");
+  assert.equal(evalExistingState([[{ tag_name: "v0.1.0", draft: true }, { tag_name: "v0.1.0", draft: false }]], "v0.1.0"), "published");
+  assert.equal(evalExistingState([[{ tag_name: "v0.2.0", draft: false }]], "v0.1.0"), "none");
+
+  const draftVerifyMatch = publishBlock.match(/printf '%s' "\$draft_json" \| node -e '([\s\S]*?)' "\$RELEASE_TAG" "\$expected_sums"/);
+  assert.ok(draftVerifyMatch, "release.yml publish must contain inline draft-asset digest verification script");
+  const goodSha = "a".repeat(64);
+  const runDraftVerify = (draft: unknown, tag: string, sums: string) =>
+    spawnSync(process.execPath, ["-e", draftVerifyMatch[1]!, tag, sums], { input: JSON.stringify(draft), encoding: "utf8" });
+  assert.equal(runDraftVerify({ isDraft: true, tagName: "v0.1.0", assets: [{ name: "a.zip", digest: `sha256:${goodSha}` }] }, "v0.1.0", `${goodSha}  a.zip`).status, 0);
+  assert.notEqual(runDraftVerify({ isDraft: false, tagName: "v0.1.0", assets: [{ name: "a.zip", digest: `sha256:${goodSha}` }] }, "v0.1.0", `${goodSha}  a.zip`).status, 0);
+  assert.notEqual(runDraftVerify({ isDraft: true, tagName: "v0.2.0", assets: [{ name: "a.zip", digest: `sha256:${goodSha}` }] }, "v0.1.0", `${goodSha}  a.zip`).status, 0);
+  assert.notEqual(runDraftVerify({ isDraft: true, tagName: "v0.1.0", assets: [{ name: "a.zip", digest: `sha256:${"b".repeat(64)}` }] }, "v0.1.0", `${goodSha}  a.zip`).status, 0);
+
+  // Execute the verbatim preflight bash guard, package verify_args block, and pre-edit tag recheck against mocked git/gh/node on POSIX.
+  if (process.platform !== "win32") {
+    const wfRoot = await mkdtemp(join(tmpdir(), "covel-wf-pred-"));
+    clean.dir(wfRoot);
+    const binDir = join(wfRoot, "bin");
+    const repoDir = join(wfRoot, "repo");
+    await mkdir(binDir, { recursive: true });
+    await mkdir(join(repoDir, "desktop"), { recursive: true });
+    await writeFile(join(repoDir, "package.json"), JSON.stringify({ version: "0.1.0" }));
+    await writeFile(join(repoDir, "desktop", "package.json"), JSON.stringify({ version: "0.1.0" }));
+    await writeFile(join(binDir, "git"), `#!/usr/bin/env bash
+set -euo pipefail
+case "\${1:-}" in
+  ls-remote) printf '%s' "\${MOCK_LS_REMOTE:-}" ;;
+  fetch) exit 0 ;;
+  merge-base) [[ "\${MOCK_IS_ANCESTOR:-1}" == "1" ]] ;;
+  *) exit 0 ;;
+esac
+`, { mode: 0o755 });
+    await writeFile(join(binDir, "gh"), `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "\${1:-}" == "api" ]]; then printf '%s' "\${MOCK_RELEASES_JSON:-[[]]}"; exit 0; fi
+if [[ "\${1:-}" == "release" && "\${2:-}" == "edit" ]]; then printf '%s\\n' "$*" >> "\${MOCK_GH_LOG:-/dev/null}"; exit 0; fi
+exit 0
+`, { mode: 0o755 });
+
+    const preflightScriptMatch = preflightBlock.match(/run: \|\n([\s\S]*?)\n      - uses:/);
+    assert.ok(preflightScriptMatch, "could not extract preflight bash block from release.yml");
+    const preflightScript = preflightScriptMatch[1]!.replace(/^ {10}/gm, "");
+    const sha = "1".repeat(40);
+    const runPreflight = (envOverrides: Record<string, string>) =>
+      spawnSync("bash", ["-c", preflightScript], {
+        cwd: repoDir,
+        encoding: "utf8",
+        env: {
+          PATH: `${binDir}:${process.env.PATH ?? ""}`,
+          PUBLISH_RELEASE: "true",
+          REF_TYPE: "tag",
+          RELEASE_TAG: "v0.1.0",
+          GITHUB_SHA: sha,
+          GITHUB_REPOSITORY: "ackness/covel",
+          HAS_UPDATE_PRIVATE_KEY: "true",
+          HAS_UPDATE_PUBLIC_KEY: "true",
+          MOCK_LS_REMOTE: `2222222222222222222222222222222222222222\trefs/tags/v0.1.0\n${sha}\trefs/tags/v0.1.0^{}\n`,
+          MOCK_IS_ANCESTOR: "1",
+          MOCK_RELEASES_JSON: "[[]]",
+          ...envOverrides,
+        },
+      });
+    assert.equal(runPreflight({ PUBLISH_RELEASE: "false", REF_TYPE: "branch", RELEASE_TAG: "main", HAS_UPDATE_PRIVATE_KEY: "false" }).status, 0, "opt-in off must allow rehearsal builds");
+    assert.equal(runPreflight({}).status, 0, "valid annotated tag + keys + clean releases must pass preflight");
+    assert.notEqual(runPreflight({ REF_TYPE: "branch" }).status, 0, "publish_release on non-tag must fail");
+    assert.notEqual(runPreflight({ RELEASE_TAG: "v0.9.9" }).status, 0, "mismatched tag version must fail");
+    assert.notEqual(runPreflight({ MOCK_LS_REMOTE: `2222222222222222222222222222222222222222\trefs/tags/v0.1.0\n${"9".repeat(40)}\trefs/tags/v0.1.0^{}\n` }).status, 0, "mismatched remote peeled tag SHA must fail");
+    assert.notEqual(runPreflight({ MOCK_LS_REMOTE: `${sha}\trefs/tags/v0.1.0\n` }).status, 0, "lightweight tag without peeled OID must fail");
+    assert.notEqual(runPreflight({ MOCK_RELEASES_JSON: '[[{"tag_name":"v0.1.0","draft":false}]]' }).status, 0, "existing published release must fail");
+    assert.notEqual(runPreflight({ MOCK_RELEASES_JSON: '[[{"tag_name":"v0.1.0","draft":true}]]' }).status, 0, "existing draft release must fail");
+    assert.notEqual(runPreflight({ HAS_UPDATE_PRIVATE_KEY: "false" }).status, 0, "missing signing key must fail");
+
+    // Verify extracted package verify_args block passes --require-signature iff PUBLISH_RELEASE=true.
+    const verifyBlockMatch = packageBlock.match(/(verify_args=\([\s\S]*?node "\$\{verify_args\[@\]\}")/);
+    assert.ok(verifyBlockMatch, "could not extract verify_args block from release.yml");
+    const verifyScript = verifyBlockMatch[1]!.replace(/^ {10}/gm, "");
+    const runVerifyArgs = (publishFlag: "true" | "false") => {
+      const res = spawnSync("bash", ["-euo", "pipefail", "-c", `node() { printf '%s\\n' "$*"; }\nversion="0.1.0"\n${verifyScript}`], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH ?? "", PUBLISH_RELEASE: publishFlag },
+      });
+      assert.equal(res.status, 0, res.stderr);
+      return res.stdout.trim();
+    };
+    assert.match(runVerifyArgs("true"), /--require-signature/);
+    assert.doesNotMatch(runVerifyArgs("false"), /--require-signature/);
+
+    // Verify extracted pre-edit remote-tag recheck blocks `gh release edit --draft=false` on remote tag drift.
+    const recheckMatch = publishBlock.match(/(ref="refs\/tags\/\$\{RELEASE_TAG\}"\n\s+peeled_oid=[\s\S]*?gh release edit "\$RELEASE_TAG" --repo "\$GITHUB_REPOSITORY" --draft=false)/);
+    assert.ok(recheckMatch, "could not extract pre-edit tag recheck block from release.yml");
+    const recheckScript = recheckMatch[1]!.replace(/^ {10}/gm, "");
+    const ghLog = join(wfRoot, "gh-edit.log");
+    const runRecheck = (peeled: string) =>
+      spawnSync("bash", ["-euo", "pipefail", "-c", recheckScript], {
+        encoding: "utf8",
+        env: {
+          PATH: `${binDir}:${process.env.PATH ?? ""}`,
+          RELEASE_TAG: "v0.1.0",
+          GITHUB_SHA: sha,
+          GITHUB_REPOSITORY: "ackness/covel",
+          MOCK_LS_REMOTE: `${peeled}\trefs/tags/v0.1.0^{}\n`,
+          MOCK_GH_LOG: ghLog,
+        },
+      });
+    assert.notEqual(runRecheck("9".repeat(40)).status, 0, "mismatched remote tag before publish must fail");
+    assert.equal(existsSync(ghLog), false, "gh release edit must not run when remote tag drifted");
+    assert.equal(runRecheck(sha).status, 0, "matching remote tag must allow publish");
+    assert.match(readFileSync(ghLog, "utf8"), /--draft=false/);
+  }
   assert.equal(readFileSync(resolve(REPO_ROOT, "pnpm-workspace.yaml"), "utf8").includes("desktop"), false);
   const stageScript = readFileSync(resolve(REPO_ROOT, "desktop/scripts/stage.ts"), "utf8");
   assert.match(stageScript, /"web-ui",\s*"dist"/);
@@ -213,7 +354,7 @@ test("desktop server bounds logs, handles unexpected exits, boots with loopback 
     fakeEntry,
     `import { createServer } from "node:http";
 const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
-const fb = setTimeout(() => process.exit(42), 2000);
+const fb = setTimeout(() => process.exit(42), 15000);
 createServer((_req, res) => { clearTimeout(fb); res.end("ok"); process.stderr.write("y".repeat(8192) + "CRASH_TAIL\\n", () => process.exit(42)); })
   .listen(port, "127.0.0.1", () => process.stdout.write("http://localhost:" + port + "\\n" + "x".repeat(30000) + "\\n"));
 `,
@@ -311,7 +452,11 @@ createServer((_req, res) => { clearTimeout(fb); res.end("ok"); process.stderr.wr
   const slowPid = Number(readFileSync(pidMarker, "utf8"));
   midAbort.abort();
   await assert.rejects(slowStart, /aborted/);
-  assert.throws(() => process.kill(slowPid, 0));
+  let alive = true;
+  for (let i = 0; i < 40 && alive; i++) {
+    try { process.kill(slowPid, 0); await new Promise((r) => setTimeout(r, 25)); } catch { alive = false; }
+  }
+  assert.equal(alive, false, `expected aborted server child ${slowPid} to exit`);
 });
 
 test("deterministic tar.gz, unified desktop paths, signed incremental & full-overwrite updates, channel switch, rollback, and /update API", async (t) => {

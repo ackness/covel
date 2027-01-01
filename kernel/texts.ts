@@ -3,25 +3,25 @@ import { fail } from "./contract.ts";
 
 /** Texts of one plugin: by language tag, then by key. English must be complete; the rest may have gaps. */
 export type Texts = Record<string, Record<string, string>>;
-
 export type Values = Record<string, string | number>;
 
 /** The usual spelling of a language tag, without extras such as a calendar. */
 export function canonicalLanguage(tag: string): string {
-  try {
-    return new Intl.Locale(tag).baseName;
-  } catch {
-    throw fail("invalid_input", `"${tag}" is not a language tag`);
-  }
+  try { return new Intl.Locale(tag).baseName; }
+  catch { throw fail("invalid_input", `"${tag}" is not a language tag`); }
 }
 
+const fallbackCache = new Map<string, readonly string[]>();
 /** From the exact language to the general one, then English: zh-TW, zh-Hant, zh, en. */
-function fallbacks(language: string): string[] {
-  const exact = canonicalLanguage(language);
-  const { language: base, script, region } = new Intl.Locale(exact).maximize();
-  const near = [`${base}-${region}`, `${base}-${script}`];
-  if (new Intl.Locale(exact).script) near.reverse(); // Somebody who names a script wants that script.
-  return [...new Set([exact, ...near, base, "en"])];
+function fallbacks(language: string): readonly string[] {
+  let chain = fallbackCache.get(language);
+  if (chain) return chain;
+  const locale = new Intl.Locale(canonicalLanguage(language));
+  const { language: base, script, region } = locale.maximize();
+  const near = locale.script ? [`${base}-${script}`, `${base}-${region}`] : [`${base}-${region}`, `${base}-${script}`];
+  if (fallbackCache.size >= 256) fallbackCache.clear();
+  fallbackCache.set(language, (chain = [...new Set([locale.baseName, ...near, base, "en"])]));
+  return chain;
 }
 
 /** The best match for a language, for anything that is stored per language. */

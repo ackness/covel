@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, main, view, type BlockInput, type Ctx, type Json } from "#kernel";
 import { clipText, MAX_CONTEXT, MAX_INPUT } from "#contracts/agent";
-import { messageChars, model, type Message } from "#contracts/model";
+import { languageName, messageChars, model, type Message } from "#contracts/model";
 import { relations } from "#contracts/relations";
 import { studio, studioKindSchema, studioPatchSchema, type StudioHost, type StudioMeta, type StudioPatch, type StudioPreviewResult } from "#contracts/studio";
 import { formatWatchLine, signals, watch, watchIdSchema } from "#contracts/watch";
@@ -77,7 +77,7 @@ const STUDIO_TOOLS = [
 ];
 
 function systemPrompt(ctx: C, meta: StudioMeta, host: StudioHost): string {
-  const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+  const language = languageName(ctx.language);
   return ctx.t("prompt_system", {
     kind: meta.kind, slug: meta.slug, packLanguage: meta.language, language,
     kindRule: ctx.t(`prompt_kind_${meta.kind}`), guideCatalog: host.guideCatalog(meta),

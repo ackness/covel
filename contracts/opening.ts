@@ -37,11 +37,16 @@ const clipSummary = (text: string) => {
   return flat.length <= 140 ? flat : `${flat.slice(0, 137)}...`;
 };
 
+const chunk = <T>(xs: readonly T[], n = 100): T[][] =>
+  xs.length <= n ? [xs.slice()] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+
 /** Builds focus card + choices blocks letting the player pick one of several fixed openings. */
 export function openingFocusBlocks(openings: readonly Opening[], titleKey: string): { place: "focus"; block: BlockInput }[] {
+  const rows = openings.map((o, i) => ({ name: o.title ?? `#${i + 1}`, value: o.summary ?? clipSummary(o.text) }));
+  const options = openings.map((o, i) => ({ label: o.title ?? `#${i + 1}`, call: "opening@1/pick", input: { id: o.id } }));
   return [
-    { place: "focus", block: { type: "card", title: { key: titleKey }, rows: openings.map((o, i) => ({ name: o.title ?? `#${i + 1}`, value: o.summary ?? clipSummary(o.text) })) } },
-    { place: "focus", block: { type: "choices", options: openings.map((o, i) => ({ label: o.title ?? `#${i + 1}`, call: "opening@1/pick", input: { id: o.id } })) } },
+    ...chunk(rows).map((part) => ({ place: "focus" as const, block: { type: "card" as const, title: { key: titleKey }, rows: part } })),
+    ...chunk(options).map((part) => ({ place: "focus" as const, block: { type: "choices" as const, options: part } })),
   ];
 }
 

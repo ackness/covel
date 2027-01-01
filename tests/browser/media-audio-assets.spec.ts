@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
 import { createAssetStore } from "../../plugins/assets/index.ts";
+import { tempDir } from "../http-harness.ts";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
@@ -35,8 +35,7 @@ before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
 test("Music MIME/controls/stinger/pending auto-start/cancel + F2 sound-only silence/setting undo + phone zh-CN Sound", async (t: TestContext) => {
-  const root = await mkdtemp(join(tmpdir(), "covel-media-pack-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir(t, "covel-media-pack-");
   const packsDir = join(root, "packs");
   const wav = makeTestWav(0.2);
 
@@ -379,8 +378,7 @@ test("Speech & Image: demo hides buttons, cached Listen replay, Illustrate 320x1
 
 test("Assets: pending reserve -> assets@1/put swap, failed fallback, portrait upload -> Add to cast -> undo, SVG rejection, and phone zh-CN", async (t: TestContext) => {
   const png = makeTestPng(2, 2);
-  const root = await mkdtemp(join(tmpdir(), "covel-assets-browser-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir(t, "covel-assets-browser-");
   const packsDir = join(root, "packs");
   const packDir = join(packsDir, "atelier");
   await mkdir(packDir, { recursive: true });

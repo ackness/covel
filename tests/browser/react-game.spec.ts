@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
 import type { Browser, Page, Route } from "playwright";
 import { createKernel, definePlugin, main } from "#kernel";
 import { findPacks } from "../../cli/packs.ts";
 import { storageMemory } from "../../plugins/storage-memory/index.ts";
-import { startWeb } from "../http-harness.ts";
+import { startWeb, tempDir } from "../http-harness.ts";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
@@ -50,8 +49,7 @@ after(() => gameServer?.stop());
 after(() => browser?.close());
 
 async function makePlayModesPack(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "covel-play-modes-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir(t, "covel-play-modes-");
   const specDir = join(dir, "spectator-harbor");
   const castDir = join(dir, "voices-harbor");
   await mkdir(specDir, { recursive: true });

@@ -372,8 +372,9 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
           ...q.goals.map(({ goal, status, deadline }) => ({ name: goal, value: status === "open" && deadline ? { key: "open_deadline", values: { label: deadline } } : { key: status } })),
         ]).map((rows, i) => ({ place: "panel" as const, block: { type: "card" as const, title: { key: "quest", values: { quest: q.quest, done: q.done, all: q.all } }, ...(i === 0 && q.about ? { text: q.about } : {}), rows } })),
       );
-      const options = (await openChoices(ctx, k, chosen, dynChosen)).slice(0, 100)
+      const options = (await openChoices(ctx, k, chosen, dynChosen))
         .map(({ choice: { id, label } }) => ({ label: { key: "choice", values: { label } }, call: "plot@1/choose", input: { id } }));
-      return [...mainline, ...questCards, ...(options.length > 0 ? [{ place: "ideas" as const, block: { type: "choices" as const, options } }] : [])];
+      const choiceBlocks = chunk(options).map((part) => ({ place: "ideas" as const, block: { type: "choices" as const, options: part } }));
+      return [...mainline, ...questCards, ...choiceBlocks];
     },
   });

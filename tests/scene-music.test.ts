@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { defineContract, definePlugin, every, type Game, type Json } from "#kernel";
+import { defineContract, definePlugin, every, fail, type Game, type Json } from "#kernel";
 import type { AgentQuestion } from "#contracts/agent";
-import type { SceneState } from "#contracts/scene";
+import { changes } from "#contracts/changes";
+import { scene, type SceneState } from "#contracts/scene";
 import { signals, watch, watchSignalSchema, type WatchRecord } from "#contracts/watch";
 import { createPluginHarness, type Call } from "./plugin-harness.ts";
 
@@ -299,6 +300,36 @@ test("scene updates cast/expressions/mood via bookkeeper, triggers plot, prefers
 
   const quiet = await createPluginHarness({ "official.scene": {} }, { plugins: ["official.narrator", "official.scene"] });
   assert.deepEqual(await quiet.game.views(), []);
+
+  // Reentrant scene moves deliver changes@1 in FIFO order (A->B before B->C) and rolled-back child moves stay silent.
+  const placeA: string[] = [], placeB: string[] = [];
+  const subMoveFail = defineContract("scene-fail@1", { methods: { run: { input: z.null(), output: z.null(), effect: "write" } } });
+  const failMove = definePlugin({ id: "test.scene-fail", uses: { scene } }).provide(subMoveFail, {
+    async run(_, ctx) { await ctx.use.scene.move({ place: "rooftop" }); throw fail("conflict", "rollback move"); },
+  });
+  const s1 = definePlugin({ id: "test.scene-l1", uses: { scene, bad: subMoveFail } }).provide(changes, {
+    async changed(ev, ctx) {
+      if (ev.id === "place") placeA.push(`${ev.before}->${ev.now}`);
+      if (ev.id === "place" && ev.before === "classroom" && ev.now === "library") {
+        try { await ctx.use.bad.run(null); } catch {}
+        await ctx.use.scene.move({ place: "rooftop" });
+      }
+      return null;
+    },
+  });
+  const s2 = definePlugin({ id: "test.scene-l2" }).provide(changes, {
+    async changed(ev) { if (ev.id === "place") placeB.push(`${ev.before}->${ev.now}`); return null; },
+  });
+  const reScene = await createPluginHarness(
+    { "official.scene": { ...sceneSettings, places: [...(sceneSettings.places as Json[]), { id: "rooftop", name: "Rooftop" }] } },
+    { plugins: ["official.narrator", "official.scene", "test.scene-fail", "test.scene-l1", "test.scene-l2"], extraPlugins: [failMove, s1, s2] },
+  );
+  placeA.length = 0;
+  placeB.length = 0;
+  assert.ok((await reScene.game.call("scene@1/move", { place: "library" })).ok);
+  assert.deepEqual(placeA, ["classroom->library", "library->rooftop"]);
+  assert.deepEqual(placeB, ["classroom->library", "library->rooftop"]);
+  assert.equal((await currentScene(reScene.game)).place, "rooftop");
 });
 
 test("music selects most specific track across scene and time, validates assets, and survives undo/branch/restore/disable", async () => {

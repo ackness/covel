@@ -13,27 +13,30 @@ import {
   openApp,
   reachAllocator,
   sendAnswer,
+  startServer,
   viewsEv,
   waitForState,
+  type DemoServer,
 } from "./harness.ts";
 
 describe("react-forms-float", { concurrency: BROWSER_CONCURRENCY }, () => {
 let browser: Browser;
+let suiteServer: DemoServer;
 
 before(async () => {
   browser = await launchBrowser();
+  suiteServer = await startServer();
 });
 
-after(async () => {
-  await browser?.close();
-});
+after(() => suiteServer?.stop());
+after(() => browser?.close());
 
 test("short screens: all six attributes scroll between the budget and actions, including with the public notice", async (t) => {
   for (const publicMode of [false, true]) {
     const viewport = publicMode ? { width: 375, height: 667 } : { width: 320, height: 568 };
     const { page, assertClean } = await openApp(t, {
       browser, locale: "zh-CN", hasTouch: true, viewport,
-      serverOptions: { args: publicMode ? ["--public"] : [] },
+      ...(publicMode ? { serverOptions: { args: ["--public"] } } : { server: suiteServer }),
     });
     await createAndOpenGame(page, "lantern-barrow", { language: "zh" });
     await waitForState(page, "choice");
@@ -76,7 +79,7 @@ test("short screens: all six attributes scroll between the budget and actions, i
 });
 
 test("phone Stage leaves character choices, allocation and profile editable across view switches", async (t) => {
-  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.phone, locale: "zh-CN", hasTouch: true });
+  const { page, assertClean } = await openApp(t, { browser, server: suiteServer, viewport: VIEWPORTS.phone, locale: "zh-CN", hasTouch: true });
   await createAndOpenGame(page, "last-train", { language: "zh" });
   await waitForState(page, "choice");
   const modes = page.locator(".view-toggle button");
@@ -117,7 +120,7 @@ test("phone Stage leaves character choices, allocation and profile editable acro
 });
 
 test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, Reset, Auto-fill, single-submit) & 240px inline forms + unread dot", async (t) => {
-  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openApp(t, { browser, server: suiteServer, viewport: VIEWPORTS.desktop });
   await page.evaluate(() => localStorage.setItem("panelWidth", "240"));
 
   await createAndOpenGame(page, "lantern-barrow");
@@ -225,7 +228,7 @@ test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, R
 });
 
 test("desktop: FloatingPanel pop-out, pointer/keyboard drag, corner resize, viewport clamp, reset, and dock back (0 CSP)", async (t) => {
-  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openApp(t, { browser, server: suiteServer, viewport: VIEWPORTS.desktop });
   await createAndOpenGame(page, "haruka-academy");
   await waitForState(page, "idle");
 
@@ -322,7 +325,7 @@ test("desktop: FloatingPanel pop-out, pointer/keyboard drag, corner resize, view
 
 test("Stage selection & focus preservation, Relations expand label & Escape, RTL resize & aria-valuenow, Edit draft restore, Fork buttons, mobile tab persistence", async (t) => {
   // Part A: Haruka Academy desktop checks (Stage selection + focus at end, Relations a11y, RTL keyboard resize).
-  const d = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const d = await openApp(t, { browser, server: suiteServer, viewport: VIEWPORTS.desktop });
   await createAndOpenGame(d.page, "haruka-academy");
   await waitForState(d.page, "idle");
 
@@ -421,7 +424,7 @@ test("Stage selection & focus preservation, Relations expand label & Escape, RTL
   await d.assertClean();
 
   // Part B: 390px phone checks (mobile Sheet preserves selected tab across reopen; no duplicate Adjust button in topbar).
-  const m = await openApp(t, { browser, viewport: VIEWPORTS.phone });
+  const m = await openApp(t, { browser, server: suiteServer, viewport: VIEWPORTS.phone });
   await createAndOpenGame(m.page, "haruka-academy");
   await waitForState(m.page, "idle");
 
@@ -451,7 +454,7 @@ test("Stage selection & focus preservation, Relations expand label & Escape, RTL
 });
 
 test("desktop: Fork as new save forks from an earlier step, displays lineage on Home, and survives deleting the original save", async (t) => {
-  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openApp(t, { browser, server: suiteServer, viewport: VIEWPORTS.desktop });
   const origId = await createAndOpenGame(page, "haruka-academy");
   await waitForState(page, "idle");
 
@@ -475,9 +478,10 @@ test("desktop: Fork as new save forks from an earlier step, displays lineage on 
   assert.match(forkedStory, /Meet Mio on the rooftop\./);
   assert.doesNotMatch(forkedStory, /Walk down to the courtyard\./);
 
-  // Navigate Home -> verify both saves exist and the forked save shows fork-lineage metadata badge.
+  // Navigate Home -> explicitly select Haruka Academy (shared server has concurrent worlds) -> verify both saves + lineage badge.
   await page.locator(".game header button.back-link").click();
   await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button[data-world-id="haruka-academy"]').click();
   const savesList = page.locator('[data-slot="saves-list"]');
   const origRow = savesList.locator(`[data-game-id="${origId}"]`);
   const forkRow = savesList.locator(`[data-game-id="${forkId}"]`);
@@ -509,6 +513,7 @@ test("desktop: Fork as new save forks from an earlier step, displays lineage on 
 
   // Regression #11: navigating back to Home while /fork is in flight must NOT yank the player into the new fork.
   let releaseFork: (() => void) | null = null;
+  let forked2Id = "";
   let forkContinued!: () => void;
   const forkDone = new Promise<void>((resolve) => { forkContinued = resolve; });
   const forkIntercepted = new Promise<void>((resolve) => {
@@ -517,7 +522,10 @@ test("desktop: Fork as new save forks from an earlier step, displays lineage on 
       async (route) => {
         resolve();
         await new Promise<void>((go) => { releaseFork = go; });
-        await route.continue();
+        const resp = await route.fetch();
+        const body = (await resp.json()) as { id?: string };
+        forked2Id = body.id ?? "";
+        await route.fulfill({ response: resp });
         forkContinued();
       },
       { times: 1 },
@@ -527,9 +535,11 @@ test("desktop: Fork as new save forks from an earlier step, displays lineage on 
   await forkIntercepted;
   await page.locator(".game header button.back-link").click();
   await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button[data-world-id="haruka-academy"]').click();
   releaseFork!();
   await forkDone;
-  await page.waitForFunction(() => document.querySelectorAll('[data-slot="saves-list"] [data-slot="save-row"]').length >= 2);
+  assert.ok(forked2Id, "expected forked save ID from delayed /fork response");
+  await page.locator(`[data-slot="saves-list"] [data-game-id="${forked2Id}"]`).waitFor({ state: "visible" });
   assert.equal(await page.locator('[data-slot="home-view"]').isVisible(), true, "delayed /fork must keep user on Home after navigating back");
   assert.equal(await page.evaluate(() => location.hash === "" || location.hash === "#/"), true);
 
@@ -537,7 +547,7 @@ test("desktop: Fork as new save forks from an earlier step, displays lineage on 
 });
 
 test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 large-range linear early-stop)", async (t) => {
-  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openApp(t, { browser, server: suiteServer, viewport: VIEWPORTS.desktop });
   const id = await createAndOpenGame(page, "haruka-academy");
   await waitForState(page, "idle");
 
@@ -545,7 +555,7 @@ test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 lar
   const autoFill = pb.locator("[data-slot=form-auto-fill]");
   const submit = pb.locator("[data-slot=form-submit]");
   type Form = Extract<ReadableBlock, { type: "form" }>;
-  async function openSyntheticForm(title: string, budget: NonNullable<Form["budget"]>, fields: Form["fields"]) {
+  async function openSyntheticForm(title: string, budget: NonNullable<Form["budget"]>, fields: Form["fields"]): Promise<number> {
     const block: Form = {
       type: "form", title, submit: "Confirm", call: "character@1/allocate", input: {}, nest: "scores", inline: false,
       budget, fields,
@@ -559,11 +569,13 @@ test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 lar
         main: "official.character", canPropose: false, on: ["official.character"], extensions: [],
       }),
     ]);
+    const tRender0 = Date.now();
     await page.evaluate((gid: string) => {
       location.hash = `#/${encodeURIComponent(gid)}`;
     }, id);
     await pb.waitFor();
     await waitForState(page, "choice");
+    return Date.now() - tRender0;
   }
 
   // Auto-fill must respect the native step grid even when the base is off-grid.
@@ -600,13 +612,11 @@ test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 lar
   await unsolvableHint.waitFor({ state: "visible" });
   assert.ok(((await unsolvableHint.textContent()) ?? "").trim().length > 0, "unsolvable form must display a localized explanation");
 
-  // Large linear ranges must stay cheap both before and after auto-fill.
-  const tRender0 = Date.now();
-  await openSyntheticForm("Large range", { total: 10000, exact: true }, [
+  // Large linear ranges must stay cheap both before and after auto-fill (measured after Home nav completes).
+  const renderElapsedMs = await openSyntheticForm("Large range", { total: 10000, exact: true }, [
     { kind: "number", name: "a", label: "A", value: 0, min: 0, max: 50000, step: 1, base: 0 },
     { kind: "number", name: "b", label: "B", value: 0, min: 0, max: 50000, step: 1, base: 0 },
   ]);
-  const renderElapsedMs = Date.now() - tRender0;
   assert.ok(renderElapsedMs < 2000, `large-range initial render should not run DP, took ${renderElapsedMs}ms`);
   assert.equal(await pb.locator("[data-slot='form-unsolvable']").count(), 0);
   const tFill0 = Date.now();

@@ -186,8 +186,7 @@ export function createUpdateService(options: {
     if (!force && cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.status;
     if (inFlight && inFlight.epoch === epoch) return inFlight.promise;
     const myEpoch = epoch, myChannel = { ...channel };
-    let promise!: Promise<UpdateStatusView>;
-    promise = (async (): Promise<UpdateStatusView> => {
+    const run = async (): Promise<UpdateStatusView> => {
       const checkedAt = new Date().toISOString();
       try {
         let latestVersion: string | null = null, latestCommit: string | undefined, releaseUrl = fallbackReleaseUrl;
@@ -223,10 +222,11 @@ export function createUpdateService(options: {
       } catch (error) {
         if (myEpoch !== epoch) return cached?.status ?? baseStatus();
         return { ...baseStatus(myChannel), state: "error", error: error instanceof Error ? error.message : String(error), checkedAt };
-      } finally { if (inFlight?.promise === promise) inFlight = undefined; }
-    })();
-    inFlight = { epoch: myEpoch, promise };
-    return promise;
+      }
+    };
+    const tracked = run().finally(() => { if (inFlight?.promise === tracked) inFlight = undefined; });
+    inFlight = { epoch: myEpoch, promise: tracked };
+    return tracked;
   }
 
   return {

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { z } from "zod";
 import { createKernel, defineContract, definePlugin, fail, type Json } from "#kernel";
 import { changes } from "#contracts/changes";
+import { review } from "#contracts/review";
 import { sheet } from "#contracts/sheet";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
@@ -194,6 +195,98 @@ test("reentrant plot rewards preserve changes@1 write order, >100 rows chunk cle
   assert.match(loopRes.error.message, /circle/);
   assert.ok(pings <= 35);
   assert.equal(gLoop.steps().length, stepsBefore);
+
+  // 5. Parallel review@1 drafts sharing one AbortSignal drain independently without losing events or persisting pending ids.
+  const parEvents: { id: string; before: number | string; now: number | string }[] = [];
+  let releaseA!: () => void;
+  const holdA = new Promise<void>((resolve) => { releaseA = resolve; });
+  let enteredA!: () => void;
+  const readyA = new Promise<void>((resolve) => { enteredA = resolve; });
+  const slowSpy = definePlugin({ id: "test.par-spy" }).provide(changes, {
+    async changed(ev) {
+      if (ev.id === "a") { enteredA(); await holdA; }
+      parEvents.push(ev);
+      return null;
+    },
+  });
+  const revA = definePlugin({ id: "test.rev-a", uses: { sheet } }).provide(review, {
+    async review({ news }, ctx) {
+      if (!news.startsWith("[player]")) return null;
+      await ctx.use.sheet.change({ id: "a", by: 1 });
+      throw fail("internal", "revA failed");
+    },
+  });
+  const revB = definePlugin({ id: "test.rev-b", uses: { sheet } }).provide(review, {
+    async review({ news }, ctx) {
+      if (!news.startsWith("[player]")) return null;
+      await readyA;
+      await ctx.use.sheet.change({ id: "b", by: 1 });
+      releaseA();
+      return null;
+    },
+  });
+  const par = await createPluginHarness(
+    { "official.sheet": { values: [{ id: "a", name: "A", start: 0, min: 0, max: 10, rule: "A." }, { id: "b", name: "B", start: 0, min: 0, max: 10, rule: "B." }] } },
+    { plugins: ["official.narrator", "official.sheet", "test.rev-a", "test.rev-b", "test.par-spy"], extraPlugins: [revA, revB, slowSpy], spy: true },
+  );
+  parEvents.length = 0;
+  await par.turn("Act", "Something happens.");
+  assert.deepEqual(await par.read(), { a: 0, b: 1 });
+  assert.ok(parEvents.some((e) => e.id === "b" && e.before === 0 && e.now === 1), "sibling draft drains its own notification");
+  const lastPending = par.game.steps().at(-1)!.changes.findLast((c) => c.plugin === "official.sheet" && c.key === "pending");
+  assert.deepEqual(lastPending?.value, [], "no orphaned pending ids persisted");
+
+  // 6. Restored saves carrying legacy orphaned pending IDs (e.g. [2]) never collide with fresh parallel event IDs.
+  const staleEvents: { id: string; before: number | string; now: number | string }[] = [];
+  let releaseStaleA!: () => void;
+  const holdStaleA = new Promise<void>((resolve) => { releaseStaleA = resolve; });
+  let enteredStaleA!: () => void;
+  const readyStaleA = new Promise<void>((resolve) => { enteredStaleA = resolve; });
+  const staleSpy = definePlugin({ id: "test.stale-spy" }).provide(changes, {
+    async changed(ev) {
+      if (ev.id === "a") { enteredStaleA(); await holdStaleA; }
+      staleEvents.push(ev);
+      return null;
+    },
+  });
+  const staleRevA = definePlugin({ id: "test.stale-rev-a", uses: { sheet } }).provide(review, {
+    async review({ news }, ctx) {
+      if (!news.startsWith("[player]")) return null;
+      await ctx.use.sheet.change({ id: "a", by: 20 });
+      throw fail("internal", "staleRevA failed");
+    },
+  });
+  const staleRevB = definePlugin({ id: "test.stale-rev-b", uses: { sheet } }).provide(review, {
+    async review({ news }, ctx) {
+      if (!news.startsWith("[player]")) return null;
+      await readyStaleA;
+      await ctx.use.sheet.change({ id: "b", by: 1 });
+      releaseStaleA();
+      return null;
+    },
+  });
+  const staleSeed = await createPluginHarness(
+    {
+      "official.sheet": {
+        values: [
+          { id: "a", name: "A", person: true, start: 0, min: -100, max: 100, rule: "A." },
+          { id: "b", name: "B", start: 0, min: 0, max: 10, rule: "B." },
+        ],
+      },
+    },
+    { plugins: ["official.narrator", "official.sheet", "test.stale-rev-a", "test.stale-rev-b", "test.stale-spy"], extraPlugins: [staleRevA, staleRevB, staleSpy], spy: true },
+  );
+  const patchedSteps = structuredClone([...staleSeed.game.allSteps()]);
+  patchedSteps.at(-1)!.changes.push({ plugin: "official.sheet", key: "pending", op: "set", value: [2] });
+  const restoredStale = await staleSeed.kernel.restore("sheet-stale-pending", patchedSteps);
+  await restoredStale.resume();
+  staleEvents.length = 0;
+  const staleRes = await restoredStale.call("main@1/respond", { text: "Act on legacy save" });
+  assert.equal(staleRes.ok, true);
+  assert.deepEqual(await staleSeed.read(restoredStale), { a: 0, "a.level": "Neutral", b: 1 });
+  assert.ok(staleEvents.some((e) => e.id === "b" && e.before === 0 && e.now === 1), "sibling draft still drains when legacy pending=[2] existed");
+  const stalePending = restoredStale.steps().at(-1)!.changes.findLast((c) => c.plugin === "official.sheet" && c.key === "pending");
+  assert.deepEqual(stalePending?.value, [], "stale pending IDs must not accumulate");
 });
 
 test("sheet@1/set validation, world rules/values panels, and main-line stages work across undo/branch/restore/disable", async () => {

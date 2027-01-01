@@ -17,6 +17,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Switch } from "@/components/ui/switch.tsx";
 import { useScopedTheme } from "@/hooks/use-scoped-theme.ts";
 import type { AppearanceScope } from "@/lib/headless.ts";
+import { diffPluginSettings, resolveScenePluginId } from "@/lib/plugin-meta.ts";
 import { cn, formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -56,8 +57,18 @@ export default function GameSettingsSheet() {
 
   const formRefs = useRef(new Map<string, { current: SchemaFormHandle | null }>());
   const lastServerSettingsRef = useRef(new Map<string, string>());
+  const dirtyBaselinesRef = useRef(new Map<string, Record<string, Json>>());
+  const pluginEditGenRef = useRef(new Map<string, number>());
   const dirtyPluginsRef = useRef(dirtyPlugins);
   dirtyPluginsRef.current = dirtyPlugins;
+  const proposalDirtyRef = useRef(proposalDirty);
+  proposalDirtyRef.current = proposalDirty;
+  const savesDirtyRef = useRef(savesDirty);
+  savesDirtyRef.current = savesDirty;
+  const latestServerMapRef = useRef<Record<string, Record<string, Json>> | undefined>(undefined);
+  latestServerMapRef.current = views?.settings;
+  const latestSeenRef = useRef(0);
+  latestSeenRef.current = views?.seen ?? 0;
 
   const refFor = (id: string) => {
     let ref = formRefs.current.get(id);
@@ -117,6 +128,8 @@ export default function GameSettingsSheet() {
   useEffect(() => {
     setDirtyPlugins(new Set());
     lastServerSettingsRef.current.clear();
+    dirtyBaselinesRef.current.clear();
+    pluginEditGenRef.current.clear();
   }, [gameId]);
 
   // Prune dirty plugin entries whenever a plugin is turned off so unmounted forms never trigger phantom unsaved prompts.
@@ -128,7 +141,11 @@ export default function GameSettingsSheet() {
       const next = new Set<string>();
       for (const id of prev) {
         if (active.has(id)) next.add(id);
-        else changed = true;
+        else {
+          changed = true;
+          dirtyBaselinesRef.current.delete(id);
+          pluginEditGenRef.current.delete(id);
+        }
       }
       return changed ? next : prev;
     });
@@ -139,15 +156,17 @@ export default function GameSettingsSheet() {
       name: string,
       input: Json,
       at?: number,
+      signal?: AbortSignal,
     ): Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }> => {
-      if (shared) return shared.call(name, input, at);
+      if (shared) return shared.call(name, input, at, signal);
       if (!encodedGameId) return { ok: false, code: "not_found", message: t("not_found") };
       const res = await postApi<Result>(withLanguage(`/games/${encodedGameId}/call`, language), {
         name,
         input,
         request: crypto.randomUUID(),
         ...(at !== undefined ? { seen: at } : {}),
-      });
+      }, signal);
+      if (signal?.aborted) return { ok: false, code: "cancelled", message: t("cancelled") };
       if ("ok" in res && res.ok) {
         setViewsRev((n) => n + 1);
         return { ok: true, value: res.value };
@@ -185,6 +204,8 @@ export default function GameSettingsSheet() {
 
   const closeConfirmed = useCallback(() => {
     setDirtyPlugins(new Set());
+    dirtyBaselinesRef.current.clear();
+    pluginEditGenRef.current.clear();
     setProposalDirty(false);
     setSavesDirty(false);
     setGameSettingsOpen(false);
@@ -208,8 +229,15 @@ export default function GameSettingsSheet() {
     : [];
 
   const handlePluginFormChange = (pluginId: string, values: Record<string, Json>) => {
-    const initial = views?.settings?.[pluginId] ?? {};
-    const changed = Object.entries(values).some(([k, v]) => JSON.stringify(v) !== JSON.stringify(initial[k]));
+    pluginEditGenRef.current.set(pluginId, (pluginEditGenRef.current.get(pluginId) ?? 0) + 1);
+    const latest = views?.settings?.[pluginId] ?? {};
+    const base = dirtyBaselinesRef.current.get(pluginId) ?? latest;
+    const changed = Object.entries(values).some(([k, v]) => JSON.stringify(v) !== JSON.stringify(base[k]));
+    if (changed) {
+      if (!dirtyBaselinesRef.current.has(pluginId)) dirtyBaselinesRef.current.set(pluginId, { ...latest });
+    } else if (dirtyBaselinesRef.current.delete(pluginId) && JSON.stringify(latest) !== JSON.stringify(base)) {
+      formRefs.current.get(pluginId)?.current?.reset(latest);
+    }
     setDirtyPlugins((prev) => {
       if (prev.has(pluginId) === changed) return prev;
       const next = new Set(prev);
@@ -223,6 +251,7 @@ export default function GameSettingsSheet() {
     if (!views || savingSettings) return;
     setSettingsMsg(null);
     const setPayload: Record<string, Record<string, Json>> = {};
+    const sentGen = new Map<string, number>();
     for (const p of configurable) {
       const handle = formRefs.current.get(p.id)?.current;
       if (!handle) continue;
@@ -231,24 +260,51 @@ export default function GameSettingsSheet() {
         setSettingsMsg({ text: read.message, problem: true });
         return;
       }
-      const initial = views.settings?.[p.id] ?? {};
-      const changed: Record<string, Json> = {};
-      for (const [k, v] of Object.entries(read.value)) {
-        if (JSON.stringify(v) !== JSON.stringify(initial[k])) changed[k] = v;
+      const latest = views.settings?.[p.id] ?? {};
+      const base = dirtyBaselinesRef.current.get(p.id) ?? latest;
+      const { changed, conflicts } = diffPluginSettings(read.value, base, latest);
+      if (conflicts.length > 0) {
+        setSettingsMsg({ text: t("conflict"), problem: true });
+        return;
       }
-      if (Object.keys(changed).length > 0) setPayload[p.id] = changed;
+      if (Object.keys(changed).length > 0) {
+        setPayload[p.id] = changed;
+        sentGen.set(p.id, pluginEditGenRef.current.get(p.id) ?? 0);
+      }
     }
     if (Object.keys(setPayload).length === 0) {
       setSettingsMsg({ text: t("no_changes") });
       return;
     }
+    const sentSeen = views.seen;
     setSavingSettings(true);
-    const res = await callGame("kernel@1/change", { set: setPayload }, views.seen);
+    const res = await callGame("kernel@1/change", { set: setPayload }, sentSeen);
     setSavingSettings(false);
     if (res.ok) {
-      setDirtyPlugins(new Set());
+      const nextDirty = new Set(dirtyPluginsRef.current);
+      for (const [pluginId, sentFields] of Object.entries(setPayload)) {
+        const editedInFlight = (pluginEditGenRef.current.get(pluginId) ?? 0) !== (sentGen.get(pluginId) ?? 0);
+        const latestAfter = latestServerMapRef.current?.[pluginId];
+        const serverAdvanced = latestSeenRef.current > sentSeen;
+        const authoritative = serverAdvanced && latestAfter
+          ? latestAfter
+          : { ...(latestAfter ?? views.settings?.[pluginId] ?? {}), ...sentFields };
+        if (editedInFlight) {
+          const live = formRefs.current.get(pluginId)?.current?.read();
+          if (!live?.ok || Object.entries(live.value).some(([k, v]) => JSON.stringify(v) !== JSON.stringify(authoritative[k]))) {
+            dirtyBaselinesRef.current.set(pluginId, authoritative);
+            nextDirty.add(pluginId);
+            continue;
+          }
+        }
+        dirtyBaselinesRef.current.delete(pluginId);
+        nextDirty.delete(pluginId);
+        if (latestAfter) formRefs.current.get(pluginId)?.current?.reset(authoritative);
+      }
+      dirtyPluginsRef.current = nextDirty;
+      setDirtyPlugins(nextDirty);
       toast({ title: t("saved"), variant: "success" });
-      setGameSettingsOpen(false);
+      if (nextDirty.size === 0 && !proposalDirtyRef.current && !savesDirtyRef.current) setGameSettingsOpen(false);
     } else {
       setSettingsMsg({ text: `${t(res.code)}${res.message && res.message !== t(res.code) ? `: ${res.message}` : ""}`, problem: true });
     }
@@ -453,7 +509,7 @@ export default function GameSettingsSheet() {
                 <Separator />
                 <PortraitsPanel
                   gameId={gameId}
-                  hasScene={views.on.includes("official.scene")}
+                  scenePluginId={resolveScenePluginId(info.plugins, views.on, views.scene)}
                   seen={views.seen}
                   onCall={callGame}
                 />
@@ -468,7 +524,9 @@ export default function GameSettingsSheet() {
                   gameId={gameId}
                   seen={views.seen}
                   onCall={callGame}
-                  onDone={() => setGameSettingsOpen(false)}
+                  onDone={() => {
+                    if (dirtyPluginsRef.current.size === 0 && !savesDirtyRef.current) setGameSettingsOpen(false);
+                  }}
                   onSetupModels={async () => {
                     if (!(await confirmLeave())) return;
                     closeConfirmed();

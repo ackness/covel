@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { definePlugin, every, fail, view, type Ctx, type Text } from "#kernel";
 import { after } from "#contracts/after";
-import { changes } from "#contracts/changes";
+import { changes, createChangeDispatcher, type ChangeNotice } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { time } from "#contracts/time";
 import { values } from "#contracts/values";
@@ -43,8 +43,12 @@ const state = {
   moved: z.boolean().default(false),
   /** Player turns elapsed within the current part when turnsPerPart > 1. */
   ticks: z.int().min(0).default(0),
+  /** Transactional change ids queued for listeners; rolls back automatically if a child call throws. */
+  pending: z.array(z.int()).default([]),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
+
+const dispatchChanges = createChangeDispatcher("official.time");
 
 const partsOf = (ctx: C) => ctx.settings.clock.parts ?? DEFAULT_PARTS.map((key) => ctx.t(key));
 
@@ -109,9 +113,10 @@ async function move(ctx: C, delta: number): Promise<void> {
   const prev = snapshot(ctx, before);
   const next = snapshot(ctx, now);
   await ctx.state.set("elapsed", now);
+  const events: ChangeNotice[] = [];
   for (const [id, value] of Object.entries(next))
-    if (prev[id] !== value)
-      for (const listener of ctx.use.listeners) await listener.changed({ id, before: prev[id]!, now: value });
+    if (prev[id] !== value) events.push({ id, before: prev[id]!, now: value });
+  await dispatchChanges(ctx, events);
 }
 
 /** Keeps the story's date and time of day, counting player passages automatically. */

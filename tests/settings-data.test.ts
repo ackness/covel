@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { describePlugins, findPacks } from "../cli/packs.ts";
+import { loadPlugins } from "../cli/plugins.ts";
 import { readReadingPrefs, setReadingPref } from "../web/shared/reading.ts";
 import {
   BACKUP_KEY,
@@ -16,6 +18,12 @@ import {
   type PluginSchemas,
   type StoreLike,
 } from "../web/shared/settings-data.ts";
+import {
+  diffPluginSettings,
+  exclusivePeersOf,
+  isPluginInSlot,
+  resolveScenePluginId,
+} from "../web-ui/src/lib/plugin-meta.ts";
 import { memStore } from "./plugin-harness.ts";
 
 const NARRATOR_SCHEMAS: PluginSchemas = {
@@ -335,4 +343,50 @@ test("scoped appearances, >64 overflow, UTF-8/compact byte caps, and >16,384 sin
   const cleanStore = memStore({ theme: "default" });
   assert.deepEqual(applySettings({ theme: "ink-mist", gameAppearances: { big: overScope } }, cleanStore), { ok: false, reason: "invalid_size" });
   assert.equal(cleanStore.getItem("theme"), "default");
+
+  // Baseline settings diff sends only local edits, preserves non-overlapping remote edits, and flags overlapping conflicts.
+  assert.deepEqual(
+    diffPluginSettings({ a: 2, b: 1 }, { a: 1, b: 1 }, { a: 1, b: 9 }),
+    { changed: { a: 2 }, conflicts: [] },
+  );
+  assert.deepEqual(
+    diffPluginSettings({ a: 2, b: 1 }, { a: 1, b: 1 }, { a: 3, b: 9 }),
+    { changed: {}, conflicts: ["a"] },
+  );
+  assert.deepEqual(
+    diffPluginSettings({ a: 2, b: 1 }, { a: 1, b: 1 }, { a: 2, b: 9 }),
+    { changed: { a: 2 }, conflicts: [] },
+  );
+
+  // Plugin capability & contract metadata drive exclusivity and scene write targets (with clean fallback when absent).
+  const contractPlugins = [
+    { id: "mod.narrator", provides: ["main@1"] },
+    { id: "mod.combat", provides: ["combat@1"] },
+    { id: "mod.char", provides: ["character@1", "persona@1"] },
+    { id: "mod.persona", provides: ["persona@1"], uses: ["character@1"] },
+    { id: "mod.stage", provides: ["scene@1"] },
+  ];
+  assert.equal(isPluginInSlot(contractPlugins[0]!, "main"), true);
+  assert.equal(isPluginInSlot(contractPlugins[1]!, "combat"), true);
+  assert.deepEqual(exclusivePeersOf("mod.persona", contractPlugins), ["mod.char"]);
+  assert.deepEqual(exclusivePeersOf("mod.char", contractPlugins), ["mod.persona"]);
+  assert.equal(resolveScenePluginId(contractPlugins, ["mod.narrator", "mod.stage"]), "mod.stage");
+  assert.equal(resolveScenePluginId([{ id: "mod.custom-scene", labels: { "settings.cast.image": "Portrait" } }], ["mod.custom-scene"]), "mod.custom-scene");
+  assert.equal(resolveScenePluginId([{ id: "mod.runtime-scene" }], ["mod.runtime-scene"], [{ plugin: "mod.runtime-scene" }]), "mod.runtime-scene");
+  assert.deepEqual(exclusivePeersOf("official.persona", [{ id: "official.persona" }, { id: "official.character" }]), ["official.character"]);
+  assert.equal(resolveScenePluginId([{ id: "official.scene" }], ["official.scene"]), "official.scene");
+});
+
+test("describePlugins exposes contract provides/uses metadata from loaded packs for UI resolution", async () => {
+  const packs = findPacks();
+  await loadPlugins(packs);
+  const described = describePlugins(packs, "en");
+  const sceneMeta = described.find((p) => p.id === "official.scene");
+  const charMeta = described.find((p) => p.id === "official.character");
+  const personaMeta = described.find((p) => p.id === "official.persona");
+  assert.ok(sceneMeta?.provides?.includes("scene@1"), "official.scene exposes provides:[scene@1]");
+  assert.ok(charMeta?.provides?.includes("character@1"), "official.character exposes provides:[character@1]");
+  assert.ok(personaMeta?.provides?.includes("persona@1"), "official.persona exposes provides:[persona@1]");
+  assert.equal(resolveScenePluginId(described, ["official.narrator", "official.scene"]), "official.scene");
+  assert.ok(exclusivePeersOf("official.persona", described).includes("official.character"));
 });

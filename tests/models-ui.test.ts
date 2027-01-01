@@ -10,6 +10,8 @@ import { describeModels, discoverModels, keysPathOf, readModelsConfig, readSaved
 import { aggregateResponsesSse, applyRequestShape, validateHostProviderPack } from "../cli/provider-plugins.ts";
 import { findPacks, missing } from "../cli/packs.ts";
 import { consent, snapshot } from "../cli/plugins.ts";
+import { createProgram } from "../cli/program.ts";
+import { grantPermission } from "../cli/trust.ts";
 import { models, parseModelRef, resolveProviderAuth, scrubKey } from "../plugins/models/index.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 import { makeWav, startProgramWeb, startWeb, tempDir, TINY_PNG } from "./http-harness.ts";
@@ -868,4 +870,71 @@ test("host provider plugin lifecycle: manifest-bound consent, 0600 vault, reques
   const revoked = await web.post("/permissions/revoke", { id: "test.codex" });
   assert.equal(revoked.status, 200);
   assert.deepEqual((await web.get("/start")).body.providerPlugins, []);
+});
+
+test("synchronous host provider dispose throw does not abort remaining provider disposal or storage.close()", async (t) => {
+  const dir = await tempDir(t, "covel-provider-dispose-");
+  const packsDir = join(dir, "packs");
+  const gamesPath = join(dir, "games.db");
+  const modelsPath = join(dir, "models.json");
+  const markerFile = join(dir, "disposed-second.txt");
+
+  const mkPlugin = (id: string, providerId: string, disposeBody: string) => {
+    const folder = join(packsDir, id.replace(".", "-"));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, "plugin.json"),
+      JSON.stringify({
+        id,
+        scope: "host",
+        title: { en: id },
+        summary: { en: "Teardown test provider" },
+        permissions: { http: [{ origin: "https://api.example.test", methods: ["POST"] }] },
+        provider: {
+          id: providerId,
+          label: { en: id },
+          protocol: "openai-responses",
+          baseUrl: "https://api.example.test",
+          capabilities: ["text"],
+          defaultModels: ["test-model"],
+        },
+      }),
+    );
+    writeFileSync(
+      join(folder, "index.ts"),
+      `import { writeFileSync } from "node:fs";
+export default {
+  id: ${JSON.stringify(id)},
+  provider: {
+    id: ${JSON.stringify(providerId)},
+    authMethods: [{ id: "import", kind: "import", labelKey: "import_label" }],
+    async startAuth() { return { kind: "import" }; },
+    async completeAuth() { return { ok: true }; },
+    async listAccounts() { return []; },
+    async listModels() { return ["test-model"]; },
+    async resolveRequest() { throw new Error("unused"); },
+    dispose() { ${disposeBody} },
+  },
+};
+`,
+    );
+    return folder;
+  };
+
+  const p1Dir = mkPlugin("test.a-throws", "a", 'throw new Error("sync dispose boom");');
+  const p2Dir = mkPlugin("test.b-runs", "b", `writeFileSync(${JSON.stringify(markerFile)}, "disposed");`);
+  const packs = findPacks({ packs: packsDir });
+  grantPermission(packs, gamesPath, { id: "test.a-throws", digest: snapshot(p1Dir, true).digest, uses: [], slot: null, scope: "host" });
+  grantPermission(packs, gamesPath, { id: "test.b-runs", digest: snapshot(p2Dir, true).digest, uses: [], slot: null, scope: "host" });
+
+  const prog = await createProgram({ games: gamesPath, models: modelsPath, packs: packsDir });
+  const views = await prog.providerPlugins!.listViews("en");
+  assert.deepEqual(views.map((v) => v.pluginId).sort(), ["test.a-throws", "test.b-runs"]);
+  assert.deepEqual(views.map((v) => v.problem), [undefined, undefined]);
+
+  await prog.close();
+  assert.equal(readFileSync(markerFile, "utf8"), "disposed");
+  assert.deepEqual(await prog.providerPlugins!.listViews("en"), []);
+  // Verify SQLite storage was actually closed by confirming a subsequent kernel.list() fails.
+  await assert.rejects(() => prog.kernel.list());
 });

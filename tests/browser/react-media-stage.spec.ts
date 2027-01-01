@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
 import { projectPlayerPrompt } from "#contracts/history";
 import { createAssetStore } from "../../plugins/assets/index.ts";
+import { tempDir } from "../http-harness.ts";
 import {
   BROWSER_CONCURRENCY,
   VIEWPORTS,
@@ -27,8 +27,7 @@ import {
 } from "./harness.ts";
 
 async function makeMediaStagePack(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "covel-media-stage-pack-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir(t, "covel-media-stage-pack-");
   const worldDir = join(dir, "mediastage");
   await mkdir(worldDir, { recursive: true });
   for (const img of ["pier.png", "su.png", "lin.png"]) await writeFile(join(worldDir, img), makeTestPng(4, 4));
@@ -585,8 +584,7 @@ test("TTS BGM ducking, illustration Lightbox, ModelsTab Vercel/Decision, GFM Mar
 });
 
 test("Pending asset-... Stage/Read auto-swap, shared avatar /info dedup, open Compare departure refresh, and Stage History/auto-play undo reset", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "covel-pending-stage-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir(t, "covel-pending-stage-");
   const packsDir = join(root, "packs");
   const worldDir = join(packsDir, "pendingstage");
   await mkdir(worldDir, { recursive: true });

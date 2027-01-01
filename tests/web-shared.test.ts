@@ -113,6 +113,15 @@ test("decideSaveWrite enforces monotonic revs, no-op identical writes, and refus
   const tombstone: BrowserSaveRecord = { ...bumped, save: { covel: 1, steps: [] }, stepCount: 0, deleted: true };
   assert.equal(decideSaveWrite(tombstone, { id: "g1", world: "mist-harbour", time: s2b.time, save: mkFile([s0, s1, s2b]) }, 160).status, "stale");
   assert.equal(decideSaveWrite(undefined, { id: "g1", world: "mist-harbour", time: s2b.time, save: mkFile([s0, s1, s2b]), expectedRev: 2 }, 170).status, "stale");
+
+  // Shared-prefix comparison checks full persisted step content (including call.input) while preserving stale for genuine shorter prefixes.
+  const s1DiffInput: SavedStep = { ...s1, call: { ...s1.call, input: { world: "mist-harbour", text: "mutated" } } };
+  const s1ReorderedKeys: SavedStep = { seq: s1.seq, parent: s1.parent, time: s1.time, call: { request: s1.call.request, name: s1.call.name, input: { world: "mist-harbour" } } };
+  assert.equal(decideSaveWrite(base.record, { id: "g1", world: "mist-harbour", time: s2b.time, save: mkFile([s0, s1DiffInput, s2b]) }, 180).status, "conflict");
+  assert.equal(decideSaveWrite(base.record, { id: "g1", world: "mist-harbour", time: s3a.time, save: mkFile([s0, s1DiffInput, s2b, s3a]) }, 185).status, "conflict");
+  assert.equal(decideSaveWrite(base.record, { id: "g1", world: "mist-harbour", time: s1.time, save: mkFile([s0, s1DiffInput]) }, 190).status, "conflict");
+  assert.equal(decideSaveWrite(base.record, { id: "g1", world: "mist-harbour", time: s1.time, save: mkFile([s0, s1ReorderedKeys]) }, 195).status, "stale");
+  assert.equal(decideSaveWrite(base.record, { id: "g1", world: "mist-harbour", time: s2b.time, save: mkFile([s0, s1ReorderedKeys, s2b]) }, 198).status, "unchanged");
 });
 
 test("formatStoryMarkdown renders prose/cards without HTML or controls and markdownFilename sanitizes names", () => {
@@ -713,6 +722,79 @@ test("streamEventFeed resets silent-stall watchdog on SSE keepalives, disconnect
     { status: 503, failure: { code: "unavailable", message: "HTTP 503", retryable: true } },
     { status: 503, failure: { code: "unavailable", message: "HTTP 503", retryable: true } },
   ]);
+
+  // 8. Multi-frame chunk honors caller abort between events, skips malformed JSON, and propagates consumer callback errors.
+  const multiAc = new AbortController();
+  const multiSeen: unknown[] = [];
+  let multiDisc = 0;
+  const multiFetch = (async () =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(enc.encode('data: {"n":1}\n\ndata: {"n":2}\n\ndata: {"n":3}\n\n'));
+          c.close();
+        },
+      }),
+      { status: 200 },
+    )) as typeof fetch;
+  await streamEventFeed<{ n: number }>(
+    "http://localhost/games/g1/events",
+    {
+      onEvent: (ev) => {
+        multiSeen.push(ev);
+        if (ev.n === 1) multiAc.abort();
+      },
+      onDisconnect: () => { multiDisc += 1; },
+    },
+    multiAc.signal,
+    { stallTimeoutMs: 500, fetch: multiFetch },
+  );
+  assert.deepEqual(multiSeen, [{ n: 1 }]);
+  assert.equal(multiDisc, 0);
+
+  const badThenGood: unknown[] = [];
+  const mixedFetch = (async () =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(enc.encode('data: {not-json\n\ndata: {"ok":true}\n\n'));
+          c.close();
+        },
+      }),
+      { status: 200 },
+    )) as typeof fetch;
+  await streamEventFeed(
+    "http://localhost/games/g1/events",
+    { onEvent: (ev) => badThenGood.push(ev) },
+    new AbortController().signal,
+    { stallTimeoutMs: 500, fetch: mixedFetch },
+  );
+  assert.deepEqual(badThenGood, [{ ok: true }]);
+
+  let throwCancelled = false, throwDisc = 0;
+  const throwFetch = (async () =>
+    new Response(
+      new ReadableStream({
+        start(c) { c.enqueue(enc.encode('data: {"n":1}\n\ndata: {"n":2}\n\n')); },
+        cancel() { throwCancelled = true; },
+      }),
+      { status: 200 },
+    )) as typeof fetch;
+  await assert.rejects(
+    () =>
+      streamEventFeed(
+        "http://localhost/games/g1/events",
+        {
+          onEvent: () => { throw new Error("consumer boom"); },
+          onDisconnect: () => { throwDisc += 1; },
+        },
+        new AbortController().signal,
+        { stallTimeoutMs: 500, fetch: throwFetch },
+      ),
+    /consumer boom/,
+  );
+  assert.equal(throwDisc, 0);
+  assert.equal(throwCancelled, true);
 });
 
 test("model-presets defaults to DeepSeek with up-to-date models, resolves aliases/URLs, and reports protocol capabilities", () => {

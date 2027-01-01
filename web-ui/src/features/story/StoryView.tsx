@@ -774,7 +774,7 @@ export function StoryView({
                 {reasoning ? (
                   <ReasoningDisclosure text={reasoning} title={t(streaming ? "reasoning_streaming" : "reasoning_title")} streaming={streaming} />
                 ) : null}
-                {preview && prefs.streamText ? (
+                {active && preview && prefs.streamText ? (
                   isStudio ? (
                     <div className="rounded-md border border-border/75 bg-secondary/25 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
                       <Prose

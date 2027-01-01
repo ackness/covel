@@ -8,10 +8,11 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import {
-  MAX_SETTINGS_CHARS, applySettings, backupSettings, formatBytes,
-  parseSettingsJson, pluginSchemasOf, prepareSettingsExport, readSettingsBackup, resetSettings, restoreSettingsBackup,
-  type SettingsBundle,
+  MAX_SETTINGS_CHARS, applySettings, backupSettings, formatBytes, listScopedAppearances, loadAppearance,
+  loadCustomThemes, loadScopedAppearance, loadThemeSettings, parseSettingsJson, pluginSchemasOf,
+  prepareSettingsExport, readSettingsBackup, resetSettings, type SettingsBundle,
 } from "@/lib/headless.ts";
+import { planImportedThemeTrial, type ThemeTrialDraft } from "@/lib/theme-rescue.ts";
 import { downloadBlob, formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -54,8 +55,8 @@ function ImportCategoryPicker({
 type AssetItem = { id: string; kind: "image" | "audio"; status: "pending" | "ready" | "failed"; mime?: string; bytes?: number; label?: string };
 type AssetList = { items: AssetItem[]; totalBytes: number; maxTotalBytes: number };
 
-export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) {
-  const { info, language, t } = useApp();
+export function DataTab({ onSettingsSynced }: { onSettingsSynced: (trial?: ThemeTrialDraft | null) => void }) {
+  const { info, language, theme, mode, activeWorld, gameId, safeMode, t } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
 
@@ -135,15 +136,35 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
     const selectedKeys = present.length > 0
       ? new Set(IMPORT_CATEGORIES.filter((cat) => selectedRef.current.has(cat.id)).flatMap((cat) => cat.keys))
       : undefined;
-    const applied = applySettings(res.settings, undefined, selectedKeys);
+    const applied = applyBundleWithTrial(res.settings, selectedKeys);
     if (!applied.ok) {
       setErrorMsg(t("unavailable"));
       return;
     }
-    // Synchronously rebind React forms and state before any async theme CSS finishes loading.
-    onSettingsSynced();
     setBackupTick((n) => n + 1);
     toast({ title: t("data_imported"), variant: "success" });
+  };
+
+  const applyBundleWithTrial = (bundle: SettingsBundle, selectedKeys?: ReadonlySet<keyof SettingsBundle>) => {
+    let storedGlobalTheme: string | null = null;
+    try { storedGlobalTheme = localStorage.getItem("theme"); } catch {}
+    const plan = planImportedThemeTrial({
+      bundle, selectedKeys, themes: info.themes,
+      globalTheme: theme, storedGlobalTheme, globalMode: mode,
+      globalOverrides: loadAppearance(), globalThemeSettings: loadThemeSettings(),
+      customThemes: loadCustomThemes(),
+      allWorldAppearances: listScopedAppearances("world"),
+      allGameAppearances: listScopedAppearances("game"),
+      world: activeWorld ? {
+        id: activeWorld.id, theme: activeWorld.theme, themeSettings: activeWorld.themeSettings,
+        scope: loadScopedAppearance("world", activeWorld.id),
+      } : undefined,
+      game: gameId ? { id: gameId, scope: loadScopedAppearance("game", gameId) } : undefined,
+      safeMode,
+    });
+    const applied = applySettings(plan.applyBundle, undefined, plan.applyKeys);
+    if (applied.ok) onSettingsSynced(plan.trial);
+    return applied;
   };
 
   const handleBackup = () => {
@@ -164,12 +185,16 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
       variant: "destructive",
     });
     if (!ok) return;
-    const res = restoreSettingsBackup(undefined, schemas);
-    if (!res.ok) {
-      setErrorMsg(t(res.reason === "storage_failed" ? "unavailable" : "data_no_backup"));
+    const backup = readSettingsBackup(undefined, schemas);
+    if (!backup) {
+      setErrorMsg(t("data_no_backup"));
       return;
     }
-    onSettingsSynced();
+    const res = applyBundleWithTrial(backup.settings);
+    if (!res.ok) {
+      setErrorMsg(t("unavailable"));
+      return;
+    }
     setBackupTick((n) => n + 1);
     toast({ title: t("data_restored"), variant: "success" });
   };

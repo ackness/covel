@@ -227,6 +227,12 @@ export async function createStudioManager(options: StudioManagerOptions) {
   const builtinLoaded = await loadPlugins(builtinPacks);
   const studioTexts: Record<string, Texts> = existsSync(STUDIO_TEXTS_DIR) ? { "official.studio": readTexts(STUDIO_TEXTS_DIR) } : {};
   const previewCache = new Map<string, StudioPreviewResult>();
+  const cachePreview = (key: string, value: StudioPreviewResult): StudioPreviewResult => {
+    previewCache.delete(key);
+    while (previewCache.size >= MAX_PREVIEW_CACHE) previewCache.delete(previewCache.keys().next().value!);
+    previewCache.set(key, value);
+    return value;
+  };
 
   const makeLiveModel = (): Plugin => options.modelPlugin ?? models(readLiveModelSource(options.modelsPath, options.providerPlugins), { fallback: modelDemo() });
   // Share built-in + user theme packs while strictly restricting preview/playtest plugins to built-in official plugins.
@@ -360,9 +366,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
       ...externalPlugins.map((id) => `External plugin "${id}" is not executed in Studio preview and requires explicit verification before play`),
     ];
     if (problems.length > 0) {
-      const out: StudioPreviewResult = { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems, plugins: manifest.plugins, fileCount, ...worldThemeMeta };
-      previewCache.set(cacheKey, out);
-      return out;
+      return cachePreview(cacheKey, { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems, plugins: manifest.plugins, fileCount, ...worldThemeMeta });
     }
 
     try {
@@ -386,9 +390,7 @@ export async function createStudioManager(options: StudioManagerOptions) {
           if (relRes.ok && relRes.value && typeof relRes.value === "object" && "nodes" in relRes.value) relData = relRes.value as StudioPreviewResult["relations"];
         }
         const out: StudioPreviewResult = { status, panel, relations: relData, ...(relationsPlugin ? { relationsPlugin } : {}), problems: [], plugins: manifest.plugins, fileCount, ...worldThemeMeta };
-        if (previewCache.size >= MAX_PREVIEW_CACHE) previewCache.delete(previewCache.keys().next().value!);
-        previewCache.set(cacheKey, out);
-        return out;
+        return cachePreview(cacheKey, out);
       });
     } catch (err) {
       return { status: [], panel: [filesCard], relations: EMPTY_RELATIONS, problems: [toFailure(err).message], plugins: manifest.plugins, fileCount, ...worldThemeMeta };
@@ -848,8 +850,10 @@ export async function createStudioManager(options: StudioManagerOptions) {
     saveSession,
     syncSession,
     removeSession,
+    previewCacheSize: () => previewCache.size,
     async close() {
       openSessions.clear();
+      previewCache.clear();
       if ("close" in store && typeof store.close === "function") await store.close();
       if (ephemeral) rmSync(studioRoot, { recursive: true, force: true });
     },

@@ -99,10 +99,6 @@ function tokenizeNormalized(norm: string, includeSingleCjk = false): string[] {
   return tokens;
 }
 
-/** Tokenizes multilingual text (Unicode NFKC, Latin/Cyrillic words, CJK bigrams + optional single-char unigrams). */
-export const tokenizeMultilingual = (raw: string, includeSingleCjk = false): string[] =>
-  tokenizeNormalized(raw.normalize("NFKC").toLowerCase(), includeSingleCjk);
-
 function makeSnippet(text: string, queryNorm: string, terms: readonly string[]): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= MAX_SNIPPET_CHARS) return clean;

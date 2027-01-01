@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { keyed, toFailure, type Ctx } from "#kernel";
-import { isContextLimit, messageChars, type Message } from "./model.ts";
+import { isContextLimit, languageName, messageChars, type Message } from "./model.ts";
 
 /** Keep at least the two most recent turn pairs verbatim, and wait until a chunk has accumulated. */
 export const KEEP_RECENT_PAIRS = 2;
@@ -141,7 +141,7 @@ async function runSummaryModel(
   }
   if (!excerpt) return;
 
-  const language = new Intl.DisplayNames("en", { type: "language" }).of(params.language) ?? params.language;
+  const language = languageName(params.language);
   const saved = retry?.bounds.get(retry.stream);
   const search = saved && (retry?.paired || !saved.exhausted) ? saved : { high: ends.length - 1, best: 0, gains: [0], exhausted: false };
   retry?.bounds.set(retry.stream, search);

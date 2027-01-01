@@ -22,6 +22,27 @@ const initialRelationSchema = z.strictObject({
   hidden: z.boolean().default(false).describe("Keep secret from players until revealed"),
 });
 
+type Entity = z.infer<typeof entitySchema>;
+
+function indexConfigured(entities: readonly Entity[]) {
+  const byId = new Map<string, { idx: number; entity: Entity }>();
+  const byLower = new Map<string, { idx: number; entity: Entity }>();
+  entities.forEach((entity, idx) => {
+    byId.set(entity.id, { idx, entity });
+    for (const key of [entity.name, ...entity.aliases]) {
+      const low = key.toLowerCase();
+      if (!byLower.has(low)) byLower.set(low, { idx, entity });
+    }
+  });
+  return {
+    hasId: (id: string) => byId.has(id),
+    find(query: string, lower = query.toLowerCase()): Entity | undefined {
+      const idHit = byId.get(query), lowHit = byLower.get(lower);
+      return idHit && lowHit ? (idHit.idx <= lowHit.idx ? idHit.entity : lowHit.entity) : (idHit?.entity ?? lowHit?.entity);
+    },
+  };
+}
+
 const settings = z
   .strictObject({
     entities: z.array(entitySchema).default([]).meta({ description: "People and factions known in this world", grows: true }),
@@ -29,8 +50,8 @@ const settings = z
   })
   .refine(({ entities }) => new Set(entities.map((e) => e.id)).size === entities.length, "entities must have distinct ids")
   .refine(({ entities, relations: rels }) => {
-    const idOf = (ref: string) =>
-      entities.find((e) => e.id === ref || same(e.name, ref) || e.aliases.some((a) => same(a, ref)))?.id ?? ref.toLowerCase();
+    const configured = indexConfigured(entities);
+    const idOf = (ref: string) => configured.find(ref)?.id ?? ref.toLowerCase();
     return rels.every((r) => idOf(r.from) !== idOf(r.to));
   }, "a relation needs two different sides");
 
@@ -45,29 +66,63 @@ const state = {
 };
 type C = Ctx<{}, typeof state, typeof settings>;
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
-const mutualKey = (a: string, b: string) => (a < b ? `${a}<>${b}` : `${b}<>${a}`);
-const directedKey = (a: string, b: string) => `${a}>${b}`;
+const mutualKey = (a: string, b: string) => JSON.stringify(a < b ? ["m", a, b] : ["m", b, a]);
+const directedKey = (a: string, b: string) => JSON.stringify(["d", a, b]);
 const edgeKey = (e: { from: string; to: string; mutual: boolean }) => (e.mutual ? mutualKey(e.from, e.to) : directedKey(e.from, e.to));
 
-function matchEntity(ctx: C, query: string, dynamic: Record<string, Node>) {
-  const configured = ctx.settings.entities.find(
-    (e) => e.id === query || same(e.name, query) || e.aliases.some((alias) => same(alias, query)),
-  );
-  if (configured) return { id: configured.id, name: configured.name, kind: configured.kind, ...(configured.about ? { about: configured.about } : {}), configured };
-  const found = dynamic[query] ?? Object.values(dynamic).find((n) => same(n.name, query));
-  if (found) return { ...found, configured: undefined };
-  for (const rel of ctx.settings.relations) {
-    if (rel.hidden) continue;
-    for (const ref of [rel.from, rel.to]) if (same(ref, query)) return { id: ref.toLowerCase(), name: ref, kind: "person" as const, configured: undefined };
-  }
-  return undefined;
+function storedEdgeKey(rawKey: string, stored: StoredEdge): string {
+  const canonical = edgeKey(stored);
+  if (rawKey === canonical) return canonical;
+  // Earlier saves stored reversed drop tombstones under `${to}>${from}` with `from`/`to` unswapped.
+  if (!stored.mutual && stored.removed && rawKey === `${stored.to}>${stored.from}`) return directedKey(stored.to, stored.from);
+  return canonical;
 }
 
-async function visibleGraph(ctx: C, nodesOverride?: Record<string, Node>): Promise<{ nodes: Node[]; edges: Edge[]; byId: Map<string, Node> }> {
+function clearStoredKey(edges: Record<string, StoredEdge>, canonical: string): void {
+  for (const [key, stored] of Object.entries(edges))
+    if (key !== canonical && storedEdgeKey(key, stored) === canonical) delete edges[key];
+}
+
+type MatchedEntity = Node & { configured?: Entity };
+
+function buildEntityIndex(ctx: C, dynamic: Record<string, Node>) {
+  const configured = indexConfigured(ctx.settings.entities);
+  const dynByLower = new Map<string, Node>();
+  for (const node of Object.values(dynamic)) {
+    const low = node.name.toLowerCase();
+    if (!dynByLower.has(low)) dynByLower.set(low, node);
+  }
+  const relByLower = new Map<string, string>();
+  for (const rel of ctx.settings.relations) {
+    if (rel.hidden) continue;
+    for (const ref of [rel.from, rel.to]) {
+      const low = ref.toLowerCase();
+      if (!relByLower.has(low)) relByLower.set(low, ref);
+    }
+  }
+  return {
+    hasConfiguredId: configured.hasId,
+    addDynamic(node: Node) {
+      const low = node.name.toLowerCase();
+      if (!dynByLower.has(low)) dynByLower.set(low, node);
+    },
+    match(query: string): MatchedEntity | undefined {
+      const lower = query.toLowerCase();
+      const entity = configured.find(query, lower);
+      if (entity) return { id: entity.id, name: entity.name, kind: entity.kind, ...(entity.about ? { about: entity.about } : {}), configured: entity };
+      const found = (Object.hasOwn(dynamic, query) ? dynamic[query] : undefined) ?? dynByLower.get(lower);
+      if (found) return { ...found, configured: undefined };
+      const ref = relByLower.get(lower);
+      return ref === undefined ? undefined : { id: lower, name: ref, kind: "person", configured: undefined };
+    },
+  };
+}
+
+async function visibleGraph(ctx: C, nodesOverride?: Record<string, Node>) {
   const dynamicNodes = nodesOverride ?? (await ctx.state.get("nodes"));
   const dynamicEdges = await ctx.state.get("edges");
+  const index = buildEntityIndex(ctx, dynamicNodes);
   const byId = new Map<string, Node>();
   for (const e of ctx.settings.entities)
     if (!e.hidden || Object.hasOwn(dynamicNodes, e.id))
@@ -76,7 +131,7 @@ async function visibleGraph(ctx: C, nodesOverride?: Record<string, Node>): Promi
 
   const edgeMap = new Map<string, Edge>();
   const resolveVisibleId = (ref: string) => {
-    const matched = matchEntity(ctx, ref, dynamicNodes);
+    const matched = index.match(ref);
     if (matched?.configured) return byId.has(matched.id) ? matched.id : undefined;
     const node: Node = matched
       ? { id: matched.id, name: matched.name, kind: matched.kind, ...(matched.about ? { about: matched.about } : {}) }
@@ -92,7 +147,8 @@ async function visibleGraph(ctx: C, nodesOverride?: Record<string, Node>): Promi
     const edge: Edge = { from, to, label: rel.label, attitude: rel.attitude, mutual: rel.mutual, ...(rel.note ? { note: rel.note } : {}) };
     edgeMap.set(edgeKey(edge), edge);
   }
-  for (const [key, stored] of Object.entries(dynamicEdges)) {
+  for (const [rawKey, stored] of Object.entries(dynamicEdges)) {
+    const key = storedEdgeKey(rawKey, stored);
     if (stored.removed) {
       edgeMap.delete(key);
       continue;
@@ -101,19 +157,30 @@ async function visibleGraph(ctx: C, nodesOverride?: Record<string, Node>): Promi
     const { removed: _, ...edge } = stored;
     edgeMap.set(key, edge);
   }
-  return { nodes: [...byId.values()], edges: [...edgeMap.values()], byId };
+  return { nodes: [...byId.values()], edges: [...edgeMap.values()], byId, index };
 }
 
-function resolveOrCreate(ctx: C, query: string, kind: "person" | "faction" | undefined, dynamicNodes: Record<string, Node>, nextNodes: Record<string, Node>): Node {
-  const matched = matchEntity(ctx, query, nextNodes);
+function resolveOrCreate(
+  ctx: C,
+  query: string,
+  kind: "person" | "faction" | undefined,
+  dynamicNodes: Record<string, Node>,
+  nextNodes: Record<string, Node>,
+  index: ReturnType<typeof buildEntityIndex>,
+): Node {
+  const matched = index.match(query);
   if (matched) {
     const node: Node = { id: matched.id, name: matched.name, kind: matched.kind, ...(matched.about ? { about: matched.about } : {}) };
-    if (matched.configured?.hidden && !Object.hasOwn(nextNodes, node.id)) nextNodes[node.id] = node;
+    if (matched.configured?.hidden && !Object.hasOwn(nextNodes, node.id)) {
+      nextNodes[node.id] = node;
+      index.addDynamic(node);
+    }
     return node;
   }
-  const taken = (id: string) => Object.hasOwn(dynamicNodes, id) || Object.hasOwn(nextNodes, id) || ctx.settings.entities.some((e) => e.id === id);
+  const taken = (id: string) => Object.hasOwn(dynamicNodes, id) || Object.hasOwn(nextNodes, id) || index.hasConfiguredId(id);
   const node: Node = { id: ctx.id("rel", taken), name: query, kind: kind ?? "person" };
   nextNodes[node.id] = node;
+  index.addDynamic(node);
   return node;
 }
 
@@ -123,8 +190,9 @@ export default definePlugin({ id: "official.relations", state, settings })
     async set({ from, to, label, attitude, mutual, note, fromKind, toKind }, ctx) {
       const dynamicNodes = await ctx.state.get("nodes");
       const nextNodes = { ...dynamicNodes };
-      const left = resolveOrCreate(ctx, from, fromKind, dynamicNodes, nextNodes);
-      const right = resolveOrCreate(ctx, to, toKind, dynamicNodes, nextNodes);
+      const index = buildEntityIndex(ctx, nextNodes);
+      const left = resolveOrCreate(ctx, from, fromKind, dynamicNodes, nextNodes, index);
+      const right = resolveOrCreate(ctx, to, toKind, dynamicNodes, nextNodes, index);
       if (left.id === right.id) throw fail("invalid_input", "A relation needs two different sides");
 
       // Include newly revealed nodes so previously hidden configured edges for this pair are superseded cleanly.
@@ -134,11 +202,21 @@ export default definePlugin({ id: "official.relations", state, settings })
       const edge: Edge = { from: left.id, to: right.id, label, attitude, mutual, ...(cleanNote ? { note: cleanNote } : {}) };
       const key = edgeKey(edge);
       // Fold away superseded directions for the same pair so contradicting relations never coexist.
-      const drop = mutual ? [directedKey(left.id, right.id), directedKey(right.id, left.id)] : [mutualKey(left.id, right.id)];
+      const drop = mutual
+        ? [
+            { from: left.id, to: right.id, mutual: false, key: directedKey(left.id, right.id) },
+            { from: right.id, to: left.id, mutual: false, key: directedKey(right.id, left.id) },
+          ]
+        : [{ from: left.id, to: right.id, mutual: true, key: mutualKey(left.id, right.id) }];
+      const activeKeys = new Set(current.edges.map(edgeKey));
+      const storedKeys = new Set(Object.entries(nextEdges).map(([k, v]) => storedEdgeKey(k, v)));
       for (const old of drop) {
-        if (current.edges.some((e) => edgeKey(e) === old) || Object.hasOwn(nextEdges, old))
-          nextEdges[old] = { from: left.id, to: right.id, label: "", attitude: "neutral", mutual: old.includes("<>"), removed: true };
+        if (activeKeys.has(old.key) || storedKeys.has(old.key)) {
+          clearStoredKey(nextEdges, old.key);
+          nextEdges[old.key] = { from: old.from, to: old.to, label: "", attitude: "neutral", mutual: old.mutual, removed: true };
+        }
       }
+      clearStoredKey(nextEdges, key);
       nextEdges[key] = edge;
       await ctx.state.set("nodes", nextNodes);
       await ctx.state.set("edges", nextEdges);
@@ -146,16 +224,19 @@ export default definePlugin({ id: "official.relations", state, settings })
       return null;
     },
     async remove({ from, to }, ctx) {
-      const { edges, byId } = await visibleGraph(ctx);
-      const dynamicNodes = await ctx.state.get("nodes");
-      const left = matchEntity(ctx, from, dynamicNodes)?.id ?? from.toLowerCase();
-      const right = matchEntity(ctx, to, dynamicNodes)?.id ?? to.toLowerCase();
+      const { edges, byId, index } = await visibleGraph(ctx);
+      const left = index.match(from)?.id ?? from.toLowerCase();
+      const right = index.match(to)?.id ?? to.toLowerCase();
       const targets = edges.filter(
         (e) => (e.mutual && mutualKey(e.from, e.to) === mutualKey(left, right)) || (!e.mutual && e.from === left && e.to === right),
       );
       if (targets.length === 0) throw fail("not_found", `No active relation between ${from} and ${to}`);
       const nextEdges: Record<string, StoredEdge> = { ...(await ctx.state.get("edges")) };
-      for (const target of targets) nextEdges[edgeKey(target)] = { ...target, removed: true };
+      for (const target of targets) {
+        const key = edgeKey(target);
+        clearStoredKey(nextEdges, key);
+        nextEdges[key] = { ...target, removed: true };
+      }
       await ctx.state.set("edges", nextEdges);
       await ctx.show({ type: "text", text: { key: "ended", values: { from: byId.get(left)?.name ?? from, to: byId.get(right)?.name ?? to } } });
       return null;

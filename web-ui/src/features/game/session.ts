@@ -101,6 +101,9 @@ const INITIAL: GameSessionSnapshot = {
   trends: new Map(),
 };
 
+const isApiFailure = (res: unknown): res is { ok: false; error: Failure } =>
+  Boolean(res && typeof res === "object" && "ok" in res && (res as { ok: unknown }).ok === false);
+
 // Keep the last view editable during reconnects, but never submit against a stale step.
 export const canAct = (s: GameSessionSnapshot) =>
   s.views !== null && !s.disconnected && !s.removed && !s.sending && !s.working && s.waitingFor === undefined;
@@ -144,7 +147,7 @@ export class GameSession {
   private altState: { parent: number; text: string; remaining: number; respondRequest?: string; narrativeSeq?: number } | null = null;
   private altNextPending = false;
   private screenHead: ShownStep | undefined;
-  private lastCall?: { what: string; request: string; arrived: boolean; target?: string; cancel: AbortController };
+  private lastCall?: { what: string; request: string; arrived: boolean; navOnly?: boolean; stopped?: boolean; target?: string; cancel: AbortController };
   private drafts = new ActionDrafts();
   private pendingError: CallFailure | undefined;
   private pendingRewrite: OpenHandoff["rewrite"];
@@ -495,14 +498,44 @@ export class GameSession {
     this.connect();
   };
 
-  private async stopRequest() {
+  private async stopRequest(): Promise<boolean> {
     const active = this.snap.sending ? this.lastCall : undefined;
-    active?.cancel.abort();
     const target = active ? active.target : this.host.encodedId;
-    if (!target) return;
+    if (!target) {
+      if (active) {
+        active.stopped = true;
+        this.drafts.stop(active.request);
+        active.cancel.abort();
+      }
+      return true;
+    }
     const replay = target !== this.host.encodedId ? active?.request : undefined;
-    if (replay) this.drafts.stop(replay);
-    await postApi(`${this.host.apiPrefix ?? "/games"}/${target}/stop`, replay ?? null);
+    const res = await postApi<null>(`${this.host.apiPrefix ?? "/games"}/${target}/stop`, replay ?? null);
+    if (this.ac.signal.aborted || this.navigating) return false;
+    if (isApiFailure(res)) {
+      if (active && this.host.getInfo()?.publicMode && res.error.code === "not_found" && statusOf(res) === 404) {
+        active.stopped = true;
+        this.drafts.stop(active.request);
+        active.cancel.abort();
+        return true;
+      }
+      if (this.busy()) {
+        this.emit({
+          notice: {
+            kind: "error",
+            failure: { ...res.error, retryable: true },
+            retry: () => { if (this.busy()) void this.stopAuto(true); },
+          },
+        });
+      }
+      return false;
+    }
+    if (active) {
+      active.stopped = true;
+      this.drafts.stop(active.request);
+      if (!active.navOnly) active.cancel.abort();
+    }
+    return true;
   }
 
   stopAuto = (abort = false): Promise<void> => {
@@ -513,7 +546,7 @@ export class GameSession {
     this.autoGen += 1;
     clearTimeout(this.autoTimer);
     this.autoTimer = undefined;
-    const pending = abort && this.busy() ? this.stopRequest() : Promise.resolve();
+    const pending = abort && this.busy() ? this.stopRequest().then(() => undefined) : Promise.resolve();
     if (this.snap.autoLeft) this.emit({ autoLeft: 0 });
     return pending;
   };
@@ -609,7 +642,7 @@ export class GameSession {
     const pending = text && current?.seen === at && current.pending?.trim() === text ? current.requests.at(-1) : undefined;
     const previous = this.lastCall?.what === what && !this.lastCall.arrived ? this.lastCall.request : undefined;
     const request = retryId ?? previous ?? pending ?? `${Date.now()}-${Math.random()}`;
-    this.lastCall = { what, request, arrived: false, target: this.host.encodedId, cancel: new AbortController() };
+    this.lastCall = { what, request, arrived: false, navOnly, target: this.host.encodedId, cancel: new AbortController() };
     const mine = this.lastCall;
     const call = { name, input: value, request, seen: at };
     if (!text && !navOnly && at === this.snap.seen) this.drafts.followChange(request, at);
@@ -634,7 +667,11 @@ export class GameSession {
 
     const info = this.host.getInfo();
     const hadModel = this.hadPublicModel();
-    const result = await postApi<CallSuccess>(`${this.host.apiPrefix ?? "/games"}/${this.host.encodedId}/call`, call);
+    const result = await postApi<CallSuccess>(
+      `${this.host.apiPrefix ?? "/games"}/${this.host.encodedId}/call`,
+      call,
+      AbortSignal.any([this.ac.signal, mine.cancel.signal]),
+    );
     if (this.ac.signal.aborted || this.navigating || this.snap.removed) return false;
 
     if (!result.ok && info?.publicMode && result.error.code === "not_found" && statusOf(result) === 404) {
@@ -651,9 +688,13 @@ export class GameSession {
             return false;
           }
         }
+        if (mine.stopped || mine.cancel.signal.aborted) {
+          this.navigateTo(restored.id, this.preserveHandoff());
+          return false;
+        }
         // A stop belongs to this request, including the gap while the save has no live server id.
         mine.target = encodeURIComponent(restored.id);
-        const again = await postApi<CallSuccess>(`/games/${mine.target}/call`, call, mine.cancel.signal);
+        const again = await postApi<CallSuccess>(`/games/${mine.target}/call`, call, AbortSignal.any([this.ac.signal, mine.cancel.signal]));
         if (this.ac.signal.aborted || this.navigating) return false;
         if (again.ok) {
           if (text) this.drafts.confirm(request, again.seen > at);
@@ -674,7 +715,8 @@ export class GameSession {
     if (this.pendingRemap && !this.ac.signal.aborted && !this.navigating) {
       const nextId = this.pendingRemap;
       this.pendingRemap = undefined;
-      this.navigateTo(nextId, this.preserveHandoff(result.ok ? undefined : { error: { failure: result.error, call, rewrite } }));
+      const remapError = result.ok || mine.stopped || mine.cancel.signal.aborted ? undefined : { failure: result.error, call, rewrite };
+      this.navigateTo(nextId, this.preserveHandoff(remapError ? { error: remapError } : undefined));
       return result.ok;
     }
 
@@ -697,7 +739,11 @@ export class GameSession {
     }
 
     if (!mine.arrived) {
-      failed(result.error);
+      failed(
+        mine.stopped || mine.cancel.signal.aborted
+          ? { code: "cancelled", message: this.host.t("cancelled"), retryable: false }
+          : result.error,
+      );
     } else {
       this.emit({ sending: false });
       if (this.pendingRewrite) this.finishRewrite();
@@ -710,26 +756,28 @@ export class GameSession {
     name: string,
     input: Json,
     at = this.snap.seen,
+    signal?: AbortSignal,
   ): Promise<GameCallResult> => {
     const kernelCall = name.startsWith("kernel@1/");
     if (kernelCall && !canAct(this.snap)) return { ok: false, code: "unavailable", message: this.host.t("unavailable") };
     const info = this.host.getInfo();
     const hadModel = this.hadPublicModel();
     const request = crypto.randomUUID();
+    const reqSignal = signal ? AbortSignal.any([this.ac.signal, signal]) : this.ac.signal;
     if (name === "kernel@1/change" && at === this.snap.seen) this.drafts.followChange(request, at);
     const send = (targetEncoded: string) => {
       const url = withLanguage(`${this.host.apiPrefix ?? "/games"}/${targetEncoded}/call`, this.host.language);
-      return postApi<CallSuccess>(url, { name, input, request, seen: at });
+      return postApi<CallSuccess>(url, { name, input, request, seen: at }, reqSignal);
     };
     const cancelled = () => ({ ok: false as const, code: "cancelled", message: this.host.t("cancelled") });
     let res = await send(this.host.encodedId);
-    if (this.ac.signal.aborted || this.navigating) return cancelled();
+    if (reqSignal.aborted || this.navigating) return cancelled();
     if (!res.ok && info?.publicMode && res.error.code === "not_found" && statusOf(res) === 404) {
       const restored = await this.restorePublicSession(true);
       if (!restored) return cancelled();
       if (!restored.ok) return { ok: false, code: restored.code, message: this.host.t(restored.code) };
       const loss = await this.detectModelLoss(hadModel);
-      if (this.ac.signal.aborted || this.navigating) return cancelled();
+      if (reqSignal.aborted || this.navigating) return cancelled();
       const handoff = this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined);
       // Never silently run LLM-invoking contract calls (e.g. propose@1/propose) on the demo model after visitor model loss.
       if (loss.lost && !kernelCall) {
@@ -737,10 +785,10 @@ export class GameSession {
         return { ok: false, code: "unavailable", message: this.host.t("session_model_lost") };
       }
       res = await send(encodeURIComponent(restored.id));
-      if (this.ac.signal.aborted || this.navigating) return cancelled();
+      if (reqSignal.aborted || this.navigating) return cancelled();
       if (res.ok) {
         await persistLiveSave(restored.id, this.host.worldId, this.host.gameTitle);
-        if (this.ac.signal.aborted || this.navigating) return cancelled();
+        if (reqSignal.aborted || this.navigating) return cancelled();
       }
       this.navigateTo(restored.id, handoff);
     }

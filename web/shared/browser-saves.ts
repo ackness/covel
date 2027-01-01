@@ -13,7 +13,17 @@ export type ServerOpResult = { ok: true } | { ok: false; code: string; status?: 
 const DB = "covel-browser-saves", CHANNEL = "covel-saves", STORE = "saves", LOCK = "covel-browser-saves", LEASE_MS = 8000, TAB = Math.random().toString(36).slice(2);
 const revs = new Map<string, number>(), titles = new Map<string, string>(), live = new Set<string>(), deleted = new Set<string>(), orphans = new Set<string>(), listeners = new Set<(msg: SaveBroadcast) => void>();
 let localQueue: Promise<unknown> = Promise.resolve(), dbPromise: Promise<IDBDatabase | null> | undefined, channel: BroadcastChannel | undefined;
-const sig = (s: SavedStep) => JSON.stringify([s.seq, s.parent, s.time, s.call?.name ?? "", s.call?.request ?? ""]);
+function jsonEqual(a: unknown, b: unknown): boolean {
+  if (a === b || Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => jsonEqual(v, b[i]));
+  }
+  const ao = a as Record<string, unknown>, bo = b as Record<string, unknown>;
+  const keysA = Object.keys(ao).filter((k) => ao[k] !== undefined);
+  const keysB = Object.keys(bo).filter((k) => bo[k] !== undefined);
+  return keysA.length === keysB.length && keysA.every((k) => Object.hasOwn(bo, k) && jsonEqual(ao[k], bo[k]));
+}
 const matchId = (r: BrowserSaveRecord, id: string) => r.id === id || Boolean(r.aliases?.includes(id));
 const postJson = (url: string, body: unknown) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
 const idbReq = <T>(req: IDBRequest<T>) => new Promise<T>((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
@@ -35,8 +45,11 @@ export function decideSaveWrite(existing: BrowserSaveRecord | undefined, incomin
     if (incoming.expectedRev !== undefined) return { status: "stale" };
     return { status: "write", record: { id: incoming.id, world: incoming.world, ...(incoming.title ? { title: incoming.title } : {}), time: incoming.time, save: incoming.save, stepCount, rev: 1, updatedAt: now } };
   }
+  const shared = Math.min(existing.save.steps.length, stepCount);
+  for (let i = 0; i < shared; i++) {
+    if (!jsonEqual(existing.save.steps[i], incoming.save.steps[i])) return { status: "conflict", existing };
+  }
   if (stepCount < existing.stepCount) return { status: "stale", existing };
-  if (!existing.save.steps.every((s, i) => sig(s) === sig(incoming.save.steps[i]!))) return { status: "conflict", existing };
   const title = incoming.title !== undefined ? incoming.title || undefined : existing.title;
   if (stepCount === existing.stepCount && title === existing.title) return { status: "unchanged", record: existing };
   if (stepCount === existing.stepCount && incoming.expectedRev !== undefined && incoming.expectedRev < existing.rev) return { status: "stale", existing };

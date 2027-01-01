@@ -7,7 +7,7 @@ import { createKernel, definePlugin, main, type Game, type Json, type Step } fro
 import { model } from "#contracts/model";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
-import { forkGame, loadWorld, missingAssets, originSchema, restore, save } from "../cli/program.ts";
+import { forkGame, loadWorld, missingAssets, originSchema, restore, rollbackForkedGame, save } from "../cli/program.ts";
 import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
@@ -146,10 +146,82 @@ test("forkGame isolates assets, rolls back on failure, and rewrites contract/sce
   await callOk(orig, "kernel@1/undo", null);
   await callOk(orig, "kernel@1/change", { add: { "official.music": { tracks: [{ id: "harbor", asset: activeTrack.id }] } } });
 
-  // Rollback on failure leaves zero cloned assets.
+  // Rollback on failure leaves zero cloned assets when game removal succeeds,
+  // and preserves cloned assets + surfaces rollback failure when kernel.remove fails.
   const countBefore = assets.list().items.length;
   await assert.rejects(() => forkGame(kernel, packs, orig.id, { assets, beforeRestore: () => { throw new Error("quota"); } }), /quota/);
   assert.equal(assets.list().items.length, countBefore);
+
+  await kernel.rename(orig.id, "Named Media Orig");
+  const failRenameKernel = {
+    ...kernel,
+    rename: async () => { throw new Error("rename disk error"); },
+  };
+  await assert.rejects(() => forkGame(failRenameKernel, packs, orig.id, { assets }), /rename disk error/);
+  assert.equal(assets.list().items.length, countBefore);
+
+  const gamesBeforeFailedRollback = new Set((await kernel.list()).map((g) => g.game));
+  const failBothKernel = {
+    ...kernel,
+    rename: async () => { throw new Error("rename disk error"); },
+    remove: async () => { throw new Error("remove busy"); },
+  };
+  await assert.rejects(
+    () => forkGame(failBothKernel, packs, orig.id, { assets }),
+    (err: unknown) =>
+      err instanceof Error &&
+      "code" in err &&
+      err.code === "unavailable" &&
+      /rename disk error/.test(err.message) &&
+      /preserved cloned assets/.test(err.message) &&
+      /remove busy/.test(err.message),
+  );
+  const leakedGames = (await kernel.list()).map((g) => g.game).filter((id) => !gamesBeforeFailedRollback.has(id));
+  assert.equal(leakedGames.length, 1);
+  const leakedForkId = leakedGames[0]!;
+  const preservedAssets = assets.list({ gameId: leakedForkId }).items;
+  assert.equal(preservedAssets.length, 2);
+  for (const item of preservedAssets) assert.ok(assets.read(item.id), `cloned asset ${item.id} must remain readable`);
+
+  // Shared rollbackForkedGame helper removes cloned assets once removal succeeds.
+  await rollbackForkedGame(kernel, leakedForkId, preservedAssets.map((a) => a.id), assets);
+  assert.equal(assets.list().items.length, countBefore);
+  assert.equal((await kernel.list()).some((g) => g.game === leakedForkId), false);
+
+  // Ambiguous restore failure (steps committed before connection dropped): rollback removes committed fork + cloned assets,
+  // or preserves cloned assets when cleanup removal also fails.
+  const gamesBeforeAmbiguous = new Set((await kernel.list()).map((g) => g.game));
+  const ambiguousRestoreKernel = {
+    ...kernel,
+    restore: async (id: string, steps: Step[]) => {
+      await kernel.restore(id, steps);
+      throw new Error("lost commit ack");
+    },
+  };
+  await assert.rejects(() => forkGame(ambiguousRestoreKernel, packs, orig.id, { assets }), /lost commit ack/);
+  assert.equal(assets.list().items.length, countBefore);
+  assert.deepEqual((await kernel.list()).map((g) => g.game).filter((id) => !gamesBeforeAmbiguous.has(id)), []);
+
+  const ambiguousFailRemoveKernel = {
+    ...ambiguousRestoreKernel,
+    remove: async () => { throw new Error("remove busy"); },
+  };
+  await assert.rejects(
+    () => forkGame(ambiguousFailRemoveKernel, packs, orig.id, { assets }),
+    (err: unknown) =>
+      err instanceof Error &&
+      /lost commit ack/.test(err.message) &&
+      /preserved cloned assets/.test(err.message) &&
+      /remove busy/.test(err.message),
+  );
+  const survivingAmbiguous = (await kernel.list()).map((g) => g.game).filter((id) => !gamesBeforeAmbiguous.has(id));
+  assert.equal(survivingAmbiguous.length, 1);
+  const survivingAssets = assets.list({ gameId: survivingAmbiguous[0]! }).items;
+  assert.equal(survivingAssets.length, 2);
+  for (const item of survivingAssets) assert.ok(assets.read(item.id), `asset ${item.id} preserved on ambiguous restore rollback failure`);
+  await rollbackForkedGame(kernel, survivingAmbiguous[0]!, survivingAssets.map((a) => a.id), assets);
+  assert.equal(assets.list().items.length, countBefore);
+  await kernel.rename(orig.id, "");
 
   // Fork clones active + gallery only, excludes pruned; deleting fork2 preserves orig, deleting orig preserves fork1.
   const forked = await forkGame(kernel, packs, orig.id, { assets });

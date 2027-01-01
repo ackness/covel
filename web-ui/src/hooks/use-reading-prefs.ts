@@ -1,11 +1,14 @@
 import { useSyncExternalStore } from "react";
 import { readReadingPrefs, setReadingPref, type ReadingPrefs } from "@/lib/headless.ts";
 
+const DEFAULT_READING: ReadingPrefs = { streamText: true, updatesOpen: false, visibleMessages: "all" };
+const safeReadPrefs = (): ReadingPrefs => { try { return readReadingPrefs(); } catch { return DEFAULT_READING; } };
+
 let cachedKey = "";
-let cachedSnapshot: ReadingPrefs = readReadingPrefs();
+let cachedSnapshot: ReadingPrefs = safeReadPrefs();
 
 function getSnapshot(): ReadingPrefs {
-  const next = readReadingPrefs();
+  const next = safeReadPrefs();
   const key = `${next.streamText ? 1 : 0}:${next.updatesOpen ? 1 : 0}:${next.visibleMessages}`;
   if (key !== cachedKey) {
     cachedKey = key;

@@ -102,11 +102,14 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     setIdeaUndoDraft(null);
   }, [encodedId]);
 
+  const safeGet = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
+  const safeSet = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch {} };
+
   const [viewPref, setViewPref] = useState<"read" | "stage">(() =>
-    localStorage.getItem("viewMode") === "stage" ? "stage" : "read",
+    safeGet("viewMode") === "stage" ? "stage" : "read",
   );
   const [immersive, setImmersive] = useState(false);
-  const [desktopSideOpen, setDesktopSideOpen] = useState(() => localStorage.getItem("panelClosed") !== "1");
+  const [desktopSideOpen, setDesktopSideOpen] = useState(() => safeGet("panelClosed") !== "1");
   const [mobileSideOpen, setMobileSideOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() => window.matchMedia("(min-width: 64rem)").matches);
   const [autoTurns, setAutoTurns] = useState(3);
@@ -123,8 +126,8 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   /* React to external settings imports/resets cleanly. */
   useEffect(() => {
     const onSettings = () => {
-      setDesktopSideOpen(localStorage.getItem("panelClosed") !== "1");
-      setViewPref(localStorage.getItem("viewMode") === "stage" ? "stage" : "read");
+      setDesktopSideOpen(safeGet("panelClosed") !== "1");
+      setViewPref(safeGet("viewMode") === "stage" ? "stage" : "read");
     };
     window.addEventListener("covel:settings", onSettings);
     return () => window.removeEventListener("covel:settings", onSettings);
@@ -247,7 +250,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
   }, [snap.screenGen]);
 
   const setViewMode = useCallback((mode: "read" | "stage") => {
-    localStorage.setItem("viewMode", mode);
+    safeSet("viewMode", mode);
     setViewPref(mode);
   }, []);
 
@@ -255,7 +258,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     if (window.matchMedia("(min-width: 64rem)").matches) {
       setDesktopSideOpen((prev) => {
         const next = !prev;
-        localStorage.setItem("panelClosed", next ? "0" : "1");
+        safeSet("panelClosed", next ? "0" : "1");
         return next;
       });
     } else {

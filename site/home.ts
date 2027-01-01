@@ -552,7 +552,7 @@ export function renderHomePage(options: {
   ).join("");
 
   const scenesHtml = `
-    <article class="preview-scene" data-visual="stage" data-active="true">
+    <article class="preview-scene" data-visual="stage" data-active="true" aria-hidden="false">
       <div class="pv-stage">
         <img class="pv-backdrop pv-day" src="${escapeHtml(`${base}worlds/haruka-academy/library-day.webp`)}" alt="" loading="eager" />
         <img class="pv-backdrop pv-night" src="${escapeHtml(`${base}worlds/haruka-academy/library-night.webp`)}" alt="" loading="eager" />
@@ -568,7 +568,7 @@ export function renderHomePage(options: {
         </div>
       </div>
     </article>
-    <article class="preview-scene" data-visual="tabletop" data-active="false">
+    <article class="preview-scene" data-visual="tabletop" data-active="false" aria-hidden="true">
       <div class="pv-tabletop">
         <div class="pv-adv">
           <img class="pv-adv-art" src="${escapeHtml(`${base}worlds/lantern-barrow/bronze-tomb-doors.webp`)}" alt="" loading="lazy" />
@@ -604,7 +604,7 @@ export function renderHomePage(options: {
         </div>
       </div>
     </article>
-    <article class="preview-scene" data-visual="story" data-active="false">
+    <article class="preview-scene" data-visual="story" data-active="false" aria-hidden="true">
       <div class="pv-story">
         <div class="pv-story-art">
           <img src="${escapeHtml(`${base}worlds/mistport/tide-clocktower.webp`)}" alt="" loading="lazy" />
@@ -623,7 +623,7 @@ export function renderHomePage(options: {
         </div>
       </div>
     </article>
-    <article class="preview-scene" data-visual="survival" data-active="false">
+    <article class="preview-scene" data-visual="survival" data-active="false" aria-hidden="true">
       <div class="pv-surv">
         <div class="pv-surv-main">
           <div class="pv-surv-art">
@@ -739,9 +739,9 @@ export function renderHomePage(options: {
             <p class="hero-tagline">${escapeHtml(c.hero.tagline)}</p>
             <h1 class="hero-title">
               <span class="lead-line">${escapeHtml(c.hero.lead)}</span>
-              <span class="hero-word-stack">${c.hero.modes.map((m, i) => `<span class="mode-word" data-visual="${m.visual}" data-active="${i === 0}">${escapeHtml(m.word)}</span>`).join("")}</span>
+              <span class="hero-word-stack">${c.hero.modes.map((m, i) => `<span class="mode-word" data-visual="${m.visual}" data-active="${i === 0}" aria-hidden="${i !== 0}">${escapeHtml(m.word)}</span>`).join("")}</span>
             </h1>
-            <div class="hero-desc-stack">${c.hero.modes.map((m, i) => `<p class="hero-desc" data-visual="${m.visual}" data-active="${i === 0}">${escapeHtml(m.body)}</p>`).join("")}</div>
+            <div class="hero-desc-stack">${c.hero.modes.map((m, i) => `<p class="hero-desc" data-visual="${m.visual}" data-active="${i === 0}" aria-hidden="${i !== 0}">${escapeHtml(m.body)}</p>`).join("")}</div>
             <div class="hero-actions">
               <a class="btn-primary" href="${DEMO_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.hero.trial)}</a>
               <a class="btn-secondary" href="#downloads">${escapeHtml(c.hero.download)}</a>

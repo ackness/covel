@@ -14,10 +14,9 @@ import {
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, pluginSchemasOf,
   resolveEffectiveAppearance, resolveThemeSelection, sanitizePluginDefaults,
 } from "@/lib/headless.ts";
-import { applyTrialOverlay, type ThemeTrialDraft } from "@/lib/theme-rescue.ts";
+import { applyTrialOverlay, createThemeLinkSwapper, type ThemeSwapResult, type ThemeTrialDraft } from "@/lib/theme-rescue.ts";
 import type { ActionDrafts, PendingEdit } from "@/lib/action-drafts.ts";
 
-export type Screen = Extract<ScreenEvent, { type: "screen" }>;
 export type ViewsEvent = Extract<ScreenEvent, { type: "views" }>;
 export type {
   Branch, BuildInfo, CacheMode, CatalogPackView, Choice, ConnectionDiagnosticsView, DebugReportView,
@@ -186,8 +185,8 @@ export function resolveTheme(
   return resolveThemeSelection(themes, selectedTheme, world?.theme);
 }
 
-let swapGen = 0;
-let pendingSwap: { key: string; promise: Promise<void> } | null = null;
+const themeSwapper = createThemeLinkSwapper();
+const safeRead = <T,>(fn: () => T, fallback: T): T => { try { return fn(); } catch { return fallback; } };
 
 /** Applies theme dataset attributes, declarative theme settings, scoped overrides, and atomic CSS swaps (or Safe Mode unload). */
 export async function applyThemeStyles(
@@ -197,76 +196,58 @@ export async function applyThemeStyles(
   world: WorldInfo | undefined,
   gameId?: string | null,
   trialDraft: ThemeTrialDraft | null = null,
-): Promise<void> {
+): Promise<ThemeSwapResult> {
   if (isSafeMode()) {
-    swapGen++;
-    pendingSwap = null;
+    themeSwapper.reset();
     enforceSafeModeOnDocument(document);
-    return;
+    return "loaded";
   }
   delete document.documentElement.dataset.safeMode;
   const overlayed = applyTrialOverlay(
     {
       globalTheme: selectedTheme,
-      globalOverrides: loadAppearance(),
+      globalMode: savedMode,
+      globalOverrides: safeRead(loadAppearance, {}),
+      globalThemeSettings: safeRead(loadThemeSettings, {}),
+      customThemes: safeRead(loadCustomThemes, []),
       worldId: world?.id,
-      worldScope: world ? loadScopedAppearance("world", world.id) : undefined,
+      worldScope: world ? safeRead(() => loadScopedAppearance("world", world.id), undefined) : undefined,
       gameId,
-      gameScope: gameId ? loadScopedAppearance("game", gameId) : undefined,
+      gameScope: gameId ? safeRead(() => loadScopedAppearance("game", gameId), undefined) : undefined,
     },
     trialDraft,
   );
   const effective = resolveEffectiveAppearance({
     themes,
     globalTheme: overlayed.globalTheme,
-    globalMode: savedMode,
+    globalMode: overlayed.globalMode !== undefined ? overlayed.globalMode : savedMode,
     globalOverrides: overlayed.globalOverrides,
-    globalThemeSettings: loadThemeSettings(),
+    globalThemeSettings: overlayed.globalThemeSettings,
     worldTheme: world?.theme,
     worldThemeSettings: world?.themeSettings,
     worldThemePresets: world?.themePresets,
     worldScope: overlayed.worldScope,
     gameScope: overlayed.gameScope,
-    customThemes: loadCustomThemes(),
+    customThemes: overlayed.customThemes ?? safeRead(loadCustomThemes, []),
   });
   const { active, meta } = effective.resolution;
-  if (active) document.documentElement.dataset.theme = active;
-  document.documentElement.dataset.mode = effective.mode;
-  applyAppearanceToElement(document.documentElement, effective.overrides);
-  applyThemeSettingsToElement(document.documentElement, meta?.settings, effective.themeSettings);
+  const applyDom = () => {
+    if (active) document.documentElement.dataset.theme = active;
+    document.documentElement.dataset.mode = effective.mode;
+    applyAppearanceToElement(document.documentElement, effective.overrides);
+    applyThemeSettingsToElement(document.documentElement, meta?.settings, effective.themeSettings);
+  };
   const wanted = [
     ...(active ? [`/themes/${active}/theme.css`] : []),
     ...(world?.style && effective.useWorldStyle ? [`/worlds/${world.id}/${world.style}`] : []),
   ];
-  const wantedKey = wanted.join("\n");
-  // Reuse identical in-flight stylesheet swap so toggling mode during a slow load neither unloads links nor arms the sentinel early.
-  if (pendingSwap && pendingSwap.key === wantedKey) {
-    await pendingSwap.promise;
-    return;
-  }
-  const old = [...document.head.querySelectorAll<HTMLLinkElement>("link[data-theme]")];
-  if (!pendingSwap && old.map((link) => link.getAttribute("href") ?? "").join("\n") === wantedKey) return;
-  const gen = ++swapGen;
-  const links = wanted.map((href) => {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = href;
-    link.dataset.theme = "";
-    return link;
-  });
-  const keep = new Set(links);
-  const promise = Promise.all(
-    links.map((link) => new Promise<unknown>((done) => { link.onload = link.onerror = done; document.head.append(link); })),
-  ).then(() => {
-    if (gen === swapGen) {
-      for (const existing of document.head.querySelectorAll<HTMLLinkElement>("link[data-theme]")) {
-        if (!keep.has(existing)) existing.remove();
-      }
-      if (pendingSwap?.promise === promise) pendingSwap = null;
-    } else {
-      for (const link of links) link.remove();
-    }
-  });
-  pendingSwap = { key: wantedKey, promise };
-  await promise;
+  return themeSwapper.swap<HTMLLinkElement>(
+    {
+      createElement: (tag) => document.createElement(tag),
+      head: { append: (n) => document.head.append(n), querySelectorAll: (s) => document.head.querySelectorAll<HTMLLinkElement>(s) },
+    },
+    wanted,
+    applyDom,
+    isSafeMode,
+  );
 }

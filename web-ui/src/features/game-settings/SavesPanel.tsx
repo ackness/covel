@@ -7,7 +7,7 @@ import { Button, IconButton } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
 import { useDownloadSave } from "@/hooks/use-download-save.ts";
-import { renameBrowserSave, subscribeBrowserSaves } from "@/lib/headless.ts";
+import { renameBrowserSave } from "@/lib/headless.ts";
 import { cn, formatDateTime } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -30,7 +30,6 @@ export function SavesPanel({
   const downloadSave = useDownloadSave();
   const { toast } = useToast();
 
-  const [localGames, setLocalGames] = useState<GameRow[] | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
@@ -41,37 +40,11 @@ export function SavesPanel({
     return () => onDirtyChange?.(false);
   }, [renamingId, onDirtyChange]);
 
-  useEffect(() => {
-    setLocalGames(null);
-  }, [info?.games]);
-
-  useEffect(() => {
-    if (!info?.publicMode) return;
-    const ac = new AbortController();
-    subscribeBrowserSaves((msg) => {
-      setLocalGames((prev) => {
-        const list = [...(prev ?? info.games)];
-        if (msg.type === "deleted") return list.filter((g) => !msg.ids.includes(g.id));
-        if (msg.type === "renamed") {
-          return list.map((g) =>
-            g.id === msg.id ? { ...g, ...(msg.title ? { title: msg.title } : { title: undefined }) } : g,
-          );
-        }
-        if (msg.type === "remapped") {
-          return list.map((g) => (g.id === msg.oldId ? { ...g, id: msg.newId } : g));
-        }
-        return list;
-      });
-    }, ac.signal);
-    return () => ac.abort();
-  }, [info?.publicMode, info?.games]);
-
   if (!info) return null;
 
   const knownWorlds = new Set(info.worlds.map((w) => w.id));
-  const sourceGames = localGames ?? info.games;
   // Show saves for this world PLUS any saves belonging to removed/unknown worlds (or null world) and the active save.
-  const visibleGames = sourceGames.filter(
+  const visibleGames = info.games.filter(
     (g) => g.id === gameId || g.world === null || g.world === activeWorld?.id || !knownWorlds.has(g.world),
   );
 

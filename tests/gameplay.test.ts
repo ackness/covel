@@ -139,6 +139,35 @@ test("character creation, bookkeeper retry/dedup, sheet bounds, combat wounds, l
   await assert.rejects(fullHarness({ "official.character": { profile: { fields: [{ id: "role", label: "Role", options: ["A", "B"] }], presets: [{ label: "Bad", fields: { role: "X" } }] } } }), /declared options/);
   await assert.rejects(fullHarness({ "official.character": { profile: { fields: [{ id: "role", label: "Role", options: ["A", "B"], default: "X" }] } } }), /declared options/);
   await assert.rejects(fullHarness({ "official.character": { profile: { presets: [{ label: "Bad", fields: { nope: "v" } }] } } }), /not a profile field/);
+  for (const badItem of [{ name: "   " }, { name: "x".repeat(61) }, { name: "Knife", about: "y".repeat(121) }, { name: "Coin", count: 10000 }] as Json[]) {
+    await assert.rejects(fullHarness({ "official.character": { questions: [{ id: "q", title: "Q", options: [{ id: "o", name: "O", items: [badItem] }] }] } }), { code: "invalid_input" });
+  }
+
+  // >100 character summary rows and >100 fixed openings chunk cleanly while preserving global indices and pickability.
+  const manyAttrs = Array.from({ length: 101 }, (_, i) => ({ id: `a${i}`, name: `Attr ${i + 1}`, base: 10, min: 1, max: 20 }));
+  const bigChar = await createPluginHarness(
+    { "official.character": { attributes: manyAttrs } },
+    { first: "official.character", plugins: ["official.character", "official.narrator"] },
+  );
+  assert.ok((await bigChar.game.call("main@1/respond", { text: "Veteran explorer." })).ok);
+  const charCards = (await bigChar.viewsOf(bigChar.game, "en", "panel")).map((v) => v.block).filter((b) => b.type === "card");
+  assert.deepEqual(charCards.map((c) => c.rows.length), [100, 1]);
+  assert.equal(charCards[0]!.text, "Veteran explorer.");
+  assert.equal(charCards[1]!.text, undefined);
+
+  const manyOpenings = Array.from({ length: 101 }, (_, i) => ({ id: `open-${i + 1}`, text: `Opening passage ${i + 1}.` }));
+  const bigOpen = await createPluginHarness(
+    { "official.narrator": { world: "Dock.", openings: manyOpenings } },
+    { plugins: ["official.narrator"] },
+  );
+  const openFocus = (await bigOpen.viewsOf(bigOpen.game, "en", "focus")).map((v) => v.block);
+  const openCards = openFocus.filter((b) => b.type === "card");
+  const openChoices = openFocus.filter((b) => b.type === "choices");
+  assert.deepEqual(openCards.map((c) => c.rows.length), [100, 1]);
+  assert.equal(openCards[1]!.rows[0]!.name, "#101");
+  assert.deepEqual(openChoices.map((c) => c.options.length), [100, 1]);
+  assert.equal(openChoices[1]!.options[0]!.label, "#101");
+  assert.ok((await bigOpen.game.call("opening@1/pick", { id: "open-101" })).ok);
 
   // Structured character profile card (character@1/describe) + presets + select validation + clean skip without "Nothing special".
   const prof = await fullHarness({

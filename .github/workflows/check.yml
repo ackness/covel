@@ -51,6 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -67,6 +68,8 @@ jobs:
       - run: pnpm exec tsc -p desktop/tsconfig.check.json
       - run: pnpm exec tsc -p site && pnpm run check:site
       - run: pnpm exec tsc && node scripts/check.ts
+        env:
+          COVEL_CHECK_BASE_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
 
   unit:
     name: Unit (${{ matrix.label }} ${{ matrix.shard }}/${{ matrix.total }})
@@ -86,21 +89,26 @@ jobs:
           - os: windows-latest
             label: Windows
             shard: 1
-            total: 3
+            total: 4
           - os: windows-latest
             label: Windows
             shard: 2
-            total: 3
+            total: 4
             win_static: true
           - os: windows-latest
             label: Windows
             shard: 3
-            total: 3
+            total: 4
+          - os: windows-latest
+            label: Windows
+            shard: 4
+            total: 4
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ matrix.win_static && '0' || '1' }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -124,6 +132,8 @@ jobs:
         run: pnpm exec tsc
       - name: Check borders and hygiene (Windows)
         if: matrix.win_static == true
+        env:
+          COVEL_CHECK_BASE_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: node scripts/check.ts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: matrix.win_static != true
@@ -163,9 +173,43 @@ jobs:
       - name: Run browser shard
         run: node --test --test-reporter=dot --test-timeout=60000 --test-concurrency=2 --test-shard=${{ matrix.shard }}/5 "tests/browser/**/*.spec.ts"
 
+  postgres:
+    name: Storage (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: covel
+          POSTGRES_PASSWORD: covel_test_password
+          POSTGRES_DB: covel_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U covel -d covel_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: mise.toml
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Run PostgreSQL storage integration tests
+        env:
+          COVEL_TEST_POSTGRES_URL: postgres://covel:covel_test_password@127.0.0.1:5432/covel_test
+        run: node --test --test-reporter=dot --test-timeout=60000 tests/storage-postgres.test.ts
+
   gate:
     name: All checks pass
-    needs: [ui, static, unit, browser]
+    needs: [ui, static, unit, browser, postgres]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -177,8 +221,9 @@ jobs:
           STATIC_RESULT: ${{ needs.static.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
+          POSTGRES_RESULT: ${{ needs.postgres.result }}
         run: |
-          if [[ "$UI_RESULT" != "success" || "$STATIC_RESULT" != "success" || "$UNIT_RESULT" != "success" || "$BROWSER_RESULT" != "success" ]]; then
-            echo "::error::Required checks did not pass (ui=$UI_RESULT, static=$STATIC_RESULT, unit=$UNIT_RESULT, browser=$BROWSER_RESULT)."
+          if [[ "$UI_RESULT" != "success" || "$STATIC_RESULT" != "success" || "$UNIT_RESULT" != "success" || "$BROWSER_RESULT" != "success" || "$POSTGRES_RESULT" != "success" ]]; then
+            echo "::error::Required checks did not pass (ui=$UI_RESULT, static=$STATIC_RESULT, unit=$UNIT_RESULT, browser=$BROWSER_RESULT, postgres=$POSTGRES_RESULT)."
             exit 1
           fi

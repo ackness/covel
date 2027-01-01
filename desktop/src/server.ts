@@ -67,6 +67,9 @@ async function stopChild(child: ChildProcess, timeoutMs = 5000): Promise<void> {
     await exited;
   } finally {
     clearTimeout(timer);
+    child.stdin?.destroy();
+    child.stdout?.destroy();
+    child.stderr?.destroy();
   }
 }
 

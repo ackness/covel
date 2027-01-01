@@ -162,7 +162,7 @@ function gcd(a: number, b: number): number {
 }
 
 /** Local balanced allocator (O(n^2) linear water-fill / non-linear round-robin greedy + pruned exact DP fallback). */
-function solveBalancedBudget(form: ReadableForm): FormValues | null {
+export function solveBalancedBudget(form: ReadableForm): FormValues | null {
   const budget = form.budget;
   if (!budget) return initialValuesOf(form.fields);
 

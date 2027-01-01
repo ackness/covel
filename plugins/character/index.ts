@@ -4,7 +4,7 @@ import { activity } from "#contracts/activity";
 import { changes } from "#contracts/changes";
 import { character, persona } from "#contracts/character";
 import { facts } from "#contracts/facts";
-import { items } from "#contracts/items";
+import { itemGrantSchema, items } from "#contracts/items";
 import { modifiers } from "#contracts/modifiers";
 import { values } from "#contracts/values";
 import { attributeMod, attributeModifier, attributeSchema, checkPointBuySetup, pointBuySchema, signed, totalSpent, validateAllocation, type Attribute } from "./points.ts";
@@ -14,7 +14,7 @@ const optionSchema = z.strictObject({
   name: z.string(),
   about: z.string().default("").describe("For the player, and for whoever judges what the character can do"),
   tell: z.string().default("").describe("More, only for the narrator"),
-  items: z.array(z.strictObject({ name: z.string(), about: z.string().default(""), count: z.int().min(1).default(1) })).default([]).describe("Belongings gained when chosen"),
+  items: z.array(itemGrantSchema).default([]).describe("Belongings gained when chosen"),
 });
 const questionSchema = z.strictObject({ id: z.string(), title: z.string(), options: z.array(optionSchema).min(1).max(100) });
 const safeFieldId = z.string().min(1).max(32).refine((k) => !(k in {}) && k !== "prototype", "unsafe field id");
@@ -79,6 +79,7 @@ const state = {
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
+const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
 const line = (title: string, { name, about }: z.infer<typeof optionSchema>) => `- ${title}: ${name}${about && ` (${about})`}`;
 const attrValue = (attr: Attribute, val: number) => (attr.formula === "score" ? `${val} (${signed(attributeMod(attr, val))})` : String(val));
 type ProfileField = z.infer<typeof profileFieldSchema>;
@@ -273,6 +274,9 @@ export default definePlugin({ id: "official.character", uses, state, settings })
         ...answers.map(({ title, option }) => ({ name: title, value: option.name })),
         ...attributes.map((a) => ({ name: a.name, value: attrValue(a, scores[a.id]!), share: (scores[a.id]! - a.min) / (a.max - a.min) })),
       ];
-      return [{ place: "panel" as const, block: { type: "card" as const, title: { key: "title" }, ...(words ? { text: words } : {}), rows } }];
+      return chunk(rows).map((part, i) => ({
+        place: "panel" as const,
+        block: { type: "card" as const, title: { key: "title" }, ...(i === 0 && words ? { text: words } : {}), rows: part },
+      }));
     },
   });

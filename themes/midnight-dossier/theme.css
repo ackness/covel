@@ -74,7 +74,7 @@ body:has(.game) [data-slot="backdrop"] { display: none; }
 [data-slot="composer"] { border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--input-bg); }
 [data-slot="composer"]:focus-within { border-color: var(--accent); }
 [data-slot="choice-btn"], [data-slot="ideas-bar"] .choices button {
-  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
   background: var(--surface); transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 [data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover { border-color: var(--accent); background: var(--hover-bg); transform: translateX(2px); }

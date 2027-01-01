@@ -128,4 +128,55 @@ test("relations handle directed coexistence, reveal-supersedes-mutual, >100 chun
   assert.deepEqual((await crowd.panel()).map((b) => (b.type === "card" ? b.rows.length : 0)), [100]);
   assert.ok((await crowd.game.call("kernel@1/change", { add: { "official.relations": { entities: [{ id: "e-100", name: "Entity 101", kind: "person" }] } } })).ok);
   assert.deepEqual((await crowd.panel()).map((b) => (b.type === "card" ? b.rows.length : 0)), [100, 1]);
+
+  // Directed edge keys with ">" in ids never collide; legacy stored edge/tombstone keys stay compatible.
+  const sep = await relHarness({
+    entities: [
+      { id: "a>b", name: "A>B", kind: "person" },
+      { id: "c", name: "C", kind: "person" },
+      { id: "a", name: "A", kind: "person" },
+      { id: "b>c", name: "B>C", kind: "person" },
+    ],
+    relations: [
+      { from: "a>b", to: "c", label: "First", attitude: "ally", mutual: false },
+      { from: "a", to: "b>c", label: "Second", attitude: "hostile", mutual: false },
+    ],
+  });
+  assert.equal((await sep.list()).edges.length, 2);
+  await sep.turn("End first", "Ended.", { name: "relations@1/remove", input: { from: "a>b", to: "c" } });
+  assert.deepEqual((await sep.list()).edges, [{ from: "a", to: "b>c", label: "Second", attitude: "hostile", mutual: false }]);
+
+  const leg = await relHarness({
+    entities: [{ id: "a", name: "Alice" }, { id: "b", name: "Bob" }, { id: "c", name: "Cara" }],
+    relations: [{ from: "b", to: "a", label: "Old", attitude: "tense", mutual: false }],
+  });
+  await leg.turn("Link", "Linked.", { name: "relations@1/set", input: { from: "a", to: "b", label: "Trusts", attitude: "friendly", mutual: false } });
+  const savedSteps = structuredClone(await leg.kernel.save("g"));
+  const edgeChange = savedSteps.at(-1)!.changes.findLast((ch) => ch.plugin === "official.relations" && ch.key === "edges")!;
+  edgeChange.value = {
+    "a>b": { from: "a", to: "b", label: "Trusts", attitude: "friendly", mutual: false },
+    "b>a": { from: "a", to: "b", label: "", attitude: "neutral", mutual: false, removed: true },
+    "a<>c": { from: "a", to: "c", label: "Allies", attitude: "ally", mutual: true },
+  };
+  const restoredLeg = await leg.makeKernel().restore("leg-copy", savedSteps);
+  assert.deepEqual((await leg.list(restoredLeg)).edges, [
+    { from: "a", to: "b", label: "Trusts", attitude: "friendly", mutual: false },
+    { from: "a", to: "c", label: "Allies", attitude: "ally", mutual: true },
+  ]);
+
+  // Indexed graph reconstruction preserves configured IDs, alias precedence, and hidden-node filtering at scale.
+  const manyEntities = [
+    ...Array.from({ length: 150 }, (_, i) => ({ id: `ent-${i}`, name: `Person ${i}`, aliases: [`Alias ${i}`], kind: "person" as const })),
+    { id: "shadow", name: "Shadow", aliases: ["Hidden Alias"], kind: "person" as const, hidden: true },
+  ];
+  const manyRels = [
+    ...Array.from({ length: 149 }, (_, i) => ({ from: `alias ${i}`, to: `ent-${i + 1}`, label: `Link ${i}`, attitude: "neutral" as const, mutual: false })),
+    { from: "ent-0", to: "Hidden Alias", label: "Secret", attitude: "hostile" as const, mutual: true },
+  ];
+  const scaled = await relHarness({ entities: manyEntities, relations: manyRels });
+  const scaledGraph = await scaled.list();
+  assert.equal(scaledGraph.nodes.length, 150);
+  assert.equal(scaledGraph.edges.length, 149);
+  assert.equal(scaledGraph.edges[0]!.from, "ent-0");
+  assert.ok(!scaledGraph.nodes.some((n) => n.id === "shadow"));
 });

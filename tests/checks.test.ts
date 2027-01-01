@@ -440,6 +440,34 @@ test("failure costs settle by specificity, advance clocks and stages, fall throu
   assert.ok(secCheckViews.some((v) => v.block.type === "card" && v.block.title === "Check rules"));
   const goneStart = await sec.game.call("check@1/start", { what: "stealth", difficulty: "normal" });
   assert.equal(!goneStart.ok && goneStart.error.code, "not_found");
+
+  // Listener callback reversing primary cost back to original must not also charge fallback; genuinely capped value still falls back.
+  const rev = await checkHarness({
+    "official.sheet": {
+      manualCorrection: true,
+      values: [
+        { id: "alarm", name: "Alarm", start: 2, min: 0, max: 3, rule: "Alarm." },
+        { id: "panic", name: "Panic", start: 0, min: 0, max: 3, rule: "Panic." },
+      ],
+    },
+    "official.plot": { points: [{ id: "alarm-reset", hidden: true, if: { alarm: { min: 3 } }, rewards: [{ value: "alarm", by: -1 }] }] },
+    "official.checks": {
+      costs: [
+        { id: "primary", kind: "stealth", text: "Alarm rings.", value: "alarm", by: 1 },
+        { id: "fallback", text: "Panic rises.", value: "panic", by: 1 },
+      ],
+    },
+  }, { spy: true });
+  const reversed = await rev.attempt({ what: "sneak", difficulty: "normal", kind: "stealth" }, ...faces(20, 2));
+  assert.equal(reversed.card.rows.at(-1)?.value, "Alarm rings.");
+  assert.deepEqual(reversed.told.data.costApplied, { value: "alarm", by: 1 });
+  assert.deepEqual(await rev.read(), { alarm: 2, panic: 0 });
+  assert.ok((await rev.game.call("sheet@1/set", { id: "alarm", value: 3 })).ok);
+  const cappedAlarm = await rev.attempt({ what: "sneak again", difficulty: "normal", kind: "stealth" }, ...faces(20, 2));
+  assert.equal(cappedAlarm.card.rows.at(-1)?.value, "Panic rises.");
+  assert.deepEqual(cappedAlarm.told.data.costApplied, { value: "panic", by: 1 });
+  assert.deepEqual(await rev.read(), { alarm: 3, panic: 1 });
+
   assert.ok((await game.call("kernel@1/change", { off: ["official.checks"] })).ok);
   assert.ok((await game.call("main@1/respond", { text: "Walk on" })).ok);
   assert.ok((await viewsOf()).length >= 0);

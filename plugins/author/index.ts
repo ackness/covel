@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { definePlugin, fail, kernel, toFailure, type Json } from "#kernel";
-import { model, type Message } from "#contracts/model";
+import { languageName, model, type Message } from "#contracts/model";
 import { propose } from "#contracts/propose";
 
 const output = propose.methods.propose.output;
@@ -9,7 +9,7 @@ const hasId = (schema: z.core.JSONSchema.JSONSchema): boolean => !!schema.proper
 export default definePlugin({ id: "official.author", uses: { model, kernel } }).provide(propose, {
   async propose({ text }, ctx) {
     const lists = await ctx.use.kernel.additions(null);
-    const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+    const language = languageName(ctx.language);
     const messages: Message[] = [
       { role: "system", text: ctx.t("rules", { language }) },
       { role: "user", text: JSON.stringify({ lists: lists.map((l) => ({ ...l, known: l.known.slice(0, 40) })), text }) },

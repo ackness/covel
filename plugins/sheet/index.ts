@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { definePlugin, every, fail, view, type Ctx, type Text } from "#kernel";
 import { activity, requireUnlocked } from "#contracts/activity";
-import { changes } from "#contracts/changes";
+import { changes, createChangeDispatcher, type ChangeNotice } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
 import { modifiers } from "#contracts/modifiers";
@@ -70,13 +70,10 @@ const state = {
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
-const MAX_DISPATCHES = 30;
 const all = (ctx: C) => ctx.settings.values;
 const bare = (value: Value, now: number) => ("stages" in value ? value.stages[now]! : now);
 const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
-type ChangeNotice = { id: string; before: number | string; now: number | string };
-// Payloads live per step AbortSignal while queued ids live in draft state so rolled-back child calls never fire listeners.
-const pendingChanges = new WeakMap<AbortSignal, { nextId: number; byId: Map<number, ChangeNotice>; draining: boolean; dispatches: number }>();
+const dispatchChanges = createChangeDispatcher("official.sheet");
 
 function levelOf(ctx: C, value: Value, now: number): { name: string; token: string } | undefined {
   if ("stages" in value) return undefined;
@@ -111,35 +108,10 @@ async function store(ctx: C, value: Value, before: number, now: number): Promise
   if (ctx.use.listeners.length === 0) return null;
   const prevLevel = levelOf(ctx, value, before);
   const nextLevel = levelOf(ctx, value, now);
-  let bus = pendingChanges.get(ctx.signal);
-  if (!bus) pendingChanges.set(ctx.signal, (bus = { nextId: 0, byId: new Map(), draining: false, dispatches: 0 }));
-  const added: number[] = [];
-  const enqueue = (ev: ChangeNotice) => {
-    const id = ++bus!.nextId;
-    bus!.byId.set(id, ev);
-    added.push(id);
-  };
-  enqueue({ id: value.id, before: bare(value, before), now: bare(value, now) });
+  const events: ChangeNotice[] = [{ id: value.id, before: bare(value, before), now: bare(value, now) }];
   if (prevLevel && nextLevel && prevLevel.name !== nextLevel.name)
-    enqueue({ id: `${value.id}.level`, before: prevLevel.name, now: nextLevel.name });
-  await ctx.state.set("pending", [...(await ctx.state.get("pending")), ...added]);
-  if (bus.draining) return null;
-  bus.draining = true;
-  try {
-    for (;;) {
-      const ids = await ctx.state.get("pending");
-      if (ids.length === 0) break;
-      const [head, ...rest] = ids;
-      await ctx.state.set("pending", rest);
-      const event = bus.byId.get(head!);
-      if (!event) continue;
-      bus.byId.delete(head!);
-      if (++bus.dispatches > MAX_DISPATCHES) throw fail("internal", "Calls go in a circle: official.sheet changes");
-      for (const listener of ctx.use.listeners) await listener.changed(event);
-    }
-  } finally {
-    pendingChanges.delete(ctx.signal);
-  }
+    events.push({ id: `${value.id}.level`, before: prevLevel.name, now: nextLevel.name });
+  await dispatchChanges(ctx, events);
   return null;
 }
 
